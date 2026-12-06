@@ -14,7 +14,7 @@ import {
   type FunctionWrites,
   type Returned,
 } from './analyze.ts';
-import { CallerIndex, DEFAULT_READ } from './callers.ts';
+import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
@@ -287,22 +287,39 @@ export class Compiler implements AnalysisHost {
    */
   consumersOf(fn: FnNode): readonly Consumer[] {
     const k = this.backend.ast.SyntaxKind;
-    // Callers are found by declaration: the function itself, or the const it is assigned to.
+    // Callers are found by declaration: the function itself, or what holds it.
     let name: string | undefined;
-    // A computed method name (`[key]() {}`) may be any name: every module is a candidate.
+    // A name that is not written (`[key]() {}`) may be any name: every module is a candidate.
     let anyName = false;
-    if (fn.kind === k.FunctionDeclaration || fn.kind === k.MethodDeclaration) {
-      // An unnamed function is a default export, found through export tables; a private
-      // method (`#use`) is only called in its own class.
-      const named = fn.name;
+    const nameOf = (named: Ast.Node | undefined) => {
       if (named && (named.kind === k.Identifier || named.kind === k.StringLiteral || named.kind === k.NumericLiteral)) name = (named as Ast.Identifier).text;
-      else if (named && named.kind === k.ComputedPropertyName) anyName = true;
+      // A private name (`#use`) is only called in its own class, an unnamed function is found through export tables.
+      else if (named && named.kind !== k.PrivateIdentifier) anyName = true;
+    };
+    if (fn.kind === k.FunctionDeclaration || fn.kind === k.MethodDeclaration) {
+      nameOf(fn.name);
     } else {
+      // A function literal, through what `calledFunctions` looks through.
+      let child: Ast.Node = fn;
       let node = fn.parent;
-      while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
-      if (!node || node.kind !== k.VariableDeclaration) return [];
-      const variable = node as Ast.VariableDeclaration;
-      name = variable.name.kind === k.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+      while (
+        node &&
+        (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.AsExpression ||
+          node.kind === k.SatisfiesExpression || node.kind === k.TypeAssertionExpression ||
+          (node.kind === k.ConditionalExpression && child !== (node as Ast.ConditionalExpression).condition))
+      ) {
+        child = node;
+        node = node.parent;
+      }
+      if (node?.kind === k.VariableDeclaration) {
+        // A binding pattern's names are not followed to the function by any caller.
+        const variable = node as Ast.VariableDeclaration;
+        if (variable.name.kind === k.Identifier) name = (variable.name as Ast.Identifier).text;
+      } else if (node?.kind === k.PropertyAssignment || node?.kind === k.PropertyDeclaration) {
+        nameOf((node as Ast.PropertyAssignment).name);
+      } else if (node?.kind !== k.ExportAssignment) {
+        anyName = true;
+      }
     }
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${fn.kind}`;
     const cached = this.consumers.get(key);
@@ -320,7 +337,9 @@ export class Compiler implements AnalysisHost {
     const addName = (named: string) => {
       if (names.has(named)) return;
       names.add(named);
-      for (const file of index.filesWith(named)) visit(file);
+      // A number's spelling varies (`x[0x1]`); any other name that is not an identifier is written as a string.
+      const files = isIdentifierName(named) ? index.filesWith(named) : /^[0-9]/.test(named) ? index.allFiles() : index.filesContaining(named);
+      for (const file of files) visit(file);
     };
     visit(fn.getSourceFile().fileName);
     if (name !== undefined) addName(name);
@@ -331,6 +350,7 @@ export class Compiler implements AnalysisHost {
       for (const entry of this.exportsOf(file)) {
         if (!this.denotes(entry.declaration, fn)) continue;
         if (entry.name === 'default' || entry.name === 'export=') {
+          // Imported without its name (`import x from`, `import x = require()`): by the modules importing this one.
           const importers = entry.module !== undefined ? index.importersOfSpecifier(entry.module) : index.importersOf(file);
           for (const importer of importers) visit(importer);
           for (const reader of index.filesWith(DEFAULT_READ)) visit(reader);
@@ -351,52 +371,108 @@ export class Compiler implements AnalysisHost {
     return consumers;
   }
 
-  /** Whether a declaration a module exports is `fn`, or a `const` holding it as callers follow one (see `calledFunctions`). */
+  /**
+   * Whether a declaration a module exports is `fn`, or holds it as callers follow one
+   * (see `calledFunctions`): a `const`, `export =` / `export default` of an expression,
+   * or a CommonJS assignment (`module.exports = useHook`).
+   */
   private denotes(declaration: Ast.Node, fn: FnNode): boolean {
     if (same(declaration, fn)) return true;
     const k = this.backend.ast.SyntaxKind;
-    if (declaration.kind !== k.VariableDeclaration) return false;
-    const initializer = (declaration as Ast.VariableDeclaration).initializer;
-    if (!initializer) return false;
+    const value =
+      declaration.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer
+      : declaration.kind === k.ExportAssignment ? (declaration as Ast.ExportAssignment).expression
+      : declaration.kind === k.BinaryExpression ? (declaration as Ast.BinaryExpression).right
+      : undefined;
+    if (!value) return false;
     const analysis = this.analysisOf(declaration.getSourceFile().fileName);
-    return !!analysis?.calledFunctions(initializer)?.some((other) => same(other, fn));
+    return !!analysis?.calledFunctions(value)?.some((other) => same(other, fn));
   }
 
   /**
    * What a module makes visible to other modules, by name: its exports (aliases
-   * resolved to their declarations), those of the ambient modules it declares (`module`
-   * is their name), and for a script, its top-level declarations, which are global.
+   * resolved to their declarations) and `export =`, the exports of namespaces it
+   * declares (`M.renamed`), those of the ambient modules it declares (`module` is their
+   * name), and the global declarations of a script or of `declare global`.
    */
   private exportsOf(file: string): readonly { name: string; declaration: Ast.Node; module?: string }[] {
     const known = this.exportTables.get(file);
     if (known) return known;
     const k = this.backend.ast.SyntaxKind;
     const { SymbolFlags } = this.backend.sync;
-    const table: { name: string; declaration: Ast.Node; module?: string }[] = [];
-    const addExports = (owner: Ast.Node, module: string | undefined) => {
+    type Entry = { name: string; declaration: Ast.Node; module?: string };
+    const table: Entry[] = [];
+    const push = (name: string, declaration: Ast.Node, module: string | undefined) =>
+      table.push(module === undefined ? { name, declaration } : { name, declaration, module });
+    const expanded = new Set<Ast.Node>();
+    /** Pushes the exports of a module or namespace; false when it has no symbol (a script). */
+    const addExports = (owner: Ast.Node, module: string | undefined): boolean => {
       const symbol = this.checker.getSymbolOfNode(owner);
-      if (!symbol) return;
+      if (!symbol) return false;
       for (const exported of this.checker.getExportsOfModule(symbol)) {
         const target = exported.flags & SymbolFlags.Alias ? this.facts.aliased(exported) : exported;
-        for (const handle of target.declarations) {
+        for (const handle of target?.declarations ?? []) {
           const declaration = handle.resolve();
-          if (declaration) table.push(module === undefined ? { name: exported.name, declaration } : { name: exported.name, declaration, module });
+          if (!declaration) continue;
+          push(exported.name, declaration, module);
+          // Its own namespace's members are visible as its properties, under their names.
+          if (isNamespace(declaration) && declaration.getSourceFile().fileName === file) addNamespace(declaration);
+        }
+      }
+      return true;
+    };
+    const isNamespace = (node: Ast.Node) => node.kind === k.ModuleDeclaration && (node as Ast.ModuleDeclaration).name.kind === k.Identifier;
+    const addNamespace = (namespace: Ast.Node) => {
+      if (expanded.has(namespace)) return;
+      expanded.add(namespace);
+      addExports(namespace, undefined);
+    };
+    const statementsOf = (declaration: Ast.ModuleDeclaration): readonly Ast.Statement[] =>
+      declaration.body?.kind === k.ModuleBlock ? (declaration.body as Ast.ModuleBlock).statements : [];
+    /** `export =` among a module's statements, which export tables leave out. */
+    const addExportEquals = (statements: readonly Ast.Statement[], module: string | undefined) => {
+      for (const statement of statements) {
+        if (statement.kind === k.ExportAssignment && (statement as Ast.ExportAssignment).isExportEquals) push('export=', statement, module);
+        // CommonJS: `module.exports = useHook`.
+        if (statement.kind !== k.ExpressionStatement) continue;
+        const assignment = (statement as Ast.ExpressionStatement).expression;
+        if (assignment.kind !== k.BinaryExpression || (assignment as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken) continue;
+        const left = (assignment as Ast.BinaryExpression).left;
+        if (left.kind !== k.PropertyAccessExpression || (left as Ast.PropertyAccessExpression).name.text !== 'exports') continue;
+        const object = (left as Ast.PropertyAccessExpression).expression;
+        if (object.kind === k.Identifier && (object as Ast.Identifier).text === 'module') push('export=', assignment, module);
+      }
+    };
+    /** Declarations that are global: in a script, or in `declare global`. */
+    const addGlobals = (statements: readonly Ast.Statement[]) => {
+      for (const statement of statements) {
+        if (statement.kind === k.FunctionDeclaration && (statement as Ast.FunctionDeclaration).name) {
+          push((statement as Ast.FunctionDeclaration).name!.text, statement, undefined);
+        } else if (statement.kind === k.VariableStatement) {
+          for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+            if (declaration.name.kind === k.Identifier) push((declaration.name as Ast.Identifier).text, declaration, undefined);
+          }
+        } else if (isNamespace(statement)) {
+          push(((statement as Ast.ModuleDeclaration).name as Ast.Identifier).text, statement, undefined);
+          addNamespace(statement);
         }
       }
     };
     const sourceFile = this.program.getSourceFile(file);
     if (sourceFile) {
-      const isModule = !!sourceFile.externalModuleIndicator;
-      if (isModule) addExports(sourceFile, undefined);
+      // A script has no module symbol (an ES or CommonJS module does): its declarations are global.
+      const isModule = addExports(sourceFile, undefined);
+      if (isModule) addExportEquals(sourceFile.statements, undefined);
+      else addGlobals(sourceFile.statements);
       for (const statement of sourceFile.statements) {
-        if (statement.kind === k.ModuleDeclaration && (statement as Ast.ModuleDeclaration).name.kind === k.StringLiteral) {
-          addExports(statement, ((statement as Ast.ModuleDeclaration).name as Ast.StringLiteral).text);
-        } else if (!isModule && statement.kind === k.FunctionDeclaration && (statement as Ast.FunctionDeclaration).name) {
-          table.push({ name: (statement as Ast.FunctionDeclaration).name!.text, declaration: statement });
-        } else if (!isModule && statement.kind === k.VariableStatement) {
-          for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
-            if (declaration.name.kind === k.Identifier) table.push({ name: (declaration.name as Ast.Identifier).text, declaration });
-          }
+        if (statement.kind !== k.ModuleDeclaration) continue;
+        const declaration = statement as Ast.ModuleDeclaration;
+        if (declaration.name.kind === k.StringLiteral) {
+          const module = (declaration.name as Ast.StringLiteral).text;
+          addExports(declaration, module);
+          addExportEquals(statementsOf(declaration), module);
+        } else if (isModule && (declaration.name as Ast.Identifier).text === 'global') {
+          addGlobals(statementsOf(declaration));
         }
       }
     }
@@ -407,8 +483,8 @@ export class Compiler implements AnalysisHost {
   /** The caller index, brought up to date with this snapshot's files. */
   private callerIndex(): CallerIndex {
     if (!this.indexFresh) {
-      this.indexFresh = true;
       this.callers.refresh(this.program, this.api);
+      this.indexFresh = true;
     }
     return this.callers;
   }

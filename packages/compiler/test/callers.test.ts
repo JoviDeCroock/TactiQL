@@ -4,7 +4,7 @@
  * caller silently drops what it reads from the hook's query, so the search is compared
  * with brute force: every call of every module, asked about every function.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,18 +89,60 @@ export function C(h: import('./hook').Store) { return h.useM()?.name; }
   'c_comment.ts': `// useT is only mentioned here\nexport function A() { return 'useT'; }\n`,
 };
 
+/**
+ * Shapes the search reaches only through something other than a function's own name:
+ * exports by strings and `export =`, CommonJS, namespaces, wildcard ambient modules,
+ * declaration files in `node_modules`, arrows under assertions and conditionals, and a
+ * comment that would not decode.
+ */
+const EDGE_FILES: Record<string, string> = {
+  'hook.ts': `import { startQuery } from './graphql';
+function useQ() { return startQuery().viewer; }
+export { useQ as 'hook-with-hyphens', useQ as '', useQ as fromEscape };
+export function useW() { return startQuery().viewer; }
+export const useAsserted = (() => startQuery().viewer)!;
+const flag = Math.random() > 0.5;
+export const useCond = flag ? (() => startQuery().viewer) : (() => startQuery().viewer);
+const hooks = { useInline: () => startQuery().viewer };
+export function A() { return hooks.useInline()?.name; }
+export namespace N { export const useNs = () => startQuery().viewer; }
+export class Store { 'use-it'() { return startQuery().viewer; } }
+`,
+  'provider.ts': `import type * as H from './hook';\nimport type { Store } from './hook';\nexport declare const hooks: typeof H;\nexport declare const store: Store;\n`,
+  'c_element.ts': `import { hooks, store } from './provider';\nexport function A() { return [hooks['hook-with-hyphens']()?.name, hooks['us\\x65W']()?.id, store['use-it']()?.name]; }\n`,
+  'eq.ts': `import { startQuery } from './graphql';\nfunction useEq() { return startQuery().viewer; }\nexport = useEq;\n`,
+  'relay.js': `const { useW } = require('./hook');\nexports.renamedW = useW;\n`,
+  'bridge.ts': `import { N } from './hook';\nexport namespace M { export import renamed = N.useNs; }\n`,
+  'virtual.d.ts': `declare module 'virtual:*' { import { useW } from 'hook'; export { useW as default }; }\n`,
+  'node_modules/relay/index.d.ts': `export { useW as renamedInPackage } from '../../hook';\n`,
+  'node_modules/relay-default/index.d.ts': `import { useW } from '../../hook';\nexport default useW;\n`,
+  'c_quoted.ts': `import { 'hook-with-hyphens' as a, '' as b, '\\x66romEscape' as c } from './hook';\nexport function A() { return [a()?.name, b()?.id, c()?.id]; }\n`,
+  'c_eq.ts': `import e = require('./eq');\nexport function A() { return e()?.name; }\n`,
+  'c_unicode.ts': `// \\u{110000} is not a code point\nimport { useW } from './hook';\nexport function A() { return useW()?.name; }\n`,
+  'c_cjs.ts': `import { renamedW } from './relay';\nexport function A() { return renamedW()?.name; }\n`,
+  'c_namespace.ts': `import { M } from './bridge';\nexport function A() { return M.renamed()?.name; }\n`,
+  'c_wildcard.ts': `import w from 'virtual:chosen';\nexport function A() { return w()?.name; }\n`,
+  'c_package.ts': `import { renamedInPackage } from 'relay';\nimport viaDefault from 'relay-default';\nexport function A() { return [renamedInPackage()?.name, viaDefault()?.id]; }\n`,
+  'c_arrows.ts': `import { useAsserted, useCond } from './hook';\nexport function A() { return [useAsserted()?.name, useCond()?.id]; }\n`,
+};
+
 describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) => {
   const roots: string[] = [];
   afterAll(() => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  const create = async () => {
+  const create = async (files = FILES, options: Record<string, unknown> = {}) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-callers-')));
     roots.push(root);
-    mkdirSync(join(root, 'src'));
-    for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, name), join(root, name));
-    for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
+    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+    const tsconfig = JSON.parse(readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
+    Object.assign(tsconfig.compilerOptions, options);
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(tsconfig));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, 'src', name)), { recursive: true });
+      writeFileSync(join(root, 'src', name), text);
+    }
     return { root, compiler: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })) };
   };
 
@@ -122,19 +164,39 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
   const found = (compiler: Compiler, root: string, fn: any) =>
     compiler.consumersOf(fn).map((consumer) => `${consumer.file.slice(root.length + 5)}#${consumer.base}`);
 
+  /** `consumersOf` against every call of every module, asked about every function; the callers found. */
+  const compareWithBruteForce = (compiler: Compiler, root: string) => {
+    const callers = new Set<string>();
+    for (const fn of functionsOf(compiler)) {
+      const truth = new Set<string>();
+      for (const file of compiler.sourceFiles()) {
+        const analysis = compiler.analyze(file);
+        for (const { base } of analysis?.callersOf(fn) ?? []) truth.add(`${analysis!.file.slice(root.length + 5)}#${base}`);
+      }
+      const label = `${fn.getSourceFile().fileName.slice(root.length + 5)}:${fn.name?.text ?? fn.pos}`;
+      expect(new Set(found(compiler, root, fn)), label).toEqual(truth);
+      for (const caller of truth) callers.add(caller.split('#')[0]!);
+    }
+    return callers;
+  };
+
   it('finds every call any module accepts, for every function', async () => {
     const { root, compiler } = await create();
     try {
-      const fns = functionsOf(compiler);
-      for (const fn of fns) {
-        const truth = new Set<string>();
-        for (const file of compiler.sourceFiles()) {
-          const analysis = compiler.analyze(file);
-          for (const { base } of analysis?.callersOf(fn) ?? []) truth.add(`${analysis!.file.slice(root.length + 5)}#${base}`);
-        }
-        const label = `${fn.getSourceFile().fileName.slice(root.length + 5)}:${fn.name?.text ?? fn.pos}`;
-        expect(new Set(found(compiler, root, fn)), label).toEqual(truth);
-      }
+      compareWithBruteForce(compiler, root);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('finds callers through string export names, export =, CommonJS, namespaces and package declarations', async () => {
+    const { root, compiler } = await create(EDGE_FILES, { allowJs: true, paths: { hook: ['./src/hook.ts'] } });
+    try {
+      const callers = compareWithBruteForce(compiler, root);
+      // Each consumer module calls through its shape: none of them may be missing from the truth either.
+      expect([...callers].filter((file) => file.startsWith('c_')).sort()).toEqual(
+        Object.keys(EDGE_FILES).filter((file) => file.startsWith('c_')).sort(),
+      );
     } finally {
       compiler.close();
     }

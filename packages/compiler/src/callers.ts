@@ -5,9 +5,11 @@
  *
  * A call the caller's module accepts as running `fn` (`ModuleAnalysis.callsFunction`)
  * names it through one of:
- * - a property, `x.useT()`: a method, a namespace import, `typeof import()`, a global,
- *   an augmented type. The property's name is the name `fn` is declared or exported
- *   under, so the caller's text holds it, whatever the path to the declaration.
+ * - a property, `x.useT()` or `x['useT']()`: a method, a namespace import,
+ *   `typeof import()`, a global, an augmented type. The property's name is the name `fn`
+ *   is declared or exported under, so the caller's text holds it, whatever the path to
+ *   the declaration. A name that is not an identifier (`'a-b'`) is written as a string:
+ *   the text holds it too, decoded.
  * - an identifier bound in the caller by a declaration (`const use = useT`,
  *   `import use = H.useT`, an object literal): its initializer names `fn` the same ways,
  *   so the text holds one of those names;
@@ -22,8 +24,12 @@
  * A `.default` property read (`ns.default()`) is the one property name that is not a
  * declared name: files containing one are candidates for default-exported functions.
  *
+ * A package file (under `node_modules`) that a project file imports can re-export a
+ * project function too: those importing project files are searched like project files.
+ * Chains of package files leading back to the project are not followed.
+ *
  * Tokens over-approximate (strings and comments count too), which only costs time.
- * Escaped identifiers (`useT`) are tokenized decoded as well.
+ * Escaped identifiers and strings (`use\u0054`, `'\x75seT'`) are tokenized decoded as well.
  */
 import type { Ast, Sync } from './backend.ts';
 
@@ -31,18 +37,37 @@ import type { Ast, Sync } from './backend.ts';
 export const DEFAULT_READ = '.default';
 
 const TOKEN = /[\p{ID_Start}$_][\p{ID_Continue}$‌‍]*/gu;
-const ESCAPE = /\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})/g;
+const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$‌‍]*$/u;
+/** An escape in an identifier (`useT`) or a string (`'\x75seT'`, `'us\eT'`, a line continuation). */
+const ESCAPE = /\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g;
+const SINGLE: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', 0: '\0' };
+const LINE_TERMINATORS = new Set(['\n', '\r', ' ', ' ']);
 /** `.default`, possibly with whitespace or comments around the dot. */
 const DEFAULT_PROPERTY = /\.(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*default(?![\p{ID_Continue}$‌‍])/u;
 
+/** Whether a name can be written as an identifier: otherwise it is imported by a string (`{ 'a-b' as x }`). */
+export function isIdentifierName(name: string): boolean {
+  return IDENTIFIER.test(name);
+}
+
+/** Text with its escapes decoded as a string literal would be; text that is not in one only gains tokens. */
+function decode(text: string): string {
+  return text.replace(ESCAPE, (escape, braced: string | undefined, short: string | undefined, hex: string | undefined, single: string | undefined) => {
+    if (single !== undefined) return LINE_TERMINATORS.has(single[0]!) ? '' : SINGLE[single] ?? single;
+    const code = parseInt(braced ?? short ?? hex!, 16);
+    // Not a code point (`\u{110000}` in a comment): no identifier or string holds it.
+    return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
+  });
+}
+
 function tokenize(text: string): Set<string> {
   const tokens = new Set(text.match(TOKEN));
-  if (text.includes('\\u')) {
-    const decoded = text.replace(ESCAPE, (_, braced: string | undefined, short: string | undefined) => String.fromCodePoint(parseInt(braced ?? short!, 16)));
+  if (DEFAULT_PROPERTY.test(text)) tokens.add(DEFAULT_READ);
+  if (text.includes('\\')) {
+    const decoded = decode(text);
     for (const token of decoded.match(TOKEN) ?? []) tokens.add(token);
     if (DEFAULT_PROPERTY.test(decoded)) tokens.add(DEFAULT_READ);
   }
-  if (DEFAULT_PROPERTY.test(text)) tokens.add(DEFAULT_READ);
   return tokens;
 }
 
@@ -52,17 +77,45 @@ interface Importers {
   bySpecifier: Map<string, Set<string>>;
 }
 
+interface Indexed {
+  source: Ast.SourceFile;
+  tokens: ReadonlySet<string>;
+  /** The text with its escapes decoded, when it has any, once asked for. */
+  decoded?: string;
+}
+
+interface Resolution {
+  source: Ast.SourceFile;
+  specifiers: string[];
+  /** The program's names of the files the specifiers resolve to. */
+  targets: (string | undefined)[];
+}
+
 const NONE: readonly string[] = Object.freeze([]);
+const isPackageFile = (file: string) => file.includes('/node_modules/');
 
 export class CallerIndex {
   /**
    * Kept across snapshots: an unchanged file is the same `SourceFile` object in the next
    * snapshot, so only changed files are tokenized again.
    */
-  private files = new Map<string, { source: Ast.SourceFile; tokens: ReadonlySet<string> }>();
+  private files = new Map<string, Indexed>();
   private byToken = new Map<string, Set<string>>();
-  /** Resolution depends on other files (and on files appearing): rebuilt per snapshot, when needed. */
-  private importers: Importers | undefined;
+  /**
+   * Resolved imports by importing file, kept across snapshots while the program has the
+   * same files: a file's resolution then changes only with its own text.
+   */
+  private resolutions = new Map<string, Resolution>();
+  private canonical = new Map<string, string | undefined>();
+  private programFiles = '';
+  /**
+   * Package files (under `node_modules`) that project files import and that import
+   * project files: a declaration there may re-export a project function under another
+   * name. Rebuilt per snapshot, with the importers.
+   */
+  private bridges = new Map<string, Indexed>();
+  /** Undefined until needed in a snapshot; null when resolution failed: then every file is a candidate. */
+  private importers: Importers | null | undefined;
   private program: Sync.Program | undefined;
   private api: Sync.API | undefined;
 
@@ -71,7 +124,15 @@ export class CallerIndex {
     this.program = program;
     this.api = api;
     this.importers = undefined;
-    const names = program.getSourceFileNames().filter((name) => !name.includes('/node_modules/'));
+    const all = program.getSourceFileNames();
+    const programFiles = all.join('\n');
+    if (programFiles !== this.programFiles) {
+      // A file appearing or going away can change what any specifier resolves to.
+      this.programFiles = programFiles;
+      this.resolutions.clear();
+      this.canonical.clear();
+    }
+    const names = all.filter((name) => !isPackageFile(name));
     const sources = api.batch(...names.map((name) => program.getSourceFile.gen(name))) as (Ast.SourceFile | undefined)[];
     const present = new Set<string>();
     for (const source of sources) {
@@ -104,56 +165,119 @@ export class CallerIndex {
     }
   }
 
-  /** Every project file. */
+  /** Every file a caller can be in or a name can pass through. */
   allFiles(): Iterable<string> {
-    return this.files.keys();
+    this.resolveImporters();
+    return [...this.files.keys(), ...this.bridges.keys()];
   }
 
-  /** Project files whose text contains a token. */
+  /** Files whose text contains a token. */
   filesWith(token: string): Iterable<string> {
-    return this.byToken.get(token) ?? NONE;
+    if (this.resolveImporters() === null) return this.allFiles();
+    const files = this.byToken.get(token) ?? NONE;
+    if (!this.bridges.size) return files;
+    const bridged = [...this.bridges].filter(([, bridge]) => bridge.tokens.has(token)).map(([file]) => file);
+    return bridged.length ? [...files, ...bridged] : files;
   }
 
-  /** Project files that import a module directly (statically, dynamically, or in a type). */
+  /**
+   * Files whose text, or its decoded strings, contains some text: a name that is not an
+   * identifier is only written as a string (`x['a-b']()`, `import { 'a-b' as x }`).
+   */
+  filesContaining(text: string): Iterable<string> {
+    if (this.resolveImporters() === null) return this.allFiles();
+    const files: string[] = [];
+    for (const indexed of [this.files, this.bridges]) {
+      for (const [file, entry] of indexed) {
+        const source = entry.source.text;
+        if (source.includes(text) || (source.includes('\\') && (entry.decoded ??= decode(source)).includes(text))) files.push(file);
+      }
+    }
+    return files;
+  }
+
+  /** Files that import a module directly (statically, dynamically, or in a type). */
   importersOf(file: string): Iterable<string> {
     const importers = this.resolveImporters();
-    return importers ? importers.byFile.get(file) ?? NONE : this.files.keys();
+    return importers ? importers.byFile.get(file) ?? NONE : this.allFiles();
   }
 
-  /** Project files that import a specifier, for ambient modules. */
-  importersOfSpecifier(specifier: string): Iterable<string> {
+  /** Files that import a specifier matching an ambient module's name (`virtual:*` is a pattern). */
+  importersOfSpecifier(name: string): Iterable<string> {
     const importers = this.resolveImporters();
-    return importers ? importers.bySpecifier.get(specifier) ?? NONE : this.files.keys();
+    if (!importers) return this.allFiles();
+    const star = name.indexOf('*');
+    if (star < 0) return importers.bySpecifier.get(name) ?? NONE;
+    const prefix = name.slice(0, star);
+    const suffix = name.slice(star + 1);
+    const files = new Set<string>();
+    for (const [specifier, importing] of importers.bySpecifier) {
+      if (specifier.length >= prefix.length + suffix.length && specifier.startsWith(prefix) && specifier.endsWith(suffix)) {
+        for (const file of importing) files.add(file);
+      }
+    }
+    return files;
   }
 
-  /** Undefined when resolution failed: then every file is an importer. */
-  private resolveImporters(): Importers | undefined {
-    if (this.importers) return this.importers;
-    const program = this.program!;
-    const pairs: [Ast.SourceFile, Ast.StringLiteral][] = [];
-    for (const { source } of this.files.values()) for (const specifier of source.imports) pairs.push([source, specifier as Ast.StringLiteral]);
-    let resolved: (Sync.ResolvedModule | undefined)[];
+  private resolveImporters(): Importers | null {
+    if (this.importers !== undefined) return this.importers;
     try {
-      resolved = this.api!.batch(...pairs.map(([source, specifier]) => program.getResolvedModuleFromModuleSpecifier.gen(specifier, source.fileName))) as (Sync.ResolvedModule | undefined)[];
+      const program = this.program!;
+      this.resolve([...this.files.values()].map(({ source }) => source));
+      // The package files project files import, and of those the ones importing project files.
+      const packages = new Set<string>();
+      for (const file of this.files.keys()) {
+        for (const target of this.resolutions.get(file)!.targets) if (target && isPackageFile(target)) packages.add(target);
+      }
+      const names = [...packages];
+      const sources = this.api!.batch(...names.map((name) => program.getSourceFile.gen(name))) as (Ast.SourceFile | undefined)[];
+      this.resolve(sources.filter((source) => !!source));
+      const bridges = new Map<string, Indexed>();
+      for (const source of sources) {
+        if (!source || !this.resolutions.get(source.fileName)!.targets.some((target) => target && this.files.has(target))) continue;
+        const known = this.bridges.get(source.fileName);
+        bridges.set(source.fileName, known?.source === source ? known : { source, tokens: tokenize(source.text) });
+      }
+      this.bridges = bridges;
+      const importers: Importers = { byFile: new Map(), bySpecifier: new Map() };
+      const add = (map: Map<string, Set<string>>, key: string, file: string) => {
+        let files = map.get(key);
+        if (!files) map.set(key, (files = new Set()));
+        files.add(file);
+      };
+      for (const file of [...this.files.keys(), ...bridges.keys()]) {
+        const { specifiers, targets } = this.resolutions.get(file)!;
+        specifiers.forEach((specifier, index) => {
+          add(importers.bySpecifier, specifier, file);
+          const target = targets[index];
+          if (target && (this.files.has(target) || bridges.has(target))) add(importers.byFile, target, file);
+        });
+      }
+      return (this.importers = importers);
     } catch {
-      return undefined;
+      this.bridges = new Map();
+      return (this.importers = null);
     }
-    const importers: Importers = { byFile: new Map(), bySpecifier: new Map() };
-    const add = (map: Map<string, Set<string>>, key: string, file: string) => {
-      let files = map.get(key);
-      if (!files) map.set(key, (files = new Set()));
-      files.add(file);
-    };
+  }
+
+  /** Resolves the imports of the files whose resolution is not known for this text. */
+  private resolve(sources: Ast.SourceFile[]): void {
+    const program = this.program!;
+    const stale = sources.filter((source) => this.resolutions.get(source.fileName)?.source !== source);
+    if (!stale.length) return;
+    const pairs: [Ast.SourceFile, Ast.StringLiteral][] = [];
+    for (const source of stale) for (const specifier of source.imports) pairs.push([source, specifier as Ast.StringLiteral]);
+    const resolved = this.api!.batch(...pairs.map(([source, specifier]) => program.getResolvedModuleFromModuleSpecifier.gen(specifier, source.fileName))) as (Sync.ResolvedModule | undefined)[];
     // The program's own name for a file, which resolution may spell differently (symlinks).
-    const canonical = new Map<string, string | undefined>();
+    const unknown = [...new Set(resolved.flatMap((module) => (module?.resolvedFileName && !this.canonical.has(module.resolvedFileName) ? [module.resolvedFileName] : [])))];
+    const files = this.api!.batch(...unknown.map((name) => program.getSourceFile.gen(name))) as (Ast.SourceFile | undefined)[];
+    unknown.forEach((name, index) => this.canonical.set(name, files[index]?.fileName));
+    for (const source of stale) this.resolutions.set(source.fileName, { source, specifiers: [], targets: [] });
     pairs.forEach(([source, specifier], index) => {
-      add(importers.bySpecifier, specifier.text, source.fileName);
+      const resolution = this.resolutions.get(source.fileName)!;
       const target = resolved[index]?.resolvedFileName;
-      if (!target || target.includes('/node_modules/')) return;
-      if (!canonical.has(target)) canonical.set(target, program.getSourceFile(target)?.fileName);
-      const file = canonical.get(target);
-      if (file) add(importers.byFile, file, source.fileName);
+      resolution.specifiers.push(specifier.text);
+      resolution.targets.push(target === undefined ? undefined : this.canonical.get(target));
     });
-    return (this.importers = importers);
   }
 }
