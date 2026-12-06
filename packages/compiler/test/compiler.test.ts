@@ -888,6 +888,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
   });
 
+  it('inlines literal-typed values only when dropping the expression loses nothing', () => {
+    const result = compiler.transform(file('executors/effects.ts'))!;
+    expect(result.operations.map((operation) => operation.document.split('\n')[1])).toEqual([
+      '  addTodo(text: $text) {',
+      '  addTodo(text: "fixed") {',
+      '  addTodo(text: "from settings") {',
+    ]);
+    expect(body('executors/effects.ts')).toContain('mutation($nogql_effects_Effects_addTodoMutation, "addTodo", { text: next() }),');
+  });
+
   it('inserts the operation after a directive that has no semicolon', () => {
     const { code } = compiler.transform(file('transforms/directive.ts'))!;
     const lines = code!.split('\n');

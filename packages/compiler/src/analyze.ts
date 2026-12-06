@@ -1489,7 +1489,8 @@ export class ModuleAnalysis {
   }
 
   private dynamicValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
-    const constant = this.constantValue(expression, type);
+    // Inlining drops the expression, so only one that cannot have effects (`next()` typed 'fixed' can).
+    const constant = this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined;
     if (constant !== undefined) return constant;
     if (root.kind !== 'operation') {
       const fn = this.fragmentFns.get(root);
