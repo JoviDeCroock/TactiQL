@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Component, Suspense, createElement, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useClient, useQuery } from 'urql';
-import { createBindings } from './bindings.ts';
+import { boundaryRetried, createBindings } from './bindings.ts';
 
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
@@ -66,7 +66,10 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
   static getDerivedStateFromError(thrown: unknown) {
     return { error: thrown instanceof Error ? thrown : new Error(String(thrown)) };
   }
-  retry = () => this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  retry = () => {
+    boundaryRetried();
+    this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  };
   override render(): ReactNode {
     const { error, attempt } = this.state;
     const { fallback, pending, children } = this.props;

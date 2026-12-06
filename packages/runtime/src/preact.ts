@@ -2,7 +2,7 @@ import { Component, h, options, type ComponentChildren } from 'preact';
 import { Suspense } from 'preact/compat';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { useClient, useQuery } from '@urql/preact';
-import { createBindings } from './bindings.ts';
+import { boundaryRetried, createBindings } from './bindings.ts';
 
 export { Provider } from '@urql/preact';
 export { verifyArguments } from './guard.ts';
@@ -85,7 +85,10 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
   static getDerivedStateFromError(thrown: unknown) {
     return { error: thrown instanceof Error ? thrown : new Error(String(thrown)) };
   }
-  retry = () => this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  retry = () => {
+    boundaryRetried();
+    this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  };
   override render() {
     const { error, attempt } = this.state;
     const { fallback, pending, children } = this.props;

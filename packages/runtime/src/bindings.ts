@@ -134,6 +134,8 @@ interface Awaited {
   result: OperationResult | undefined;
   /** A failure without data was handed out, and is let go once the renders of this moment are done. */
   expiring?: boolean;
+  /** `QueryBoundary` retries before it started: a failure from before a retry is not handed out again. */
+  retries: number;
 }
 
 /**
@@ -301,6 +303,14 @@ interface CallSite {
 
 const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
 
+/** How many times a `QueryBoundary` rendered its children again after an error. */
+let retries = 0;
+
+/** Called by `QueryBoundary` when it retries: failures thrown before are asked for anew. */
+export function boundaryRetried(): void {
+  retries++;
+}
+
 export function createBindings(hooks: UrqlHooks): Bindings {
   const mutationExecutors = new WeakMap<Client, MutationExecutor>();
   const awaited = new WeakMap<Client, Map<number, Awaited>>();
@@ -315,30 +325,20 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   };
 
   /**
+   * The failures of urql's hook that went to an error boundary, with the number of
+   * `QueryBoundary` retries before. urql's hook hands a failure back to the renders after
+   * it, until a request replaces it: before a retry those are the same moment (React
+   * rendering again, siblings, an update), which throw it again; after one, the request
+   * is asked for anew.
+   */
+  const thrownAt = new WeakMap<object, number>();
+
+  /**
    * The result for exactly this request, when the binding's own hook is still holding
    * on to the result of earlier variables, has none yet (outside Suspense mode), or
    * there is no hook. Suspends (throws a promise) until it is there; every call site
    * waiting for one request shares it.
    */
-  /**
-   * Failures of urql's hook that went to an error boundary. The renders of that moment
-   * (React retrying at once, siblings under one boundary) see the failure again; after
-   * that, the hook handing it back means the boundary was reset or the tree mounted again,
-   * and the request is asked for anew.
-   */
-  const thrownBefore = new WeakSet<object>();
-  const throwing = (client: Client, key: number, result: object) => {
-    if (throwingNow.has(result) || thrownBefore.has(result)) return;
-    throwingNow.add(result);
-    queueMicrotask(() => {
-      throwingNow.delete(result);
-      thrownBefore.add(result);
-      // A request `awaitResult` started for it answered too: a later render asks again.
-      release(client, key);
-    });
-  };
-  const throwingNow = new Set<object>();
-
   const awaitResult = (
     client: Client,
     query: DocumentInput,
@@ -353,8 +353,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     let requests = awaited.get(client);
     if (!requests) awaited.set(client, (requests = new Map()));
     let entry = requests.get(key);
+    if (entry?.result?.error && entry.retries < retries) {
+      requests.delete(key);
+      entry = undefined;
+    }
     if (!entry) {
-      const started: Awaited = { result: undefined, promise: undefined! };
+      const started: Awaited = { result: undefined, promise: undefined!, retries };
       started.promise = client
         .query(query, variables, context)
         .toPromise()
@@ -677,10 +681,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // and another call site waiting for the same request may have taken it since; asking
         // again would start the request over, and then that call site the same.
         good = had;
-      } else if (result.operation?.key !== key || (!had && fails(result) && (result.stale || thrownBefore.has(result)))) {
-        // A failure handed back is one an error boundary had: urql replays it to every new
-        // reader while its hook holds it, so the request is asked for on the network.
-        const again = result.operation?.key === key;
+      } else if (result.operation?.key !== key || (!had && fails(result) && (result.stale || (thrownAt.get(result) ?? retries) < retries))) {
+        // A failure from before a retry: urql replays it to every new reader while its hook
+        // holds it, so the request is asked for on the network.
+        const again = result.operation?.key === key && !result.stale;
         const previous = site.good ?? site.shown;
         const cached = keep && previous && sameShape(artifact, previous.variables, variables) ? readCached(client, query, variables, context) : undefined;
         if (keep && previous && !cached && sameShape(artifact, previous.variables, variables)) {
@@ -705,7 +709,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         good = had;
       } else if (fails(result)) {
         // A first load that failed goes to the error boundary, also with partial data.
-        throwing(client, key, result);
+        if (!thrownAt.has(result)) thrownAt.set(result, retries);
         throw queryError(artifact, query, result.error!);
       } else {
         good = had && had.data === result.data ? had : snapshot(result);
