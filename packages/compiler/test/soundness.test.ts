@@ -214,6 +214,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('selects what each member of a union a value is handed on as can read', async () => {
+    expect((await run('unions.ts', 'PropertyUnion', true)).value).toBe('todo 1');
+    expect((await run('unions.ts', 'PropertyUnion', false)).value).toBe('todo 1');
+    expect(((await run('unions.ts', 'Discriminated', true)).value as { v: { text: string } }).v.text).toBe('todo 1');
+    expect(((await run('unions.ts', 'Discriminated', false)).value as { v: { name: string } }).v.name).toBe('user 0');
+  });
+
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
     expect(errors('erased.ts')).toEqual(['17:10 NOGQL1001', '7:11 NOGQL1001', '12:11 NOGQL1001']);
     expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');

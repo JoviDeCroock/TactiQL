@@ -3626,12 +3626,15 @@ export class ModuleAnalysis {
   // Return summaries: what calls of project functions give back
   // ---------------------------------------------------------------------------
 
-  /** Whether values of an object type may hold schema data in their properties. */
+  /** Whether values of an object type, or of one member of a union, may hold schema data in their properties. */
   private typeHolds(type: Sync.Type): boolean {
-    if (!(type.flags & this.host.backend.sync.TypeFlags.Object)) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Union))) return false;
     let holds = this.holding.get(type.id);
     if (holds === undefined) {
-      holds = this.recordSlots(type).length > 0;
+      holds = type.flags & TypeFlags.Union
+        ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHolds(member))
+        : this.recordSlots(type).length > 0;
       this.holding.set(type.id, holds);
     }
     return holds;
