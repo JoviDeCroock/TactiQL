@@ -34,14 +34,16 @@ Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQue
 hook's parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id`
 from the same query: start a second query in a child that takes the id), and bindings
 reassigned later. A mutation's arguments must be known when it is sent.
-Nothing may write a property of the same name between the start of the query and the read,
-unless it is clearly another object (a literal, a copy, a local): `x.n++` makes `p.n` stale.
+An argument is computed when the query starts: do not change what it reads before the read
+(components must be pure anyway; change a copy). The compiler rejects the writes it sees, at
+the write; in development and tests nogql checks every argument at the read and throws if it
+changed. Keep that check on in tests (Vitest with the Vite plugin has it, else `verify: true`).
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
 Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again
 where the query starts: keep them stable and free of effects (no changing getters, proxies,
-or argument that can throw unguarded); in development a read throws when one differs.
+or argument that can throw unguarded).
 
 When an argument changes, the query starts again: the component suspends and a `startPages()`
 list starts over. With React, keep what is on screen until the new data is in: pass

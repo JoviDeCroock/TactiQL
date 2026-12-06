@@ -173,8 +173,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
       'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
-      'functions or reading query data (which does not exist yet).',
+      'functions or reading query data (which does not exist yet). Nothing may change what they read before the read: ' +
+      'a write the compiler sees land on that value is reported at the write.',
     recipes: [
+      {
+        title: 'Compute the final value before the query starts, or change a copy',
+        before: 'const query = startQuery();\nfilter.limit++;\nquery.todos({ limit: filter.limit });',
+        after: 'const limit = filter.limit + 1;\nconst query = startQuery();\nquery.todos({ limit });',
+      },
       {
         title: 'Compute the value before the query starts, from props or state',
         before: 'const query = startQuery();\nconst limit = Math.random();\nquery.todos({ limit });',
