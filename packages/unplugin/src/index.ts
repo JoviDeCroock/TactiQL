@@ -1,0 +1,156 @@
+import { BuildSession, type BuildOptions, type Diagnostic } from '@nogql/compiler';
+import { dirname } from 'node:path';
+import { createUnplugin, type UnpluginBuildContext, type UnpluginContext, type UnpluginInstance } from 'unplugin';
+
+export interface NogqlUnpluginOptions extends BuildOptions {
+  /** Directory the config is looked up in. Defaults to the bundler's (`absWorkingDir`, webpack's `context`), else the current one. */
+  root?: string;
+  /**
+   * Whether this is a production build, for `persisted.stripDocuments: 'production'`.
+   * Defaults to webpack's and Rspack's `mode`, esbuild's `define` of `process.env.NODE_ENV`,
+   * else `NODE_ENV`.
+   */
+  production?: boolean;
+}
+
+const SOURCE = /\.[cm]?[jt]sx?$/;
+
+/** What a webpack or Rspack compiler is to this plugin. */
+interface WebpackLike {
+  context: string;
+  options: { mode?: string };
+  watchMode?: boolean;
+  hooks: Record<'afterEmit' | 'done' | 'watchClose', { tap(name: string, fn: (...args: never[]) => void): void }>;
+}
+
+/** What an esbuild build is to this plugin. */
+interface EsbuildLike {
+  initialOptions: { absWorkingDir?: string; define?: Record<string, string> };
+  onEnd(fn: (result: { errors: unknown[] }) => void): void;
+  onDispose(fn: () => void): void;
+}
+
+/** What an output of Rollup or Rolldown is to this plugin. */
+interface OutputLike {
+  dir?: string;
+  file?: string;
+}
+
+/**
+ * The nogql compiler for bundlers without Vite: the same as `@nogql/vite-plugin` in a
+ * build. Generates the schema module when the build starts, compiles the project's
+ * modules, fails the build on diagnostics, and writes the persisted manifest.
+ */
+export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = createUnplugin((options = {}, meta) => {
+  const session = new BuildSession(options);
+  const framework = meta.framework;
+  let root = options.root;
+  let production = options.production;
+  /** Modules to compile again although their own file did not change (see `changed`). */
+  const stale = new Set<string>();
+
+  /** A diagnostic as the bundler prints it best: Rollup shows a frame, the others only a message. */
+  const report = (context: UnpluginContext, diagnostic: Diagnostic, id: string, code: string) => {
+    const message = session.message(diagnostic, id, code);
+    const value = framework === 'rollup' || framework === 'rolldown' || framework === 'vite'
+      ? { message: message.message, id: message.id, loc: message.loc, frame: message.frame }
+      : framework === 'esbuild'
+        ? { message: `${message.message}\n${message.frame}`, id: message.id, loc: message.loc }
+        : { message: message.text };
+    if (diagnostic.severity === 'error') context.error(value);
+    else context.warn(value);
+  };
+
+  /** Rollup and Rolldown: emitted into the output when the manifest is inside it, written as configured otherwise. */
+  function generateBundle(this: { emitFile(file: { type: 'asset'; fileName: string; source: string }): unknown }, output: OutputLike) {
+    if (session.failed || !session.config?.persisted) return;
+    const asset = session.manifestAsset([output.dir ?? (output.file && dirname(output.file))]);
+    if (asset) this.emitFile({ type: 'asset', fileName: asset, source: session.manifest() });
+    else session.writeManifest();
+  }
+
+  /** In watch mode the compiler stays up between builds; otherwise its type checker process ends with the build. */
+  function webpack(compiler: WebpackLike) {
+    root ??= compiler.context;
+    production ??= compiler.options.mode === 'production';
+    compiler.hooks.afterEmit.tap('nogql', () => {
+      if (!session.failed && session.config?.persisted) session.writeManifest();
+    });
+    compiler.hooks.done.tap('nogql', () => {
+      if (!compiler.watchMode) session.close();
+    });
+    compiler.hooks.watchClose.tap('nogql', () => session.close());
+  }
+
+  return {
+    name: 'nogql',
+    enforce: 'pre',
+
+    async buildStart(this: UnpluginBuildContext) {
+      if (session.compiler) {
+        // A rebuild in watch mode: catch up with what changed on disk.
+        session.rebuild();
+        return;
+      }
+      await session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
+      // esbuild only watches files from `transform` (below).
+      if (framework !== 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
+    },
+
+    transform: {
+      filter: { id: { include: SOURCE, exclude: /\/node_modules\// } },
+      handler(this: UnpluginBuildContext & UnpluginContext, code: string, id: string) {
+        stale.delete(id);
+        const result = session.transform(id, code);
+        if (!result) return;
+        for (const dependency of result.dependencies) this.addWatchFile(dependency);
+        if (framework === 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
+        for (const diagnostic of result.diagnostics) report(this, diagnostic, id, code);
+        if (result.code === undefined) return;
+        return { code: result.code, map: result.map as never };
+      },
+    },
+
+    watchChange(id, change) {
+      for (const module of session.changed([{ file: id, event: change.event }])) stale.add(module);
+    },
+
+    buildEnd(this: UnpluginBuildContext) {
+      // Rollup and Rolldown run hooks with their own context, which says whether they watch.
+      if ((framework === 'rollup' || framework === 'rolldown') && !(this as { meta?: { watchMode?: boolean } }).meta?.watchMode) session.close();
+    },
+
+    rollup: {
+      // A module whose reads land in a changed module's query is compiled again.
+      shouldTransformCachedModule: ({ id }: { id: string }) => stale.has(id),
+      generateBundle,
+      closeWatcher: () => session.close(),
+    },
+    rolldown: {
+      generateBundle,
+      closeWatcher: () => session.close(),
+    },
+
+    esbuild: {
+      onLoadFilter: SOURCE,
+      setup(build) {
+        const esbuild = build as unknown as EsbuildLike;
+        const { absWorkingDir, define } = esbuild.initialOptions;
+        root ??= absWorkingDir;
+        production ??= define?.['process.env.NODE_ENV'] === '"production"' || undefined;
+        // esbuild has no asset to emit: the manifest is written as configured.
+        esbuild.onEnd((result) => {
+          if (!result.errors.length && !session.failed && session.config?.persisted) session.writeManifest();
+        });
+        // After `build()`, or when a context (watch, serve) is disposed.
+        esbuild.onDispose(() => session.close());
+      },
+    },
+
+    webpack: webpack as never,
+    rspack: webpack as never,
+  };
+});
+
+export default nogql;
+export type { BuildOptions };
