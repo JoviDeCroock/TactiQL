@@ -76,6 +76,39 @@ export interface Edit {
   text: string;
 }
 
+/**
+ * The name compiled modules call the runtime's `verifyArguments` by, in development
+ * builds: see `ModuleAnalysis.rewrites`.
+ */
+export const VERIFY_BINDING = '$nogqlVerify';
+
+/**
+ * A field read with arguments whose values are hoisted into variables. In development
+ * builds its compiled read evaluates them again where the source wrote them, and the
+ * runtime compares them with what the operation was started with (`verifyArguments`).
+ */
+interface CheckedRead {
+  readonly access: Ast.Node;
+  readonly call: Ast.CallExpression;
+  readonly key: string;
+  /** Operations and fragments the read selects in; variables are theirs. */
+  readonly roots: Set<string>;
+  /** Pairs of a path into the argument object (`filter.status`) and the variable sent for it. */
+  readonly paths: readonly string[];
+}
+
+/** Each variable in printed arguments, with the path to its value in the argument object. */
+function variablePaths(args: readonly Argument[]): string[] {
+  const out: string[] = [];
+  const visit = (value: ArgValue, path: string): void => {
+    if (value.kind === 'variable') out.push(path, value.name);
+    else if (value.kind === 'list') value.items.forEach((item, index) => visit(item, `${path}.${index}`));
+    else if (value.kind === 'object') for (const field of value.fields) visit(field.value, `${path}.${field.name}`);
+  };
+  for (const arg of args) visit(arg.value, arg.name);
+  return out;
+}
+
 export interface AnalysisHost {
   readonly backend: Backend;
   readonly checker: Sync.Checker;
@@ -670,6 +703,7 @@ export class ModuleAnalysis {
   private inPlace = new Map<VariableDef, Ast.Node>();
   private hoistable = new Map<string, boolean>();
   private aliasEdits = new Map<string, Edit>();
+  private checkedReads = new Map<string, CheckedRead>();
   private reported = new Set<string>();
   private functions: FnNode[] = [];
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
@@ -4716,7 +4750,10 @@ export class ModuleAnalysis {
           args = printed;
         }
         const key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName);
-        if (definition.args.length && call) this.rewriteFieldCall(access, call, key);
+        if (definition.args.length && call) {
+          this.rewriteFieldCall(access, call, key);
+          this.recordCheck(access, call, key, args, target.root);
+        }
 
         let field = set.fields.get(key);
         if (field && (field.name !== fieldName || printArguments(field.args) !== printArguments(args))) {
@@ -4750,6 +4787,17 @@ export class ModuleAnalysis {
         edits: [{ file: this.file, start: access.end, end: access.end, text: '()' }],
       },
     };
+  }
+
+  /** Remembers a read whose arguments hoist values, for the development check (see `rewrites`). */
+  private recordCheck(access: Ast.Node, call: Ast.CallExpression, key: string, args: readonly Argument[], root: RootIR): void {
+    const paths = variablePaths(args);
+    if (!paths.length) return;
+    const id = keyOf(access);
+    const known = this.checkedReads.get(id);
+    // Equal keys mean equal printed arguments, so the same variables at the same paths.
+    if (known && known.key === key) known.roots.add(root.name);
+    else if (!known) this.checkedReads.set(id, { access, call, key, roots: new Set([root.name]), paths });
   }
 
   /** Compiled code reads the response key instead of calling the field. */
@@ -7843,8 +7891,9 @@ export class ModuleAnalysis {
    * any order. An operation's final variables (`variablesOf`) are known once it is
    * linked, since linking adds those that fragment arguments need.
    */
-  rewrites(variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables): Edit[] {
-    const edits: Edit[] = [...this.edits];
+  rewrites(variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables, verify = false): Edit[] {
+    const checks = verify ? this.verifyEdits() : undefined;
+    const edits: Edit[] = checks ? [...this.edits.filter((edit) => !checks.replaced.has(edit)), ...checks.edits] : [...this.edits];
     for (const operation of this.operations) {
       if (operation.operation === 'query') edits.push(this.queryEdit(operation, variablesOf(operation)));
     }
@@ -7854,6 +7903,48 @@ export class ModuleAnalysis {
       .sort((a, b) => a.end - a.start - (b.end - b.start));
     for (const operation of executors) edits.push(...this.executorEdits(operation, edits, variablesOf(operation)));
     return outermost(edits);
+  }
+
+  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `VERIFY_BINDING`). */
+  get verifies(): boolean {
+    return this.checkedReads.size > 0;
+  }
+
+  /**
+   * The development check of hoisted arguments: `q.todos({ limit: p.n })` compiles to
+   * `q[$nogqlVerify("todos_ab12cd34", roots, paths, { limit: p.n })]` instead of
+   * `q.todos_ab12cd34`. The argument object is evaluated where the source evaluates it,
+   * after the receiver and only when an optional chain gets that far, and the runtime
+   * compares its values with the variables the operation was started with as the
+   * guarded receiver reads the key. A callee in parentheses keeps the plain read.
+   */
+  private verifyEdits(): { edits: Edit[]; replaced: Set<Edit> } {
+    const k = this.kind;
+    const edits: Edit[] = [];
+    const replaced = new Set<Edit>();
+    for (const [id, read] of this.checkedReads) {
+      const plain = [this.aliasEdits.get(id), this.aliasEdits.get(`${id}:call`), this.aliasEdits.get(`${id}:close`)].filter((edit) => !!edit);
+      if (!this.aliasEdits.has(id)) continue;
+      const { access, call, key } = read;
+      let callee: Ast.Node = call.expression;
+      while (callee.kind === k.NonNullExpression) callee = (callee as Ast.NonNullExpression).expression;
+      if (!same(callee, access)) continue;
+      const first = call.arguments[0];
+      const args = first ? this.textWithEdits(first.getStart(this.sourceFile), first.end, this.edits) : 'undefined';
+      const check = `${VERIFY_BINDING}(${JSON.stringify(key)}, ${JSON.stringify([...read.roots].sort())}, ${JSON.stringify(read.paths)}, ${args})`;
+      const chain = (access as Ast.PropertyAccessExpression).questionDotToken ? '?.' : '';
+      let index = check;
+      if (access.kind === k.ElementAccessExpression) {
+        const argument = (access as Ast.ElementAccessExpression).argumentExpression;
+        // A key with effects still runs first, as in the source.
+        if (!this.isPure(argument)) index = `(${this.textWithEdits(argument.getStart(this.sourceFile), argument.end, this.edits)}, ${check})`;
+      } else if (access.kind !== k.PropertyAccessExpression) {
+        continue;
+      }
+      for (const edit of plain) replaced.add(edit);
+      edits.push({ start: (access as Ast.PropertyAccessExpression).expression.end, end: call.end, text: `${chain}[${index}]` });
+    }
+    return { edits, replaced };
   }
 
   /**

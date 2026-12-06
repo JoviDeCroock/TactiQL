@@ -1,5 +1,5 @@
 export { Compiler, writeSchemaModule } from './compiler.ts';
-export type { CheckResult, LinkedOperation, TransformResult, UpdateOptions } from './compiler.ts';
+export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
 export { defineConfig, loadConfig, resolveConfig } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { generateSchemaModule } from './codegen.ts';

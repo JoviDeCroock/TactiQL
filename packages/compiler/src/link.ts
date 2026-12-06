@@ -89,6 +89,11 @@ export interface LinkResult {
   /** Names of the fragments whose selections are merged where they are spread, never printed. */
   merged: string[];
   /**
+   * The values each fragment's value arguments take in this operation (by fragment and
+   * argument name), for fragments that every spread passes the same values to.
+   */
+  bindings: Map<string, ReadonlyMap<string, ArgValue | undefined>>;
+  /**
    * Every object type the response can contain, sorted. Caches use them to know which
    * results a mutation may change, even when a list came back empty.
    */
@@ -494,6 +499,8 @@ class OperationLink {
   /** Each spread of the native document, with the spread it was made from and its fragment. */
   private readonly nativeOrigins = new Map<SpreadNode, { spread: SpreadNode; child: FragmentIR }>();
   private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
+  /** Each fragment's argument values; null when two spreads pass different ones. */
+  private readonly envs = new Map<string, { signature: string; env: Env } | null>();
   /** Fragments merged into a set at some spread, and those printed at another. */
   private readonly mergedNames = new Set<string>();
   private readonly printedNames = new Set<string>();
@@ -552,6 +559,7 @@ class OperationLink {
       variables,
       fragments: byKey(this.fragments),
       merged: [...this.mergedNames].filter((name) => !this.printedNames.has(name)).sort(),
+      bindings: new Map([...this.envs].flatMap(([name, known]) => (known ? [[name, known.env] as const] : []))),
       typenames: this.typenames(inlineSet),
       problems: [...this.problems.values()],
     };
@@ -870,6 +878,9 @@ class OperationLink {
       // Spreads get their final names once every specialization is known; until then
       // they carry an id that cannot clash with a fragment name.
       const signature = JSON.stringify(args.map((arg) => [arg.name, printed(childEnv.get(arg.name))]));
+      const known = this.envs.get(child.name);
+      if (known === undefined) this.envs.set(child.name, { signature, env: childEnv });
+      else if (known && known.signature !== signature) this.envs.set(child.name, null);
       const id = `${child.name} ${signature}`;
       let specialization = this.specializations.get(id);
       if (!specialization) {

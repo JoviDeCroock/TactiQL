@@ -232,7 +232,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * Every piece of data `startQuery()` and `startPages()` hand out passes here: the
    * development guard wraps it.
    */
-  const handOut = (data: unknown, artifact: OperationArtifact): unknown => guardData(data, artifact);
+  const handOut = (data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown => guardData(data, artifact, variables);
 
   /** Remembers which call site showed a query's data, so `refetch` can find what to run again. */
   const remember = (value: unknown, data: unknown, site: QuerySite, request: Fetch) => {
@@ -306,7 +306,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           const base = current.stream === stream ? current : { stream, received: false };
           if (result.error) return { ...base, error: result.error };
           if (result.data == null) return base;
-          const event = guardData(result.data as Record<string, unknown>, artifact)[site.field];
+          const event = guardData(result.data as Record<string, unknown>, artifact, variables)[site.field];
           const value = site.reducer ? site.reducer(base.received ? base.value : undefined, event) : event;
           return { stream, received: true, value };
         });
@@ -360,7 +360,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         data = result.data;
       }
       site.good = { key, data };
-      const value = handOut(data, artifact);
+      const value = handOut(data, artifact, variables);
       remember(value, data, site, request);
       return value;
     },
@@ -413,7 +413,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             .toPromise()
             .then((result) => {
               if (result.error) throw result.error;
-              return guardData(result.data as Record<string, unknown>, artifact)[field];
+              return guardData(result.data as Record<string, unknown>, artifact, variables)[field];
             });
         };
         executor = guardUncompiled(mutate, 'startMutation');

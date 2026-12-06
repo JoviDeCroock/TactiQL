@@ -50,8 +50,14 @@ function isProbe(key: string): boolean {
   return PROBES.has(key) || key.startsWith('@@') || key.startsWith('__') || key.startsWith('$$') || /^\d+$/.test(key);
 }
 
+/** The operation a piece of data came from, and the variables it was started with. */
+interface Run {
+  artifact: OperationArtifact;
+  variables: Readonly<Record<string, unknown>> | undefined;
+}
+
 interface Origin {
-  operation: string;
+  run: Run;
   path: readonly string[];
 }
 
@@ -60,10 +66,38 @@ const origins = new WeakMap<object, Origin>();
 /** Each guard proxy, with the response data it wraps. */
 const guarded = new WeakMap<object, object>();
 
+/** How a value prints in a message. */
+function show(value: unknown): string {
+  if (value === undefined) return 'undefined';
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/** Where an operation's values are fixed, for messages. */
+function started(artifact: OperationArtifact): string {
+  return artifact.kind === 'query' ? `${artifact.name} was started` : `the ${artifact.kind} ${artifact.name} was sent`;
+}
+
 function message(key: string, origin: Origin): string {
   const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';
+  const { artifact, variables } = origin.run;
+  const conditions = artifact.verify?.conditions?.[key];
+  if (conditions) {
+    // The compiler selected the field under @include/@skip: it saw the read, but the
+    // condition the operation was started with said it would not happen.
+    const values = conditions.map((name) => `$${name} = ${show(variables?.[name])}`).join(', ');
+    return (
+      `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
+      `the operation selects it only under a condition, and ${started(artifact)} with ${values}. ` +
+      'The condition around this read most likely changed after the query started. Compute it before the query starts ' +
+      'and keep it unchanged until the read, or read the field in a child component that starts its own query.'
+    );
+  }
   return (
-    `nogql: "${key}" was read from the data of ${origin.operation}${where}, but the response has no "${key}": ` +
+    `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
     'the compiler did not see this read, so the operation does not select it. ' +
     'Reads the compiler cannot trace usually go through `any`, a cast, or code outside the TypeScript project. ' +
     'Type the value with the generated types so the read is traced (`nogql why <file>:<line>:<column>` shows where a read ends up). ' +
@@ -84,16 +118,93 @@ function wrap(value: unknown, origin: Origin): unknown {
 
 const HANDLER: ProxyHandler<object> = {
   get(target, key, receiver) {
+    // A check `verifyArguments` left for this very read: nothing runs in between.
+    const check = pending;
+    pending = undefined;
     const value = Reflect.get(target, key, receiver);
     if (typeof key !== 'string') return value;
     if (value === undefined && !(key in target) && !isProbe(key)) throw new Error(message(key, origins.get(target)!));
+    const origin = origins.get(target)!;
+    if (check && check.key === key) verify(check, origin);
     // A frozen property must be returned as it is (a proxy invariant).
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
     if (!descriptor || (descriptor.configurable === false && descriptor.writable === false)) return value;
-    const origin = origins.get(target)!;
-    return wrap(value, { operation: origin.operation, path: [...origin.path, key] });
+    return wrap(value, { run: origin.run, path: [...origin.path, key] });
   },
 };
+
+interface Check {
+  key: string;
+  roots: readonly string[];
+  paths: readonly string[];
+  args: unknown;
+}
+
+let pending: Check | undefined;
+
+/**
+ * Compiled code of development builds reads a field whose arguments were hoisted as
+ * `data[verifyArguments(key, roots, paths, args)]`: `args` is the argument object the
+ * source computes at the read, `paths` pairs a path into it with the variable sent for
+ * it, and `roots` names the operations and fragments the read selects in. The guarded
+ * `data` reads the key right after this returns, and throws when a value differs from
+ * the one the operation was started with: the response belongs to other arguments.
+ * Without the guard (production, `setRuntimeGuard(false)`, unguarded data) it is a
+ * plain read of the key.
+ */
+export function verifyArguments(key: string, roots: readonly string[], paths: readonly string[], args: unknown): string {
+  if (process.env.NODE_ENV !== 'production' && enabled) pending = { key, roots, paths, args };
+  return key;
+}
+
+/** Equal as variables: the same primitive, or plain objects and arrays with equal entries (undefined ones left out). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!isPlain(a) || !isPlain(b) || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && a.length !== (b as unknown[]).length) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) if (!sameValue(left[key], right[key])) return false;
+  return true;
+}
+
+function isPlain(value: unknown): value is object {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === Array.prototype || prototype === null;
+}
+
+function verify(check: Check, origin: Origin): void {
+  const { artifact, variables } = origin.run;
+  for (let index = 0; index < check.paths.length; index += 2) {
+    const path = check.paths[index]!;
+    const name = check.paths[index + 1]!;
+    let expected: { value: unknown; variable: string | undefined } | undefined;
+    for (const root of check.roots) {
+      if (root === artifact.name) {
+        if (variables && Object.hasOwn(variables, name)) expected = { value: variables[name], variable: name };
+      } else {
+        // A fragment argument: the value or variable the operation binds it to, when it binds one.
+        const bound = artifact.verify?.fragments?.[root]?.[name];
+        if (bound) expected = 'variable' in bound ? { value: variables?.[bound.variable], variable: bound.variable } : { value: bound.value, variable: undefined };
+      }
+      if (expected) break;
+    }
+    if (!expected) continue;
+    let actual = check.args;
+    for (const step of path.split('.')) actual = typeof actual === 'object' && actual !== null ? (actual as Record<string, unknown>)[step] : undefined;
+    if (sameValue(actual, expected.value)) continue;
+    const field = check.key.replace(/_[0-9a-f]{8}$/, '');
+    const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';
+    const sent = expected.variable === undefined ? show(expected.value) : `$${expected.variable} = ${show(expected.value)}`;
+    throw new Error(
+      `nogql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
+        `with ${sent} for it: the value changed after that, so the response holds "${field}" for the old value. ` +
+        `Compute the value before the ${artifact.kind === 'query' ? 'query starts' : `${artifact.kind} is sent`} and keep it unchanged until the read, ` +
+        'or read the field in a child component that receives the value as a prop and starts its own query.',
+    );
+  }
+}
 
 /**
  * The response data a guarded value wraps. Anything else, and every value in
@@ -112,9 +223,12 @@ export function unguarded<T>(value: T): T {
   return ((typeof value === 'object' && value !== null && guarded.get(value)) || value) as T;
 }
 
-/** Wraps response data in development; returns it as it is in production or when turned off. */
-export function guardData<T>(data: T, artifact: OperationArtifact): T {
+/**
+ * Wraps response data in development; returns it as it is in production or when turned
+ * off. `variables` are those the operation was started with, for `verifyArguments`.
+ */
+export function guardData<T>(data: T, artifact: OperationArtifact, variables?: Readonly<Record<string, unknown>>): T {
   if (process.env.NODE_ENV === 'production' || !enabled) return data;
   installCloneSupport((value) => guarded.get(value));
-  return wrap(data, { operation: artifact.name, path: [] }) as T;
+  return wrap(data, { run: { artifact, variables }, path: [] }) as T;
 }

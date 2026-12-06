@@ -22,7 +22,7 @@ export interface PagesHost {
   /** The result for a request, suspending (throwing a promise) until there is one. */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>): OperationResult;
   /** Every piece of data handed out passes here. */
-  handOut(data: unknown, artifact: OperationArtifact): unknown;
+  handOut(data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown;
   queryContext(artifact: OperationArtifact): Partial<OperationContext>;
   toDocument(artifact: OperationArtifact): DocumentInput;
 }
@@ -117,7 +117,7 @@ export function createPages(host: PagesHost) {
   const valueOf = (site: Site, page: Page): unknown => {
     const good = page.good!;
     if (page.memo?.good === good && page.memo.page === site.page) return page.memo.value;
-    const value = site.page(host.handOut(good.data, site.artifact), page.param);
+    const value = site.page(host.handOut(good.data, site.artifact, page.variables), page.param);
     page.memo = { good, page: site.page, value };
     return value;
   };
@@ -319,7 +319,7 @@ export function createPages(host: PagesHost) {
         const result = await site.client.query(site.query, variables, { ...site.context, requestPolicy }).toPromise();
         if (result.error) throw result.error;
         if (site.feed !== feed) return;
-        param = site.next(site.page(host.handOut(result.data, site.artifact), resolved), resolved);
+        param = site.next(site.page(host.handOut(result.data, site.artifact, variables), resolved), resolved);
         if (param === undefined) break;
       }
     } finally {

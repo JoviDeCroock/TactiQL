@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { guardData } from '../../runtime/src/guard.ts';
+import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -50,8 +50,9 @@ function rootValue() {
 }
 
 interface Artifact {
-  kind: string;
+  kind: 'query' | 'mutation' | 'subscription';
   name: string;
+  id: string;
   document: string;
 }
 
@@ -69,7 +70,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   });
   afterAll(() => compiler.close());
 
-  const compile = (name: string) => compiler.transform(file(name))!;
+  const compile = (name: string, verify = false) => compiler.transform(file(name), undefined, { verify })!;
 
   /** Diagnostics as `line:column CODE`, for fixtures that must be rejected. */
   const errors = (name: string) =>
@@ -84,10 +85,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
 
   /**
    * Compiles a module of plain TypeScript (no JSX, no imports but `../graphql`) and calls
-   * one of its functions, with the development guard on the data it reads.
+   * one of its functions, with the development guard on the data it reads and the
+   * development check of hoisted arguments (`verify`) compiled in: every run is also a
+   * test that the check does not fire on a valid program.
    */
   const run = async (name: string, fn: string, ...args: unknown[]): Promise<Run> => {
-    const { code, diagnostics } = compile(name);
+    const { code, diagnostics } = compile(name, true);
     expect(diagnostics).toEqual([]);
     const sent: Run['sent'] = [];
     const execute = (artifact: Artifact, variables: Record<string, unknown> | undefined) => {
@@ -96,7 +99,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       sent.push({ operation: artifact.name, variables: variableValues });
       const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
       expect(result.errors).toBeUndefined();
-      return guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', id: artifact.name, name: artifact.name });
+      return guardData(JSON.parse(JSON.stringify(result.data)), artifact, variables);
     };
     const startQuery = (artifact: Artifact, variables?: Record<string, unknown>) => execute(artifact, variables);
     const startMutation = () => async (artifact: Artifact, field: string, variables?: Record<string, unknown>) =>
@@ -120,10 +123,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const source = stripTypeScriptTypes(
       code!
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+        .replace(/import \{ verifyArguments as \$nogqlVerify \} from "[^"]*";/, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages)[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', '$nogqlVerify', `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments)[fn](...args);
     return { value, sent };
   };
 
@@ -199,6 +203,63 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const { diagnostics } = compile('throwingSyntaxErrors.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(reads);
     expect(diagnostics[6]!.message).toContain('whether it runs depends on "check(n);"');
+  });
+
+  it('checks in development that a hoisted argument is the value the source computes at the read', async () => {
+    const stale = /with \$\w+ = .* for it: the value changed after that/;
+    const touch = (o: Record<string, unknown>) => {
+      for (const key of Object.keys(o)) o[key] = typeof o[key] === 'boolean' ? !o[key] : (o[key] as number) + 1;
+    };
+    await expect(run('verify.ts', 'OutOfSight', { n: 1 }, touch)).rejects.toThrow(
+      'nogql: "todos" is read from the data of verify_OutOfSightQuery with limit = 2, but verify_OutOfSightQuery was started with $limit = 1 for it',
+    );
+    let reads = 0;
+    await expect(run('verify.ts', 'Getter', { get n() { return ++reads; } })).rejects.toThrow(stale);
+    await expect(run('verify.ts', 'Nested', { done: false }, touch)).rejects.toThrow('with filter.done = true, but verify_NestedQuery was started with $done = false');
+    await expect(run('verify.ts', 'AfterMutation', { n: 1 }, touch)).rejects.toThrow(
+      'with first = 2, but the mutation verify_AfterMutation_addTodoMutation was sent with $first = 1 for it',
+    );
+    // Inside a fragment, against the value the operation binds its argument to.
+    await expect(run('verify.ts', 'FragmentArgument', { n: 1 }, touch)).rejects.toThrow(
+      'nogql: "comments" is read from the data of verify_FragmentArgumentQuery at todo_58c353e4 with first = 2, but verify_FragmentArgumentQuery was started with $n = 1 for it',
+    );
+    expect((await run('verify.ts', 'FragmentArgument', { n: 1 }, () => {})).value).toBe(1);
+    expect((await run('verify.ts', 'FragmentLiteral')).value).toBe(2);
+    // A guard that changed: the field is not in the response, and the message says why.
+    await expect(run('verify.ts', 'Guarded', { show: false }, touch)).rejects.toThrow(
+      /selects it only under a condition, and verify_GuardedQuery was started with \$\w+ = false/,
+    );
+    // Valid programs do not trip it.
+    expect((await run('verify.ts', 'Props', { n: 2, status: null, ids: ['u1'] })).value).toEqual([2, 3]);
+    expect((await run('verify.ts', 'Optional', {})).value).toBe(3);
+    expect((await run('verify.ts', 'InputObject', { filter: { done: true, authorIds: undefined } })).value).toBe(3);
+    expect((await run('verify.ts', 'Loop', { first: 1 })).value).toEqual([1, 1]);
+    expect((await run('verify.ts', 'OptionalChain', { id: null, first: 1 })).value).toBeNull();
+    expect((await run('verify.ts', 'OptionalChain', { id: '1', first: 1 })).value).toEqual(['comment 0']);
+    expect((await run('verify.ts', 'Bracket', { n: 1 })).value).toBe(1);
+    expect((await run('verify.ts', 'WrittenBefore', { n: 1 })).value).toBe(2);
+    // Without the option the compiled read is the plain key, and the documents are the same.
+    expect(compile('verify.ts').code).not.toContain('$nogqlVerify(');
+    expect(compile('verify.ts', true).code).toContain('q[$nogqlVerify("todos_');
+    expect(compile('verify.ts', true).operations.map((operation) => [operation.id, operation.document]))
+      .toEqual(compile('verify.ts').operations.map((operation) => [operation.id, operation.document]));
+  });
+
+  it('catches in development every stale argument of the last review', async () => {
+    const stale = /the value changed after that/;
+    const p = () => ({ n: 1 });
+    for (const [fn, ...args] of [
+      ['BracketForEach', [{ n: 1 }]],
+      ['SpreadThenExplicit', p()],
+      ['CallbackInObject', p()],
+      ['CallbackReturned', p()],
+      ['UncaughtAsync', p()],
+      ['Constructor', p()],
+    ] as [string, ...unknown[]][]) {
+      await expect(run('staleReproducers.ts', fn, ...args), fn).rejects.toThrow(stale);
+    }
+    // The guard is not decided where the query starts: the field is fetched regardless.
+    expect((await run('staleReproducers.ts', 'BracketGuard')).value).toBe('todo 1');
   });
 
   it('does not hoist values that are changed after the operation starts', async () => {

@@ -4,6 +4,7 @@ import { useClient, useQuery } from '@urql/preact';
 import { createBindings } from './bindings.ts';
 
 export { Provider } from '@urql/preact';
+export { verifyArguments } from './guard.ts';
 export type { MutationOptions, OperationArtifact, Pages, QueryOptions, RefetchOptions, SubscriptionOptions } from './index.ts';
 
 declare const process: { env: { NODE_ENV?: string } };

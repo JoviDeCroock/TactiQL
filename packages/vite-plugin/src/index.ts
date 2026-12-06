@@ -59,7 +59,7 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     transform(code, id) {
       if (!compiler || id.includes('?') || !SOURCE.test(id) || id.includes('/node_modules/')) return;
       if (id === config.output) return;
-      const result = compiler.transform(id, code);
+      const result = compiler.transform(id, code, { verify: !build });
       if (!result) return;
 
       for (const diagnostic of result.diagnostics) {
