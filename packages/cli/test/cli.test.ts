@@ -49,7 +49,9 @@ describe('nogql CLI', () => {
       code: 'NOGQL1002',
       fix: { description: 'Call comments() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
     });
-    const conflict = json.diagnostics.find((diagnostic: { code: string }) => diagnostic.code === 'NOGQL2005');
+    const conflict = json.diagnostics.find(
+      (diagnostic: { code: string; file: string }) => diagnostic.code === 'NOGQL2005' && diagnostic.file === 'src/argErrors.tsx',
+    );
     expect(conflict.related).toEqual([
       { file: 'src/argErrors.tsx', range: { start: { ...position, line: 18, column: 34 }, end: position }, message: expect.any(String) },
     ]);

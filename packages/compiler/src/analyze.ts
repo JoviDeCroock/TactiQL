@@ -21,6 +21,8 @@ import {
   artifactBinding,
   createSelectionSet,
   mergeCondition,
+  passedValueKey,
+  defaultsKey,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -36,6 +38,7 @@ import {
   type RootIR,
   type SelectionSet,
   type SlotDefault,
+  type SlotDefaults,
   type VariableDef,
 } from './ir.ts';
 import { literalToValue, truthy } from './literal.ts';
@@ -139,8 +142,8 @@ interface Guard {
   slot: ArgSlot;
   use: ArgUse;
   label: string;
-  /** Default of the slot's truthiness; `undefined` once two reads disagree on it. */
-  default: boolean | undefined;
+  /** The slot's defaults; `undefined` once two reads disagree on them. */
+  defaults: SlotDefaults | undefined;
 }
 
 /** Where the fields of one read ended up, or which hop could not be followed: for `nogql why`. */
@@ -154,6 +157,16 @@ export interface ReadProvenance {
   /** The expression whose source the compiler lost, when the read is untraceable. */
   untraced?: { start: number; end: number; text: string } | undefined;
 }
+
+/** One element of an object passed as props, as far as fragment arguments go. */
+type PropertyEntry =
+  | { kind: 'property'; name: string; value: Ast.Node | undefined }
+  /** A computed key that is one of several names: each may be overridden. */
+  | { kind: 'computed'; names: readonly string[] }
+  /** A spread, or a computed key that can be any name. */
+  | { kind: 'spread' };
+
+const NO_DEFAULT: SlotDefault = Object.freeze({ kind: 'none' });
 
 const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
 
@@ -1142,49 +1155,119 @@ export class ModuleAnalysis {
    * from (`props`). Compared by name, so shadowing can only make this answer yes.
    */
   private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
-    const key = keyOf(fn);
-    let assigned = this.assignments.get(key);
-    if (!assigned) {
-      const k = this.kind;
-      const found = new Set<string>();
-      const target = (node: Ast.Node) => {
-        node = this.skipOuter(node);
-        if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
-          let chain: Ast.Node = node;
-          for (;;) {
-            if (chain.kind === k.PropertyAccessExpression || chain.kind === k.Identifier) found.add(this.referenceText(chain));
-            if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
-            chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
-          }
-        } else {
-          // Destructuring assignment: every name in the pattern may be written.
-          const names = (inner: Ast.Node) => {
-            if (inner.kind === k.Identifier) found.add((inner as Ast.Identifier).text);
-            inner.forEachChild(names);
-          };
-          names(node);
-        }
-      };
-      const visit = (node: Ast.Node) => {
-        if (node.kind === k.BinaryExpression) {
-          const binary = node as Ast.BinaryExpression;
-          const operator = binary.operatorToken.kind;
-          if (operator >= k.FirstAssignment && operator <= k.LastAssignment) target(binary.left);
-        } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
-          const unary = node as Ast.PrefixUnaryExpression;
-          if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand);
-        }
-        node.forEachChild(visit);
-      };
-      if (fn.body) visit(fn.body);
-      assigned = found;
-      this.assignments.set(key, assigned);
-    }
-    if (!assigned.size) return false;
-    for (let node = reference; ; node = (node as Ast.PropertyAccessExpression).expression) {
-      if (assigned.has(this.referenceText(node))) return true;
+    const written = fn.body ? this.writesIn(fn.body) : new Set<string>();
+    if (!written.size) return false;
+    for (let node = this.skipOuter(reference); ; node = this.skipOuter((node as Ast.PropertyAccessExpression).expression)) {
+      if (written.has(this.referenceText(node))) return true;
       if (node.kind !== this.kind.PropertyAccessExpression) return false;
     }
+  }
+
+  /**
+   * References (`x`, `props.x`) that code in `container` may change what they hold or
+   * point to: targets of assignments, updates and `delete`, every object they are read
+   * from, and objects other names alias (`const a = props`), which can be changed
+   * through the alias. Compared by name, so shadowing can only add to it.
+   */
+  private writesIn(container: Ast.Node): Set<string> {
+    const key = keyOf(container);
+    const known = this.assignments.get(key);
+    if (known) return known;
+    const k = this.kind;
+    const found = new Set<string>();
+    const aliases: Ast.Node[] = [];
+    const isReference = (node: Ast.Node) => node.kind === k.Identifier || node.kind === k.PropertyAccessExpression;
+    const target = (node: Ast.Node) => {
+      node = this.skipOuter(node);
+      if (isReference(node) || node.kind === k.ElementAccessExpression) {
+        let chain: Ast.Node = node;
+        for (;;) {
+          if (isReference(chain)) found.add(this.referenceText(chain));
+          if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
+          chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
+        }
+      } else {
+        // Destructuring assignment: every name in the pattern may be written.
+        const names = (inner: Ast.Node) => {
+          if (inner.kind === k.Identifier) found.add((inner as Ast.Identifier).text);
+          inner.forEachChild(names);
+        };
+        names(node);
+      }
+    };
+    const alias = (value: Ast.Node | undefined) => {
+      const node = value && this.skipOuter(value);
+      if (node && isReference(node)) aliases.push(node);
+    };
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        if (operator >= k.FirstAssignment && operator <= k.LastAssignment) {
+          target(binary.left);
+          if (operator === k.EqualsToken) alias(binary.right);
+        }
+      } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand);
+      } else if (node.kind === k.DeleteExpression) {
+        target((node as Ast.DeleteExpression).expression);
+      } else if (node.kind === k.VariableDeclaration) {
+        const declaration = node as Ast.VariableDeclaration;
+        if (declaration.name.kind === k.Identifier) alias(declaration.initializer);
+      }
+      node.forEachChild(visit);
+    };
+    visit(container);
+    // An alias of a primitive is a copy; only objects can be changed through one.
+    this.prefetchTypes(aliases);
+    for (const node of aliases) if (this.mayBeObject(this.typeAt(node))) target(node);
+    this.assignments.set(key, found);
+    return found;
+  }
+
+  private mayBeObject(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.mayBeObject(member));
+    const objectLike = TypeFlags.Object | TypeFlags.Intersection | TypeFlags.TypeParameter | TypeFlags.Any |
+      TypeFlags.Unknown | TypeFlags.NonPrimitive | TypeFlags.IndexedAccess | TypeFlags.Conditional | TypeFlags.Substitution;
+    return !!(type.flags & objectLike);
+  }
+
+  /**
+   * Whether a value hoisted to where the query starts may not be what is passed where
+   * it is read: some binding it reads (or an object it reads from) is assigned to,
+   * anywhere in the scope that declares it, including callbacks that run later.
+   */
+  private isReassigned(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let stale = false;
+    const visit = (node: Ast.Node) => {
+      if (stale) return;
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        // The name in `a.name` is not a reference of its own.
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        const declaration = this.declarationOf(node);
+        if (!declaration || declaration.getSourceFile().fileName !== this.file) return;
+        let scope: Ast.Node = declaration;
+        while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
+        const owner = scope.parent ?? scope;
+        const written = this.writesIn(owner);
+        let chain: Ast.Node = node;
+        while (chain.parent?.kind === k.PropertyAccessExpression && same((chain.parent as Ast.PropertyAccessExpression).expression, chain)) {
+          chain = chain.parent;
+        }
+        const text = this.referenceText(chain);
+        for (const write of written) {
+          if (write === text || text.startsWith(`${write}.`) || write.startsWith(`${text}.`)) stale = true;
+        }
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return stale;
   }
 
   /** The name callers know a slot by, which also names its fragment argument. */
@@ -1194,18 +1277,59 @@ export class ModuleAnalysis {
     return name && name.kind === this.kind.Identifier ? graphqlName((name as Ast.Identifier).text) : `arg${param.index}`;
   }
 
-  /** The default a slot reference gets from its destructuring (`{ comments = 3 }`). */
-  private slotDefault(expression: Ast.Node): SlotDefault {
+  /**
+   * The defaults a slot reference gets on its way from the parameter, one per level of
+   * its path: `function f({ a: { b = 1 } = {} })` gives `b` none, `{}` and 1. Followed
+   * through `const` aliases (`const c = b`). Undefined when the way cannot be followed.
+   */
+  private slotDefaults(expression: Ast.Node, depth = 0): SlotDefault[] | undefined {
+    if (depth > 16) return undefined;
     const k = this.kind;
     const node = this.skipOuter(expression);
-    if (node.kind !== k.Identifier) return { kind: 'none' };
+    if (node.kind === k.PropertyAccessExpression) {
+      const base = this.slotDefaults((node as Ast.PropertyAccessExpression).expression, depth + 1);
+      return base && [...base, NO_DEFAULT];
+    }
+    if (node.kind !== k.Identifier) return undefined;
     const declaration = this.declarationOf(node);
-    if (!declaration || (declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter)) return { kind: 'none' };
-    const initializer = (declaration as Ast.BindingElement).initializer;
-    if (!initializer) return { kind: 'none' };
+    if (!declaration) return undefined;
+    if (declaration.kind === k.Parameter) return [this.defaultOf((declaration as Ast.ParameterDeclaration).initializer)];
+    if (declaration.kind === k.BindingElement) return this.elementDefaults(declaration as Ast.BindingElement, depth + 1);
+    if (declaration.kind === k.VariableDeclaration) {
+      const initializer = (declaration as Ast.VariableDeclaration).initializer;
+      return initializer && this.slotDefaults(initializer, depth + 1);
+    }
+    return undefined;
+  }
+
+  private elementDefaults(element: Ast.BindingElement, depth: number): SlotDefault[] | undefined {
+    const k = this.kind;
+    const pattern = element.parent;
+    const owner = pattern.parent;
+    if (pattern.kind !== k.ObjectBindingPattern || element.dotDotDotToken || depth > 16) return undefined;
+    let base: SlotDefault[] | undefined;
+    if (owner.kind === k.Parameter) base = [this.defaultOf((owner as Ast.ParameterDeclaration).initializer)];
+    else if (owner.kind === k.BindingElement) base = this.elementDefaults(owner as Ast.BindingElement, depth + 1);
+    else if (owner.kind === k.VariableDeclaration) {
+      const initializer = (owner as Ast.VariableDeclaration).initializer;
+      base = initializer && this.slotDefaults(initializer, depth + 1);
+    }
+    return base && [...base, this.defaultOf(element.initializer)];
+  }
+
+  private defaultOf(initializer: Ast.Node | undefined): SlotDefault {
+    if (!initializer) return NO_DEFAULT;
     const literal = this.literalOf(initializer);
     if (!literal) return { kind: 'dynamic', text: this.text(initializer) };
-    return literal.value === undefined ? { kind: 'none' } : { kind: 'literal', value: literal.value };
+    return literal.value === undefined ? NO_DEFAULT : { kind: 'literal', value: literal.value };
+  }
+
+  /** `slotDefaults`, or a default nobody can know where the way cannot be followed. */
+  private defaultsOf(expression: Ast.Node, param: ParamPath): SlotDefaults {
+    const defaults = this.slotDefaults(expression);
+    if (defaults && defaults.length === param.path.length + 1) return defaults;
+    const unknown: SlotDefault = { kind: 'dynamic', text: this.text(expression) };
+    return Array.from({ length: param.path.length + 1 }, () => unknown);
   }
 
   /**
@@ -1282,7 +1406,8 @@ export class ModuleAnalysis {
   /** A slot used inside field arguments: `todo.comments({ first: comments })`. */
   private valueArgument(fragment: FragmentIR, param: ParamPath, expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
     const label = this.slotLabel(param);
-    const fallback = this.slotDefault(expression);
+    const defaults = this.defaultsOf(expression, param);
+    const fallback = defaults.at(-1)!;
     if (fallback.kind === 'dynamic') {
       this.report('error', codes.dynamicInFragment, expression,
         `"${label}" cannot be a fragment argument because its default value (${fallback.text}) is not a literal. ` +
@@ -1306,8 +1431,7 @@ export class ModuleAnalysis {
       (arg) => arg.use === 'value' && arg.type === printedType && slotKey(arg.slot) === key,
     );
     if (existing) {
-      const printed = (value: ArgValue | undefined) => (value ? printArguments([{ name: 'v', value }]) : '');
-      if (printed(existing.default) !== printed(defaultValue)) {
+      if (defaultsKey(existing.defaults) !== defaultsKey(defaults)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${label}" is read with different default values in ${fragment.name}. Give it one default.`);
         return undefined;
@@ -1315,7 +1439,7 @@ export class ModuleAnalysis {
       return { kind: 'variable', name: existing.name };
     }
     const name = this.argumentName(fragment, label);
-    fragment.arguments.push({ name, slot, use: 'value', type: printedType, default: defaultValue });
+    fragment.arguments.push({ name, slot, use: 'value', type: printedType, default: defaultValue, defaults });
     return { kind: 'variable', name };
   }
 
@@ -1371,29 +1495,30 @@ export class ModuleAnalysis {
     }
     const param = this.slotOf(node, fn);
     if (!param) return undefined;
-    const fallback = this.slotDefault(node);
-    if (fallback.kind === 'dynamic') return undefined;
+    const defaults = this.defaultsOf(node, param);
+    if (defaults.at(-1)!.kind === 'dynamic') return undefined;
     const use: ArgUse = positive ? 'guard' : 'not';
     const slot: ArgSlot = { index: param.index, path: param.path };
     const key = `${use}:${slotKey(slot)}`;
-    const value = fallback.kind === 'literal' && truthy(fallback.value);
-    const defaultValue = positive ? value : !value;
     let guards = this.guards.get(fragment);
     if (!guards) this.guards.set(fragment, (guards = new Map()));
     const existing = guards.get(key);
-    if (!existing) guards.set(key, { slot, use, label: this.slotLabel(param), default: defaultValue });
-    else if (existing.default !== defaultValue) existing.default = undefined;
+    if (!existing) guards.set(key, { slot, use, label: this.slotLabel(param), defaults });
+    else if (existing.defaults && defaultsKey(existing.defaults) !== defaultsKey(defaults)) existing.defaults = undefined;
     return key;
   }
 
-  private guardArgument(fragment: FragmentIR, guard: Guard, value: boolean): string {
+  private guardArgument(fragment: FragmentIR, guard: Guard, defaults: SlotDefaults): string {
     const key = slotKey(guard.slot);
     const existing = fragment.arguments.find((arg) => arg.use === guard.use && slotKey(arg.slot) === key);
     if (existing) return existing.name;
     const hasValue = fragment.arguments.some((arg) => arg.use === 'value' && slotKey(arg.slot) === key);
     const base = guard.use === 'not' ? `not_${guard.label}` : hasValue ? `has_${guard.label}` : guard.label;
     const name = this.argumentName(fragment, base);
-    fragment.arguments.push({ name, slot: guard.slot, use: guard.use, type: 'Boolean!', default: constant(String(value)) });
+    const leaf = defaults.at(-1)!;
+    const value = leaf.kind === 'literal' && truthy(leaf.value);
+    const fallback = constant(String(guard.use === 'guard' ? value : !value));
+    fragment.arguments.push({ name, slot: guard.slot, use: guard.use, type: 'Boolean!', default: fallback, defaults });
     return name;
   }
 
@@ -1404,8 +1529,8 @@ export class ModuleAnalysis {
       // A field carries one guard argument; reads behind different guards widen.
       if (!cond || cond.size !== 1 || !guards) return undefined;
       const guard = guards.get([...cond][0]!);
-      if (!guard || guard.default === undefined) return undefined;
-      return this.guardArgument(fragment, guard, guard.default);
+      if (!guard || !guard.defaults) return undefined;
+      return this.guardArgument(fragment, guard, guard.defaults);
     };
     walkSelectionSets(fragment.set, (set) => {
       for (const field of set.fields.values()) field.include = argument(field.cond);
@@ -1427,25 +1552,186 @@ export class ModuleAnalysis {
     return true;
   }
 
-  private unknownPassed(reason: 'late' | 'local' | 'spread', node: Ast.Node): PassedValue {
+  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws', node: Ast.Node): PassedValue {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
+  /**
+   * The guards on the way from a call up to the function that starts the query, for
+   * values the call passes that are hoisted to where the query starts: the ones that
+   * can be hoisted as well, as one condition, and whether any other might be about
+   * the value (a guard on query data cannot be: the value is read before the data).
+   */
+  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean } {
+    const meta = this.operationMeta.get(operation)!;
+    const k = this.kind;
+    const parts: string[] = [];
+    let unsure = false;
+    const atom = (expression: Ast.Node, positive: boolean): void => {
+      let node = this.skipOuter(expression);
+      while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
+        positive = !positive;
+        node = this.skipOuter((node as Ast.PrefixUnaryExpression).operand);
+      }
+      if (node.kind === k.BinaryExpression) {
+        // `a && b` being true means both are; `a || b` being false means both are.
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        if ((positive && operator === k.AmpersandAmpersandToken) || (!positive && operator === k.BarBarToken)) {
+          atom(binary.left, positive);
+          atom(binary.right, positive);
+          return;
+        }
+      }
+      if (this.canHoist(node, operation)) parts.push(`${positive ? '!!' : '!'}(${this.text(node)})`);
+      else if (!this.isQueryData(node)) unsure = true;
+    };
+    let child = site;
+    let node = site.parent;
+    for (; node && !same(node, meta.boundary); child = node, node = node.parent) {
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true };
+      if (node.kind === k.IfStatement) {
+        const statement = node as Ast.IfStatement;
+        if (same(child, statement.thenStatement)) atom(statement.expression, true);
+        else if (same(child, statement.elseStatement)) atom(statement.expression, false);
+      } else if (node.kind === k.ConditionalExpression) {
+        const conditional = node as Ast.ConditionalExpression;
+        if (same(child, conditional.whenTrue)) atom(conditional.condition, true);
+        else if (same(child, conditional.whenFalse)) atom(conditional.condition, false);
+      } else if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        if (same(child, binary.right)) {
+          if (binary.operatorToken.kind === k.AmpersandAmpersandToken) atom(binary.left, true);
+          else if (binary.operatorToken.kind === k.BarBarToken) atom(binary.left, false);
+        }
+      }
+    }
+    if (meta.boundary && !node) unsure = true;
+    return { when: parts.length ? parts.reverse().join(' && ') : undefined, unsure };
+  }
+
+  /** Whether every name a guard reads holds schema data, which no hoisted value reads. */
+  private isQueryData(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let names = 0;
+    let other = false;
+    const visit = (node: Ast.Node) => {
+      if (other) return;
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        names++;
+        if (!this.resolve(node).targets.length) other = true;
+        return;
+      }
+      if (this.isCallLike(node) || this.isFunctionBoundary(node)) other = true;
+      else node.forEachChild(visit);
+    };
+    visit(expression);
+    return names > 0 && !other;
+  }
+
+  /**
+   * Source text of a value hoisted to where the query starts that does not throw
+   * there, though the code passing it may only run behind a guard (`p && <C s={p.s} />`):
+   * member accesses on a base that may be nullish by its declared type become
+   * optional. Wherever the original does not throw, both evaluate the same. Undefined
+   * when the expression can throw in another way (`in`, `instanceof`).
+   */
+  private totalText(expression: Ast.Node): string | undefined {
+    const k = this.kind;
+    const edits: Edit[] = [];
+    let throws = false;
+    const visit = (node: Ast.Node) => {
+      node.forEachChild(visit);
+      if (node.kind === k.BinaryExpression) {
+        const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+        if (operator === k.InKeyword || operator === k.InstanceOfKeyword) throws = true;
+        return;
+      }
+      if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return;
+      const access = node as Ast.PropertyAccessExpression;
+      const base = access.expression;
+      const shortened = edits.some((edit) => edit.start >= base.pos && edit.end <= base.end);
+      if (!shortened && !this.mayBeNullish(base)) return;
+      const at = this.tokenAfter(base.end, node.kind === k.PropertyAccessExpression ? '.' : '[');
+      if (at === undefined) {
+        throws = true;
+        return;
+      }
+      if (access.questionDotToken) return;
+      edits.push(node.kind === k.PropertyAccessExpression ? { start: at, end: at, text: '?' } : { start: at, end: at, text: '?.' });
+    };
+    visit(expression);
+    if (throws) return undefined;
+    return this.textWithEdits(expression.getStart(this.sourceFile), expression.end, edits);
+  }
+
+  /** Position of `char` after `from`, past whitespace and comments only. */
+  private tokenAfter(from: number, char: string): number | undefined {
+    const text = this.sourceFile.text;
+    let at = from;
+    while (at < text.length) {
+      if (/\s/.test(text[at]!)) at++;
+      else if (text.startsWith('//', at)) at = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
+      else if (text.startsWith('/*', at)) at = text.indexOf('*/', at) < 0 ? text.length : text.indexOf('*/', at) + 2;
+      else if (text.startsWith('?.', at)) return at + 1;
+      else return text[at] === char ? at : undefined;
+    }
+    return undefined;
+  }
+
+  /** Whether an expression may be null or undefined by the types it is declared with. */
+  private mayBeNullish(expression: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.declaredType(expression);
+    if (!type) return true;
+    const nullish = TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown;
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.some((member) => !!(member.flags & (nullish | TypeFlags.TypeParameter)));
+  }
+
+  /** The type an expression has before narrowing: guards do not hold where the query starts. */
+  private declaredType(expression: Ast.Node): Sync.Type | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.Identifier) {
+      const symbol = this.symbolAt(node);
+      return symbol && this.checker.getTypeOfSymbol(symbol);
+    }
+    if (node.kind === k.PropertyAccessExpression) {
+      const access = node as Ast.PropertyAccessExpression;
+      const base = this.declaredType(access.expression);
+      return base && this.checker.getTypeOfPropertyOfType(this.checker.getNonNullableType(base), access.name.text);
+    }
+    if (node.kind === k.ElementAccessExpression) return undefined;
+    return this.typeAt(node);
+  }
+
   /** Classifies what a caller passes for one slot, in the caller's own root. */
-  private classifyPassed(expression: Ast.Node, root: RootIR, timely: boolean): PassedValue | undefined {
+  private classifyPassed(
+    expression: Ast.Node,
+    root: RootIR,
+    timely: boolean,
+    context?: { when: string | undefined; unsure: boolean },
+  ): PassedValue | undefined {
     const node = this.skipOuter(expression);
     const literal = this.literalOf(node);
     if (literal) return literal.value === undefined ? undefined : { kind: 'literal', value: literal.value };
     if (root.kind === 'operation') {
       if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
-      const expr = this.text(node);
-      return { kind: 'hoist', expr, hint: /^[\w$.]+$/.test(expr) ? expr.split('.').pop() : undefined, timely };
+      if (this.isReassigned(node)) return this.unknownPassed('written', node);
+      const expr = this.totalText(node);
+      if (expr === undefined) return this.unknownPassed('throws', node);
+      const text = this.text(node);
+      const hint = /^[\w$.]+$/.test(text) ? text.split('.').pop() : undefined;
+      return { kind: 'hoist', expr, hint, timely, when: context?.when, unsure: context?.unsure ?? false };
     }
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
     if (!param) return this.unknownPassed('local', node);
     const slot: ArgSlot = { index: param.index, path: param.path };
-    return { kind: 'slot', slot, label: this.slotLabel(param), default: this.slotDefault(node), timely };
+    return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
   }
 
   /**
@@ -1463,50 +1749,67 @@ export class ModuleAnalysis {
     const open = new Set<number>();
     let restFrom: number | undefined;
     const timely = this.isTimely(node, root);
+    const context = root.kind === 'operation' ? this.hoistContext(node, root) : undefined;
     const isSchemaSlot = (index: number, name?: string) =>
       entry.slots.some((slot) =>
         slot.index === index && (name === undefined ? !slot.path.length : slot.path.length === 1 && slot.path[0] === name));
 
-    // Properties of an object: JSX attributes or an object literal argument. A spread
-    // after a property may override it, and supplies any property not listed.
-    const properties = (index: number, list: readonly Ast.Node[], read: (property: Ast.Node) => [string, Ast.Node | undefined] | undefined) => {
+    // Properties of an object: JSX attributes or an object literal argument, in order,
+    // the later winning as in JavaScript. A spread, or a computed key the compiler
+    // cannot name, may override any property before it and supply any not listed.
+    const properties = (index: number, list: readonly Ast.Node[], read: (property: Ast.Node) => PropertyEntry | undefined) => {
       literal.add(index);
-      let lastSpread = -1;
-      list.forEach((property, position) => {
-        if (property.kind === k.JsxSpreadAttribute || property.kind === k.SpreadAssignment) lastSpread = position;
-      });
-      if (lastSpread >= 0) open.add(index);
-      const read_ = list.map(read);
-      this.prefetchTypes(read_.flatMap((entry) => (entry?.[1] ? [this.skipOuter(entry[1])] : [])));
-      read_.forEach((entry, position) => {
-        if (!entry || isSchemaSlot(index, entry[0])) return;
-        const [name, expression] = entry;
-        const key = `${index}.${name}`;
-        if (position < lastSpread) values.set(key, this.unknownPassed('spread', list[position]!));
-        else if (!expression) values.set(key, { kind: 'literal', value: true });
-        else {
-          const value = this.classifyPassed(expression, root, timely);
-          if (value) values.set(key, value);
+      const entries = list.map(read);
+      this.prefetchTypes(entries.flatMap((entry) => (entry?.kind === 'property' && entry.value ? [this.skipOuter(entry.value)] : [])));
+      // Names listed so far, and where: a later override is reported at the property.
+      const listed = new Map<string, Ast.Node>();
+      entries.forEach((entry, position) => {
+        if (!entry) return;
+        const node = list[position]!;
+        if (entry.kind === 'spread') {
+          open.add(index);
+          const reason = node.kind === k.SpreadAssignment || node.kind === k.JsxSpreadAttribute ? 'spread' : 'computed';
+          for (const [name, at] of listed) {
+            // Points at the property overridden; a computed key's message quotes the key.
+            const unknown = this.unknownPassed(reason, at) as Extract<PassedValue, { kind: 'unknown' }>;
+            values.set(passedValueKey(index, name), reason === 'computed' ? { ...unknown, text: this.text(node) } : unknown);
+          }
+          return;
+        }
+        const names = entry.kind === 'property' ? [entry.name] : entry.names;
+        for (const name of names) {
+          if (isSchemaSlot(index, name)) continue;
+          listed.set(name, node);
+          const key = passedValueKey(index, name);
+          if (entry.kind === 'computed') values.set(key, this.unknownPassed('computed', node));
+          else if (!entry.value) values.set(key, { kind: 'literal', value: true });
+          else {
+            const value = this.classifyPassed(entry.value, root, timely, context);
+            if (value) values.set(key, value);
+            else values.delete(key);
+          }
         }
       });
     };
 
     if (!this.isCallLike(node)) {
       properties(0, node.attributes.properties, (attribute) => {
+        if (attribute.kind === k.JsxSpreadAttribute) return { kind: 'spread' };
         if (attribute.kind !== k.JsxAttribute) return undefined;
         const { name, initializer } = attribute as Ast.JsxAttribute;
         if (name.kind !== k.Identifier || (name as Ast.Identifier).text === 'key') return undefined;
+        const text = (name as Ast.Identifier).text;
         if (initializer && initializer.kind === k.JsxExpression) {
           const expression = (initializer as Ast.JsxExpression).expression;
-          return expression ? [(name as Ast.Identifier).text, expression] : undefined;
+          return expression ? { kind: 'property', name: text, value: expression } : undefined;
         }
         // A bare attribute is `true`; `attr="text"` is a string literal.
-        return [(name as Ast.Identifier).text, initializer];
+        return { kind: 'property', name: text, value: initializer };
       });
       // Children are a prop too, but not one the compiler can see as a value.
       const element = node.parent as Ast.JsxElement;
       if (node.kind === k.JsxOpeningElement && element.children.length && !isSchemaSlot(0, 'children')) {
-        values.set('0.children', this.unknownPassed('local', element));
+        values.set(passedValueKey(0, 'children'), this.unknownPassed('local', element));
       }
     } else {
       const args = node.arguments ?? [];
@@ -1518,16 +1821,26 @@ export class ModuleAnalysis {
           break;
         }
         if (isSchemaSlot(index)) continue;
-        const value = this.classifyPassed(arg, root, timely);
-        if (value) values.set(String(index), value);
+        const value = this.classifyPassed(arg, root, timely, context);
+        if (value) values.set(passedValueKey(index), value);
         const object = this.skipOuter(arg);
         if (object.kind !== k.ObjectLiteralExpression) continue;
         properties(index, (object as Ast.ObjectLiteralExpression).properties, (property) => {
-          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
-          if (name === undefined) return undefined;
-          if (property.kind === k.PropertyAssignment) return [name, (property as Ast.PropertyAssignment).initializer];
-          if (property.kind === k.ShorthandPropertyAssignment) return [name, (property as Ast.ShorthandPropertyAssignment).name];
-          return [name, property]; // a method: never a literal, so unknown
+          if (property.kind === k.SpreadAssignment) return { kind: 'spread' };
+          const key = (property as Ast.PropertyAssignment).name;
+          let name = this.nameOfProperty(key);
+          if (name === undefined && key && key.kind === k.ComputedPropertyName) {
+            const names = this.computedNames((key as Ast.ComputedPropertyName).expression);
+            if (!names) return { kind: 'spread' };
+            if (names.length !== 1) return { kind: 'computed', names };
+            name = names[0]!;
+          }
+          if (name === undefined) return { kind: 'spread' };
+          if (property.kind === k.PropertyAssignment) return { kind: 'property', name, value: (property as Ast.PropertyAssignment).initializer };
+          if (property.kind === k.ShorthandPropertyAssignment) {
+            return { kind: 'property', name, value: (property as Ast.ShorthandPropertyAssignment).name };
+          }
+          return { kind: 'property', name, value: property }; // a method or accessor: never a literal, so unknown
         });
       }
     }
@@ -1535,6 +1848,23 @@ export class ModuleAnalysis {
     const passed: PassedValues = { values, literal, open, restFrom };
     this.passedCache.set(cacheKey, passed);
     return passed;
+  }
+
+  /**
+   * The property names a computed key can evaluate to, from its type: one for a
+   * literal (`['n']`), several for a union of literals; undefined when it can be any.
+   */
+  private computedNames(expression: Ast.Node): string[] | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(this.skipOuter(expression));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const names: string[] = [];
+    for (const member of members) {
+      if (member.flags & TypeFlags.StringLiteral) names.push((member as Sync.StringLiteralType).value);
+      else if (member.flags & TypeFlags.NumberLiteral) names.push(String((member as Sync.NumberLiteralType).value));
+      else return undefined;
+    }
+    return names.length ? names : undefined;
   }
 
   // ---------------------------------------------------------------------------
@@ -1564,6 +1894,14 @@ export class ModuleAnalysis {
       const param = fn && this.slotOf(expression, fn);
       if (param) return this.valueArgument(root, param, expression, type);
       const owner = (fn && this.functionName(fn)) ?? 'this function';
+      const reference = this.skipOuter(expression);
+      if (fn && (reference.kind === this.kind.Identifier || reference.kind === this.kind.PropertyAccessExpression) &&
+          same(this.resolve(reference).param?.fn, fn)) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${this.text(expression)}" is a parameter of ${owner}, but ${owner} assigns to it or changes it through an alias, so it may not ` +
+          'hold what the caller passed when the query starts. Read the parameter without changing it, or compute the value in the parent and pass it in.');
+        return undefined;
+      }
       this.report('error', codes.dynamicInFragment, expression,
         `"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
         `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result.`);

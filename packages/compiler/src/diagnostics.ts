@@ -58,6 +58,7 @@ export const codes = {
   executorNotCalled: 'NOGQL1010',
   missingArgument: 'NOGQL1011',
   unknownArgument: 'NOGQL1012',
+  tooManyPassedThrough: 'NOGQL1040',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -333,6 +334,20 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Split the expression so each call stands on its own',
         before: 'const text = (await mutation.addTodo({ text: query.todos({ limit })[0].text })).text;',
         after: 'const first = query.todos({ limit })[0];\nconst added = await mutation.addTodo({ text: first.text });',
+      },
+    ],
+  },
+  NOGQL1040: {
+    title: 'Component passes too many props on for the query to follow',
+    explanation:
+      'A prop that a child uses in a field argument is followed through every component that passes it on. A component ' +
+      'that hands many different parts of its props to the components it renders multiplies the combinations, so past a ' +
+      'limit they are no longer followed: conditions are then fetched regardless, but an argument value has to be known.',
+    recipes: [
+      {
+        title: 'Compute the value where the query starts and pass it straight down',
+        before: '<Tree todo={todo} options={props.options} />\n// ...many levels each passing options.a, options.b, ... on',
+        after: '<Tree todo={todo} comments={props.options.comments} />',
       },
     ],
   },

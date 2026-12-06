@@ -359,6 +359,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
 | NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
 | NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
+| NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |

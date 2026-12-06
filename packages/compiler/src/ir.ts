@@ -77,7 +77,12 @@ export interface ArgSlot {
   readonly path: readonly string[];
 }
 
-export const slotKey = (slot: ArgSlot): string => [slot.index, ...slot.path].join('.');
+/** Identifies a slot. Structural, so a key containing a dot (`'a.b'`) is not the path `a.b`. */
+export const slotKey = (slot: ArgSlot): string => JSON.stringify([slot.index, ...slot.path]);
+
+/** Key in `PassedValues.values`: a positional argument, or one property of it. */
+export const passedValueKey = (index: number, property?: string): string =>
+  JSON.stringify(property === undefined ? [index] : [index, property]);
 
 /**
  * How a fragment uses a slot: its value inside field arguments, or as an `@include`
@@ -92,8 +97,16 @@ export interface FragmentArgument {
   readonly use: ArgUse;
   /** Printed GraphQL input type; `Boolean!` for guards. */
   readonly type: string;
-  /** GraphQL default, from a literal default in the function's destructuring. */
+  /** GraphQL default: the value when a caller passes everything but the slot itself. */
   readonly default: ArgValue | undefined;
+  /**
+   * The slot's defaults, one per level of its path: the parameter's first. What the
+   * fragment gets when a caller leaves out a whole level (the parameter, an enclosing
+   * object) depends on all of them; `default` is the last one's GraphQL value. For an
+   * argument passed through to a child, levels the function itself leaves without a
+   * default take the child's (see `link.ts`).
+   */
+  readonly defaults: SlotDefaults;
 }
 
 /** A JavaScript value known at compile time. */
@@ -105,6 +118,11 @@ export type SlotDefault =
   | { readonly kind: 'literal'; readonly value: JsLiteral }
   | { readonly kind: 'dynamic'; readonly text: string };
 
+/** Defaults along a slot's path, one per level: `path.length + 1` of them. */
+export type SlotDefaults = readonly SlotDefault[];
+
+export const defaultsKey = (defaults: SlotDefaults): string => JSON.stringify(defaults);
+
 /**
  * What a caller passes for one parameter slot, classified in the caller's own root: a
  * literal, an expression the operation can hoist into a variable, one of the calling
@@ -114,18 +132,29 @@ export type SlotDefault =
  */
 export type PassedValue =
   | { readonly kind: 'literal'; readonly value: JsLiteral }
-  | { readonly kind: 'hoist'; readonly expr: string; readonly hint: string | undefined; readonly timely: boolean }
-  | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly default: SlotDefault; readonly timely: boolean }
+  | {
+      readonly kind: 'hoist';
+      /** Source text that evaluates to the value without throwing, wherever the query starts. */
+      readonly expr: string;
+      readonly hint: string | undefined;
+      readonly timely: boolean;
+      /** The guards on the way to the call that can be hoisted too, as one condition. */
+      readonly when: string | undefined;
+      /** Some guard on the way to the call cannot be hoisted and may be about this value. */
+      readonly unsure: boolean;
+    }
+  | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly defaults: SlotDefaults; readonly timely: boolean }
   | {
       readonly kind: 'unknown';
-      readonly reason: 'late' | 'local' | 'spread' | 'opaque';
+      /** `default`: nothing is passed, and the default that applies is not a literal. */
+      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default';
       readonly text: string;
       readonly start: number;
       readonly end: number;
     };
 
 export interface PassedValues {
-  /** By positional index (`"1"`) or by property of a positional argument (`"0.comments"`). */
+  /** By positional index or by property of a positional argument; see `passedValueKey`. */
   readonly values: ReadonlyMap<string, PassedValue>;
   /** Positional arguments written as object literals (JSX props always are). */
   readonly literal: ReadonlySet<number>;
