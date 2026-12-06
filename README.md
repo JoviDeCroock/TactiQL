@@ -231,8 +231,8 @@ export function TodoItem({ todo }: { todo: Todo }) {
 }
 ```
 
-To run a compiled operation outside a component (preloading, scripts), pass its
-artifact to `fetchQuery(client, artifact, variables)` from `@nogql/runtime`.
+To run a query outside a component (a route loader, a hover handler, a script), define
+it with `defineQuery()`: see [Queries outside components](#queries-outside-components).
 
 ### What a query argument may be
 
@@ -984,10 +984,108 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Costs: one request per page, and with urql's document cache a mutation that returns a
   type the pages contain refetches every loaded page (see
   [Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
-- To preload the first page outside a component, pass its artifact to `fetchQuery()` with
-  the first page's variables, as `nogql print` lists them.
+- A `startPages()` list cannot be preloaded from outside a component yet; a definition
+  (`defineQuery()`) loads one page, for the argument it is given.
 
 There is no `loadPrevious` yet.
+
+## Queries outside components
+
+A query that something outside a component needs (a route loader, a hover handler, a
+Worker, a script) is a definition: a module-level const made with `defineQuery()`. Its
+callback takes the query root and at most one argument, and returns what to read:
+
+```tsx
+// src/queries.ts
+import { defineQuery } from './graphql';
+
+export const todo = defineQuery((query, id: string) => query.todo({ id }));
+
+// src/TodoLink.tsx
+import { useClient } from 'urql';
+import { connect } from './graphql';
+import { todo } from './queries';
+
+export function TodoLink({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
+  const api = connect(useClient());
+  // Hovering starts the request; the click usually finds the data in the cache.
+  return <button onMouseEnter={() => void api.preload(todo, id)} onClick={() => onOpen(id)}>Open</button>;
+}
+
+// src/TodoPage.tsx
+import { startQuery } from './graphql';
+import { todo } from './queries';
+
+export function TodoPage({ id }: { id: string }) {
+  const data = startQuery(todo, id);
+  return data ? <h1>{data.text} by {data.author.name}</h1> : <p>Not found</p>;
+}
+```
+
+```graphql
+query queries_todoQuery($id: ID!) {
+  todo_ddac779b: todo(id: $id) { author { id name } id text }
+}
+```
+
+- The definition is one operation, named after the binding. What every reader reads is
+  in it, wherever they are: a component that renders `startQuery(todo, id)`, a hook that
+  returns it, `await api.fetch(todo, id)`, an `api.watch()` listener. `nogql print` lists
+  them (`merges TodoPage_todo ... what it reads from the definition todo`), and a fragment
+  spread on the data is included as usual.
+- The callback may read only the query root, its argument and module constants: state,
+  signals and stores become the argument. Several values are one object, defaults
+  included: `(query, { status = null, page = 0 }: Filter = {}) => ...`. It compiles to
+  plain data: the operation and a function computing the variables from the argument. So
+  every way of running it sends the same document with the same variables, and a preload
+  and a render have the same cache key.
+- `connect(client)` returns the same object for the same client: in a component,
+  `connect(useClient())` with urql's `useClient`. With `runtime: '@nogql/runtime'` in the
+  config the generated module has definitions and `connect` without the hooks, for a
+  Worker or a server (see `examples/worker`).
+
+| `api.` | |
+| --- | --- |
+| `preload(definition, arg)` | starts the request unless the cache has it; resolves when it is in, never rejects; a failure is not kept. A render with `network-only` or `cache-and-network` within 30 seconds uses it once. Throws while rendering, in development |
+| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included |
+| `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
+| `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called |
+| `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
+| `subscription.field(args)` | an async iterable of the events, read with `for await`; leaving the loop unsubscribes |
+
+```ts
+// src/report.ts
+import type { Client } from '@urql/core';
+import { connect } from './graphql';
+
+export async function openTexts(client: Client): Promise<string[]> {
+  const api = connect(client);
+  const texts: string[] = [];
+  for (let offset = 0; ; offset += 10) {
+    const page = await api.query((query) => query.todos({ status: 'OPEN', limit: 10, offset }));
+    texts.push(...page.map((todo) => todo.text));
+    if (page.length < 10) return texts;
+  }
+}
+
+export async function firstAdded(client: Client): Promise<string> {
+  for await (const todo of connect(client).subscription.todoAdded()) return todo.text;
+  return '';
+}
+```
+
+- In a route loader, start the preload and return: `void api.preload(todo, params.id)`.
+  Awaiting it holds the navigation until the data is in; without, the page renders at
+  once and suspends on the request in flight.
+- Data handed to a place that takes anything (`JSON.stringify`, `Response.json`,
+  `postMessage`, `console.log`) is read there at runtime, where the compiler cannot see
+  it: only the fields code reads are fetched. When nothing reads a field of it, that is a
+  warning (NOGQL1096): send the fields you mean, `todos.map((t) => ({ id: t.id, text: t.text }))`.
+- Costs: every preload, fetch and render of a definition fetches what all its readers
+  read. A script that reads every comment of a todo makes each `TodoPage` fetch them too:
+  when readers want very different fields, give them separate definitions. Two definitions
+  of the same query are a warning (NOGQL1094); a component's own `startQuery()` that
+  repeats a definition is not detected, so run the definition there instead.
 
 ## Fragment arguments
 
@@ -1173,10 +1271,11 @@ component that needs an argument); `fix` is present only when the fix is certain
 type, and the source expression the value is computed from), `rootFields: [{ responseKey,
 field }]` (where each root field's data is in the response: aliased when it has
 arguments), `typenames` (the object types the response can contain) and
-`fragments: [{ name, file, function, readsFrom?, merged?, into? }]` to each operation: who
-contributes to it, down to the function (`readsFrom` names the hook whose query a caller's
-reads are merged into, `into` the operation or fragment a merged fragment's fields landed
-in). Its `fragments` list each fragment of the modules asked for as written (`document`)
+`fragments: [{ name, file, function, readsFrom?, definition?, merged?, into? }]` to each
+operation: who contributes to it, down to the function (`readsFrom` names the hook, or with
+`definition` the definition, whose query a caller's reads are merged into, `into` the
+operation or fragment a merged fragment's fields landed in). Its `fragments` list each
+fragment of the modules asked for as written (`document`)
 and as the operations that include it send it (`sent`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 
@@ -1272,6 +1371,16 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1074 | The optimistic value writes a list of objects | Leave it out; lists refresh when the mutation returns (a list of scalars can be written) |
 | NOGQL1075 | The optimistic value names a field the result does not have | Write fields of the object the mutation returns |
 | NOGQL1085 | A field is read on schema data that cannot have it | Check `__typename` on a value that can be several types; read the field where the schema has it |
+| NOGQL1090 | A definition is not a module-level const with an inline callback | `export const todo = defineQuery((query, id: string) => query.todo({ id }))` at the top of a module; pass what changes as the argument |
+| NOGQL1091 | A definition takes more than one argument | Pass one object: `(query, { owner, name }: { owner: string; name: string }) => ...` |
+| NOGQL1092 | A definition reads something other than its argument and module constants | Make the value (state, a signal) part of the argument and pass it where the definition runs |
+| NOGQL1093 | An operation is started inside a definition or `api.query()` | Read the data from the query root it is given |
+| NOGQL1094 | Two definitions are the same query (warning) | Import the one that exists and run it; never write the query twice |
+| NOGQL1095 | A definition is run without its name | Pass the definition by its name (declared or imported) to `startQuery`, `api.fetch` and `api.watch` |
+| NOGQL1096 | Schema data is serialized without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
+| NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
+| NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
+| NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |
@@ -1281,6 +1390,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 ## Not built yet
 
 - **Loading earlier pages** (`loadPrevious`) and polling.
+- **Paginated definitions**: preloading or running a `startPages()` list outside a component.
 
 ## Examples
 
@@ -1302,7 +1412,7 @@ The first three run against public APIs that need no key; their tests replay rec
 | `@nogql/cli` | `nogql init`, `codegen`, `check`, `print`, `why`, `persist`, `transform`, `explain`, `agents` |
 | `@nogql/vite-plugin` | Compiles modules in dev (with HMR across fragments and the argument check) and build |
 | `@nogql/unplugin` | The same for esbuild, Rollup, Rolldown, webpack and Rspack |
-| `@nogql/runtime` | Runs compiled operations on urql: `@nogql/runtime/react` for React, `@nogql/runtime/preact` for Preact |
+| `@nogql/runtime` | Runs compiled operations on urql: `@nogql/runtime/react` for React, `@nogql/runtime/preact` for Preact, `@nogql/runtime` without hooks (definitions and `connect`) |
 
 ## Development
 

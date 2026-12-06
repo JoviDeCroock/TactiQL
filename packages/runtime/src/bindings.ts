@@ -19,7 +19,8 @@ import {
   type RefetchOptions,
   type SubscriptionOptions,
 } from './index.ts';
-import { guardData, sentVariables } from './guard.ts';
+import { addRenderCheck, consumePreload, guardUncompiled, isDefinition, mutationExecutor, preloaded, type CompiledDefinition } from './client.ts';
+import { guardData } from './guard.ts';
 import * as optimism from './optimistic.ts';
 import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
 
@@ -96,6 +97,12 @@ export interface Bindings {
    * until the data is there, so the result reads like plain data.
    */
   startQuery(artifact?: OperationArtifact, variables?: Record<string, unknown>, options?: QueryOptions): unknown;
+  /**
+   * `startQuery(definition, arg?, options?)`: runs a definition (see `defineQuery`) and
+   * returns what its callback reads from the data. Source code calls it this way; it is
+   * not compiled, the definition carries its operation.
+   */
+  startQuery(definition: CompiledDefinition, argOrOptions?: unknown, options?: QueryOptions): unknown;
   /**
    * The runtime behind the generated `startPages`. Source code passes the two
    * callbacks; the compiler puts the operation and a function computing each page's
@@ -186,23 +193,6 @@ interface Root {
 }
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 
-/** Properties tools probe functions for; they are not uncompiled field calls. */
-const PROBES = new Set(['then', 'toJSON', 'asymmetricMatch', 'nodeType']);
-
-/**
- * Executors are plain functions after compilation. Uncompiled code calls fields on
- * them instead (`mutation.addTodo(...)`), which would fail with an unhelpful
- * "not a function"; this explains what went wrong.
- */
-function guardUncompiled<T extends object>(executor: T, entry: string): T {
-  return new Proxy(executor, {
-    get(target, property, receiver) {
-      if (typeof property === 'string' && !(property in target) && !PROBES.has(property)) notCompiled(entry);
-      return Reflect.get(target, property, receiver);
-    },
-  });
-}
-
 /**
  * One subscription stream, from when it is opened until it is closed. Events and a
  * reducer's state belong to the stream, not to its variables: going back to
@@ -235,7 +225,7 @@ interface CallSite {
 const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
 
 export function createBindings(hooks: UrqlHooks): Bindings {
-  const mutationExecutors = new WeakMap<Client, MutationExecutor>();
+  if (hooks.isRendering) addRenderCheck(hooks.isRendering);
   const awaited = new WeakMap<Client, Map<number, Awaited>>();
 
   const roots = new WeakMap<object, Root>();
@@ -416,109 +406,132 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   };
   const subscriptionExecutor = guardUncompiled(subscribe, 'startSubscription');
 
+  /**
+   * The runtime of a `startQuery()` call site: the request, the result of these variables
+   * (suspending until it is in), and the data handed out. `read` is a definition's
+   * callback, given the data: its result is what the call returns.
+   */
+  const query = (artifact: OperationArtifact, variables: Record<string, unknown>, options: QueryOptions | undefined, read?: (data: unknown) => unknown): unknown => {
+    const client = hooks.useClient();
+    const query = toDocument(artifact);
+    const { key } = createRequest(query, variables);
+    // The first render after a preload of this request reads what the preload brought,
+    // whatever the policy: requesting it again would wait for the network a second time.
+    const [shot] = hooks.useState(() => ({ key: undefined as number | undefined }));
+    const network = options?.requestPolicy === 'network-only' || options?.requestPolicy === 'cache-and-network';
+    if (network && shot.key !== key && preloaded(client, key)) shot.key = key;
+    const policy = network && shot.key === key ? 'cache-first' : options?.requestPolicy;
+    const context = queryContext(artifact, policy, hooks.suspense ?? true);
+    useLayoutEffect(() => {
+      if (shot.key === key) consumePreload(client, key);
+      return () => {};
+    }, [client, key]);
+    const [result] = hooks.useQuery({ query, variables, context });
+    const [, setVersion] = hooks.useState(() => 0);
+    const [site] = hooks.useState<QuerySite>(() => ({
+      live: false,
+      request: undefined,
+      good: undefined,
+      shown: undefined,
+      last: undefined,
+      loading: false,
+      handed: undefined,
+      update: () => setVersion((version) => version + 1),
+    }));
+    const request: Fetch = { client, query, variables, key, context };
+    // `refetch` acts on what is on screen: the request is registered when the render commits.
+    useLayoutEffect(() => {
+      site.live = true;
+      site.request = request;
+      return () => void (site.live = false);
+    }, [site, client, query, key, context]);
+    // Mounted call sites register for optimistic updates as they commit.
+    useLayoutEffect(
+      () =>
+        optimism.watch(client, {
+          shown: () => (site.shown ? [[site.shown.key, site.shown.data] as const] : []),
+          // A refetch of ours is on its way even when the binding did not render its stale result.
+          loading: (key) => site.loading || !!running.get(client)?.has(key),
+          changed: () => {
+            const shown = site.shown;
+            if (shown && optimism.patch(client, shown.key, shown.data, artifact.nullable) !== site.handed) site.update();
+          },
+          reexecute: () => {
+            const request = site.request;
+            if (!request) return false;
+            void request.client
+              .query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' })
+              .toPromise()
+              .then((result) => optimism.answered(request.client, request.key, result));
+            return true;
+          },
+        }),
+      [site, client],
+    );
+    useLayoutEffect(() => {
+      if (result.operation?.key === key && !result.stale && !result.fetching) release(client, key);
+      return () => {};
+    }, [result]);
+    if (result.operation?.key === key && result !== site.last) {
+      // Optimistic overlays let go by which request a result answers, so they see each one.
+      site.last = result;
+      site.loading = !!(result.stale || result.fetching);
+      optimism.received(client, key, result);
+    }
+
+    // What this call site received for these variables: the last render's, or what is on
+    // screen when a render for other variables (a pending transition) came in between.
+    const had = site.good?.key === key ? site.good : site.shown?.key === key ? site.shown : undefined;
+    let data: unknown;
+    if (result.operation?.key !== key && had) {
+      // Rendered again before the hook caught up (it does once the render commits): the
+      // result this call site already received. `awaitResult` hands a result over once,
+      // and another call site waiting for the same request may have taken it since; asking
+      // again would start the request over, and then that call site the same.
+      data = had.data;
+    } else if (result.operation?.key !== key || (!had && result.stale && result.error && result.data == null)) {
+      // A binding can hand back the previous result while new variables load. Its shape
+      // belongs to those earlier variables (an @include may have been off), so the reads
+      // this render makes could be missing from it: wait for the right result instead.
+      // Outside Suspense mode the hook has no result at all until the request is in.
+      // A failure handed out again, marked stale, is the failure of an earlier mount (the
+      // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
+      const awaitedResult = awaitResult(client, query, variables, key, context);
+      if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
+      data = awaitedResult.data;
+    } else if (result.error && had) {
+      // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is on screen.
+      data = had.data;
+    } else if (result.error && result.data == null) {
+      // A first load that failed goes to the error boundary.
+      throw result.error;
+    } else {
+      // A first load with partial data shows it, as urql hands it out.
+      data = result.data;
+    }
+    const good = { key, data };
+    site.good = good;
+    useLayoutEffect(() => {
+      site.shown = good;
+      return () => {};
+    }, [site, good]);
+    const patched = optimism.patch(client, key, data, artifact.nullable);
+    site.handed = patched;
+    const value = handOut(patched, artifact, variables);
+    remember(value, patched, site, request);
+    if (!read) return value;
+    const returned = read(value);
+    remember(returned, patched, site, request);
+    return returned;
+  };
+
   return {
-    startQuery(artifact, variables = NO_VARIABLES, options) {
-      if (!artifact) notCompiled();
-      const client = hooks.useClient();
-      const query = toDocument(artifact);
-      const context = queryContext(artifact, options?.requestPolicy, hooks.suspense ?? true);
-      const { key } = createRequest(query, variables);
-      const [result] = hooks.useQuery({ query, variables, context });
-      const [, setVersion] = hooks.useState(() => 0);
-      const [site] = hooks.useState<QuerySite>(() => ({
-        live: false,
-        request: undefined,
-        good: undefined,
-        shown: undefined,
-        last: undefined,
-        loading: false,
-        handed: undefined,
-        update: () => setVersion((version) => version + 1),
-      }));
-      const request: Fetch = { client, query, variables, key, context };
-      // `refetch` acts on what is on screen: the request is registered when the render commits.
-      useLayoutEffect(() => {
-        site.live = true;
-        site.request = request;
-        return () => void (site.live = false);
-      }, [site, client, query, key, context]);
-      // Mounted call sites register for optimistic updates as they commit.
-      useLayoutEffect(
-        () =>
-          optimism.watch(client, {
-            shown: () => (site.shown ? [[site.shown.key, site.shown.data] as const] : []),
-            // A refetch of ours is on its way even when the binding did not render its stale result.
-            loading: (key) => site.loading || !!running.get(client)?.has(key),
-            changed: () => {
-              const shown = site.shown;
-              if (shown && optimism.patch(client, shown.key, shown.data, artifact.nullable) !== site.handed) site.update();
-            },
-            reexecute: () => {
-              const request = site.request;
-              if (!request) return false;
-              void request.client
-                .query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' })
-                .toPromise()
-                .then((result) => optimism.answered(request.client, request.key, result));
-              return true;
-            },
-          }),
-        [site, client],
-      );
-      useLayoutEffect(() => {
-        if (result.operation?.key === key && !result.stale && !result.fetching) release(client, key);
-        return () => {};
-      }, [result]);
-      if (result.operation?.key === key && result !== site.last) {
-        // Optimistic overlays let go by which request a result answers, so they see each one.
-        site.last = result;
-        site.loading = !!(result.stale || result.fetching);
-        optimism.received(client, key, result);
-      }
-
-      // What this call site received for these variables: the last render's, or what is on
-      // screen when a render for other variables (a pending transition) came in between.
-      const had = site.good?.key === key ? site.good : site.shown?.key === key ? site.shown : undefined;
-      let data: unknown;
-      if (result.operation?.key !== key && had) {
-        // Rendered again before the hook caught up (it does once the render commits): the
-        // result this call site already received. `awaitResult` hands a result over once,
-        // and another call site waiting for the same request may have taken it since; asking
-        // again would start the request over, and then that call site the same.
-        data = had.data;
-      } else if (result.operation?.key !== key || (!had && result.stale && result.error && result.data == null)) {
-        // A binding can hand back the previous result while new variables load. Its shape
-        // belongs to those earlier variables (an @include may have been off), so the reads
-        // this render makes could be missing from it: wait for the right result instead.
-        // Outside Suspense mode the hook has no result at all until the request is in.
-        // A failure handed out again, marked stale, is the failure of an earlier mount (the
-        // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
-        const awaitedResult = awaitResult(client, query, variables, key, context);
-        if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
-        data = awaitedResult.data;
-      } else if (result.error && had) {
-        // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is on screen.
-        data = had.data;
-      } else if (result.error && result.data == null) {
-        // A first load that failed goes to the error boundary.
-        throw result.error;
-      } else {
-        // A first load with partial data shows it, as urql hands it out.
-        data = result.data;
-      }
-      const good = { key, data };
-      site.good = good;
-      useLayoutEffect(() => {
-        site.shown = good;
-        return () => {};
-      }, [site, good]);
-      const patched = optimism.patch(client, key, data, artifact.nullable);
-      site.handed = patched;
-      const value = handOut(patched, artifact, variables);
-      remember(value, patched, site, request);
-      return value;
+    startQuery(first?: OperationArtifact | CompiledDefinition, second?: unknown, third?: QueryOptions) {
+      if (!first) notCompiled();
+      if (!isDefinition(first)) return query(first, (second as Record<string, unknown> | undefined) ?? NO_VARIABLES, third);
+      const [variables, param] = first.variables(first.arity ? second : undefined);
+      return query(first.artifact, variables, (first.arity ? third : second) as QueryOptions | undefined, (data) => first.read(data, param));
     },
-
     startPages(artifact, variables, page, next) {
       if (!artifact || !variables || !page || !next) notCompiled('startPages');
       return pages.startPages(artifact, variables, page, next);
@@ -557,49 +570,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     },
 
     startMutation() {
-      const client = hooks.useClient();
-      let executor = mutationExecutors.get(client);
-      if (!executor) {
-        const mutate: MutationExecutor = (artifact, field, variables = NO_VARIABLES, options) => {
-          if (!artifact || field === undefined) notCompiled('startMutation');
-          const literal = options?.optimistic;
-          if (literal !== undefined && !artifact.optimistic && process.env.NODE_ENV !== 'production') {
-            throw new Error(
-              `nogql: ${artifact.name} was called with an optimistic value the compiler did not see. Write it as an object ` +
-                'literal in the call itself, e.g. mutation.toggleTodo({ id }, { optimistic: { id, done: true } }), so the ' +
-                'compiler can select its fields and tell the runtime how to find its objects.',
-            );
-          }
-          // Without the artifact's typenames: urql's document cache refetches the queries of
-          // every type in `additionalTypenames` on any result, a failed one included. The
-          // types in the result's data are enough, and a failure changed nothing.
-          const source = client.mutation(toDocument(artifact), variables, options?.context);
-          // The guard compares later reads with what is sent now, not with what the variables hold then.
-          const sent = sentVariables(variables);
-          const unwrap = (result: OperationResult) => {
-            if (result.error) throw result.error;
-            return guardData(result.data as Record<string, unknown>, artifact, sent)[field];
-          };
-          if (literal === undefined || !artifact.optimistic) return source.toPromise().then(unwrap);
-          const pending = optimism.start(client, artifact, artifact.optimistic, literal);
-          return new Promise((resolve, reject) => {
-            // Settled where the result leaves the exchanges, before any refetch it causes is sent.
-            source.subscribe((result) => {
-              if (result.hasNext) return;
-              if (result.error) pending.fail();
-              else pending.confirm((result.data as Record<string, unknown> | null | undefined)?.[field] ?? null);
-              try {
-                resolve(unwrap(result));
-              } catch (error) {
-                reject(error);
-              }
-            });
-          });
-        };
-        executor = guardUncompiled(mutate, 'startMutation');
-        mutationExecutors.set(client, executor);
-      }
-      return executor;
+      return mutationExecutor(hooks.useClient()) as MutationExecutor;
     },
 
     startSubscription() {

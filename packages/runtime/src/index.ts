@@ -50,6 +50,9 @@ export interface OperationArtifact {
 export type { NullableShape, OptimisticShape };
 
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
+export { connect, defineQuery, isDefinition } from './client.ts';
+export type { Api, CompiledDefinition, FetchOptions, StreamOptions, WatchState, Watching } from './client.ts';
+export type { Client } from '@urql/core';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -157,7 +160,10 @@ export function withTypenames(
   return { ...context, additionalTypenames };
 }
 
-/** Runs a compiled operation outside of a component, for preloading or scripts. */
+/**
+ * Runs a compiled operation outside of a component. Prefer `connect(client)`: it runs
+ * definitions by name, with the variables their argument gives.
+ */
 export async function fetchQuery<Data = unknown>(
   client: Client,
   artifact: OperationArtifact,

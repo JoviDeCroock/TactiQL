@@ -424,8 +424,8 @@ describe('config problems', () => {
     expect(json.operations).toHaveLength(2);
   });
 
-  it('a runtime without startQuery() is a config error that lists the entries', () => {
-    const root = project('runtime', { schema: 'schema.graphql', runtime: '@nogql/runtime' });
+  it('a runtime entry that does not exist is a config error that lists the entries', () => {
+    const root = project('runtime', { schema: 'schema.graphql', runtime: '@nogql/runtime/standalon' });
     const { status, json } = nogqlIn(root, 'codegen', '--json');
     expect(status).toBe(2);
     expect(json.diagnostics[0]).toMatchObject({ code: 'config', file: 'nogql.config.json' });
@@ -456,8 +456,10 @@ describe('nogql agents', () => {
     expect(stdout).not.toContain('<!-- nogql:recipes -->');
     // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
     // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
-    // filter, rows that run a mutation) with the Pages contract; keep it near this size.
-    expect(stdout.split('\n').length).toBeLessThanOrEqual(385);
+    // filter, rows that run a mutation) with the Pages contract. Then queries outside
+    // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
+    // Keep it near this size.
+    expect(stdout.split('\n').length).toBeLessThanOrEqual(440);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {

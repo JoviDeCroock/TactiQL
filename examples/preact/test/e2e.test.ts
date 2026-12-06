@@ -41,6 +41,10 @@ it('shows an optimistic toggle before the server answers, then the server value'
     execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, env: { ...process.env, NODE_ENV: 'development' }, encoding: 'utf8' }),
   );
 
+  // One definition, read by two components (through a hook) and a plain function: one request.
+  expect(result.title).toBe('Todos of Ada');
+  expect(result.viewerRequests).toBe('1');
+  expect(result.loaded).toContain('<p>Hello, Ada.</p>');
   expect(result.loaded).not.toContain('<s>Write the compiler</s>');
   // Checked while the mutation's response was still held back.
   expect(result.optimistic).toContain('<s>Write the compiler</s>');

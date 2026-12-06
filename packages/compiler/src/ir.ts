@@ -202,6 +202,8 @@ export interface OperationIR {
   argsStart: number;
   /** How the runtime finds the objects of a mutation's optimistic value (see optimistic.ts). */
   optimistic?: OptimisticShape | undefined;
+  /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */
+  definition?: string | undefined;
 }
 
 /** What the runtime gets for each object written in an optimistic value: its typenames' key fields, and its nested objects. */

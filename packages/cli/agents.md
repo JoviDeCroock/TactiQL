@@ -275,6 +275,46 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 | a mutation returns a `Todo` | each page refetches; the list changes once all agree |
 | an argument changes | the list starts over from its first page, which suspends |
 
+## Queries outside components
+
+**A todo preloaded on hover, rendered on click**: `defineQuery()` makes a query anything can
+run, with one argument; what every reader reads (components, `api.fetch()`, hooks) is in it.
+
+```tsx
+// src/queries.ts
+import { defineQuery } from './graphql';
+export const todo = defineQuery((query, id: string) => query.todo({ id }));
+
+// src/TodoLink.tsx
+import { useClient } from 'urql';
+import { connect } from './graphql';
+import { todo } from './queries';
+export function TodoLink({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
+  const api = connect(useClient());
+  return <button onMouseEnter={() => void api.preload(todo, id)} onClick={() => onOpen(id)}>Open</button>;
+}
+
+// src/TodoPage.tsx
+import { startQuery } from './graphql';
+import { todo } from './queries';
+export function TodoPage({ id }: { id: string }) {
+  const data = startQuery(todo, id);
+  return data ? <h1>{data.text}</h1> : <p>Not found</p>;
+}
+```
+
+```graphql
+query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
+```
+
+`connect(client)` also has `fetch(def, arg)` (rejects on any error), `watch(def, arg, (state) => ...)`,
+`query((query) => ...)` (an operation per call), `mutation.field()` and `subscription.field()` (`for await`).
+Mistakes: a second definition or a component's own `startQuery()` repeating one (two requests:
+run the one definition); `defineQuery()` inside a function (NOGQL1090); reading state or a signal in
+the callback instead of taking it as the argument (NOGQL1092); `api.preload()` while rendering (call
+it from a handler, effect or loader); `JSON.stringify(data)` of fields nothing reads (NOGQL1096: map
+to the fields you mean); `await api.preload()` in a route loader (blocks navigation: start it, return).
+
 ## Costs to know
 
 - A fragment spread on a list item is fetched for every item: a details panel given
@@ -315,7 +355,8 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 ```
 check [files...]           operations: [{ name, kind, id, file }], feeds (with files: other modules' operations their reads are in)
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
-                             rootFields: [{ responseKey, field }], typenames, fragments: [{ name, file, function, ... }] }],
+                             rootFields: [{ responseKey, field }], typenames,
+                             fragments: [{ name, file, function, readsFrom?, definition?, merged?, into? }] }],
                            fragments: [{ name, on, file, document (as written), sent: [{ document, operations }], into? }]
 why <file>:<line>[:<col>]  kind, read: { field, text, range }, landings: [{ root, on, field, key, path, structural? }],
                            operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?

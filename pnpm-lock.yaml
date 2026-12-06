@@ -450,6 +450,31 @@ importers:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)
 
+  examples/worker:
+    dependencies:
+      '@nogql/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
+      '@urql/core':
+        specifier: ^6.0.4
+        version: 6.0.4(graphql@17.1.0)
+      graphql:
+        specifier: ^17.1.0
+        version: 17.1.0
+    devDependencies:
+      '@nogql/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@nogql/compiler':
+        specifier: workspace:*
+        version: link:../../packages/compiler
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.7
+      typescript:
+        specifier: 7.1.1-rc
+        version: 7.1.1-rc
+
   packages/cli:
     dependencies:
       '@nogql/compiler':

@@ -81,6 +81,7 @@ const rootValue = {
       ...users.filter((user) => user.name.toLowerCase().includes(needle)),
     ];
   },
+  todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
   viewer: () => users[0],
   addTodo: ({ text }: { text: string }) => {
     const todo = createTodo(text, todos.length, users[0]);

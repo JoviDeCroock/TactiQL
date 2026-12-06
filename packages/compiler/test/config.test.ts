@@ -23,32 +23,36 @@ function project(name: string, runtime: string): string {
 }
 
 describe('runtime setting', () => {
-  it('lists the entries of @nogql/runtime when it names one without startQuery()', () => {
-    for (const runtime of ['@nogql/runtime', '@nogql/runtime/standalon']) {
-      expect(() => resolveConfig({ schema: 'schema.graphql', runtime }, scratch)).toThrow(
-        `nogql: "runtime" is "${runtime}", which does not export startQuery() and the other functions the generated module imports. ` +
-          'Set "runtime" to "@nogql/runtime/react" (React; the default), "@nogql/runtime/preact" (Preact), or to a module of your own ' +
-          'that exports the same functions and types.',
-      );
-    }
+  it('lists the entries of @nogql/runtime when it names one that does not exist', () => {
+    expect(() => resolveConfig({ schema: 'schema.graphql', runtime: '@nogql/runtime/standalon' }, scratch)).toThrow(
+      'nogql: "runtime" is "@nogql/runtime/standalon", which is not an entry of @nogql/runtime. ' +
+        'Set "runtime" to "@nogql/runtime/react" (React; the default), "@nogql/runtime/preact" (Preact), "@nogql/runtime" ' +
+        '(no view library: definitions and connect(), for Workers and scripts), or to a module of your own that exports the same functions and types.',
+    );
+    // The package itself has no hooks: the generated module then has definitions and connect() only.
+    expect(resolveConfig({ schema: 'schema.graphql', runtime: '@nogql/runtime' }, scratch).runtime).toBe('@nogql/runtime');
   });
 
   it('knows every entry of the runtime package that the generated module can import from', () => {
     const exports = JSON.parse(readFileSync(join(here, '..', '..', 'runtime', 'package.json'), 'utf8')).exports as Record<string, unknown>;
-    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => entry !== '.').map((entry) => `@nogql/runtime${entry.slice(1)}`).sort());
+    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => RUNTIME_ENTRIES[`@nogql/runtime${entry.slice(1)}`] || !/testing|signals/.test(entry)).map((entry) => `@nogql/runtime${entry.slice(1)}`).sort());
   });
 
   it('rejects a module of your own that lacks what the generated module imports', async () => {
     const partial = project('partial', 'export function startQuery(): never { throw new Error(); }\n');
     await expect(Compiler.create(resolveConfig({ root: partial, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }))).rejects.toThrow(
-      'nogql: the runtime "./runtime" does not export startPages, refetch, Pages, QueryOptions, RefetchOptions, which the generated module imports.',
+      'nogql: the runtime "./runtime" does not export defineQuery, startPages, refetch, connect, FetchOptions, WatchState, Watching, Pages, QueryOptions, RefetchOptions, Client, which the generated module imports.',
     );
     const complete = project('complete', [
       'export function startQuery(): never { throw new Error(); }',
-      'export const startPages = startQuery, refetch = startQuery;',
+      'export const startPages = startQuery, refetch = startQuery, defineQuery = startQuery, connect = startQuery;',
       'export type Pages<T> = { pages: T[] };',
       'export type QueryOptions = {};',
       'export type RefetchOptions = {};',
+      'export type FetchOptions = {};',
+      'export type WatchState<T> = { data: T | undefined };',
+      'export type Watching<A> = { update(arg: A): void };',
+      'export type Client = {};',
     ].join('\n'));
     const compiler = await Compiler.create(resolveConfig({ root: complete, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }));
     compiler.close();

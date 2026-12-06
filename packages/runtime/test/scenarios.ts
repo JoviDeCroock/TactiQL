@@ -68,9 +68,9 @@ export function createServer(count = 7) {
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
     },
-    /** A client behind urql's document cache, without a cache, or behind the cache exchange given (Graphcache). */
-    client(cache: boolean | Exchange = true): Client {
-      const exchanges = cache === false ? [fetchExchange] : [cache === true ? cacheExchange : cache, fetchExchange];
+    /** A client behind urql's document cache, without a cache, or behind the cache exchange given (Graphcache); `before` sees every operation first. */
+    client(cache: boolean | Exchange = true, before: Exchange[] = []): Client {
+      const exchanges = [...before, ...(cache === false ? [] : [cache === true ? cacheExchange : cache]), fetchExchange];
       return new Client({ url: 'http://localhost/graphql', exchanges, fetch, preferGetMethod: false });
     },
     /** The server behind `fetch`, for a client with exchanges of its own. */
