@@ -694,6 +694,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     );
   });
 
+  it('lets computed keys override what an object literal passes before them', () => {
+    const computed = operation('argBindings.tsx', 'argBindings_ComputedKeysQuery', 'native');
+    expect(computed.document).toContain('comments(first: 2)');
+    expect(computed.document).toContain('comments(first: 3)');
+    // A key that may be "on" makes the guard unknown: it widens.
+    expect(computed.document).toMatch(/fragment argBindings_Flag_todo_\w+ on Todo \{\n  __typename\n  text\n\}/);
+    expect(computed.persistedDocument).toContain('...argBindings_Flag_todo(on: true)');
+
+    const { diagnostics } = compiler.transform(file('argBindingErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['9:31 NOGQL1012']);
+    expect(diagnostics[0]!.message).toContain(`the computed key in "['n' + '']: 2" after it may override it`);
+  });
+
   it('picks up edited files', () => {
     const source = compiler.analyze(file('basic.ts'))!.sourceText;
     const edited = source.replace('x.id', 'x.text');
@@ -906,6 +919,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'argBindingErrors_ComputedKeyQuery',
+      'argBindings_ComputedKeysQuery',
       'argBindings_DottedKeysQuery',
       'argBindings_HashClashQuery',
       'argBindings_ReadOrderQuery',
@@ -938,7 +953,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([30, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([32, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

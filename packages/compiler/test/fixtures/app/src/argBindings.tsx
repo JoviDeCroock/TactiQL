@@ -31,3 +31,20 @@ export function HashClash() {
   const two = query.todo({ id: '2' });
   return [one && <Page todo={one} n={39145} />, two && <Page todo={two} n={61908} />];
 }
+
+function Flag({ todo, on }: { todo: Todo; on?: boolean }) {
+  return on && todo.text;
+}
+
+// Computed keys override what comes before them, as in JavaScript.
+export function ComputedKeys(props: { key: string; which: 'n' | 'm' }) {
+  const query = startQuery();
+  const one = query.todo({ id: '1' });
+  const two = query.todo({ id: '2' });
+  const three = query.todo({ id: '3' });
+  return [
+    one && Page({ todo: one, n: 1, ['n']: 2 }),
+    two && Page({ todo: two, [props.key]: 2, n: 3 }),
+    three && [Flag({ todo: three, on: false, [props.key]: true }), Flag({ todo: three, on: false, [props.which]: true })],
+  ];
+}

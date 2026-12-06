@@ -138,6 +138,14 @@ interface Guard {
   defaults: SlotDefaults | undefined;
 }
 
+/** One element of an object passed as props, as far as fragment arguments go. */
+type PropertyEntry =
+  | { kind: 'property'; name: string; value: Ast.Node | undefined }
+  /** A computed key that is one of several names: each may be overridden. */
+  | { kind: 'computed'; names: readonly string[] }
+  /** A spread, or a computed key that can be any name. */
+  | { kind: 'spread' };
+
 const NO_DEFAULT: SlotDefault = Object.freeze({ kind: 'none' });
 
 const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
@@ -1329,7 +1337,7 @@ export class ModuleAnalysis {
     return true;
   }
 
-  private unknownPassed(reason: 'late' | 'local' | 'spread', node: Ast.Node): PassedValue {
+  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed', node: Ast.Node): PassedValue {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
@@ -1369,41 +1377,57 @@ export class ModuleAnalysis {
       entry.slots.some((slot) =>
         slot.index === index && (name === undefined ? !slot.path.length : slot.path.length === 1 && slot.path[0] === name));
 
-    // Properties of an object: JSX attributes or an object literal argument. A spread
-    // after a property may override it, and supplies any property not listed.
-    const properties = (index: number, list: readonly Ast.Node[], read: (property: Ast.Node) => [string, Ast.Node | undefined] | undefined) => {
+    // Properties of an object: JSX attributes or an object literal argument, in order,
+    // the later winning as in JavaScript. A spread, or a computed key the compiler
+    // cannot name, may override any property before it and supply any not listed.
+    const properties = (index: number, list: readonly Ast.Node[], read: (property: Ast.Node) => PropertyEntry | undefined) => {
       literal.add(index);
-      let lastSpread = -1;
-      list.forEach((property, position) => {
-        if (property.kind === k.JsxSpreadAttribute || property.kind === k.SpreadAssignment) lastSpread = position;
-      });
-      if (lastSpread >= 0) open.add(index);
-      const read_ = list.map(read);
-      this.prefetchTypes(read_.flatMap((entry) => (entry?.[1] ? [this.skipOuter(entry[1])] : [])));
-      read_.forEach((entry, position) => {
-        if (!entry || isSchemaSlot(index, entry[0])) return;
-        const [name, expression] = entry;
-        const key = passedValueKey(index, name);
-        if (position < lastSpread) values.set(key, this.unknownPassed('spread', list[position]!));
-        else if (!expression) values.set(key, { kind: 'literal', value: true });
-        else {
-          const value = this.classifyPassed(expression, root, timely);
-          if (value) values.set(key, value);
+      const entries = list.map(read);
+      this.prefetchTypes(entries.flatMap((entry) => (entry?.kind === 'property' && entry.value ? [this.skipOuter(entry.value)] : [])));
+      // Names listed so far, and where: a later override is reported at the property.
+      const listed = new Map<string, Ast.Node>();
+      entries.forEach((entry, position) => {
+        if (!entry) return;
+        const node = list[position]!;
+        if (entry.kind === 'spread') {
+          open.add(index);
+          const reason = node.kind === k.SpreadAssignment || node.kind === k.JsxSpreadAttribute ? 'spread' : 'computed';
+          for (const [name, at] of listed) {
+            // Points at the property overridden; a computed key's message quotes the key.
+            const unknown = this.unknownPassed(reason, at) as Extract<PassedValue, { kind: 'unknown' }>;
+            values.set(passedValueKey(index, name), reason === 'computed' ? { ...unknown, text: this.text(node) } : unknown);
+          }
+          return;
+        }
+        const names = entry.kind === 'property' ? [entry.name] : entry.names;
+        for (const name of names) {
+          if (isSchemaSlot(index, name)) continue;
+          listed.set(name, node);
+          const key = passedValueKey(index, name);
+          if (entry.kind === 'computed') values.set(key, this.unknownPassed('computed', node));
+          else if (!entry.value) values.set(key, { kind: 'literal', value: true });
+          else {
+            const value = this.classifyPassed(entry.value, root, timely);
+            if (value) values.set(key, value);
+            else values.delete(key);
+          }
         }
       });
     };
 
     if (!this.isCallLike(node)) {
       properties(0, node.attributes.properties, (attribute) => {
+        if (attribute.kind === k.JsxSpreadAttribute) return { kind: 'spread' };
         if (attribute.kind !== k.JsxAttribute) return undefined;
         const { name, initializer } = attribute as Ast.JsxAttribute;
         if (name.kind !== k.Identifier || (name as Ast.Identifier).text === 'key') return undefined;
+        const text = (name as Ast.Identifier).text;
         if (initializer && initializer.kind === k.JsxExpression) {
           const expression = (initializer as Ast.JsxExpression).expression;
-          return expression ? [(name as Ast.Identifier).text, expression] : undefined;
+          return expression ? { kind: 'property', name: text, value: expression } : undefined;
         }
         // A bare attribute is `true`; `attr="text"` is a string literal.
-        return [(name as Ast.Identifier).text, initializer];
+        return { kind: 'property', name: text, value: initializer };
       });
       // Children are a prop too, but not one the compiler can see as a value.
       const element = node.parent as Ast.JsxElement;
@@ -1425,11 +1449,21 @@ export class ModuleAnalysis {
         const object = this.skipOuter(arg);
         if (object.kind !== k.ObjectLiteralExpression) continue;
         properties(index, (object as Ast.ObjectLiteralExpression).properties, (property) => {
-          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
-          if (name === undefined) return undefined;
-          if (property.kind === k.PropertyAssignment) return [name, (property as Ast.PropertyAssignment).initializer];
-          if (property.kind === k.ShorthandPropertyAssignment) return [name, (property as Ast.ShorthandPropertyAssignment).name];
-          return [name, property]; // a method: never a literal, so unknown
+          if (property.kind === k.SpreadAssignment) return { kind: 'spread' };
+          const key = (property as Ast.PropertyAssignment).name;
+          let name = this.nameOfProperty(key);
+          if (name === undefined && key && key.kind === k.ComputedPropertyName) {
+            const names = this.computedNames((key as Ast.ComputedPropertyName).expression);
+            if (!names) return { kind: 'spread' };
+            if (names.length !== 1) return { kind: 'computed', names };
+            name = names[0]!;
+          }
+          if (name === undefined) return { kind: 'spread' };
+          if (property.kind === k.PropertyAssignment) return { kind: 'property', name, value: (property as Ast.PropertyAssignment).initializer };
+          if (property.kind === k.ShorthandPropertyAssignment) {
+            return { kind: 'property', name, value: (property as Ast.ShorthandPropertyAssignment).name };
+          }
+          return { kind: 'property', name, value: property }; // a method or accessor: never a literal, so unknown
         });
       }
     }
@@ -1437,6 +1471,23 @@ export class ModuleAnalysis {
     const passed: PassedValues = { values, literal, open, restFrom };
     this.passedCache.set(cacheKey, passed);
     return passed;
+  }
+
+  /**
+   * The property names a computed key can evaluate to, from its type: one for a
+   * literal (`['n']`), several for a union of literals; undefined when it can be any.
+   */
+  private computedNames(expression: Ast.Node): string[] | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(this.skipOuter(expression));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const names: string[] = [];
+    for (const member of members) {
+      if (member.flags & TypeFlags.StringLiteral) names.push((member as Sync.StringLiteralType).value);
+      else if (member.flags & TypeFlags.NumberLiteral) names.push(String((member as Sync.NumberLiteralType).value));
+      else return undefined;
+    }
+    return names.length ? names : undefined;
   }
 
   // ---------------------------------------------------------------------------
