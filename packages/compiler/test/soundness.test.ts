@@ -267,6 +267,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       .toEqual(compile('verify.ts').operations.map((operation) => [operation.id, operation.document]));
   });
 
+  it('reads signals where the query starts, guards included, with the check on', async () => {
+    const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
+    const peeked = await run('signals.ts', 'Peeked', signal(2), signal(true));
+    expect(peeked.value).toEqual([['todo 1', 'todo 2'], 'user 0']);
+    expect(peeked.sent).toEqual([{ operation: 'signals_PeekedQuery', variables: { limit: 2, value: true } }]);
+    expect((await run('signals.ts', 'Peeked', signal(1), signal(false))).value).toEqual([['todo 1'], null]);
+    const effect = await run('signals.ts', 'Effect', signal(1));
+    expect(effect.value).toEqual([1, 1]);
+    expect(effect.sent).toEqual([{ operation: 'signals_EffectQuery', variables: { first: 1 } }]);
+  });
+
   it('checks each read with hoisted arguments against its own data, however it is written, and nothing else', async () => {
     const touch = (o: Record<string, unknown>) => {
       for (const key of Object.keys(o)) if (typeof o[key] === 'number') o[key] = (o[key] as number) + 1;

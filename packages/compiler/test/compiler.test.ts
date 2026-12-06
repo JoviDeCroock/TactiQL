@@ -2358,6 +2358,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     }
   });
 
+  it('treats signals as state: known when the query starts, and written in handlers and effects after rendering', () => {
+    const result = compiler.transform(file('signals/signals.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const variables = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`)]));
+    expect(variables).toEqual({
+      signals_CursorQuery: ['$after = cursor.value'],
+      signals_MoreCommentsQuery: ['$id = id', '$first = first.value'],
+      signals_ReceivedQuery: ['$id = id.value', '$id_2 = trimmed.value', '$id_3 = id.peek()'],
+      signals_DetailsQuery: ['$value = !!(details.value)'],
+      signals_ModuleQuery: ['$limit = limit.value', '$offset = doubled.peek()', '$value = !!(shown.value)'],
+    });
+    // A signal guard is decided as the query starts.
+    expect(result.operations.find((operation) => operation.name === 'signals_DetailsQuery')!.document).toContain('text @include(if: $value)');
+    // A write while rendering (directly, or in a function called then or handed to code
+    // out of sight) is still stale, and only signals re-render: a plain `value` is not one.
+    const { diagnostics } = compiler.transform(file('signals/signalErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '11:34 NOGQL1004',
+      '22:31 NOGQL1004',
+      '33:58 NOGQL1004',
+      '42:29 NOGQL1004',
+    ]);
+    expect(diagnostics[0]!.message).toContain('`first.value = 2` at line 10 may change "first.value"');
+  });
+
   it('does not trace values kept across renders, and says how to keep a selection instead', () => {
     const { diagnostics } = compiler.transform(file('state.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
@@ -2616,8 +2641,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The defect fixtures under src/executors/, src/soundness/, src/cascade/ and src/print/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/ and src/flows/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

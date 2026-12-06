@@ -572,6 +572,14 @@ const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Targ
 /** Library hooks whose result is computed from the current render: they pass data through. */
 const RENDER_HOOKS = new Set(['useMemo', 'useCallback', 'useDeferredValue']);
 
+/** Hooks and functions whose callback runs after rendering, never while it runs. */
+const EFFECT_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useSignalEffect', 'effect']);
+
+/** The classes and interfaces of `@preact/signals-core` whose `value` and `peek()` read a signal. */
+const SIGNAL_TYPES = new Set(['Signal', 'ReadonlySignal', 'Computed']);
+const SIGNAL_MODULE = /^@preact\/signals(?:-core|-react)?$/;
+const SIGNAL_PATH = /\/@preact\/signals(?:-core|-react)?\//;
+
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
 const REPORTED = 'reported';
 /** Argument names that cannot name a variable. */
@@ -853,6 +861,8 @@ export class ModuleAnalysis {
   /** Whether a binding's object (`deep`: or anything in it) is only reached through the binding (see `contained`). */
   private containedBindings = new Map<string, boolean>();
   private staleWrites = new Map<string, StaleWrite | null>();
+  /** Whether a property name (`value`, `peek`) is a member of a signal (see `isSignalMember`). */
+  private signalMembers = new Map<string, boolean>();
   /** Declarations `readRoots` found, by key. */
   private rootDeclarations = new Map<string, Ast.Node>();
   private provenance = new Map<string, ReadProvenance>();
@@ -2533,6 +2543,11 @@ export class ModuleAnalysis {
       }
       case k.PropertyAccessExpression:
         return this.checkHoist((node as Ast.PropertyAccessExpression).expression, meta);
+      case k.CallExpression: {
+        // `count.peek()` reads the signal like `count.value`; any other call stays where it is.
+        const signal = this.signalRead(node);
+        return !!signal && this.checkHoist(signal, meta);
+      }
       case k.ElementAccessExpression: {
         const access = node as Ast.ElementAccessExpression;
         return all([access.expression, access.argumentExpression]);
@@ -3476,6 +3491,9 @@ export class ModuleAnalysis {
       const inside = owner ? same(owner, boundary) : !boundary;
       if (inside && !site.later && site.site.pos < meta.callStart) continue;
       if (!inside && direct && this.unusedBefore(site.site, boundary!, reference)) continue;
+      // A signal written in an event handler or an effect: that runs after rendering, and
+      // renders the component again, which starts the query again with the new value.
+      if (!inside && boundary && this.isSignalWrite(site) && this.inRender(reference, boundary) && this.runsAfterRender(site.site, boundary)) continue;
       if (site.receiver && this.differs(site.receiver, site.path ?? [], { roots, at: site.site, boundary, start: meta.callStart })) continue;
       return { reference, site, name };
     }
@@ -3589,6 +3607,85 @@ export class ModuleAnalysis {
     });
   }
 
+  /** Whether a write is an assignment to a signal's value (`count.value = 1`, `count.value++`). */
+  private isSignalWrite(site: FieldSite): boolean {
+    const k = this.kind;
+    if (!site.receiver || site.inner) return false;
+    const at = site.at;
+    const written = this.isAssignment(at) ? at.left
+      : at.kind === k.PrefixUnaryExpression || at.kind === k.PostfixUnaryExpression ? (at as Ast.PrefixUnaryExpression).operand
+      : undefined;
+    const target = written && this.skipOuter(written);
+    return !!target && target.kind === k.PropertyAccessExpression && same((target as Ast.PropertyAccessExpression).expression, site.receiver) &&
+      this.isSignalMember((target as Ast.PropertyAccessExpression).name);
+  }
+
+  /** Whether `node` runs while `boundary` renders: in it, or in callbacks called right away there. */
+  private inRender(node: Ast.Node, boundary: Ast.Node): boolean {
+    for (let parent = node.parent; parent && !same(parent, boundary); parent = parent.parent) {
+      if (this.isFunctionBoundary(parent)) {
+        const now = this.runsNow(parent);
+        if (!now || now === 'never') return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether the function made in `boundary` that `site` is in only runs after rendering:
+   * it is given to JSX (`onClick={() => ...}`: an element calls it on an event, a child
+   * component when it renders, after `boundary` returned) or to an effect, directly, in
+   * `useCallback`, or through a `const` used only there.
+   */
+  private runsAfterRender(site: Ast.Node, boundary: Ast.Node): boolean {
+    const k = this.kind;
+    let top: Ast.Node | undefined;
+    for (let node = site.parent; node && !same(node, boundary); node = node.parent) {
+      if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return false;
+      if (this.isFunctionBoundary(node)) top = node;
+    }
+    if (!top || !this.isFnNode(top)) return false;
+    const handedOut = (value: Ast.Node): Ast.Node | undefined => {
+      let holder = value;
+      while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+      const parent = holder.parent;
+      if (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) return parent;
+      if (parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], holder)) {
+        const hook = this.hookName((parent as Ast.CallExpression).expression) ?? '';
+        if (EFFECT_HOOKS.has(hook)) return parent;
+        if (hook === 'useCallback') return handedOut(parent);
+      }
+      return undefined;
+    };
+    if (handedOut(top)) return true;
+    // `const onClick = () => ...` (or `useCallback(...)`), used only where it is handed out.
+    let value: Ast.Node = top;
+    if (top.kind !== k.FunctionDeclaration) {
+      let holder: Ast.Node = top;
+      while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+      const call = holder.parent;
+      if (call?.kind === k.CallExpression && same((call as Ast.CallExpression).arguments[0], holder) &&
+          this.hookName((call as Ast.CallExpression).expression) === 'useCallback') value = call;
+    }
+    const name = top.kind === k.FunctionDeclaration ? (top as Ast.FunctionDeclaration).name : this.variableHolding(value);
+    if (!name) return false;
+    const symbol = this.symbolAt(name);
+    if (!symbol) return false;
+    const references = this.checker.getReferencesToSymbolInFile(this.file, symbol).map((handle) => handle.resolve());
+    return references.every((reference) => !!reference && (same(reference, name) || !!handedOut(reference)));
+  }
+
+  /** The `const` name a value is the whole initializer of (`const f = value`), if any. */
+  private variableHolding(value: Ast.Node): Ast.Identifier | undefined {
+    const k = this.kind;
+    let holder = value;
+    while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+    const variable = holder.parent;
+    if (variable?.kind !== k.VariableDeclaration || !same((variable as Ast.VariableDeclaration).initializer, holder)) return undefined;
+    const name = (variable as Ast.VariableDeclaration).name;
+    return name.kind === k.Identifier && this.isConstName(name) ? name as Ast.Identifier : undefined;
+  }
+
   /**
    * The property names a reference depends on: each name on its way (`p.opts.size`
    * reads `opts` and `size`), and every name inside the value when it is an object.
@@ -3599,6 +3696,13 @@ export class ModuleAnalysis {
     let index = false;
     let any = false;
     let node = this.skipOuter(reference);
+    let value = node;
+    // `count.peek`: what it returns is the signal's `value`.
+    if (node.kind === k.PropertyAccessExpression && node.parent?.kind === k.CallExpression && this.signalRead(node.parent)) {
+      names.add('value');
+      value = node.parent;
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
     while (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
       if (node.kind === k.PropertyAccessExpression) names.add((node as Ast.PropertyAccessExpression).name.text);
       else {
@@ -3611,7 +3715,7 @@ export class ModuleAnalysis {
       }
       node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
     }
-    const type = this.typeAt(this.skipOuter(reference));
+    const type = this.typeAt(value);
     if (this.mayBeObject(type)) {
       const inside = this.facts.deepNames(type);
       for (const name of inside.names) names.add(name);
@@ -6947,6 +7051,59 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Whether `name` (the `value` of `count.value`, the `peek` of `count.peek()`) is a member
+   * of a `@preact/signals` signal, recognised by the symbol it resolves to: declared by a
+   * signal class or interface of a signals module (for a union, by every member).
+   */
+  private isSignalMember(name: Ast.Node): boolean {
+    const k = this.kind;
+    if (name.kind !== k.Identifier) return false;
+    const text = (name as Ast.Identifier).text;
+    if (text !== 'value' && text !== 'peek') return false;
+    const key = keyOf(name);
+    const known = this.signalMembers.get(key);
+    if (known !== undefined) return known;
+    const symbol = this.symbolAt(name);
+    const result = !!symbol && symbol.declarations.length > 0 && symbol.declarations.every((handle) => {
+      const declaration = handle.resolve();
+      const owner = declaration?.parent;
+      if (!owner || (owner.kind !== k.ClassDeclaration && owner.kind !== k.InterfaceDeclaration)) return false;
+      const ownerName = (owner as Ast.ClassDeclaration).name;
+      if (!ownerName || !SIGNAL_TYPES.has(ownerName.text)) return false;
+      if (SIGNAL_PATH.test(handle.path)) return true;
+      for (let node: Ast.Node | undefined = owner.parent; node; node = node.parent) {
+        if (node.kind !== k.ModuleDeclaration) continue;
+        const moduleName = (node as Ast.ModuleDeclaration).name;
+        return moduleName.kind === k.StringLiteral && SIGNAL_MODULE.test((moduleName as Ast.StringLiteral).text);
+      }
+      return false;
+    });
+    this.signalMembers.set(key, result);
+    return result;
+  }
+
+  /**
+   * A read of a signal's current value, `count.value` or `count.peek()`: the signal
+   * (`count`), or undefined. Signals are state: what a component reads of them is known
+   * when its query starts, and writing them renders it again. The one place that decides
+   * what a signal read is.
+   */
+  signalRead(expression: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let node = this.skipOuter(expression);
+    if (node.kind === k.CallExpression) {
+      const call = node as Ast.CallExpression;
+      if (call.arguments.length || call.questionDotToken) return undefined;
+      node = this.skipOuter(call.expression);
+      if (node.kind !== k.PropertyAccessExpression || (node as Ast.PropertyAccessExpression).name.text !== 'peek') return undefined;
+    } else if (node.kind !== k.PropertyAccessExpression || (node as Ast.PropertyAccessExpression).name.text !== 'value') {
+      return undefined;
+    }
+    const access = node as Ast.PropertyAccessExpression;
+    return this.isSignalMember(access.name) ? access.expression : undefined;
+  }
+
+  /**
    * What a callee names, as every classification of calls sees it (library hooks,
    * project hooks, built-in mutators): the binding or property it reads through dots
    * (`o.f`), literal brackets (`o['f']`), keys the checker knows are one string
@@ -7189,7 +7346,7 @@ export class ModuleAnalysis {
     let found: Ast.Node | undefined;
     const visit = (node: Ast.Node) => {
       if (found || this.isFnNode(node)) return;
-      if (node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression) {
+      if ((node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression) && !this.signalRead(node)) {
         found = node;
         return;
       }
