@@ -840,6 +840,8 @@ export class ModuleAnalysis {
   private entries = new Map<string, Entry | null>();
   private operationsByCall = new Map<string, OperationIR | null>();
   private definitionUses = new Map<string, DefinitionUse | null>();
+  /** Declarations holding a method taken off `connect(client)`, reported as NOGQL1120. */
+  private takenMethods = new Set<string>();
   /** What each ad-hoc query's callback captures (see `adhocCaptures`). */
   private captures = new Map<string, string[]>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
@@ -6655,6 +6657,8 @@ export class ModuleAnalysis {
     // `startQuery(issue, n)`, `await api.fetch(issue, n)`: what the definition's callback
     // returns, read through consumer fragments its operation spreads.
     const use = this.definitionUse(call);
+    // `fetch(def)` after `const { fetch } = api`: reported where the method was taken (NOGQL1120).
+    if (!use && this.takenMethods.size && this.isTakenMethod(call.expression)) return { targets: EMPTY.targets, why: REPORTED };
     if (use) {
       if (use.kind === 'preload' || use.kind === 'watch') return EMPTY;
       if (!use.fn) return { targets: EMPTY.targets, why: REPORTED };
@@ -9602,6 +9606,7 @@ export class ModuleAnalysis {
     this.ran = true;
     const { accesses, bindings, stores, calls, flows, casts } = this.prepare();
     this.checkExecutorUses(accesses, bindings);
+    this.checkApiMethods(accesses, bindings);
 
     const { TypeFlags } = this.host.backend.sync;
     const objectLike = TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter;
@@ -10164,6 +10169,46 @@ export class ModuleAnalysis {
     };
     visit(this.sourceFile);
     return out.sort((a, b) => a.at - b.at);
+  }
+
+  /**
+   * `api.fetch`, `preload`, `watch` and `query` are compiled where they are called on
+   * what `connect(client)` returned: the definition they run (or the ad-hoc callback) is
+   * found at the call. A method taken off the object and called later is not seen as one.
+   */
+  private checkApiMethods(accesses: readonly Ast.Node[], bindings: readonly Ast.BindingElement[]): void {
+    const k = this.kind;
+    const methods = new Set(['fetch', 'preload', 'watch', 'query']);
+    const message = (name: string) =>
+      `Call ${name}() on what connect(client) returned, api.${name}(...), instead of taking it off the object: the compiler ` +
+      `finds what api.${name}() runs at that call, and what is read from its result would not be fetched otherwise.`;
+    for (const access of accesses) {
+      if (access.kind !== k.PropertyAccessExpression) continue;
+      const name = (access as Ast.PropertyAccessExpression).name.text;
+      if (!methods.has(name)) continue;
+      let callee: Ast.Node = access;
+      while (callee.parent && this.isWrapper(callee.parent)) callee = callee.parent;
+      if (callee.parent?.kind === k.CallExpression && same((callee.parent as Ast.CallExpression).expression, callee)) continue;
+      if (!this.facts.isApi(this.typeAt((access as Ast.PropertyAccessExpression).expression))) continue;
+      this.report('error', codes.apiMethodNotCalled, access, message(name));
+      const holder = callee.parent;
+      if (holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, callee)) this.takenMethods.add(keyOf(holder));
+    }
+    for (const binding of bindings) {
+      const name = this.nameOfProperty(binding.propertyName ?? binding.name);
+      if (!name || !methods.has(name) || binding.parent.kind !== k.ObjectBindingPattern) continue;
+      if (!this.facts.isApi(this.typeAt(binding.parent))) continue;
+      this.report('error', codes.apiMethodNotCalled, binding, message(name));
+      this.takenMethods.add(keyOf(binding));
+    }
+  }
+
+  /** Whether a callee names a method reported as taken off `connect(client)` (see `checkApiMethods`). */
+  private isTakenMethod(callee: Ast.Node): boolean {
+    const name = this.skipOuter(callee);
+    if (name.kind !== this.kind.Identifier) return false;
+    const declaration = this.declarationOf(name);
+    return !!declaration && this.takenMethods.has(keyOf(declaration));
   }
 
   /**

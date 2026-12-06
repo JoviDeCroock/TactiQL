@@ -2804,6 +2804,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "31:9 NOGQL1097",
           "32:31 NOGQL1098",
           "36:18 NOGQL1099",
+          "41:11 NOGQL1120",
+          "43:16 NOGQL1120",
           "7:61 NOGQL1092",
           "8:71 NOGQL1092",
           "9:55 NOGQL1091",
@@ -2812,6 +2814,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
       expect(message('NOGQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Without function calls."`);
       expect(message('NOGQL1095')).toMatchInlineSnapshot(`"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`);
+      // A method taken off connect(client): reported where it is taken; reads of what it returns stay quiet.
+      expect(message('NOGQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
       // The same query defined twice: project-wide, so in check().
       const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094');
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`

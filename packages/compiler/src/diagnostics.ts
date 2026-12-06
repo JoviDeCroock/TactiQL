@@ -91,6 +91,7 @@ export const codes = {
   adhocCallback: 'NOGQL1097',
   watchListener: 'NOGQL1098',
   streamUse: 'NOGQL1099',
+  apiMethodNotCalled: 'NOGQL1120',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -918,6 +919,21 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Loop over the events with for await',
         before: 'const events = api.subscription.todoAdded()[Symbol.asyncIterator]();\nconst { value } = await events.next();\nshow(value.text);',
         after: 'for await (const todo of api.subscription.todoAdded()) {\n  show(todo.text);\n  break;\n}',
+      },
+    ],
+  },
+  NOGQL1120: {
+    title: 'A method of connect(client) is not called on it',
+    explanation:
+      'The compiler finds the definition a call runs, and the callback of an ad-hoc query, at calls written as ' +
+      'api.fetch(definition, arg), api.preload(...), api.watch(...) and api.query(...). A method taken off the object ' +
+      '(const { fetch } = api, const load = api.fetch) and called later is a call the compiler does not see as one of ' +
+      'these, so what is read from its result would not be fetched.',
+    recipes: [
+      {
+        title: 'Call the method on what connect(client) returned',
+        before: 'const { fetch } = connect(client);\nconst todo = await fetch(todoById, id);',
+        after: 'const api = connect(client);\nconst todo = await api.fetch(todoById, id);',
       },
     ],
   },

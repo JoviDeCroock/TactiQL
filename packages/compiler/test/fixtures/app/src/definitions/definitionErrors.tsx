@@ -36,3 +36,10 @@ export async function byHand(client: Client) {
   const events = connect(client).subscription.todoAdded({ authorId: '1' })[Symbol.asyncIterator]();
   return (await events.next()).value?.text;
 }
+
+export async function taken(client: Client) {
+  const { fetch } = connect(client);
+  const api = connect(client);
+  const load = api.watch;
+  return [(await fetch(todo, 'a'))?.text, load];
+}
