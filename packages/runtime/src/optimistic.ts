@@ -183,6 +183,10 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
     if (nested && isObject(literal[name]) && isObject(value)) {
       const child = collect(literal[name], value, nested, out);
       if (child) entity.fields.set(name, new Ref(child));
+    } else if (isObject(value) && '__typename' in value && !isObject(literal[name])) {
+      // Written as `null`, the field selects only `__typename`: the object the server
+      // returned instead is not one the screen can show, so the query's data stays.
+      continue;
     } else {
       entity.fields.set(name, value);
     }
