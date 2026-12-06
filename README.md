@@ -52,6 +52,9 @@ npm install -D @nogql/cli @nogql/compiler @nogql/vite-plugin typescript
 npx nogql init            # writes nogql.config.ts for your schema.graphql, generates src/graphql.ts
 ```
 
+Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
+`pnpm exec nogql`): in a monorepo, the app's package, not the workspace root.
+
 ```ts
 // nogql.config.ts
 import { defineConfig } from '@nogql/compiler';
@@ -73,7 +76,8 @@ export default defineConfig({ plugins: [nogql(), react()] });
 ```
 
 Wrap the app in urql's `Provider` (re-exported from `@nogql/runtime/react`) and render
-components that call `startQuery()` under a `Suspense` boundary. Subscriptions need
+components that call `startQuery()` under a `Suspense` boundary and an error boundary: a
+first load that fails throws ([Refetching](#refetching) shows the boundary and its retry). Subscriptions need
 urql's `subscriptionExchange` in the client. For Preact, set
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
@@ -86,11 +90,50 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `output` | `src/graphql.ts` | The generated module you import `startQuery` and types from |
 | `tsconfig` | `tsconfig.json` | |
 | `backend` | `typescript`, else `tsrs` | Type checker to run on |
-| `runtime` | `@nogql/runtime/react` | |
+| `runtime` | `@nogql/runtime/react` | `@nogql/runtime/preact`, or a module of your own that exports the same functions and types |
 | `scalars` | `{}` | TypeScript types for custom scalars |
-| `persisted` | off | `true` or `{ manifest, stripDocuments }`, see below |
+| `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
+
+Paths in the config resolve against the config file's directory, also when the CLI is
+pointed at it with `--config path/to/nogql.config.ts`.
+
+### Without Vite
+
+`@nogql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack:
+it generates the schema module when the build starts, compiles the modules, fails the
+build on a diagnostic and writes the persisted manifest.
+
+```ts fragment
+// build.mjs
+import nogql from '@nogql/unplugin/esbuild';
+import { build } from 'esbuild';
+
+await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugins: [nogql()] });
+
+// rolldown.config.ts: import nogql from '@nogql/unplugin/rolldown'; plugins: [nogql()]
+// (also '@nogql/unplugin/rollup', '/webpack' and '/rspack')
+```
+
+Options: `config` (the config file), `root` (where to look for it; the bundler's working
+directory by default) and `production` (for `stripDocuments: 'production'`; by default
+webpack's and Rspack's `mode`, esbuild's `define` of `process.env.NODE_ENV`, else
+`NODE_ENV`). In watch mode, a change to a module also recompiles the modules whose
+queries include its reads.
+
+Without a bundler plugin API (`tsc`, a custom pipeline), compile the sources first:
+
+```sh
+nogql transform --out-dir build/src           # every module of the project, with source maps
+nogql transform src/App.tsx --stdout          # one module
+tsc -p tsconfig.json --noEmit && esbuild build/src/main.tsx --bundle --outdir dist
+```
+
+It writes every module of the project under the directory, keeping their paths relative
+to the root, and writes nothing when there is an error. A compiled TypeScript module
+starts with `// @ts-nocheck`: its reads use response keys the generated types do not
+name, so type-check the sources, not the output. `nogql persist` writes the manifest.
 
 ## The rules
 
@@ -215,8 +258,9 @@ query TodoPageQuery($status: Status, $limit: Int) {
 }
 ```
 
-Not allowed: function calls (`Number(x)`: convert where the value is made; a hook's
-parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from
+Not allowed: function calls (`Number(x)`: compute the value before `startQuery()`, as
+`const limit = Number(x)`, and pass `limit`; a hook's parameter may be any value,
+`useInbox(useDeferredValue(x))`), query data (`todo.id` from
 the same query: start a second query in a child that takes the id), and bindings
 reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
@@ -227,7 +271,17 @@ the component's own props, with literal defaults.
 import { startQuery } from './graphql';
 
 export function Limited({ limit }: { limit: string }) {
-  return startQuery().todos({ limit: Number(limit) }).length; // NOGQL1004: take a number prop
+  return startQuery().todos({ limit: Number(limit) }).length; // NOGQL1004: compute it first
+}
+```
+
+```tsx
+// src/Counted.tsx
+import { startQuery } from './graphql';
+
+export function Counted({ limit }: { limit: string }) {
+  const count = Number(limit);
+  return startQuery().todos({ limit: count }).length;
 }
 ```
 
@@ -558,10 +612,78 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
 - A hook can return the result, an event, a reducer's value or a function that calls
   the mutation (`return (text: string) => mutation.addTodo({ text })`); what its callers
   read from them is selected by the hook's operation (see [Data flows](#data-flows-the-compiler-follows)).
-- Mutations resolve to the root field and reject with urql's `CombinedError`.
-  Subscriptions follow the rules of hooks, return `undefined` until an event for the
+- Subscriptions follow the rules of hooks, return `undefined` until an event for the
   current variables arrives (never one from earlier variables), and throw errors
   while rendering, for an error boundary.
+
+### What a mutation call takes and returns
+
+`mutation.addTodo(args, options?)`:
+
+| | |
+| --- | --- |
+| `args` | The field's arguments; evaluated once, when the call runs |
+| `options.optimistic` | The values to show while it runs ([Optimistic updates](#optimistic-updates)) |
+| `options.context` | urql's operation context for this request (`fetchOptions`, `url`, `additionalTypenames`, ...) |
+| resolves to | The root field's value (`addTodo`'s `Todo`): what the code reads from it is selected |
+| rejects with | urql's `CombinedError`: a network error, or GraphQL errors (also with partial data); an `optimistic` value is taken back first |
+
+Calling it starts the request; nothing suspends and nothing re-renders for it. Show that
+it runs with React's `useTransition` or `useActionState`, which keep `pending` true until
+the async function settles:
+
+```tsx
+// src/AddButton.tsx
+import { useState, useTransition } from 'react';
+import { startMutation } from './graphql';
+
+export function AddButton({ text }: { text: string }) {
+  const mutation = startMutation();
+  const [pending, startTransition] = useTransition();
+  const [failure, setFailure] = useState<string>();
+  const add = () =>
+    startTransition(async () => {
+      try {
+        await mutation.addTodo({ text });
+        setFailure(undefined);
+      } catch (error) {
+        setFailure((error as Error).message);
+      }
+    });
+  return <button disabled={pending} onClick={add} title={failure}>{pending ? 'Adding…' : failure ? 'Retry' : 'Add'}</button>;
+}
+
+// src/AddForm.tsx
+import { useActionState } from 'react';
+import { startMutation } from './graphql';
+
+export function AddForm() {
+  const mutation = startMutation();
+  const [error, submit, pending] = useActionState(async (_: string | null, form: FormData) => {
+    try {
+      await mutation.addTodo({ text: String(form.get('text')) });
+      return null;
+    } catch (failure) {
+      return (failure as Error).message;
+    }
+  }, null);
+  return <form action={submit}><input name="text" /><button disabled={pending}>Add</button>{error && <p>{error}</p>}</form>;
+}
+```
+
+Preact has neither: keep a pending state (or a signal) around the call.
+
+```tsx fragment
+const [pending, setPending] = useState(false);
+const add = async () => {
+  setPending(true);
+  try {
+    await mutation.addTodo({ text });
+  } finally {
+    setPending(false);
+  }
+};
+```
 
 ### Optimistic updates
 
@@ -685,6 +807,65 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
 - You rarely need it after a mutation: lists that can contain what the mutation returns
   refetch by themselves ([the cache](#the-cache)).
 
+### When the first load fails
+
+A query's first load and a feed's first page have nothing to keep on screen: when they
+fail without data they throw, while rendering, to the nearest error boundary. Put one above
+the `Suspense` boundary of every component that starts a query, with a way to try again:
+rendering the children again mounts them anew, and they ask the server again.
+
+```tsx
+// src/ErrorBoundary.tsx
+import { Component, type ReactNode } from 'react';
+
+type Props = { children: ReactNode; fallback: (error: Error, retry: () => void) => ReactNode };
+
+export class ErrorBoundary extends Component<Props, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    const { error } = this.state;
+    return error ? this.props.fallback(error, () => this.setState({ error: null })) : this.props.children;
+  }
+}
+
+// src/InboxScreen.tsx
+import { Suspense } from 'react';
+import { ErrorBoundary } from './ErrorBoundary';
+import { Inbox } from './Inbox';
+
+export function InboxScreen() {
+  return (
+    <ErrorBoundary fallback={(error, retry) => <p>{error.message} <button onClick={retry}>Try again</button></p>}>
+      <Suspense fallback={<p>Loading…</p>}>
+        <Inbox onRefreshed={() => {}} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+```
+
+With Preact, the same class works (`Component` from `preact`), or `useErrorBoundary()`:
+
+```tsx fragment
+import { Suspense } from 'preact/compat';
+import { useErrorBoundary } from 'preact/hooks';
+
+export function InboxScreen() {
+  const [error, retry] = useErrorBoundary();
+  if (error) return <p>{error.message} <button onClick={retry}>Try again</button></p>;
+  return <Suspense fallback={<p>Loading…</p>}><Inbox /></Suspense>;
+}
+```
+
+The error is urql's `CombinedError`. A retry sends the request again; while the error is
+shown nothing is sent. Later failures (a refetch, a page after the first, new data after a
+mutation) never throw: they keep the data on screen and reject or set `error`.
+
+### Request policies
+
 `startQuery({ requestPolicy })` picks urql's request policy for the query:
 `'cache-first'` (the default), `'cache-and-network'` or `'network-only'`. It is the only
 option; it is passed through as written. With `'network-only'` and `'cache-and-network'`
@@ -711,7 +892,7 @@ import { TodoRow } from './TodoRow';
 export function AllTodos() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 10, after }),
-    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor ?? undefined : undefined),
   );
   return (
     <section>
@@ -755,7 +936,9 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   variables, computed for each page, so they must be known when a page is requested
   (NOGQL1004); conditions on them become `@include`.
 - The second function gets a page and its parameter and returns the next page's
-  parameter, or `undefined` when there is none. What it reads from the page is selected;
+  parameter, or `undefined` when there is none. `endCursor` is `String` (nullable) in
+  the Relay spec, and `null` is a parameter (the first page's `after`): write
+  `page.pageInfo.endCursor ?? undefined`. What it reads from the page is selected;
   keep it free of effects. Its parameter is the page's own parameter, so a fragment
   argument or a condition computed from it is a page variable too. Both functions are written inline (NOGQL1060) and start no
   other operation (NOGQL1061). The page parameter is a cursor, an offset or an id, never
@@ -789,7 +972,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
   Calls while one runs share it. When it fails it rejects, and the list stays as it was.
 - Costs: one request per page, and with urql's document cache a mutation that returns a
-  type the pages contain refetches every loaded page.
+  type the pages contain refetches every loaded page (see
+  [Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
 - To preload the first page outside a component, pass its artifact to `fetchQuery()` with
   the first page's variables, as `nogql print` lists them.
 
@@ -858,17 +1042,66 @@ spreads of different fragments (`<Child first={n} />` next to a `<Wrapper first=
 that renders `<Child first={first} />`), GraphQL cannot tell the fragments' variables
 are equal, so the native document uses the inline specializations there.
 
+## Coming from urql and Graphcache
+
+nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
+how the cache learns about a mutation.
+
+- **Instead of `cache.invalidate` and `updates`**: with urql's document cache
+  (`cacheExchange` from `@urql/core`) every query carries the object types its response
+  can contain, so a mutation that returns a `Todo` refetches every query and loaded page
+  that can contain one, also a list that was empty. `nogql print` lists each operation's
+  `# typenames`. A mutation that returns a scalar (`deleteTodo: Boolean`) names what it
+  changed: `mutation.deleteTodo({ id }, { context: { additionalTypenames: ['Todo'] } })`.
+  For anything else, `refetch(query)` where the query starts, and `optimistic` for what
+  should show before the server answers.
+- **Graphcache keeps working**: every selection has its key fields, so a mutation result
+  updates the objects it returns, and its `updates`, `optimistic` and `resolvers` configs
+  apply as before. It does not refetch by type: a list it does not update (an added or
+  removed item) needs `updates` or `refetch()`. A count or a list on a parent object
+  (`viewer.openCount`) refreshes only when the mutation's result selects it.
+- **`relayPagination()` and `startPages()` do not combine**: Graphcache answers each
+  page's query with every page merged, so the pages `startPages()` chains by their cursors
+  no longer hold what it asked for. Use `startPages()` on a field without
+  `relayPagination()`, and drop that field's resolver when moving a feed over.
+- **Refetching by type costs one request per loaded page**: a feed with 20 pages loaded
+  sends 20 requests after each mutation that returns its type. Keep
+  feeds that grow long on fields a frequent mutation does not return, or use Graphcache
+  for them, which updates objects in place without requests.
+- **Key fields** are one list for every type: `keyFields: ['id']` by default. A type keyed
+  by another field adds it to the list (`['id', 'slug']`: each type selects the names it
+  has), and `keyFields: false` selects only what the code reads (Graphcache then warns
+  about objects without a key). There is no per-type setting yet; Graphcache's own `keys`
+  config still decides how it identifies objects.
+
 ## Persisted operations
 
 Every operation has a stable id (SHA-256 of its document), sent to urql as
 `documentId`. The same reads always produce the same document and id. With
 `persisted` set, builds and `nogql persist` write the `{ id: document }` manifest for
-your server. `persisted: { stripDocuments: true }` removes the query text from
-production bundles, so clients send ids only, for queries, mutations and
-subscriptions alike (urql sends a `documentId` and no `query`). urql's development
-build checks the type of each operation against its document, which a stripped
-document does not have, so strip documents in production builds only; the Vite plugin
-keeps them in dev. To send ids while keeping documents for a normalized cache, use
+your server. `stripDocuments` removes the query text from the compiled modules, so
+clients send ids only, for queries, mutations and subscriptions alike (urql sends a
+`documentId` and no `query`):
+
+| `stripDocuments` | Vite dev server | Production build | Development build |
+| --- | --- | --- | --- |
+| `false` (default) | kept | kept | kept |
+| `'production'` | kept | stripped | kept |
+| `true` | kept | stripped | stripped |
+
+A build is a production build when Vite's `isProduction` is true (`vite build`, which
+sets `NODE_ENV=production` unless it is set to something else; SSR builds included);
+with `@nogql/unplugin` when the `production` option, webpack's or Rspack's `mode`,
+esbuild's `define` of `process.env.NODE_ENV` or else `NODE_ENV` says so; for
+`nogql transform` when `NODE_ENV` is `production`. A stripped operation only runs where
+`NODE_ENV` is `production`: urql's development build checks each operation against its
+document, so the runtime throws there, naming `NODE_ENV` and the fix. Prefer
+`'production'`.
+
+The manifest goes to `persisted.manifest`. When that path is inside the build's output
+directory or inside Vite's `public/`, Vite, Rollup and Rolldown emit it into the output as
+an asset instead (at the same path relative to it, in SSR builds too); esbuild and webpack
+write it to the path. To send ids while keeping documents for a normalized cache, use
 `@urql/exchange-persisted` with `generateHash: persistedHash`. With
 `fragmentArguments: 'native'` the id is the native document's, so a server must serve it
 from the manifest: one that registers the text a client sends on a miss would get the
@@ -886,12 +1119,15 @@ nogql print [files|names...]     the documents: variables, their source expressi
 nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  --brief: one row per read and operation (line, column, text, kind, operation, path)
 nogql persist [file]             write the persisted operations manifest
+nogql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 nogql explain [code]             explain a diagnostic and how to fix it
 nogql agents                     print the guide for coding agents
 ```
 
-Every command has `--help` with an example. Diagnostics print with a code frame and
-the fix:
+Every command has `--help` with an example. Run it in the package that has the config
+and depends on `@nogql/cli`; elsewhere it says where it looked and fails. `--config <file>`
+names the config (paths in it resolve against its directory), `--cwd <dir>` the directory
+to run in. Diagnostics print with a code frame and the fix:
 
 ```
 src/errors.ts:7:10 - error NOGQL1001: Cannot tell where "todo" comes from. ...
@@ -905,7 +1141,9 @@ help: Receive the data as a parameter instead of loading it some other way:
 
 With `--json`, a command prints exactly one JSON object on stdout, with `durationMs`,
 and nothing on stderr unless it failed to run. The exit code is 0 without errors, 1
-with errors, 2 for a usage or config problem.
+with errors, 2 for a usage or config problem. A usage or config problem is in the same
+envelope: `ok: false`, `operations: []` and one diagnostic whose `code` is `usage`,
+`config` or `internal`, with `range: null`.
 
 ```json
 { "version": 1, "ok": false,
@@ -921,7 +1159,10 @@ with errors, 2 for a usage or config problem.
 
 `related` points at a second place involved (the first of two conflicting spreads, the
 component that needs an argument); `fix` is present only when the fix is certain.
-`print --json` adds `document`, `variables: [{ name, type, expression }]` and
+`print --json` adds `document`, `variables: [{ name, type, expression }]` (the GraphQL
+type, and the source expression the value is computed from), `rootFields: [{ responseKey,
+field }]` (where each root field's data is in the response: aliased when it has
+arguments), `typenames` (the object types the response can contain) and
 `fragments: [{ name, file, function, readsFrom?, merged?, into? }]` to each operation: who
 contributes to it, down to the function (`readsFrom` names the hook whose query a caller's
 reads are merged into, `into` the operation or fragment a merged fragment's fields landed
@@ -1036,8 +1277,9 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | Package | |
 | --- | --- |
 | `@nogql/compiler` | Schema codegen, analysis, linking and code transform |
-| `@nogql/cli` | `nogql init`, `codegen`, `check`, `print`, `why`, `persist`, `explain`, `agents` |
+| `@nogql/cli` | `nogql init`, `codegen`, `check`, `print`, `why`, `persist`, `transform`, `explain`, `agents` |
 | `@nogql/vite-plugin` | Compiles modules in dev (with HMR across fragments and the argument check) and build |
+| `@nogql/unplugin` | The same for esbuild, Rollup, Rolldown, webpack and Rspack |
 | `@nogql/runtime` | Runs compiled operations on urql: `@nogql/runtime/react` for React, `@nogql/runtime/preact` for Preact |
 
 ## Development

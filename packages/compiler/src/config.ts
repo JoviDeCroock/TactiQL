@@ -8,7 +8,7 @@ export interface PersistedConfig {
   manifest?: string;
   /**
    * Drop the document text from compiled modules so only ids ship to the client.
-   * `'production'`: in production builds only (Vite's `mode`, webpack's `mode`, else
+   * `'production'`: in production builds only (Vite's `isProduction`, webpack's `mode`, else
    * `NODE_ENV`); `true`: in every build, development ones included; never in the Vite
    * dev server. Leave this off when a normalized cache needs the documents at runtime.
    */
