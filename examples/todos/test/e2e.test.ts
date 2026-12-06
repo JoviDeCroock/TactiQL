@@ -118,7 +118,12 @@ describe('example app, compiled by the vite plugin', () => {
     // Subscriptions start in the browser, not while rendering on the server.
     expect(html).toContain('Nothing added yet.');
 
-    expect(requests).toHaveLength(2);
+    // A custom hook with its own query: the fields its caller reads are fetched by the hook.
+    expect(html).toContain('Hello, <!-- -->Ada');
+    const viewer = requests.find((request) => request.query?.includes('query useViewerQuery'))!;
+    expect(viewer.query).toContain('fragment Header_useViewer on User');
+
+    expect(requests).toHaveLength(3);
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
@@ -127,6 +132,7 @@ describe('example app, compiled by the vite plugin', () => {
       'mutation TodoItem_toggleTodoMutation',
       'query SearchQuery',
       'query TodoListQuery',
+      'query useViewerQuery',
       'subscription LatestTodo_todoAddedSubscription',
       'subscription LatestTodo_todoAddedSubscription2',
     ]);
@@ -162,7 +168,7 @@ describe('example app, compiled by the vite plugin', () => {
 
     expect(html).toContain('Write the compiler');
     expect(html).toContain('User: Ada');
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
     for (const request of requests) {
       expect(request.query).toBeUndefined();
       expect(persisted.manifest[request.documentId!]).toMatch(/^query /);

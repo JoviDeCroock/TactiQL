@@ -1,5 +1,6 @@
 import { Suspense, useState } from 'react';
 import { AddTodo } from './AddTodo';
+import { Header } from './Header';
 import { LatestTodo } from './LatestTodo';
 import { Search } from './Search';
 import { TodoList } from './TodoList';
@@ -12,6 +13,9 @@ export function App() {
   return (
     <main>
       <h1>Todos</h1>
+      <Suspense fallback={null}>
+        <Header />
+      </Suspense>
       <label>
         Show{' '}
         <input type="number" min={1} max={5} value={limit} onChange={(event) => setLimit(Number(event.target.value))} />
