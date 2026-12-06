@@ -63,8 +63,10 @@ export function createServer(count = 7) {
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
     },
-    client(): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], fetch, preferGetMethod: false });
+    /** A client behind urql's document cache, or without a cache. */
+    client(cache = true): Client {
+      const exchanges = cache ? [cacheExchange, fetchExchange] : [fetchExchange];
+      return new Client({ url: 'http://localhost/graphql', exchanges, fetch, preferGetMethod: false });
     },
   };
   const rootValue = {
@@ -291,12 +293,107 @@ export function scenarios(view: View, bindings: Bindings): void {
     view.unmount();
   });
 
+  // Two components reading the same query: a custom hook such as `useViewer()` called in
+  // both, or two instances of one component. They share one request and both render.
+  const boundary = (key: string, child: unknown) => h(Suspense, { key, fallback: h(Fallback, null) }, child);
+
+  it('mounts two readers of one query under one Suspense boundary', async () => {
+    const server = createServer();
+    start(server, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]);
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
+    expect(server.responses).toBe(1);
+  });
+
+  it('mounts two readers of one query under separate Suspense boundaries', async () => {
+    const server = createServer();
+    start(server, [boundary('a', h(Todos, { limit: 2 })), boundary('b', h(Todos, { limit: 2 }))]);
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
+    expect(server.responses).toBe(1);
+  });
+
+  it('mounts three readers of one query', async () => {
+    const server = createServer();
+    start(server, [h(Todos, { key: 'a', limit: 2 }), boundary('b', h(Todos, { limit: 2 })), h(Todos, { key: 'c', limit: 2 })]);
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
+    expect(server.responses).toBe(1);
+  });
+
+  it('mounts readers of one query with different variables side by side', async () => {
+    const server = createServer();
+    start(server, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 3 }), h(Todos, { key: 'c', limit: 2 })]);
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2,t3t1,t2'));
+    expect(server.responses).toBe(2);
+  });
+
+  it('mounts a reader of a query inside a component that reads it too', async () => {
+    const server = createServer();
+    function Outer() {
+      const query = startQuery(todosQuery, { limit: 2 });
+      return h('div', null, h('p', null, query.todos.length), h(Todos, { limit: 2 }));
+    }
+    start(server, h(Outer, null));
+    await until(() => expect(view.text()).toBe('2t1,t2'));
+    expect(server.responses).toBe(1);
+  });
+
+  it('mounts two readers of one query with a client without a cache', async () => {
+    const server = createServer();
+    view.render(app(server.client(false), [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]));
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
+    await sleep(50);
+    expect(view.text()).toBe('t1,t2t1,t2');
+  });
+
+  it('refetches two mounted readers of one query with one request', async () => {
+    const server = createServer();
+    start(server, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]);
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
+    server.revise('!');
+    server.requests.length = 0;
+    await refetch(seen.query);
+    await until(() => expect(view.text()).toBe('t1!,t2!t1!,t2!'));
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('refreshes two readers of one query mounted in sequence from a shared request', async () => {
+    const server = createServer();
+    const client = start(server, h(Todos, { key: 'a', limit: 2 }));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    const target = seen.query;
+    view.render(app(client, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]));
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
+    await sleep(100);
+    expect(server.responses).toBe(1);
+    server.revise('!');
+    server.requests.length = 0;
+    await refetch(target);
+    await until(() => expect(view.text()).toBe('t1!,t2!t1!,t2!'));
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('a reader that unmounts while loading leaves nothing behind for a reader under another client', async () => {
+    const before = createServer();
+    before.delay = () => 30;
+    start(before, h(Todos, { limit: 2 }));
+    await until(() => expect(before.requests).toHaveLength(1));
+    view.unmount();
+    const after = createServer();
+    after.revise('!');
+    start(after, h(Todos, { limit: 2 }));
+    await until(() => expect(view.text()).toBe('t1!,t2!'));
+    await sleep(50);
+    expect(view.text()).toBe('t1!,t2!');
+    after.revise('?');
+    await refetch(seen.query);
+    await until(() => expect(view.text()).toBe('t1?,t2?'));
+  });
+
   it('keeps one urql context per request policy, and passes the policy on', async () => {
     const server = createServer();
     const client = start(server, h(Todos, { limit: 2, policy: 'network-only' }));
     await until(() => expect(view.text()).toBe('t1,t2'));
-    // urql's Suspense mode subscribes once to suspend and again when the component
-    // mounts; with network-only the second subscription fetches again (README, Refetching).
+    // The request a component suspends on and urql's hook subscribing when it mounts
+    // both go to the network with network-only (README, Refetching).
     await sleep(100);
     const requests = server.requests.length;
     // Rendering again with the same policy does not start the query over.

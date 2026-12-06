@@ -53,6 +53,34 @@ it('renders a compiled startQuery with @nogql/runtime/preact', { timeout: 5000 }
   expect(requests).toEqual([expect.objectContaining({ documentId: undefined, query: expect.stringContaining('query ViewerQuery') })]);
 });
 
+it('renders two readers of one query on the server with one request', { timeout: 5000 }, async () => {
+  let requests = 0;
+  const client = new Client({
+    url: 'http://localhost/graphql',
+    exchanges: [
+      cacheExchange,
+      subscriptionExchange({
+        enableAllOperations: true,
+        forwardSubscription: () => ({
+          subscribe(sink) {
+            requests++;
+            setTimeout(() => {
+              sink.next({ data: { viewer: { __typename: 'User', name: 'Ada' } } });
+              sink.complete();
+            });
+            return { unsubscribe() {} };
+          },
+        }),
+      }),
+    ],
+  });
+
+  const html = await renderToStringAsync(h(Provider, { value: client }, h('div', null, h(Viewer, null), h(Viewer, null))));
+
+  expect(html.replaceAll(/<!--\/?\$s-->/g, '')).toBe('<div><p>Signed in as Ada</p><p>Signed in as Ada</p></div>');
+  expect(requests).toBe(1);
+});
+
 describe('executors in the browser (Preact)', () => {
   const window = new Window({ url: 'http://localhost/' });
   const document = window.document as unknown as Document;

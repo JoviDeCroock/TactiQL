@@ -4,6 +4,7 @@ import { AddTodo } from './AddTodo';
 import { AllTodos } from './AllTodos';
 import { LatestTodo } from './LatestTodo';
 import { TodoList } from './TodoList';
+import { Avatar, Greeting } from './Viewer';
 
 export function App() {
   const [limit, setLimit] = useState(3);
@@ -12,6 +13,11 @@ export function App() {
   return (
     <main>
       <h1>Todos</h1>
+      <Suspense fallback={<p>Loading…</p>}>
+        <header>
+          <Avatar /> <Greeting />
+        </header>
+      </Suspense>
       <label>
         Show <input type="number" min={1} max={8} value={limit} onInput={(event) => setLimit(Number(event.currentTarget.value))} />
       </label>{' '}

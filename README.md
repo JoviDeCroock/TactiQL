@@ -626,8 +626,8 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
 `startQuery({ requestPolicy })` picks urql's request policy for the query:
 `'cache-first'` (the default), `'cache-and-network'` or `'network-only'`. It is the only
 option; it is passed through as written. With `'network-only'` and `'cache-and-network'`
-a component's first mount sends the query twice: urql's Suspense mode subscribes once to
-suspend and again when the component mounts, and both go to the network.
+a component's first mount sends the query twice: the request it suspends on and urql's
+hook subscribing when the component mounts both go to the network.
 
 ## Pagination
 
