@@ -168,6 +168,7 @@ the result (`const { status } = await mutation.toggleTodo({ id })`) so they are 
    goes. `nogql why <file>:<line>:<column>` explains one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not
    see: find the cast or `any` around it and type the value with the generated types.
+   `DataCloneError` in development: pass `unguarded(data)` (`@nogql/runtime`) to `structuredClone`.
 
 ## Commands
 

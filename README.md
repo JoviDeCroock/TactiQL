@@ -130,7 +130,8 @@ of returning `undefined`. That catches what static analysis cannot see, such as 
 cast through `any` or code outside the TypeScript project. It is off when
 `NODE_ENV` is `production`, so bundlers remove it; `setRuntimeGuard(false)` from
 `@nogql/runtime` turns it off. The wrapped data cannot be copied by the structured
-clone algorithm (`structuredClone`, `postMessage`, IndexedDB): pass
+clone algorithm (`structuredClone`, `postMessage`, IndexedDB), which throws
+`DataCloneError: #<Object> could not be cloned` in development only: pass
 `unguarded(todo)` from `@nogql/runtime` to those, which is the data itself.
 
 ## Queries
