@@ -136,12 +136,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Field with arguments read without calling it',
     explanation:
       'Fields with arguments are methods in the generated types, because the arguments are part of what is fetched. The ' +
-      'compiler aliases each call by its arguments, so the same field can be read with different arguments in one query.',
+      'compiler aliases each call by its arguments, so the same field can be read with different arguments in one query. ' +
+      'A field that cannot be null and whose arguments are all optional is also a plain property (read with no arguments); ' +
+      'one that can be null is only a method: call it with no arguments, `todo.note()`.',
     recipes: [
       {
         title: 'Call the field, with its arguments or none',
-        before: 'todo.comments.length',
-        after: 'todo.comments({ first: 2 }).length',
+        before: 'user.avatar',
+        after: 'user.avatar({ size: 64 })',
       },
     ],
   },
@@ -377,13 +379,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL1016: {
     title: 'Field with arguments read as a plain property through a structural type',
     explanation:
-      'Schema data passed where a structural type (`{ comments: Comment[] }`) is expected selects the fields that type ' +
-      'names. A field that takes arguments has no single value to select without them, so it cannot be read as a property.',
+      'Schema data passed where a structural type (`{ avatar: string }`) is expected selects the fields that type ' +
+      'names. A field with a required argument, or a nullable one with arguments, has no single value to select without ' +
+      'them, so it cannot be read as a property.',
     recipes: [
       {
         title: 'Call the field where the data is, and pass the result',
-        before: '<Comments todo={todo} />\n// function Comments(props: { todo: { comments: { body: string }[] } })',
-        after: '<Comments comments={todo.comments({ first: 10 })} />\n// function Comments(props: { comments: { body: string }[] })',
+        before: '<Avatar user={user} />\n// function Avatar(props: { user: { avatar: string | null } })',
+        after: '<Avatar src={user.avatar({ size: 64 })} />\n// function Avatar(props: { src: string | null })',
       },
     ],
   },

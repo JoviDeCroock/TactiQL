@@ -53,11 +53,16 @@ export class TypeFacts {
     this.generatedPath = generatedPath;
   }
 
-  /** Whether a type is an array or tuple type. */
+  /**
+   * Whether a type is an array or tuple type, also intersected with a function (a list
+   * field whose arguments are optional, `$Field<readonly Comment[], ...>`).
+   */
   isList(type: Sync.Type): boolean {
     let list = this.lists.get(type.id);
     if (list === undefined) {
-      list = this.checker.isArrayType(type) || this.checker.isTupleType(type);
+      list = type.flags & this.backend.sync.TypeFlags.Intersection
+        ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isList(member))
+        : this.checker.isArrayType(type) || this.checker.isTupleType(type);
       this.lists.set(type.id, list);
     }
     return list;

@@ -46,7 +46,7 @@ describe('nogql CLI', () => {
     const fixable = json.diagnostics.find((diagnostic: { fix?: unknown }) => diagnostic.fix);
     expect(fixable).toMatchObject({
       code: 'NOGQL1002',
-      fix: { description: 'Call comments() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
+      fix: { description: 'Call note() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
     });
     const conflict = json.diagnostics.find(
       (diagnostic: { code: string; file: string }) => diagnostic.code === 'NOGQL2005' && diagnostic.file === 'src/argErrors.tsx',

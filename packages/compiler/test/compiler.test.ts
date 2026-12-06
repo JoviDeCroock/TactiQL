@@ -1775,7 +1775,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "9:18 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "save" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "16:19 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "C" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "22:24 NOGQL1007: Cannot see what "props.extra" passes as "todo" here, so the fields read from it cannot be added to the query. Pass "todo" explicitly after the spread.",
-          "39:27 NOGQL1016: "todo" is passed where "comments" is read as a plain property, but comments takes arguments. Call comments({ ... }) here and pass the result instead.",
           "39:42 NOGQL1017: The type "todo" is passed as nests deeper than the compiler follows (it may be recursive). Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.",
           "38:17 NOGQL1007: Cannot see what reads the Todo data assigned here: "holder.todo" is a property, and reads of a property cannot be followed back to what is assigned to it. Keep the id instead (in state, a ref or a store) and look the object up in the current query data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow.",
         ]
@@ -2980,6 +2979,19 @@ describe('schema module', () => {
 
       "
     `);
+  });
+
+  it('types a non-null field whose arguments are all optional as its value and a method, and others as methods', () => {
+    const code = generate(`
+      type Query { country(code: ID!): Country }
+      type Country { name(lang: String): String!, states(first: Int = 10): [State!]!, note(lang: String): String, flag(size: Int!): String! }
+      type State { code: String! }
+    `);
+    expect(code).toContain('  readonly name: $Field<string, { lang?: string | null }>;');
+    expect(code).toContain('  readonly states: $Field<readonly State[], { first?: number | null }>;');
+    expect(code).toContain('  note(args?: { lang?: string | null }): string | null;');
+    expect(code).toContain('  flag(args: { size: number }): string;');
+    expect(code).toContain('type $Field<T, Args> = T & ((args?: Args) => T);');
   });
 
   it('names generated identifiers so that no schema type can shadow them', () => {

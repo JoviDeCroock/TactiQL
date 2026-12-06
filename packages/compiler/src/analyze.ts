@@ -678,6 +678,9 @@ const shortHash = (text: string): string => createHash('sha256').update(text).di
 /** Whether a field argument may be left out: nullable, or with a default. */
 const isOptionalArgument = (arg: GraphQLArgument): boolean => !isNonNullType(arg.type) || arg.default !== undefined;
 
+/** A non-null field whose arguments are all optional, read as a property: the field with no arguments (see codegen's `$Field`). */
+const readableWithout = (field: GraphQLField<unknown, unknown>): boolean => isNonNullType(field.type) && field.args.every(isOptionalArgument);
+
 /** A field argument's schema default, printed as GraphQL. */
 function printDefault(arg: GraphQLArgument): string | undefined {
   if (arg.default?.literal) return print(arg.default.literal);
@@ -1070,7 +1073,7 @@ export class ModuleAnalysis {
     let list = this.propertyTypes.get(key);
     if (list === undefined) {
       const value = this.withoutNullishType(type);
-      list = this.checker.isArrayType(value) || this.checker.isTupleType(value) ? value : null;
+      list = this.facts.isList(value) ? value : null;
       this.propertyTypes.set(key, list);
     }
     return list !== null;
@@ -5785,13 +5788,17 @@ export class ModuleAnalysis {
       for (const set of sets) {
         const definition = this.schema.field(set.type, fieldName)!;
         let args: readonly Argument[] = known?.args ?? [];
-        if (definition.args.length && !known) {
-          if (!call) {
-            this.report('error', codes.argsNotCalled, access,
-              `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).`, this.callFix(definition, access));
-            this.rejectedFields.add(keyOf(access));
-            continue;
-          }
+        if (definition.args.length && !known && !call && !readableWithout(definition)) {
+          this.report('error', codes.argsNotCalled, access,
+            `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).` +
+            (definition.args.every(isOptionalArgument)
+              ? ` Its arguments are optional, but it can be null, so reading it without a call would lose that: ${fieldName}() reads it with none.`
+              : ''),
+            this.callFix(definition, access));
+          this.rejectedFields.add(keyOf(access));
+          continue;
+        }
+        if (definition.args.length && !known && call) {
           const printed = this.fieldArguments(definition, call, target.root);
           if (printed === undefined) {
             this.rejectedFields.add(keyOf(access));
@@ -8835,7 +8842,7 @@ export class ModuleAnalysis {
     const { TypeFlags, IndexKind } = this.host.backend.sync;
     const base = this.withoutNullish(this.constraintOf(type));
     if (depth > 3 || !(base.flags & TypeFlags.Object)) return [];
-    if (this.checker.isArrayType(base) || this.checker.isTupleType(base)) {
+    if (this.facts.isList(base)) {
       const item = this.checker.getIndexTypeOfType(base, IndexKind.Number);
       return item ? this.heldCallbackPaths(item, depth + 1).map((path) => [ELEMENT, ...path]) : [];
     }
@@ -9058,7 +9065,7 @@ export class ModuleAnalysis {
       if (!type) return undefined;
       type = this.withoutNullish(this.constraintOf(type));
       if (segment !== ELEMENT) type = this.checker.getTypeOfPropertyOfType(type, segment);
-      else type = this.checker.isArrayType(type) || this.checker.isTupleType(type) ? this.checker.getIndexTypeOfType(type, this.host.backend.sync.IndexKind.Number) : undefined;
+      else type = this.facts.isList(type) ? this.checker.getIndexTypeOfType(type, this.host.backend.sync.IndexKind.Number) : undefined;
     }
     return type;
   }
@@ -9317,7 +9324,7 @@ export class ModuleAnalysis {
         if (name === '__typename') this.selectField(targets, typenames, name, site, undefined, property);
         return;
       }
-      if (definition.args.length) {
+      if (definition.args.length && !readableWithout(definition)) {
         this.report('error', codes.structuralArguments, site,
           `"${this.text(site)}" is passed where "${name}" is read as a plain property, but ${name} takes arguments. ` +
           `Call ${name}({ ... }) here and pass the result instead.`);

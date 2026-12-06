@@ -27,12 +27,13 @@ describe('diagnostics', () => {
   afterAll(() => compiler.close());
 
   it('carry a title and the recipe, and a fix where it is certain', () => {
-    const [comments, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
-    expect(comments).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
-    expect(comments!.help).toContain('todo.comments({ first: 2 }).length');
+    const [note, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
+    expect(note).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
+    expect(note!.message).toContain('Its arguments are optional, but it can be null');
+    expect(note!.help).toContain('user.avatar({ size: 64 })');
     const source = readFileSync(file('uncalled.ts'), 'utf8');
-    const [edit] = comments!.fix!.edits;
-    expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.comments().length;');
+    const [edit] = note!.fix!.edits;
+    expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.note().length;');
     // `avatar(size: Int!)` needs a value the compiler cannot pick.
     expect(avatar).toMatchObject({ code: 'NOGQL1002' });
     expect(avatar!.fix).toBeUndefined();

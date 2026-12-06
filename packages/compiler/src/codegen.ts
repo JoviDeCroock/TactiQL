@@ -188,8 +188,17 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     );
   };
 
+  // A non-null field whose arguments are all optional is also its value read without
+  // arguments (`country.name`, `todo.comments.length`); a nullable one stays a method,
+  // since `T & function` would lose its null.
+  let optionalFields = false;
   const field = (def: GraphQLField<unknown, unknown>): string => {
     const comment = doc(def.description, def.deprecationReason, '  ');
+    if (def.args.length && isNonNullType(def.type) && def.args.every(isOptionalInput)) {
+      optionalFields = true;
+      const members = def.args.map((arg) => `${arg.name}?: ${input(arg.type)}`);
+      return `${comment}  readonly ${def.name}: $Field<${output(def.type)}, { ${members.join('; ')} }>;\n`;
+    }
     if (def.args.length) return `${comment}  ${def.name}(${args(def.args)}): ${output(def.type)};\n`;
     return `${comment}  readonly ${def.name}: ${output(def.type)};\n`;
   };
@@ -245,6 +254,11 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       }
       out += '}\n\n';
     }
+  }
+
+  if (optionalFields) {
+    out += '/** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */\n';
+    out += 'type $Field<T, Args> = T & ((args?: Args) => T);\n\n';
   }
 
   if (model.queryType) {

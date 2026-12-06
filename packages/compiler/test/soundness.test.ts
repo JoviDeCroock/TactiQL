@@ -286,6 +286,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('columns.ts', 'Named')).value).toEqual([[false, 1]]);
   });
 
+  it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
+    const { optionalArgs_PlainQuery: plain } = documents('optionalArgs.ts');
+    expect(plain).toContain('    comments {\n      __typename\n      body\n    }');
+    expect(plain).toContain('comments_cfae54d3: comments(first: 1)');
+    expect((await run('optionalArgs.ts', 'Plain')).value).toEqual([2, 1, 2, ['comment 0', 'comment 1']]);
+  });
+
   it('reads signals where the query starts, guards included, with the check on', async () => {
     const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
     const peeked = await run('signals.ts', 'Peeked', signal(2), signal(true));
