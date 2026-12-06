@@ -329,8 +329,10 @@ describe('nogql agents', () => {
     expect(stdout).not.toContain('<!-- nogql:recipes -->');
     // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
     // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
-    // filter, rows that run a mutation) with the Pages contract; keep it near this size.
-    expect(stdout.split('\n').length).toBeLessThanOrEqual(385);
+    // filter, rows that run a mutation) with the Pages contract. Then queries outside
+    // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
+    // Keep it near this size.
+    expect(stdout.split('\n').length).toBeLessThanOrEqual(432);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {

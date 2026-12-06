@@ -214,7 +214,7 @@ describe('documented patterns compile and print the documents shown', () => {
   const sections = headings(readme).filter((heading) => showsCode(readme, heading));
   it('compiles every section of the README that shows code', () => {
     expect(sections).toEqual(
-      expect.arrayContaining([undefined, '## Setup', '## Queries', '## Patterns', '## Mutations and subscriptions', '## Fragment arguments', '## Refetching', '## Pagination']),
+      expect.arrayContaining([undefined, '## Setup', '## Queries', '## Patterns', '## Mutations and subscriptions', '## Fragment arguments', '## Refetching', '## Pagination', '## Queries outside components']),
     );
   });
   it.each(sections.map((heading) => [heading ?? 'the introduction', heading]))('README: %s', (_, heading) => {
