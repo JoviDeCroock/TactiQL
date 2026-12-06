@@ -70,6 +70,8 @@ type Mutation {
   addTodo(text: String!, done: Boolean! = true): Todo!
   updateTodo(input: TodoInput!): Todo
   clearCompleted: Int!
+  pin(id: ID!): Node
+  addTodos(texts: [String!]!): [Todo!]!
 }
 
 type Subscription {

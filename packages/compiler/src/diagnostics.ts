@@ -74,6 +74,12 @@ export const codes = {
   pageReadsNothing: 'NOGQL1064',
   pageParameterData: 'NOGQL1065',
   refetchTarget: 'NOGQL1066',
+  optimisticLiteral: 'NOGQL1070',
+  optimisticKey: 'NOGQL1071',
+  optimisticTypename: 'NOGQL1072',
+  optimisticArguments: 'NOGQL1073',
+  optimisticList: 'NOGQL1074',
+  optimisticTarget: 'NOGQL1075',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -630,6 +636,98 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         after:
           'function TodoList({ todos, onRefresh }: { todos: Todo[]; onRefresh: () => void }) {\n' +
           '  return <button onClick={onRefresh}>Refresh</button>;\n}\n// in the parent: <TodoList todos={query.todos()} onRefresh={() => refetch(query)} />',
+      },
+    ],
+  },
+  NOGQL1070: {
+    title: 'The optimistic value is not an object literal the compiler can read',
+    explanation:
+      'Every field written in an optimistic value is selected by the mutation, so the server answers with its own value for ' +
+      'each of them, and the runtime finds each object written in it by its key fields. The compiler has to see the fields: ' +
+      'a variable, a spread or a computed key hides them. A spread would also show everything else the object has.',
+    recipes: [
+      {
+        title: 'Write the fields that change, and the id',
+        before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { ...todo, done: !todo.done } })",
+        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: !todo.done } })",
+      },
+      {
+        title: 'Write the literal in the call instead of a variable',
+        before: "const optimistic = { id: todo.id, done: true };\nmutation.toggleTodo({ id: todo.id }, { optimistic })",
+        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
+      },
+    ],
+  },
+  NOGQL1071: {
+    title: 'An object in the optimistic value has no key fields',
+    explanation:
+      'An optimistic value changes objects that are already on screen, found by their key fields (the keyFields config, `id` ' +
+      'by default). Without them it would change nothing, and an object that is being created has no id yet: adding to a ' +
+      'list cannot be shown optimistically, lists refresh when the mutation returns.',
+    recipes: [
+      {
+        title: 'Write the id of the object that changes',
+        before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { text } })",
+        after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
+      },
+      {
+        title: 'Leave out an object that is being created',
+        before: "mutation.addTodo({ text }, { optimistic: { text, done: false } })",
+        after: "mutation.addTodo({ text })",
+      },
+    ],
+  },
+  NOGQL1072: {
+    title: 'The optimistic value does not say which type its object is',
+    explanation:
+      'When the mutation returns an interface or a union, the object could be any of its types, and two types can share an ' +
+      'id. The runtime finds the objects to change by typename and key fields, so a value for an abstract type writes its ' +
+      '`__typename`, as a string literal of one of the possible types.',
+    recipes: [
+      {
+        title: 'Write the __typename',
+        before: "mutation.pin({ id: item.id }, { optimistic: { id: item.id, pinned: true } })",
+        after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
+      },
+    ],
+  },
+  NOGQL1073: {
+    title: 'A field with arguments is in the optimistic value',
+    explanation:
+      'A field that takes arguments has a value per set of arguments, and an optimistic value has no way to say which one it ' +
+      'changes. The field shows its new value when the mutation returns.',
+    recipes: [
+      {
+        title: 'Leave the field out',
+        before: "{ optimistic: { id: todo.id, done: true, comments: [] } }",
+        after: "{ optimistic: { id: todo.id, done: true } }",
+      },
+    ],
+  },
+  NOGQL1074: {
+    title: 'The optimistic value adds to, removes from or replaces a list',
+    explanation:
+      'An optimistic value changes objects on screen, found by their key fields. Lists cannot be patched that way: adding, ' +
+      'removing or reordering items needs to know which lists hold them and where. Lists refresh when the mutation returns. ' +
+      'Changing an object that is in a list works: write that object as the value of a mutation that returns it.',
+    recipes: [
+      {
+        title: 'Leave the list out, or change the objects in it',
+        before: "mutation.clearCompleted({}, { optimistic: { todos: [] } })",
+        after: "mutation.clearCompleted({})",
+      },
+    ],
+  },
+  NOGQL1075: {
+    title: 'The optimistic value names a field the result does not have',
+    explanation:
+      'An optimistic value is shaped like the mutation\'s result: the object it returns, with the fields that change. A ' +
+      'mutation that returns a scalar has no object to show, and a field its type does not have cannot be shown either.',
+    recipes: [
+      {
+        title: 'Write fields of the type the mutation returns',
+        before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, isDone: true } })",
+        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
       },
     ],
   },

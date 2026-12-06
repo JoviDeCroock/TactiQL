@@ -18,8 +18,9 @@ declare module '@nogql/runtime/react' {
     readonly error: Error | undefined;
     loadMore(): Promise<void>;
   }
-  export interface MutationOptions {
+  export interface MutationOptions<Optimistic = never> {
     context?: object;
+    optimistic?: Optimistic;
   }
   export interface SubscriptionOptions {
     pause?: boolean;

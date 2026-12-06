@@ -200,6 +200,14 @@ export interface OperationIR {
   end: number;
   /** Offset right after the callee, where the compiled arguments get written. */
   argsStart: number;
+  /** How the runtime finds the objects of a mutation's optimistic value (see optimistic.ts). */
+  optimistic?: OptimisticShape | undefined;
+}
+
+/** What the runtime gets for each object written in an optimistic value: its typenames' key fields, and its nested objects. */
+export interface OptimisticShape {
+  keys: Record<string, readonly string[]>;
+  fields?: Record<string, OptimisticShape>;
 }
 
 /** The local binding compiled code declares for an operation's artifact. */
