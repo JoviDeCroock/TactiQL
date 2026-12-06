@@ -829,7 +829,7 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   `await refetch(query)`, `query` is still the data of the render that called it.
 - When it fails, the promise rejects with a `QueryError` (urql's `CombinedError`) and the
   last good data stays. Only a first load throws, to a `QueryBoundary`; its retry (or
-  mounting the component again) sends the request again.
+  mounting the component again a moment later) sends the request again.
 - A result with errors is a failure, also when it has partial data (a field's resolver
   threw): it never replaces data already on screen, whether it answers a refetch, new data
   after a mutation, or a page. A first load with errors throws, with partial data too,
@@ -869,7 +869,9 @@ export function InboxScreen() {
 - `pending` shows while a query below loads for the first time. `fallback` is an element,
   or a function of the error and `retry`: `retry` renders the children again, and the
   queries that failed ask the server again, once per retry. While the error shows, nothing
-  is sent.
+  is sent. For a second, every render that asks hands out the same failure (React may yield
+  in the middle of a render and render again); after that, mounting the component again, or
+  resetting an error boundary of another kind, asks again too.
 - It handles every error thrown below it, not only query errors: a boundary that let some
   through would surprise. Nest one around a part of the page to keep its failures there.
   It is the same for React and Preact.
