@@ -1,0 +1,1842 @@
+{
+ "CharacterList_feedPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"\"},\"page\":1}": {
+  "data": {
+   "characters_3a58ea56": {
+    "__typename": "Characters",
+    "info": {
+     "__typename": "Info",
+     "count": 826,
+     "next": 2
+    },
+    "results": [
+     {
+      "__typename": "Character",
+      "id": "1",
+      "image": "https://rickandmortyapi.com/api/character/avatar/1.jpeg",
+      "name": "Rick Sanchez",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "2",
+      "image": "https://rickandmortyapi.com/api/character/avatar/2.jpeg",
+      "name": "Morty Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "3",
+      "image": "https://rickandmortyapi.com/api/character/avatar/3.jpeg",
+      "name": "Summer Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "4",
+      "image": "https://rickandmortyapi.com/api/character/avatar/4.jpeg",
+      "name": "Beth Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "5",
+      "image": "https://rickandmortyapi.com/api/character/avatar/5.jpeg",
+      "name": "Jerry Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "6",
+      "image": "https://rickandmortyapi.com/api/character/avatar/6.jpeg",
+      "name": "Abadango Cluster Princess",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "7",
+      "image": "https://rickandmortyapi.com/api/character/avatar/7.jpeg",
+      "name": "Abradolf Lincler",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "8",
+      "image": "https://rickandmortyapi.com/api/character/avatar/8.jpeg",
+      "name": "Adjudicator Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "9",
+      "image": "https://rickandmortyapi.com/api/character/avatar/9.jpeg",
+      "name": "Agency Director",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "10",
+      "image": "https://rickandmortyapi.com/api/character/avatar/10.jpeg",
+      "name": "Alan Rails",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "11",
+      "image": "https://rickandmortyapi.com/api/character/avatar/11.jpeg",
+      "name": "Albert Einstein",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "12",
+      "image": "https://rickandmortyapi.com/api/character/avatar/12.jpeg",
+      "name": "Alexander",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "13",
+      "image": "https://rickandmortyapi.com/api/character/avatar/13.jpeg",
+      "name": "Alien Googah",
+      "species": "Alien",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "14",
+      "image": "https://rickandmortyapi.com/api/character/avatar/14.jpeg",
+      "name": "Alien Morty",
+      "species": "Alien",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "15",
+      "image": "https://rickandmortyapi.com/api/character/avatar/15.jpeg",
+      "name": "Alien Rick",
+      "species": "Alien",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "16",
+      "image": "https://rickandmortyapi.com/api/character/avatar/16.jpeg",
+      "name": "Amish Cyborg",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "17",
+      "image": "https://rickandmortyapi.com/api/character/avatar/17.jpeg",
+      "name": "Annie",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "18",
+      "image": "https://rickandmortyapi.com/api/character/avatar/18.jpeg",
+      "name": "Antenna Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "19",
+      "image": "https://rickandmortyapi.com/api/character/avatar/19.jpeg",
+      "name": "Antenna Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "20",
+      "image": "https://rickandmortyapi.com/api/character/avatar/20.jpeg",
+      "name": "Ants in my Eyes Johnson",
+      "species": "Human",
+      "status": "unknown"
+     }
+    ]
+   }
+  }
+ },
+ "CharacterList_feedPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"\"},\"page\":2}": {
+  "data": {
+   "characters_3a58ea56": {
+    "__typename": "Characters",
+    "info": {
+     "__typename": "Info",
+     "count": 826,
+     "next": 3
+    },
+    "results": [
+     {
+      "__typename": "Character",
+      "id": "21",
+      "image": "https://rickandmortyapi.com/api/character/avatar/21.jpeg",
+      "name": "Aqua Morty",
+      "species": "Humanoid",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "22",
+      "image": "https://rickandmortyapi.com/api/character/avatar/22.jpeg",
+      "name": "Aqua Rick",
+      "species": "Humanoid",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "23",
+      "image": "https://rickandmortyapi.com/api/character/avatar/23.jpeg",
+      "name": "Arcade Alien",
+      "species": "Alien",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "24",
+      "image": "https://rickandmortyapi.com/api/character/avatar/24.jpeg",
+      "name": "Armagheadon",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "25",
+      "image": "https://rickandmortyapi.com/api/character/avatar/25.jpeg",
+      "name": "Armothy",
+      "species": "unknown",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "26",
+      "image": "https://rickandmortyapi.com/api/character/avatar/26.jpeg",
+      "name": "Arthricia",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "27",
+      "image": "https://rickandmortyapi.com/api/character/avatar/27.jpeg",
+      "name": "Artist Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "28",
+      "image": "https://rickandmortyapi.com/api/character/avatar/28.jpeg",
+      "name": "Attila Starwar",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "29",
+      "image": "https://rickandmortyapi.com/api/character/avatar/29.jpeg",
+      "name": "Baby Legs",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "30",
+      "image": "https://rickandmortyapi.com/api/character/avatar/30.jpeg",
+      "name": "Baby Poopybutthole",
+      "species": "Poopybutthole",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "31",
+      "image": "https://rickandmortyapi.com/api/character/avatar/31.jpeg",
+      "name": "Baby Wizard",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "32",
+      "image": "https://rickandmortyapi.com/api/character/avatar/32.jpeg",
+      "name": "Bearded Lady",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "33",
+      "image": "https://rickandmortyapi.com/api/character/avatar/33.jpeg",
+      "name": "Beebo",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "34",
+      "image": "https://rickandmortyapi.com/api/character/avatar/34.jpeg",
+      "name": "Benjamin",
+      "species": "Poopybutthole",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "35",
+      "image": "https://rickandmortyapi.com/api/character/avatar/35.jpeg",
+      "name": "Bepisian",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "36",
+      "image": "https://rickandmortyapi.com/api/character/avatar/36.jpeg",
+      "name": "Beta-Seven",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "37",
+      "image": "https://rickandmortyapi.com/api/character/avatar/37.jpeg",
+      "name": "Beth Sanchez",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "38",
+      "image": "https://rickandmortyapi.com/api/character/avatar/38.jpeg",
+      "name": "Beth Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "39",
+      "image": "https://rickandmortyapi.com/api/character/avatar/39.jpeg",
+      "name": "Beth Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "40",
+      "image": "https://rickandmortyapi.com/api/character/avatar/40.jpeg",
+      "name": "Beth's Mytholog",
+      "species": "Mythological Creature",
+      "status": "Dead"
+     }
+    ]
+   }
+  }
+ },
+ "CharacterList_feedPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"Dead\"},\"page\":1}": {
+  "data": {
+   "characters_3a58ea56": {
+    "__typename": "Characters",
+    "info": {
+     "__typename": "Info",
+     "count": 287,
+     "next": 2
+    },
+    "results": [
+     {
+      "__typename": "Character",
+      "id": "8",
+      "image": "https://rickandmortyapi.com/api/character/avatar/8.jpeg",
+      "name": "Adjudicator Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "9",
+      "image": "https://rickandmortyapi.com/api/character/avatar/9.jpeg",
+      "name": "Agency Director",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "10",
+      "image": "https://rickandmortyapi.com/api/character/avatar/10.jpeg",
+      "name": "Alan Rails",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "11",
+      "image": "https://rickandmortyapi.com/api/character/avatar/11.jpeg",
+      "name": "Albert Einstein",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "12",
+      "image": "https://rickandmortyapi.com/api/character/avatar/12.jpeg",
+      "name": "Alexander",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "16",
+      "image": "https://rickandmortyapi.com/api/character/avatar/16.jpeg",
+      "name": "Amish Cyborg",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "25",
+      "image": "https://rickandmortyapi.com/api/character/avatar/25.jpeg",
+      "name": "Armothy",
+      "species": "unknown",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "31",
+      "image": "https://rickandmortyapi.com/api/character/avatar/31.jpeg",
+      "name": "Baby Wizard",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "32",
+      "image": "https://rickandmortyapi.com/api/character/avatar/32.jpeg",
+      "name": "Bearded Lady",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "33",
+      "image": "https://rickandmortyapi.com/api/character/avatar/33.jpeg",
+      "name": "Beebo",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "40",
+      "image": "https://rickandmortyapi.com/api/character/avatar/40.jpeg",
+      "name": "Beth's Mytholog",
+      "species": "Mythological Creature",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "43",
+      "image": "https://rickandmortyapi.com/api/character/avatar/43.jpeg",
+      "name": "Big Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "44",
+      "image": "https://rickandmortyapi.com/api/character/avatar/44.jpeg",
+      "name": "Body Guard Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "52",
+      "image": "https://rickandmortyapi.com/api/character/avatar/52.jpeg",
+      "name": "Blue Footprint Guy",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "55",
+      "image": "https://rickandmortyapi.com/api/character/avatar/55.jpeg",
+      "name": "Boobloosian",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "56",
+      "image": "https://rickandmortyapi.com/api/character/avatar/56.jpeg",
+      "name": "Bootleg Portal Chemist Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "59",
+      "image": "https://rickandmortyapi.com/api/character/avatar/59.jpeg",
+      "name": "Brad Anderson",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "60",
+      "image": "https://rickandmortyapi.com/api/character/avatar/60.jpeg",
+      "name": "Calypso",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "61",
+      "image": "https://rickandmortyapi.com/api/character/avatar/61.jpeg",
+      "name": "Campaign Manager Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "62",
+      "image": "https://rickandmortyapi.com/api/character/avatar/62.jpeg",
+      "name": "Canklanker Thom",
+      "species": "Alien",
+      "status": "Dead"
+     }
+    ]
+   }
+  }
+ },
+ "CharacterPageQuery {\"id\":\"1\"}": {
+  "data": {
+   "character_ddac779b": {
+    "__typename": "Character",
+    "episode": [
+     {
+      "__typename": "Episode",
+      "id": "1",
+      "episode": "S01E01",
+      "name": "Pilot"
+     },
+     {
+      "__typename": "Episode",
+      "id": "2",
+      "episode": "S01E02",
+      "name": "Lawnmower Dog"
+     },
+     {
+      "__typename": "Episode",
+      "id": "3",
+      "episode": "S01E03",
+      "name": "Anatomy Park"
+     },
+     {
+      "__typename": "Episode",
+      "id": "4",
+      "episode": "S01E04",
+      "name": "M. Night Shaym-Aliens!"
+     },
+     {
+      "__typename": "Episode",
+      "id": "5",
+      "episode": "S01E05",
+      "name": "Meeseeks and Destroy"
+     },
+     {
+      "__typename": "Episode",
+      "id": "6",
+      "episode": "S01E06",
+      "name": "Rick Potion #9"
+     },
+     {
+      "__typename": "Episode",
+      "id": "7",
+      "episode": "S01E07",
+      "name": "Raising Gazorpazorp"
+     },
+     {
+      "__typename": "Episode",
+      "id": "8",
+      "episode": "S01E08",
+      "name": "Rixty Minutes"
+     },
+     {
+      "__typename": "Episode",
+      "id": "9",
+      "episode": "S01E09",
+      "name": "Something Ricked This Way Comes"
+     },
+     {
+      "__typename": "Episode",
+      "id": "10",
+      "episode": "S01E10",
+      "name": "Close Rick-counters of the Rick Kind"
+     },
+     {
+      "__typename": "Episode",
+      "id": "11",
+      "episode": "S01E11",
+      "name": "Ricksy Business"
+     },
+     {
+      "__typename": "Episode",
+      "id": "12",
+      "episode": "S02E01",
+      "name": "A Rickle in Time"
+     },
+     {
+      "__typename": "Episode",
+      "id": "13",
+      "episode": "S02E02",
+      "name": "Mortynight Run"
+     },
+     {
+      "__typename": "Episode",
+      "id": "14",
+      "episode": "S02E03",
+      "name": "Auto Erotic Assimilation"
+     },
+     {
+      "__typename": "Episode",
+      "id": "15",
+      "episode": "S02E04",
+      "name": "Total Rickall"
+     },
+     {
+      "__typename": "Episode",
+      "id": "16",
+      "episode": "S02E05",
+      "name": "Get Schwifty"
+     },
+     {
+      "__typename": "Episode",
+      "id": "17",
+      "episode": "S02E06",
+      "name": "The Ricks Must Be Crazy"
+     },
+     {
+      "__typename": "Episode",
+      "id": "18",
+      "episode": "S02E07",
+      "name": "Big Trouble in Little Sanchez"
+     },
+     {
+      "__typename": "Episode",
+      "id": "19",
+      "episode": "S02E08",
+      "name": "Interdimensional Cable 2: Tempting Fate"
+     },
+     {
+      "__typename": "Episode",
+      "id": "20",
+      "episode": "S02E09",
+      "name": "Look Who's Purging Now"
+     },
+     {
+      "__typename": "Episode",
+      "id": "21",
+      "episode": "S02E10",
+      "name": "The Wedding Squanchers"
+     },
+     {
+      "__typename": "Episode",
+      "id": "22",
+      "episode": "S03E01",
+      "name": "The Rickshank Rickdemption"
+     },
+     {
+      "__typename": "Episode",
+      "id": "23",
+      "episode": "S03E02",
+      "name": "Rickmancing the Stone"
+     },
+     {
+      "__typename": "Episode",
+      "id": "24",
+      "episode": "S03E03",
+      "name": "Pickle Rick"
+     },
+     {
+      "__typename": "Episode",
+      "id": "25",
+      "episode": "S03E04",
+      "name": "Vindicators 3: The Return of Worldender"
+     },
+     {
+      "__typename": "Episode",
+      "id": "26",
+      "episode": "S03E05",
+      "name": "The Whirly Dirly Conspiracy"
+     },
+     {
+      "__typename": "Episode",
+      "id": "27",
+      "episode": "S03E06",
+      "name": "Rest and Ricklaxation"
+     },
+     {
+      "__typename": "Episode",
+      "id": "28",
+      "episode": "S03E07",
+      "name": "The Ricklantis Mixup"
+     },
+     {
+      "__typename": "Episode",
+      "id": "29",
+      "episode": "S03E08",
+      "name": "Morty's Mind Blowers"
+     },
+     {
+      "__typename": "Episode",
+      "id": "30",
+      "episode": "S03E09",
+      "name": "The ABC's of Beth"
+     },
+     {
+      "__typename": "Episode",
+      "id": "31",
+      "episode": "S03E10",
+      "name": "The Rickchurian Mortydate"
+     },
+     {
+      "__typename": "Episode",
+      "id": "32",
+      "episode": "S04E01",
+      "name": "Edge of Tomorty: Rick, Die, Rickpeat"
+     },
+     {
+      "__typename": "Episode",
+      "id": "33",
+      "episode": "S04E02",
+      "name": "The Old Man and the Seat"
+     },
+     {
+      "__typename": "Episode",
+      "id": "34",
+      "episode": "S04E03",
+      "name": "One Crew Over the Crewcoo's Morty"
+     },
+     {
+      "__typename": "Episode",
+      "id": "35",
+      "episode": "S04E04",
+      "name": "Claw and Hoarder: Special Ricktim's Morty"
+     },
+     {
+      "__typename": "Episode",
+      "id": "36",
+      "episode": "S04E05",
+      "name": "Rattlestar Ricklactica"
+     },
+     {
+      "__typename": "Episode",
+      "id": "37",
+      "episode": "S04E06",
+      "name": "Never Ricking Morty"
+     },
+     {
+      "__typename": "Episode",
+      "id": "38",
+      "episode": "S04E07",
+      "name": "Promortyus"
+     },
+     {
+      "__typename": "Episode",
+      "id": "39",
+      "episode": "S04E08",
+      "name": "The Vat of Acid Episode"
+     },
+     {
+      "__typename": "Episode",
+      "id": "40",
+      "episode": "S04E09",
+      "name": "Childrick of Mort"
+     },
+     {
+      "__typename": "Episode",
+      "id": "41",
+      "episode": "S04E10",
+      "name": "Star Mort: Rickturn of the Jerri"
+     },
+     {
+      "__typename": "Episode",
+      "id": "42",
+      "episode": "S05E01",
+      "name": "Mort Dinner Rick Andre"
+     },
+     {
+      "__typename": "Episode",
+      "id": "43",
+      "episode": "S05E02",
+      "name": "Mortyplicity"
+     },
+     {
+      "__typename": "Episode",
+      "id": "44",
+      "episode": "S05E03",
+      "name": "A Rickconvenient Mort"
+     },
+     {
+      "__typename": "Episode",
+      "id": "45",
+      "episode": "S05E04",
+      "name": "Rickdependence Spray"
+     },
+     {
+      "__typename": "Episode",
+      "id": "46",
+      "episode": "S05E05",
+      "name": "Amortycan Grickfitti"
+     },
+     {
+      "__typename": "Episode",
+      "id": "47",
+      "episode": "S05E06",
+      "name": "Rick & Morty's Thanksploitation Spectacular"
+     },
+     {
+      "__typename": "Episode",
+      "id": "48",
+      "episode": "S05E07",
+      "name": "Gotron Jerrysis Rickvangelion"
+     },
+     {
+      "__typename": "Episode",
+      "id": "49",
+      "episode": "S05E08",
+      "name": "Rickternal Friendshine of the Spotless Mort"
+     },
+     {
+      "__typename": "Episode",
+      "id": "50",
+      "episode": "S05E09",
+      "name": "Forgetting Sarick Mortshall"
+     },
+     {
+      "__typename": "Episode",
+      "id": "51",
+      "episode": "S05E10",
+      "name": "Rickmurai Jack"
+     }
+    ],
+    "gender": "Male",
+    "id": "1",
+    "image": "https://rickandmortyapi.com/api/character/avatar/1.jpeg",
+    "location": {
+     "__typename": "Location",
+     "id": "3",
+     "name": "Citadel of Ricks"
+    },
+    "name": "Rick Sanchez",
+    "origin": {
+     "__typename": "Location",
+     "id": "1",
+     "name": "Earth (C-137)"
+    },
+    "species": "Human",
+    "status": "Alive",
+    "type": ""
+   }
+  }
+ },
+ "EpisodePageQuery {\"id\":\"1\"}": {
+  "data": {
+   "episode_ddac779b": {
+    "__typename": "Episode",
+    "air_date": "December 2, 2013",
+    "characters": [
+     {
+      "__typename": "Character",
+      "id": "1",
+      "image": "https://rickandmortyapi.com/api/character/avatar/1.jpeg",
+      "name": "Rick Sanchez",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "2",
+      "image": "https://rickandmortyapi.com/api/character/avatar/2.jpeg",
+      "name": "Morty Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "35",
+      "image": "https://rickandmortyapi.com/api/character/avatar/35.jpeg",
+      "name": "Bepisian",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "38",
+      "image": "https://rickandmortyapi.com/api/character/avatar/38.jpeg",
+      "name": "Beth Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "62",
+      "image": "https://rickandmortyapi.com/api/character/avatar/62.jpeg",
+      "name": "Canklanker Thom",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "92",
+      "image": "https://rickandmortyapi.com/api/character/avatar/92.jpeg",
+      "name": "Davin",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "127",
+      "image": "https://rickandmortyapi.com/api/character/avatar/127.jpeg",
+      "name": "Frank Palicky",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "144",
+      "image": "https://rickandmortyapi.com/api/character/avatar/144.jpeg",
+      "name": "Glenn",
+      "species": "Alien",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "158",
+      "image": "https://rickandmortyapi.com/api/character/avatar/158.jpeg",
+      "name": "Hookah Alien",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "175",
+      "image": "https://rickandmortyapi.com/api/character/avatar/175.jpeg",
+      "name": "Jerry Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "179",
+      "image": "https://rickandmortyapi.com/api/character/avatar/179.jpeg",
+      "name": "Jessica",
+      "species": "Cronenberg",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "181",
+      "image": "https://rickandmortyapi.com/api/character/avatar/181.jpeg",
+      "name": "Jessica's Friend",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "239",
+      "image": "https://rickandmortyapi.com/api/character/avatar/239.jpeg",
+      "name": "Mr. Goldenfold",
+      "species": "Cronenberg",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "249",
+      "image": "https://rickandmortyapi.com/api/character/avatar/249.jpeg",
+      "name": "Mrs. Sanchez",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "271",
+      "image": "https://rickandmortyapi.com/api/character/avatar/271.jpeg",
+      "name": "Principal Vagina",
+      "species": "Cronenberg",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "338",
+      "image": "https://rickandmortyapi.com/api/character/avatar/338.jpeg",
+      "name": "Summer Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "394",
+      "image": "https://rickandmortyapi.com/api/character/avatar/394.jpeg",
+      "name": "Davin",
+      "species": "Cronenberg",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "395",
+      "image": "https://rickandmortyapi.com/api/character/avatar/395.jpeg",
+      "name": "Greebybobe",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "435",
+      "image": "https://rickandmortyapi.com/api/character/avatar/435.jpeg",
+      "name": "Pripudlian",
+      "species": "Alien",
+      "status": "Alive"
+     }
+    ],
+    "episode": "S01E01",
+    "id": "1",
+    "name": "Pilot"
+   }
+  }
+ },
+ "LocationPageQuery {\"id\":\"3\"}": {
+  "data": {
+   "location_ddac779b": {
+    "__typename": "Location",
+    "dimension": "unknown",
+    "id": "3",
+    "name": "Citadel of Ricks",
+    "residents": [
+     {
+      "__typename": "Character",
+      "id": "1",
+      "image": "https://rickandmortyapi.com/api/character/avatar/1.jpeg",
+      "name": "Rick Sanchez",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "2",
+      "image": "https://rickandmortyapi.com/api/character/avatar/2.jpeg",
+      "name": "Morty Smith",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "8",
+      "image": "https://rickandmortyapi.com/api/character/avatar/8.jpeg",
+      "name": "Adjudicator Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "14",
+      "image": "https://rickandmortyapi.com/api/character/avatar/14.jpeg",
+      "name": "Alien Morty",
+      "species": "Alien",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "15",
+      "image": "https://rickandmortyapi.com/api/character/avatar/15.jpeg",
+      "name": "Alien Rick",
+      "species": "Alien",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "18",
+      "image": "https://rickandmortyapi.com/api/character/avatar/18.jpeg",
+      "name": "Antenna Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "21",
+      "image": "https://rickandmortyapi.com/api/character/avatar/21.jpeg",
+      "name": "Aqua Morty",
+      "species": "Humanoid",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "22",
+      "image": "https://rickandmortyapi.com/api/character/avatar/22.jpeg",
+      "name": "Aqua Rick",
+      "species": "Humanoid",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "27",
+      "image": "https://rickandmortyapi.com/api/character/avatar/27.jpeg",
+      "name": "Artist Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "42",
+      "image": "https://rickandmortyapi.com/api/character/avatar/42.jpeg",
+      "name": "Big Head Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "43",
+      "image": "https://rickandmortyapi.com/api/character/avatar/43.jpeg",
+      "name": "Big Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "44",
+      "image": "https://rickandmortyapi.com/api/character/avatar/44.jpeg",
+      "name": "Body Guard Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "48",
+      "image": "https://rickandmortyapi.com/api/character/avatar/48.jpeg",
+      "name": "Black Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "53",
+      "image": "https://rickandmortyapi.com/api/character/avatar/53.jpeg",
+      "name": "Blue Shirt Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "56",
+      "image": "https://rickandmortyapi.com/api/character/avatar/56.jpeg",
+      "name": "Bootleg Portal Chemist Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "61",
+      "image": "https://rickandmortyapi.com/api/character/avatar/61.jpeg",
+      "name": "Campaign Manager Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "69",
+      "image": "https://rickandmortyapi.com/api/character/avatar/69.jpeg",
+      "name": "Commander Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "72",
+      "image": "https://rickandmortyapi.com/api/character/avatar/72.jpeg",
+      "name": "Cool Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "73",
+      "image": "https://rickandmortyapi.com/api/character/avatar/73.jpeg",
+      "name": "Cop Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "74",
+      "image": "https://rickandmortyapi.com/api/character/avatar/74.jpeg",
+      "name": "Cop Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "77",
+      "image": "https://rickandmortyapi.com/api/character/avatar/77.jpeg",
+      "name": "Cowboy Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "78",
+      "image": "https://rickandmortyapi.com/api/character/avatar/78.jpeg",
+      "name": "Cowboy Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "85",
+      "image": "https://rickandmortyapi.com/api/character/avatar/85.jpeg",
+      "name": "Cyclops Morty",
+      "species": "Humanoid",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "86",
+      "image": "https://rickandmortyapi.com/api/character/avatar/86.jpeg",
+      "name": "Cyclops Rick",
+      "species": "Humanoid",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "95",
+      "image": "https://rickandmortyapi.com/api/character/avatar/95.jpeg",
+      "name": "Dipper and Mabel Mortys",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "118",
+      "image": "https://rickandmortyapi.com/api/character/avatar/118.jpeg",
+      "name": "Evil Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "119",
+      "image": "https://rickandmortyapi.com/api/character/avatar/119.jpeg",
+      "name": "Evil Rick",
+      "species": "Humanoid",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "123",
+      "image": "https://rickandmortyapi.com/api/character/avatar/123.jpeg",
+      "name": "Fat Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "135",
+      "image": "https://rickandmortyapi.com/api/character/avatar/135.jpeg",
+      "name": "Garment District Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "143",
+      "image": "https://rickandmortyapi.com/api/character/avatar/143.jpeg",
+      "name": "Glasses Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "152",
+      "image": "https://rickandmortyapi.com/api/character/avatar/152.jpeg",
+      "name": "Hammerhead Morty",
+      "species": "Humanoid",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "164",
+      "image": "https://rickandmortyapi.com/api/character/avatar/164.jpeg",
+      "name": "Insurance Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "165",
+      "image": "https://rickandmortyapi.com/api/character/avatar/165.jpeg",
+      "name": "Investigator Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "187",
+      "image": "https://rickandmortyapi.com/api/character/avatar/187.jpeg",
+      "name": "Juggling Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "200",
+      "image": "https://rickandmortyapi.com/api/character/avatar/200.jpeg",
+      "name": "Lawyer Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "206",
+      "image": "https://rickandmortyapi.com/api/character/avatar/206.jpeg",
+      "name": "Lizard Morty",
+      "species": "Humanoid",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "209",
+      "image": "https://rickandmortyapi.com/api/character/avatar/209.jpeg",
+      "name": "Long Sleeved Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "220",
+      "image": "https://rickandmortyapi.com/api/character/avatar/220.jpeg",
+      "name": "Mega Fruit Farmer Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "229",
+      "image": "https://rickandmortyapi.com/api/character/avatar/229.jpeg",
+      "name": "Morty Mart Manager Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "231",
+      "image": "https://rickandmortyapi.com/api/character/avatar/231.jpeg",
+      "name": "Morty Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "235",
+      "image": "https://rickandmortyapi.com/api/character/avatar/235.jpeg",
+      "name": "Mortytown Loco",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "267",
+      "image": "https://rickandmortyapi.com/api/character/avatar/267.jpeg",
+      "name": "Plumber Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "278",
+      "image": "https://rickandmortyapi.com/api/character/avatar/278.jpeg",
+      "name": "Regional Manager Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "281",
+      "image": "https://rickandmortyapi.com/api/character/avatar/281.jpeg",
+      "name": "Reverse Rick Outrage",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "283",
+      "image": "https://rickandmortyapi.com/api/character/avatar/283.jpeg",
+      "name": "Rick D. Sanchez III",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "284",
+      "image": "https://rickandmortyapi.com/api/character/avatar/284.jpeg",
+      "name": "Rick Guilt Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "285",
+      "image": "https://rickandmortyapi.com/api/character/avatar/285.jpeg",
+      "name": "Rick Prime",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "286",
+      "image": "https://rickandmortyapi.com/api/character/avatar/286.jpeg",
+      "name": "Rick D-99",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "287",
+      "image": "https://rickandmortyapi.com/api/character/avatar/287.jpeg",
+      "name": "Rick D716",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "288",
+      "image": "https://rickandmortyapi.com/api/character/avatar/288.jpeg",
+      "name": "Rick D716-B",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "289",
+      "image": "https://rickandmortyapi.com/api/character/avatar/289.jpeg",
+      "name": "Rick D716-C",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "291",
+      "image": "https://rickandmortyapi.com/api/character/avatar/291.jpeg",
+      "name": "Rick J-22",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "295",
+      "image": "https://rickandmortyapi.com/api/character/avatar/295.jpeg",
+      "name": "Riq IV",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "298",
+      "image": "https://rickandmortyapi.com/api/character/avatar/298.jpeg",
+      "name": "Robot Morty",
+      "species": "Robot",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "299",
+      "image": "https://rickandmortyapi.com/api/character/avatar/299.jpeg",
+      "name": "Robot Rick",
+      "species": "Robot",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "322",
+      "image": "https://rickandmortyapi.com/api/character/avatar/322.jpeg",
+      "name": "Simple Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "325",
+      "image": "https://rickandmortyapi.com/api/character/avatar/325.jpeg",
+      "name": "Slick Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "328",
+      "image": "https://rickandmortyapi.com/api/character/avatar/328.jpeg",
+      "name": "Slow Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "330",
+      "image": "https://rickandmortyapi.com/api/character/avatar/330.jpeg",
+      "name": "Solicitor Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "345",
+      "image": "https://rickandmortyapi.com/api/character/avatar/345.jpeg",
+      "name": "Teacher Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "359",
+      "image": "https://rickandmortyapi.com/api/character/avatar/359.jpeg",
+      "name": "Tortured Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "366",
+      "image": "https://rickandmortyapi.com/api/character/avatar/366.jpeg",
+      "name": "Trunk Morty",
+      "species": "Humanoid",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "378",
+      "image": "https://rickandmortyapi.com/api/character/avatar/378.jpeg",
+      "name": "Wall Crawling Rick",
+      "species": "Humanoid",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "385",
+      "image": "https://rickandmortyapi.com/api/character/avatar/385.jpeg",
+      "name": "Yellow Shirt Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "392",
+      "image": "https://rickandmortyapi.com/api/character/avatar/392.jpeg",
+      "name": "Bearded Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "461",
+      "image": "https://rickandmortyapi.com/api/character/avatar/461.jpeg",
+      "name": "Communication's Responsible Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "462",
+      "image": "https://rickandmortyapi.com/api/character/avatar/462.jpeg",
+      "name": "Teleportation's Responsible Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "463",
+      "image": "https://rickandmortyapi.com/api/character/avatar/463.jpeg",
+      "name": "SEAL Team Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "464",
+      "image": "https://rickandmortyapi.com/api/character/avatar/464.jpeg",
+      "name": "SEAL Team Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "465",
+      "image": "https://rickandmortyapi.com/api/character/avatar/465.jpeg",
+      "name": "SEAL Team Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "466",
+      "image": "https://rickandmortyapi.com/api/character/avatar/466.jpeg",
+      "name": "SEAL Team Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "472",
+      "image": "https://rickandmortyapi.com/api/character/avatar/472.jpeg",
+      "name": "Baby Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "473",
+      "image": "https://rickandmortyapi.com/api/character/avatar/473.jpeg",
+      "name": "Bartender Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "474",
+      "image": "https://rickandmortyapi.com/api/character/avatar/474.jpeg",
+      "name": "Dancer Cowboy Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "475",
+      "image": "https://rickandmortyapi.com/api/character/avatar/475.jpeg",
+      "name": "Dancer Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "476",
+      "image": "https://rickandmortyapi.com/api/character/avatar/476.jpeg",
+      "name": "Flower Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "477",
+      "image": "https://rickandmortyapi.com/api/character/avatar/477.jpeg",
+      "name": "Hairdresser Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "478",
+      "image": "https://rickandmortyapi.com/api/character/avatar/478.jpeg",
+      "name": "Journalist Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "479",
+      "image": "https://rickandmortyapi.com/api/character/avatar/479.jpeg",
+      "name": "Private Sector Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "480",
+      "image": "https://rickandmortyapi.com/api/character/avatar/480.jpeg",
+      "name": "Purple Morty",
+      "species": "Alien",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "481",
+      "image": "https://rickandmortyapi.com/api/character/avatar/481.jpeg",
+      "name": "Retired General Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "482",
+      "image": "https://rickandmortyapi.com/api/character/avatar/482.jpeg",
+      "name": "Secret Service Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "483",
+      "image": "https://rickandmortyapi.com/api/character/avatar/483.jpeg",
+      "name": "Steve Jobs Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "484",
+      "image": "https://rickandmortyapi.com/api/character/avatar/484.jpeg",
+      "name": "Sheik Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "485",
+      "image": "https://rickandmortyapi.com/api/character/avatar/485.jpeg",
+      "name": "Modern Rick",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "486",
+      "image": "https://rickandmortyapi.com/api/character/avatar/486.jpeg",
+      "name": "Tan Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "487",
+      "image": "https://rickandmortyapi.com/api/character/avatar/487.jpeg",
+      "name": "Visor Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "488",
+      "image": "https://rickandmortyapi.com/api/character/avatar/488.jpeg",
+      "name": "Colonial Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "489",
+      "image": "https://rickandmortyapi.com/api/character/avatar/489.jpeg",
+      "name": "P-Coat Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "801",
+      "image": "https://rickandmortyapi.com/api/character/avatar/801.jpeg",
+      "name": "7+7 Years Old Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "802",
+      "image": "https://rickandmortyapi.com/api/character/avatar/802.jpeg",
+      "name": "26 Years Old Morty",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "803",
+      "image": "https://rickandmortyapi.com/api/character/avatar/803.jpeg",
+      "name": "40 Years Old Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "804",
+      "image": "https://rickandmortyapi.com/api/character/avatar/804.jpeg",
+      "name": "Andy",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "805",
+      "image": "https://rickandmortyapi.com/api/character/avatar/805.jpeg",
+      "name": "Baby Mouse Skin Morty",
+      "species": "Human",
+      "status": "Alive"
+     },
+     {
+      "__typename": "Character",
+      "id": "806",
+      "image": "https://rickandmortyapi.com/api/character/avatar/806.jpeg",
+      "name": "Metaphor for Capitalism",
+      "species": "Humanoid",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "810",
+      "image": "https://rickandmortyapi.com/api/character/avatar/810.jpeg",
+      "name": "Stan Lee Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "811",
+      "image": "https://rickandmortyapi.com/api/character/avatar/811.jpeg",
+      "name": "Re-Build-a-Morty Morty",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "812",
+      "image": "https://rickandmortyapi.com/api/character/avatar/812.jpeg",
+      "name": "Deformed Morty",
+      "species": "Humanoid",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "818",
+      "image": "https://rickandmortyapi.com/api/character/avatar/818.jpeg",
+      "name": "Long Hair Rick",
+      "species": "Human",
+      "status": "unknown"
+     },
+     {
+      "__typename": "Character",
+      "id": "819",
+      "image": "https://rickandmortyapi.com/api/character/avatar/819.jpeg",
+      "name": "Redhead Rick",
+      "species": "Human",
+      "status": "Dead"
+     },
+     {
+      "__typename": "Character",
+      "id": "820",
+      "image": "https://rickandmortyapi.com/api/character/avatar/820.jpeg",
+      "name": "Redhead Morty",
+      "species": "Human",
+      "status": "Dead"
+     }
+    ],
+    "type": "Space station"
+   }
+  }
+ }
+}

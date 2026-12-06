@@ -5,8 +5,11 @@ export type Recordings = Record<string, unknown>;
 
 /** Recordings are found by operation name and variables, whatever the order of their keys. */
 export function recordingKey(operationName: string, variables: Record<string, unknown> = {}): string {
-  const sorted = Object.fromEntries(Object.entries(variables).sort(([a], [b]) => a.localeCompare(b)));
-  return `${operationName} ${JSON.stringify(sorted)}`;
+  const sorted = (value: unknown): unknown =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, sorted(item)]))
+      : value;
+  return `${operationName} ${JSON.stringify(sorted(variables))}`;
 }
 
 export interface Recorded {
