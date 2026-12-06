@@ -860,9 +860,9 @@ describe('schema module', () => {
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
         /** Adds a todo. */
-        addTodo(args: { text: string }, options?: $MutationOptions): Promise<Todo>;
-        clearCompleted(options?: $MutationOptions): Promise<number | null>;
-        touch(args?: { id?: string | null }, options?: $MutationOptions): Promise<Todo | null>;
+        addTodo(args: { text: string }, options?: $MutationOptions): globalThis.Promise<Todo>;
+        clearCompleted(options?: $MutationOptions): globalThis.Promise<number | null>;
+        touch(args?: { id?: string | null }, options?: $MutationOptions): globalThis.Promise<Todo | null>;
       }
 
       /**
@@ -876,11 +876,11 @@ describe('schema module', () => {
        * arrives), or what a reducer folds the events into. Calls follow the rules of hooks.
        */
       export interface $Subscription {
-        todoAdded<R>(args: { listId: string }, reducer: (previous: R | undefined, event: Todo) => R, options?: $SubscriptionOptions): R | undefined;
+        todoAdded<$R>(args: { listId: string }, reducer: (previous: $R | undefined, event: Todo) => $R, options?: $SubscriptionOptions): $R | undefined;
         todoAdded(args: { listId: string }, options?: $SubscriptionOptions): Todo | undefined;
-        tick<R>(reducer: (previous: R | undefined, event: number | null) => R, options?: $SubscriptionOptions): R | undefined;
+        tick<$R>(reducer: (previous: $R | undefined, event: number | null) => $R, options?: $SubscriptionOptions): $R | undefined;
         tick(options?: $SubscriptionOptions): number | null | undefined;
-        latest<R>(args: { listId?: string | null } | undefined, reducer: (previous: R | undefined, event: readonly Todo[] | null) => R, options?: $SubscriptionOptions): R | undefined;
+        latest<$R>(args: { listId?: string | null } | undefined, reducer: (previous: $R | undefined, event: readonly Todo[] | null) => $R, options?: $SubscriptionOptions): $R | undefined;
         latest(args?: { listId?: string | null }, options?: $SubscriptionOptions): readonly Todo[] | null | undefined;
       }
 
@@ -888,5 +888,20 @@ describe('schema module', () => {
       export const startSubscription: () => $Subscription = $startSubscription as never;
       "
     `);
+  });
+
+  it('names generated identifiers so that no schema type can shadow them', () => {
+    const code = generate(`
+      type Query { hello: String }
+      enum R { RED }
+      type Promise { id: ID! }
+      type Mutation { promise: Promise! }
+      type Subscription { stringEnum: R }
+    `);
+    expect(code).toContain('export type R = \'RED\';');
+    expect(code).toContain('  promise(options?: $MutationOptions): globalThis.Promise<Promise>;');
+    expect(code).toContain(
+      '  stringEnum<$R>(reducer: (previous: $R | undefined, event: R | null) => $R, options?: $SubscriptionOptions): $R | undefined;',
+    );
   });
 });

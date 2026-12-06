@@ -113,7 +113,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   const mutationField = (def: GraphQLField<unknown, unknown>): string => {
     const comment = doc(def.description, def.deprecationReason, '  ');
     const params = executorParams(def, ['options?: $MutationOptions']);
-    return `${comment}  ${def.name}(${params}): Promise<${output(def.type)}>;\n`;
+    // A schema type may be called `Promise`; the global one is meant.
+    return `${comment}  ${def.name}(${params}): globalThis.Promise<${output(def.type)}>;\n`;
   };
 
   const subscriptionField = (def: GraphQLField<unknown, unknown>): string => {
@@ -121,11 +122,12 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     // `undefined` means "no event yet", so it stays apart from a nullable payload.
     const event = output(def.type);
     const latest = executorParams(def, ['options?: $SubscriptionOptions']);
-    const reducer = `reducer: (previous: R | undefined, event: ${event}) => R`;
+    // The type parameter starts with `$`, so it cannot shadow a schema type (`enum R`).
+    const reducer = `reducer: (previous: $R | undefined, event: ${event}) => $R`;
     const folded = executorParams(def, [reducer, 'options?: $SubscriptionOptions'], true);
     // The reducer overload comes first: it only matches when a function is passed.
     return (
-      `${comment}  ${def.name}<R>(${folded}): R | undefined;\n` +
+      `${comment}  ${def.name}<$R>(${folded}): $R | undefined;\n` +
       `${comment}  ${def.name}(${latest}): ${event} | undefined;\n`
     );
   };

@@ -62,9 +62,9 @@ export const startQuery: () => Query = $startQuery as never;
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a todo, written by the viewer. */
-  addTodo(args: { text: string }, options?: $MutationOptions): Promise<Todo>;
+  addTodo(args: { text: string }, options?: $MutationOptions): globalThis.Promise<Todo>;
   /** Marks an open todo done, or a done one open again. */
-  toggleTodo(args: { id: string }, options?: $MutationOptions): Promise<Todo>;
+  toggleTodo(args: { id: string }, options?: $MutationOptions): globalThis.Promise<Todo>;
 }
 
 /**
@@ -79,7 +79,7 @@ export const startMutation: () => $Mutation = $startMutation as never;
  */
 export interface $Subscription {
   /** Every todo that is added, as it is added. */
-  todoAdded<R>(reducer: (previous: R | undefined, event: Todo) => R, options?: $SubscriptionOptions): R | undefined;
+  todoAdded<$R>(reducer: (previous: $R | undefined, event: Todo) => $R, options?: $SubscriptionOptions): $R | undefined;
   /** Every todo that is added, as it is added. */
   todoAdded(options?: $SubscriptionOptions): Todo | undefined;
 }
