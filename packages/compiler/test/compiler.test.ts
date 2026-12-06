@@ -1233,6 +1233,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('hooks/useTodos.ts'))!.dependencies).not.toContain(later);
   });
 
+  it('does not trace values kept across renders, and says how to keep a selection instead', () => {
+    const { diagnostics } = compiler.transform(file('state.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '16:11 NOGQL1001',
+      '16:27 NOGQL1001',
+      '16:47 NOGQL1001',
+      '16:66 NOGQL1001',
+    ]);
+    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Cannot tell where "selected" comes from: "useState" keeps its value across renders, so it may hold data of a query that has changed since. Keep the id instead (in state, a ref or a store) and look the object up in the current data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to."`);
+    expect(diagnostics.map((diagnostic) => /"(use\w+)" keeps its value across renders/.exec(diagnostic.message)?.[1])).toEqual([
+      'useState',
+      'useRef',
+      'useContext',
+      'useStore',
+    ]);
+    // The recipe: keep the id, look the object up in the current data.
+    expect(documents('byId.tsx')).toMatchInlineSnapshot(`
+      "query byId_ByIdQuery {
+        todos {
+          __typename
+          author {
+            __typename
+            name
+          }
+          id
+          text
+        }
+      }
+      "
+    `);
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
@@ -1253,6 +1285,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'bindingErrors_ChangingQuery',
       'bindingErrors_UnfollowedQuery',
       'bindings_ReboundQuery',
+      'byId_ByIdQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
       'errors_lateVariableQuery',
@@ -1285,6 +1318,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'sinks_NestedQuery',
       'sinks_StructuralQuery',
       'sinks_WrappedQuery',
+      'state_StoredQuery',
       'subscriptions_Feed_tickSubscription',
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
@@ -1295,7 +1329,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([48, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([50, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

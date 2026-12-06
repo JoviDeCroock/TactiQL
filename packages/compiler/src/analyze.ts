@@ -213,6 +213,9 @@ interface SinkContext {
 
 const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
 
+/** Library hooks whose result is computed from the current render: they pass data through. */
+const RENDER_HOOKS = new Set(['useMemo', 'useCallback', 'useDeferredValue']);
+
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
 const REPORTED = 'reported';
 
@@ -2195,6 +2198,8 @@ export class ModuleAnalysis {
     }
     if (base.param) return this.paramMember(base.param, name, access);
     if (base.open) return { targets: EMPTY.targets, why: `"${name}" may come from a spread the compiler cannot follow` };
+    // Whatever made the object untraceable makes its properties so too.
+    if (base.why && !base.targets.length && !base.members && !base.lazy) return { targets: EMPTY.targets, why: base.why };
     return EMPTY;
   }
 
@@ -2305,7 +2310,14 @@ export class ModuleAnalysis {
       }
       return { targets: this.selectField(base.targets, typenames, name, access) };
     }
-    return this.memberOf(this.resolve(receiver), name, access, receiver);
+    const member = this.memberOf(this.resolve(receiver), name, access, receiver);
+    if (!member.targets.length && !member.param && !member.members && !member.lazy && (name === 'current' || name === 'value')) {
+      // A ref or a store: whatever it holds was put there in some earlier render.
+      if (this.carriedAt(access).length || this.typeHolds(this.typeAt(access))) {
+        return { targets: EMPTY.targets, why: member.why ?? this.acrossRenders(`"${this.text(access)}"`) };
+      }
+    }
+    return member;
   }
 
   /** Reading `props.todo`: either the fragment's data, or a deeper plain object. */
@@ -2397,6 +2409,13 @@ export class ModuleAnalysis {
             : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
         };
       }
+    }
+
+    // Hooks keep values across renders (state, refs, context, stores): what they return
+    // may come from an earlier render's query, so it is not traced at all.
+    const hook = this.stateHook(callee);
+    if (hook && (this.carriedAt(call).length || this.typeHolds(this.typeAt(call)))) {
+      return { targets: EMPTY.targets, why: this.acrossRenders(`"${hook}"`) };
     }
 
     // A library function cannot make up schema data: what it returns can only be data
@@ -2735,6 +2754,30 @@ export class ModuleAnalysis {
     }
   }
 
+  /**
+   * The name of a library hook that keeps a value across renders (`useState`,
+   * `useRef`, `useContext`, a store's hook). Hooks that recompute from the current
+   * render's values are not among them.
+   */
+  private stateHook(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    const name =
+      callee.kind === k.Identifier
+        ? (callee as Ast.Identifier).text
+        : callee.kind === k.PropertyAccessExpression
+          ? (callee as Ast.PropertyAccessExpression).name.text
+          : undefined;
+    if (!name || !/^use[A-Z0-9]/.test(name) || RENDER_HOOKS.has(name)) return undefined;
+    return name;
+  }
+
+  /** Why a value that lives across renders is not traced, and what to do instead. */
+  private acrossRenders(what: string): string {
+    return `${what} keeps its value across renders, so it may hold data of a query that has changed since. ` +
+      'Keep the id instead (in state, a ref or a store) and look the object up in the current data, ' +
+      'e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow';
+  }
+
   private resolveDeclaration(declaration: Ast.Node): Value {
     const k = this.kind;
     let value: Value;
@@ -3025,7 +3068,9 @@ export class ModuleAnalysis {
 
     // Array patterns and rest elements keep reading from the same selection; the rest
     // of an object is the same object as far as reads go.
-    if (pattern.kind === k.ArrayBindingPattern) return { targets: source.targets };
+    if (pattern.kind === k.ArrayBindingPattern) {
+      return source.targets.length || !source.why ? { targets: source.targets } : { targets: EMPTY.targets, why: source.why };
+    }
     if (element.dotDotDotToken) return source;
 
     const typenames = this.facts.direct(this.typeAt(pattern));
