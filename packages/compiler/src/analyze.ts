@@ -3550,6 +3550,7 @@ export class ModuleAnalysis {
     if (this.writtenNames) return this.writtenNames;
     const k = this.kind;
     const names = new Set<string>();
+    const { NodeFlags } = this.host.backend.ast;
     const collect = (node: Ast.Node) => {
       if (node.kind === k.Identifier) names.add((node as Ast.Identifier).text);
       node.forEachChild(collect);
@@ -3562,6 +3563,9 @@ export class ModuleAnalysis {
       } else if (node.kind === k.ForOfStatement || node.kind === k.ForInStatement) {
         const initializer = (node as Ast.ForOfStatement).initializer;
         if (initializer.kind !== k.VariableDeclarationList) collect(initializer);
+      } else if (node.kind === k.VariableDeclarationList && !(node.flags & (NodeFlags.Let | NodeFlags.Const | NodeFlags.Using))) {
+        // `var` may declare the same binding again, which assigns it.
+        for (const declaration of (node as Ast.VariableDeclarationList).declarations) collect(declaration.name);
       }
       node.forEachChild(visit);
     };
@@ -3695,7 +3699,29 @@ export class ModuleAnalysis {
       out.push({ kind: 'other', node: parent });
       return;
     }
+    // `var t = a; var t = b;`: every declaration after the first assigns the same binding.
+    if (parent && parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).name, node)) {
+      const declaration = parent as Ast.VariableDeclaration;
+      if (declaration.initializer) out.push({ kind: 'value', node: declaration.initializer });
+      else if (declaration.parent?.parent?.kind === k.ForOfStatement) {
+        out.push({ kind: 'element', source: (declaration.parent.parent as Ast.ForOfStatement).expression });
+      } else if (declaration.parent?.parent?.kind === k.ForInStatement) out.push({ kind: 'other', node: declaration });
+      return;
+    }
+    if (parent && (parent.kind === k.BindingElement) && this.isVarRedeclaration(parent)) {
+      out.push({ kind: 'opaque', node: reference });
+      return;
+    }
     this.destructuredWrite(node, reference, out);
+  }
+
+  /** A binding element of a `var` pattern (`var { t } = view`), which may declare a binding again. */
+  private isVarRedeclaration(element: Ast.Node): boolean {
+    const k = this.kind;
+    let node: Ast.Node | undefined = element;
+    while (node && (node.kind === k.BindingElement || node.kind === k.ObjectBindingPattern || node.kind === k.ArrayBindingPattern)) node = node.parent;
+    return !!node && node.kind === k.VariableDeclaration && !this.isConstName((node as Ast.VariableDeclaration).name) &&
+      !!node.parent && !(node.parent.flags & this.host.backend.ast.NodeFlags.Let);
   }
 
   /** `({ a: x } = value)`, `[x] = list`, `for (x of list)`: what `x` gets out of a pattern. */

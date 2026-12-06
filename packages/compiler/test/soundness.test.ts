@@ -153,4 +153,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
   });
+
+  it('follows a binding declared again with var', async () => {
+    expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
+    expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
+  });
 });
