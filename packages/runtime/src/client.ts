@@ -5,7 +5,15 @@
  * The view bindings run definitions through `startQuery(definition, arg)` and share
  * what is kept per client here (the mutation executor, the record of preloads).
  */
-import { createRequest, type Client, type CombinedError, type OperationContext, type OperationResult } from '@urql/core';
+import {
+  createRequest,
+  type Client,
+  type CombinedError,
+  type GraphQLRequest,
+  type OperationContext,
+  type OperationResult,
+  type RequestPolicy,
+} from '@urql/core';
 import { guardData, sentVariables } from './guard.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact } from './index.ts';
 import * as optimism from './optimistic.ts';
@@ -127,22 +135,39 @@ export function notWhileRendering(call: string, instead: string): void {
 /** How long a preload stands in for the first request of a render with a network policy. */
 const PRELOAD_WINDOW = 30_000;
 
-/** Keys preloaded on each client, with when their result came in. */
-const preloads = new WeakMap<Client, Map<number, number>>();
+/**
+ * Preloads on each client, by request key: when a preload found its result (in the cache
+ * or from the network), or that its result had an error.
+ */
+const preloads = new WeakMap<Client, Map<number, number | 'failed'>>();
 
 /**
- * Whether a preload of this key brought a result less than 30 seconds ago that no render
- * used yet: a render with `network-only` or `cache-and-network` then reads it from the
- * cache instead of requesting it again.
+ * What a preload of this request means for the first render that asks for it, until one
+ * commits: `ready` when it found the result less than 30 seconds ago (a render whose
+ * policy, its own or the client's, is `network-only` or `cache-and-network` reads it
+ * from the cache instead of requesting it again); `failed` when its result had an error,
+ * which the cache may keep (a render requests it again, whatever its policy).
  */
-export function preloaded(client: Client, key: number): boolean {
+export function preloaded(client: Client, key: number): 'ready' | 'failed' | undefined {
   const at = preloads.get(client)?.get(key);
-  return at !== undefined && Date.now() - at < PRELOAD_WINDOW;
+  if (at === 'failed') return at;
+  return at !== undefined && Date.now() - at < PRELOAD_WINDOW ? 'ready' : undefined;
 }
 
 /** A render that used a preload committed: the next one requests as its policy says. */
 export function consumePreload(client: Client, key: number): void {
   preloads.get(client)?.delete(key);
+}
+
+function recordPreload(client: Client, key: number, outcome: number | 'failed'): void {
+  let byKey = preloads.get(client);
+  if (!byKey) preloads.set(client, (byKey = new Map()));
+  byKey.set(key, outcome);
+}
+
+/** The request policy a query of this client gets when the call names none: the client's default. */
+export function requestPolicyOf(client: Client, request: GraphQLRequest, policy: RequestPolicy | undefined): RequestPolicy {
+  return policy ?? client.createRequestOperation('query', request).context.requestPolicy;
 }
 
 const mutators = new WeakMap<Client, Mutate>();
@@ -198,8 +223,40 @@ export function mutationExecutor(client: Client): Mutate {
 }
 
 /**
- * A subscription as an async iterable: each event of the root field, in order. Breaking
- * out of the loop (or `return()`) unsubscribes; an error rejects the pending `next()`.
+ * Subscribes to a urql source and learns when it ends, which `source.subscribe()` does
+ * not tell: urql's sources follow the Wonka protocol (a function given a sink; the
+ * signal `0` ends, `{ tag: 0 }` starts with a talkback, `{ tag: 1 }` pushes a value;
+ * the talkback pulls with `0` and closes with `1`), which is what `subscribe` builds on.
+ */
+function observe<T>(source: unknown, push: (value: T) => void, end: () => void): { unsubscribe(): void } {
+  type Signal = 0 | { tag: 0; 0: (signal: 0 | 1) => void } | { tag: 1; 0: T };
+  let talkback: (signal: 0 | 1) => void = () => {};
+  let ended = false;
+  (source as (sink: (signal: Signal) => void) => void)((signal) => {
+    if (ended) return;
+    if (signal === 0) {
+      ended = true;
+      end();
+    } else if (signal.tag === 0) (talkback = signal[0])(0);
+    else {
+      push(signal[0]);
+      if (!ended) talkback(0);
+    }
+  });
+  return {
+    unsubscribe() {
+      if (ended) return;
+      ended = true;
+      talkback(1);
+    },
+  };
+}
+
+/**
+ * A subscription as an async iterable: each event of the root field, in order. Every
+ * `next()` settles, in the order it was called: with an event, with `done` once the
+ * stream ended or was closed, or, for one read only, with the error that ended it.
+ * Breaking out of the loop (or `return()`) unsubscribes.
  */
 function subscriptionStream(client: Client): Subscribe {
   const subscribe: Subscribe = (artifact, field, variables = NO_VARIABLES, options) => {
@@ -207,55 +264,60 @@ function subscriptionStream(client: Client): Subscribe {
     const sent = sentVariables(variables);
     return {
       [Symbol.asyncIterator](): AsyncIterator<unknown> {
-        const queue: OperationResult[] = [];
-        let waiting: { resolve: (result: IteratorResult<unknown>) => void; reject: (error: unknown) => void } | undefined;
+        const event = (result: OperationResult) => guardData(result.data as Record<string, unknown>, artifact, sent)[field];
+        const DONE: IteratorResult<unknown> = { done: true, value: undefined };
+        /** Events nobody asked for yet. */
+        const queue: unknown[] = [];
+        /** Reads waiting for an event, oldest first. */
+        const waiting: { resolve: (result: IteratorResult<unknown>) => void; reject: (error: unknown) => void }[] = [];
         let done = false;
-        let failure: CombinedError | undefined;
+        /** The error that ended the stream, until one read has it. */
+        let failure: { error: CombinedError } | undefined;
         let subscription: { unsubscribe(): void } | undefined;
-        const finish = () => {
+        /** No more events: the reads still waiting are done, after any that gets the error. */
+        const finish = (error?: CombinedError) => {
+          if (done) return;
           done = true;
           subscription?.unsubscribe();
+          const first = waiting.shift();
+          if (error) {
+            if (first) first.reject(error);
+            else failure = { error };
+          } else first?.resolve(DONE);
+          for (const read of waiting.splice(0)) read.resolve(DONE);
         };
-        const deliver = (result: OperationResult) => {
-          if (result.error) {
-            failure = result.error;
-            finish();
-          }
-          if (!waiting) {
-            if (!result.error && result.data != null) queue.push(result);
-            return;
-          }
-          const { resolve, reject } = waiting;
-          waiting = undefined;
-          if (result.error) reject(result.error);
-          else if (result.data != null) resolve({ done: false, value: event(result) });
-          else queue.length = 0;
-        };
-        const event = (result: OperationResult) => guardData(result.data as Record<string, unknown>, artifact, sent)[field];
         const request = createRequest(toDocument(artifact), variables);
-        subscription = client.executeSubscription(request, options?.context).subscribe((result) => {
-          if (!done) deliver(result);
-        });
-        // An error delivered at once ended the stream before it could be let go.
+        subscription = observe<OperationResult>(
+          client.executeSubscription(request, options?.context),
+          (result) => {
+            if (done) return;
+            if (result.error) return finish(result.error);
+            if (result.data == null) return;
+            const value = event(result);
+            const read = waiting.shift();
+            if (read) read.resolve({ done: false, value });
+            else queue.push(value);
+          },
+          () => finish(),
+        );
+        // The stream ended at once (an error delivered synchronously) before it could be let go.
         if (done) subscription.unsubscribe();
         return {
           next() {
-            const next = queue.shift();
-            if (next) return Promise.resolve({ done: false, value: event(next) });
+            if (queue.length) return Promise.resolve({ done: false, value: queue.shift() });
             if (failure) {
-              const error = failure;
+              const { error } = failure;
               failure = undefined;
               return Promise.reject(error);
             }
-            if (done) return Promise.resolve({ done: true, value: undefined });
-            return new Promise((resolve, reject) => (waiting = { resolve, reject }));
+            if (done) return Promise.resolve(DONE);
+            return new Promise((resolve, reject) => void waiting.push({ resolve, reject }));
           },
           return() {
             finish();
-            waiting?.resolve({ done: true, value: undefined });
-            waiting = undefined;
             queue.length = 0;
-            return Promise.resolve({ done: true, value: undefined });
+            failure = undefined;
+            return Promise.resolve(DONE);
           },
         };
       },
@@ -297,21 +359,27 @@ export function connect(client: Client): Api {
       const [variables] = compiled.variables(compiled.arity ? arg : undefined);
       const query = toDocument(compiled.artifact);
       const context = withTypenames(compiled.artifact, undefined);
-      const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
-      if (cached && cached.data != null && !cached.error) return Promise.resolve();
       const { key } = createRequest(query, variables);
-      // A failed request is not kept: a render then asks again and throws to its boundary.
+      const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
+      if (cached && cached.data != null && !cached.error) {
+        // Found: the next render reads it, even one whose policy asks the network.
+        recordPreload(client, key, Date.now());
+        return Promise.resolve();
+      }
+      // Not in the cache, or kept there with an error: ask the network, whatever the
+      // client's default policy is (a preload exists to fetch; `cache-only` would not).
       return client
-        .query(query, variables, context)
+        .query(query, variables, { ...context, requestPolicy: 'network-only' })
         .toPromise()
         .then(
+          // A result with any error is not kept as a preload: the render asks again and
+          // follows the first-load rule (a failure throws to its boundary).
+          // A failure without data is not cached either; one with data may be.
           (result) => {
-            if (result.data == null) return;
-            let byKey = preloads.get(client);
-            if (!byKey) preloads.set(client, (byKey = new Map()));
-            byKey.set(key, Date.now());
+            if (result.data == null) consumePreload(client, key);
+            else recordPreload(client, key, result.error ? 'failed' : Date.now());
           },
-          () => {},
+          () => consumePreload(client, key),
         );
     },
 
@@ -324,8 +392,10 @@ export function connect(client: Client): Api {
 
     async query(artifact, variables, read, options) {
       if (typeof artifact === 'function' || typeof variables !== 'function' || typeof read !== 'function') notCompiled('connect(client).query');
-      const [values] = (variables as CompiledDefinition['variables'])(undefined);
-      return (read as (query: unknown) => unknown)(await run(artifact as OperationArtifact, values, options));
+      // What the callback captures is evaluated with the variables, when the call runs, and
+      // handed to its read: a later call changing those bindings does not reach this one.
+      const [values, captured] = (variables as CompiledDefinition['variables'])(undefined);
+      return (read as CompiledDefinition['read'])(await run(artifact as OperationArtifact, values, options), captured);
     },
 
     watch(value, ...rest) {
@@ -356,6 +426,11 @@ export function connect(client: Client): Api {
         const { key } = createRequest(query, variables);
         const watched = { key, param, variables: sentVariables(variables), raw: undefined as unknown, shown: undefined as unknown, stop: () => {} };
         current = watched;
+        if (state.loading === false || state.error) {
+          emit({ data: state.data, loading: true, error: undefined });
+          // The listener stopped the watch, or watches another argument now: nothing to ask for.
+          if (stopped || current !== watched) return;
+        }
         let loading = true;
         const unwatch = optimism.watch(client, {
           shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : []),
@@ -370,7 +445,6 @@ export function connect(client: Client): Api {
             return true;
           },
         });
-        if (state.loading === false || state.error) emit({ data: state.data, loading: true, error: undefined });
         const subscription = client.query(query, variables, context).subscribe((result) => {
           if (stopped || current !== watched) return;
           optimism.received(client, key, result);
@@ -383,6 +457,8 @@ export function connect(client: Client): Api {
           subscription.unsubscribe();
           unwatch();
         };
+        // A cached result is delivered at once, and the listener may have stopped or moved on then.
+        if (stopped || current !== watched) watched.stop();
       };
 
       const stop = (() => {
@@ -394,7 +470,8 @@ export function connect(client: Client): Api {
         if (!stopped) start(arg);
       };
       emit(state);
-      start(first);
+      // Unless the listener stopped it, or watches another argument already.
+      if (!stopped && !current) start(first);
       return stop;
     },
 

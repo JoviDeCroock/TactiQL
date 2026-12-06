@@ -19,7 +19,16 @@ import {
   type RefetchOptions,
   type SubscriptionOptions,
 } from './index.ts';
-import { addRenderCheck, consumePreload, guardUncompiled, isDefinition, mutationExecutor, preloaded, type CompiledDefinition } from './client.ts';
+import {
+  addRenderCheck,
+  consumePreload,
+  guardUncompiled,
+  isDefinition,
+  mutationExecutor,
+  preloaded,
+  requestPolicyOf,
+  type CompiledDefinition,
+} from './client.ts';
 import { guardData } from './guard.ts';
 import * as optimism from './optimistic.ts';
 import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
@@ -414,18 +423,30 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const query = (artifact: OperationArtifact, variables: Record<string, unknown>, options: QueryOptions | undefined, read?: (data: unknown) => unknown): unknown => {
     const client = hooks.useClient();
     const query = toDocument(artifact);
-    const { key } = createRequest(query, variables);
+    const requested = createRequest(query, variables);
+    const { key } = requested;
     // The first render after a preload of this request reads what the preload brought,
-    // whatever the policy: requesting it again would wait for the network a second time.
-    const [shot] = hooks.useState(() => ({ key: undefined as number | undefined }));
-    const network = options?.requestPolicy === 'network-only' || options?.requestPolicy === 'cache-and-network';
-    if (network && shot.key !== key && preloaded(client, key)) shot.key = key;
-    const policy = network && shot.key === key ? 'cache-first' : options?.requestPolicy;
-    const context = queryContext(artifact, policy, hooks.suspense ?? true);
+    // whatever the policy (the call's or the client's): requesting it again would wait for
+    // the network a second time. After a preload that failed it asks again, whatever the
+    // policy: the cache may hold the failure. Once that render commits the preload is used;
+    // this call site keeps the policy it chose while it shows this request.
+    const [shot] = hooks.useState(() => ({ key: undefined as number | undefined, policy: undefined as 'network-only' | 'cache-first' | undefined }));
+    let override: 'network-only' | 'cache-first' | undefined = shot.key === key ? shot.policy : undefined;
+    if (!override) {
+      const preload = preloaded(client, key);
+      if (preload === 'failed') override = 'network-only';
+      else if (preload === 'ready') {
+        const policy = requestPolicyOf(client, requested, options?.requestPolicy);
+        if (policy === 'network-only' || policy === 'cache-and-network') override = 'cache-first';
+      }
+    }
+    const context = queryContext(artifact, override ?? options?.requestPolicy, hooks.suspense ?? true);
     useLayoutEffect(() => {
-      if (shot.key === key) consumePreload(client, key);
+      if (override) consumePreload(client, key);
+      shot.key = override ? key : undefined;
+      shot.policy = override;
       return () => {};
-    }, [client, key]);
+    }, [client, key, override]);
     const [result] = hooks.useQuery({ query, variables, context });
     const [, setVersion] = hooks.useState(() => 0);
     const [site] = hooks.useState<QuerySite>(() => ({

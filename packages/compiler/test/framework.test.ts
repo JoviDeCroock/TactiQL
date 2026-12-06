@@ -1,0 +1,79 @@
+/**
+ * A module of definitions is plain data plus `connect`, the framework-free core's: run under
+ * plain node (a worker, a server, a test) it must not load the view library the project's hooks
+ * are bound to. The project here has `@nogql/runtime` (its built `dist`) and `@urql/core`
+ * installed, and no `react`, so importing `@nogql/runtime/react` fails.
+ */
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = join(here, 'fixtures', 'app');
+const runtime = join(here, '..', '..', 'runtime');
+
+const FILES: Record<string, string> = {
+  'definition.ts': `import { defineQuery } from './graphql.ts';
+export const name = defineQuery((query) => query.viewer?.name);
+`,
+  'load.ts': `import { connect, type Client } from './graphql.ts';
+import { name } from './definition.ts';
+export const load = (client: Client) => connect(client).fetch(name);
+`,
+};
+
+/** Runs `script` as an ES module in a plain node process started in `root`. */
+const node = (root: string, script: string) =>
+  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script], { cwd: root, encoding: 'utf8' }).trim();
+
+describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s', (backend) => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each(['@nogql/runtime/react', '@nogql/runtime/preact'])('load under plain node without the view library (%s)', async (bound) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-framework-')));
+    roots.push(root);
+    const modules = join(root, 'node_modules');
+    mkdirSync(join(modules, '@nogql', 'runtime'), { recursive: true });
+    mkdirSync(join(modules, '@urql'));
+    copyFileSync(join(runtime, 'package.json'), join(modules, '@nogql', 'runtime', 'package.json'));
+    cpSync(join(runtime, 'dist'), join(modules, '@nogql', 'runtime', 'dist'), { recursive: true });
+    symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
+    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+    copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
+    mkdirSync(join(root, 'src'));
+    for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
+
+    const config = resolveConfig({ root, schema: 'schema.graphql', runtime: bound, backend });
+    const compiler = await Compiler.create(config);
+    try {
+      compiler.writeSchemaModule();
+      compiler.update({ created: [config.output] });
+      for (const file of Object.keys(FILES)) {
+        const path = join(root, 'src', file);
+        const result = compiler.transform(path)!;
+        expect(result.diagnostics).toEqual([]);
+        // A module with nothing to compile is left as written.
+        if (result.code !== undefined) writeFileSync(path, result.code);
+      }
+    } finally {
+      compiler.close();
+    }
+
+    // The view library is not there: its binding cannot be imported.
+    expect(node(root, `await import(${JSON.stringify(bound)}).then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
+    const imported = node(
+      root,
+      `const { name } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'definition.ts')).href)});
+       const { load } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'load.ts')).href)});
+       console.log(JSON.stringify({ operation: name.artifact.kind, load: typeof load }));`,
+    );
+    expect(JSON.parse(imported)).toEqual({ operation: 'query', load: 'function' });
+  });
+});

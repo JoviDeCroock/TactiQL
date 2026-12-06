@@ -574,7 +574,7 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Narrowing:** `node.__typename === 'User'`, a type predicate (`function isUser(x: unknown): x is User`) or an assertion function narrowing an interface or union to one of its types selects through an inline fragment (`... on User { name }`). Narrowing data to a type it cannot be (`isUser(todo)` with a `Todo`, or `Todo & { name: string }`) is an error (NOGQL1085), since the read would select nothing.
 - **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names.
-- **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property.
+- **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property, and so does one returning objects it makes around each item with `map` (`todos.map((todo) => ({ todo }))`).
 - **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
 - **Render props and callbacks:** a function passed to a project component that calls it with schema data is followed to its reads. With `Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void })` calling `onSelect(todo)`, `<Row todo={todo} onSelect={(t) => track(t.status)} />` selects `status` in `Row`'s fragment, merged there rather than sent as a fragment of its own, so a caller that reads fields already selected leaves the document and its id unchanged (`nogql print` shows `# merges List_onSelect_t`, `nogql why` names the caller). Calls as `props.renderItem(item, index)`, `items.map(renderItem)` and `onSelect?.(todo)` work the same way. The function may be written inline, named, wrapped in `useCallback`, or picked by a condition (`a ? f : g`); components that pass the callback on (`<Row onSelect={onSelect} />`, `{...rest}`) are followed, up to 8 of them. When several callers pass a function for the same prop, the fragment selects what any of them reads. What the callee reads from the result (`pick(todos).text`) is selected on what the functions passed return. An exported component that nothing in the project passes a callback to compiles: a caller outside the project gets what its fragment selects, and the development guard throws on a read of anything else. A generic callee (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or a library function passes on only what it is given alongside, and a callback typed with some fields (`(todo: Pick<Todo, 'id' | 'status'>) => void`) selects those where it is called. Errors, each with its fix: a callee whose code is out of sight and that is not generic (NOGQL1018), a callee that keeps the callback and calls it later (NOGQL1007, NOGQL1018), a function picked at runtime (`props.handlers[kind]`, NOGQL1055), and a callback that returns data it does not get through its parameters (NOGQL1056). For higher-order components, render the component where the data is passed to it.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
@@ -1074,23 +1074,30 @@ query queries_todoQuery($id: ID!) {
   returns it, `await api.fetch(todo, id)`, an `api.watch()` listener. `nogql print` lists
   them (`merges TodoPage_todo ... what it reads from the definition todo`), and a fragment
   spread on the data is included as usual.
-- The callback may read only the query root, its argument and module constants: state,
-  signals and stores become the argument. Several values are one object, defaults
-  included: `(query, { status = null, page = 0 }: Filter = {}) => ...`. It compiles to
-  plain data: the operation and a function computing the variables from the argument. So
-  every way of running it sends the same document with the same variables, and a preload
-  and a render have the same cache key.
+- The callback may read only the query root, its argument, module constants and `const`
+  locals computed from them: state, signals and stores become the argument. Several
+  values are one object, defaults included: `(query, { status = null, page = 0 }: Filter = {}) => ...`.
+  It compiles to plain data: the operation and a function computing the variables from
+  the argument, defaults evaluated once per run. So every way of running it sends the
+  same document with the same variables, and a preload and a render have the same cache
+  key. It returns what it reads: a field, a scalar, or several in an object, a tuple or
+  `todos.map((todo) => ({ todo }))`, and readers' reads of them are in the operation.
 - `connect(client)` returns the same object for the same client: in a component,
   `connect(useClient())` with urql's `useClient`. With `runtime: '@nogql/runtime'` in the
   config the generated module has definitions and `connect` without the hooks, for a
-  Worker or a server (see `examples/worker`).
+  Worker or a server (see `examples/worker`). With `/react` or `/preact`, compiled code
+  imports `connect` from `@nogql/runtime` itself, so a module of definitions, or one that
+  only runs them, loads no view library where it is imported.
+- Call the methods on the object: `api.fetch(todo, id)`. A method taken off it
+  (`const { fetch } = api`, `api.watch` passed as a value) is an error (NOGQL1120): the
+  compiler finds a definition's readers by those calls.
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg)` | starts the request unless the cache has it; resolves when it is in, never rejects; a failure is not kept. A render with `network-only` or `cache-and-network` within 30 seconds uses it once. Throws while rendering, in development |
+| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request within 30 seconds uses it, once per preload, even with `network-only` or `cache-and-network` (the call's or the client's); a later render follows its policy. After a failure, or partial data with errors, the render asks again. Throws while rendering, in development |
 | `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
-| `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called |
+| `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values (calls in flight at once each get their own) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
 | `subscription.field(args)` | an async iterable of the events, read with `for await`; leaving the loop unsubscribes |
 
@@ -1422,6 +1429,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
+| NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |

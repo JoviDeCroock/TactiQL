@@ -36,3 +36,17 @@ export async function byHand(client: Client) {
   const events = connect(client).subscription.todoAdded({ authorId: '1' })[Symbol.asyncIterator]();
   return (await events.next()).value?.text;
 }
+
+export async function taken(client: Client) {
+  const { fetch } = connect(client);
+  const api = connect(client);
+  const load = api.watch;
+  return [(await fetch(todo, 'a'))?.text, load];
+}
+
+export async function nestedOperations(client: Client) {
+  const api = connect(client);
+  return api.query((query) => ({ name: query.viewer?.name, more: api.query((inner) => inner.todos().length), one: api.fetch(todo, 'a') }));
+}
+let api: ReturnType<typeof connect>;
+export const mutates = defineQuery((query) => ({ name: query.viewer?.name, added: api.mutation.addTodo({ text: 'new' }) }));

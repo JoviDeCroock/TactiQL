@@ -240,7 +240,12 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     }
     optionTypes.push('StreamOptions as $StreamOptions');
   }
-  out += `import { ${entries.join(', ')} } from ${runtime};\n`;
+  // Definitions and `connect` are the framework-free core's, whichever view library the hooks
+  // are bound to: compiled modules import them from there (see `ModuleAnalysis.importEdits`).
+  const core = hooks && options.runtime.startsWith(`${CORE_RUNTIME}/`);
+  const own = (entry: string) => core && (entry.startsWith(`${DEFINE_QUERY} `) || entry.startsWith(`${CONNECT} `));
+  if (core) out += `import { ${entries.filter(own).join(', ')} } from ${JSON.stringify(CORE_RUNTIME)};\n`;
+  out += `import { ${entries.filter((entry) => !own(entry)).join(', ')} } from ${runtime};\n`;
   out += `import type { ${optionTypes.join(', ')} } from ${runtime};\n`;
   out += '\n';
 

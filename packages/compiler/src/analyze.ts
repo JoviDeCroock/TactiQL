@@ -15,7 +15,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { DEFINE_QUERY, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
+import { CONNECT, DEFINE_QUERY, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
 import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { optimisticShape, optimisticValue, type OptimisticHost } from './optimistic.ts';
@@ -208,7 +208,8 @@ export interface ReturnStep {
  */
 export type Returned =
   | { readonly kind: 'slot'; readonly index: number; readonly path: readonly string[]; readonly steps: readonly ReturnStep[] }
-  | { readonly kind: 'object'; readonly members: ReadonlyMap<string, readonly Returned[]> }
+  /** An object literal, or a list of them (`todos.map((todo) => ({ todo }))`) read like the pages of a feed. */
+  | { readonly kind: 'object'; readonly members: ReadonlyMap<string, readonly Returned[]>; readonly list?: true | undefined }
   /**
    * Data of the function's own operation (a query, a mutation, a subscription): each
    * caller reads it through a consumer fragment.
@@ -463,6 +464,10 @@ const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties',
 const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
 /** Array methods that change the array they are called on. */
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
+/** Array methods whose result is elements of the list they are called on, or a list of them. */
+/** The generated module's exports compiled code imports differently (see `importEdits`). */
+const WATCHED_IMPORTS = new Set([DEFINE_QUERY, CONNECT]);
+const ELEMENT_KEEPERS = new Set(['filter', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse', 'find', 'findLast', 'at']);
 /** Array methods that call the function they are passed right away, with the elements. */
 const ARRAY_CALLBACKS = new Set([
   'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted',
@@ -864,6 +869,10 @@ export class ModuleAnalysis {
   private entries = new Map<string, Entry | null>();
   private operationsByCall = new Map<string, OperationIR | null>();
   private definitionUses = new Map<string, DefinitionUse | null>();
+  /** Declarations holding a method taken off `connect(client)`, reported as NOGQL1120. */
+  private takenMethods = new Set<string>();
+  /** What each ad-hoc query's callback captures (see `adhocCaptures`). */
+  private captures = new Map<string, string[]>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   private serialized: { expression: Ast.Node; targets: readonly Target[] }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
@@ -2817,7 +2826,12 @@ export class ModuleAnalysis {
         const binding = declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement || declaration.kind === k.Parameter;
         if (binding && name && this.writesOf(name).length) return false;
         // In a page function, the page parameter is known for each page; its locals are not.
-        if (meta.pages && within(declaration, meta.pages.page)) return !!meta.pages.param && within(declaration, meta.pages.param);
+        // A definition's const locals computed from its argument are (see `argumentLocal`).
+        if (meta.pages && within(declaration, meta.pages.page)) {
+          if (meta.pages.param && within(declaration, meta.pages.param)) return true;
+          const initializer = this.argumentLocal(declaration);
+          return !!initializer && this.checkHoist(initializer, meta);
+        }
         // In the second function, so is its parameter: the parameter of the page it reads,
         // with the default applied (a default of its own is not evaluated there).
         if (meta.pages?.next && within(declaration, meta.pages.next)) {
@@ -2910,11 +2924,36 @@ export class ModuleAnalysis {
     throw new Error('nogql: no operation for these pages');
   }
 
-  /** Whether a chain of property reads starts from a definition's argument. */
+  /**
+   * Whether a chain of property reads starts from a definition's argument, directly or
+   * through a const local that holds such a chain (`const opts = p.opts; opts.limit`).
+   */
   private readsArgument(access: Ast.Node, meta: PagesMeta): boolean {
     const root = this.rootOf(access);
     const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root) : undefined;
-    return !!declaration && !!meta.param && within(declaration, meta.param);
+    if (!declaration) return false;
+    if (meta.param && within(declaration, meta.param)) return true;
+    const initializer = this.argumentLocal(declaration);
+    return !!initializer && this.rootOf(initializer).kind === this.kind.Identifier && !same(this.rootOf(initializer), root) &&
+      this.readsArgument(initializer, meta);
+  }
+
+  /**
+   * The initializer of a const local declared in a definition's callback, `const opts = p.opts`:
+   * computed from the argument and module constants (see `checkHoist`), it is known where the
+   * variables are computed too, which evaluate the initializer in its place (see `pageParamEdits`).
+   */
+  private argumentLocal(declaration: Ast.Node): Ast.Expression | undefined {
+    const k = this.kind;
+    if (declaration.kind !== k.VariableDeclaration) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !variable.initializer || !this.isConstName(variable.name)) return undefined;
+    for (let node: Ast.Node | undefined = variable.parent; node; node = node.parent) {
+      if (!this.isFunctionLiteral(node)) continue;
+      if (!this.isDefinitionCallback(node as FnNode)) continue;
+      return variable.initializer;
+    }
+    return undefined;
   }
 
   /** Whether a parameter has a default value, its own or one inside its destructuring. */
@@ -2961,8 +3000,14 @@ export class ModuleAnalysis {
         if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
         if (parent?.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).name, node)) return;
         if (parent?.kind === k.BindingElement && (parent as Ast.BindingElement).propertyName && same((parent as Ast.BindingElement).propertyName!, node)) return;
-        const renamed = this.pageParamText(node);
-        if (renamed === undefined) return;
+        let renamed = this.pageParamText(node);
+        if (renamed === undefined) {
+          // A const local of a definition, computed from its argument: evaluated in its place.
+          const declaration = parent?.kind === k.VariableDeclaration ? undefined : this.declarationOf(node);
+          const initializer = declaration && !within(declaration, root) ? this.argumentLocal(declaration) : undefined;
+          if (!initializer) return;
+          renamed = `(${this.hoistText(initializer)})`;
+        }
         const start = node.getStart(this.sourceFile);
         const text = (node as Ast.Identifier).text;
         // `{ offset }` keeps its key: `{ offset: $nogql_param }`.
@@ -6953,6 +6998,12 @@ export class ModuleAnalysis {
           this.report('error', codes.startInDefinition, node,
             `${entry}() cannot run inside ${owner}: its body is the body of one operation, read from the query it is given. ` +
             'Read what it needs from that query, or define the other query on its own and run both.');
+        } else if (meta.kind !== 'pages' && this.startsOperation(node as Ast.CallExpression)) {
+          // connect(client)'s ways of running an operation, the same as startQuery().
+          const name = this.text((node as Ast.CallExpression).expression).replace(/\s+/g, '');
+          this.report('error', codes.startInDefinition, node,
+            `${name}() cannot run inside ${owner}: its body is the body of one operation, read from the query it is given, and ` +
+            `runs again for every response. Read what it needs from that query, or run ${name}() on its own, before or after.`);
         }
       }
       if (root && node.kind === k.Identifier && (node as Ast.Identifier).text === (root.name as Ast.Identifier).text &&
@@ -6993,19 +7044,46 @@ export class ModuleAnalysis {
     }
   }
 
-  /** Whether an expression a definition returns reads a field of its query (a scalar: `query.viewer.name`). */
+  /**
+   * Whether an expression a definition returns reads a field of its query (a scalar:
+   * `query.viewer.name`), directly, through locals of the callback computed from it
+   * (`const name = query.viewer?.name; return name`), or from a destructured root.
+   */
   private readsFromRoot(node: Ast.Node, meta: PagesMeta): boolean {
     if (meta.kind === 'pages') return false;
+    const k = this.kind;
     const root = meta.page.parameters[0];
-    if (!root || root.name.kind !== this.kind.Identifier) return false;
+    if (!root) return false;
+    const seen = new Set<string>();
     let found = false;
     const visit = (child: Ast.Node) => {
       if (found) return;
-      if (child.kind === this.kind.Identifier && same(this.declarationOf(child), root)) found = true;
-      else child.forEachChild(visit);
+      if (child.kind === k.Identifier && this.isValueReference(child)) {
+        const declaration = this.declarationOf(child);
+        if (declaration && within(declaration, root)) found = true;
+        else if (declaration && within(declaration, meta.page) && !seen.has(keyOf(declaration))) {
+          seen.add(keyOf(declaration));
+          // A local of the callback: what it was computed from.
+          let holder: Ast.Node | undefined = declaration;
+          while (holder && holder.kind !== k.VariableDeclaration && holder.kind !== k.Parameter && within(holder, meta.page)) holder = holder.parent;
+          const initializer = holder?.kind === k.VariableDeclaration ? (holder as Ast.VariableDeclaration).initializer : undefined;
+          if (initializer) visit(initializer);
+        }
+      } else child.forEachChild(visit);
     };
     visit(node);
     return found;
+  }
+
+  /**
+   * A call that starts an operation other than through the generated entries: `api.fetch`,
+   * `api.preload`, `api.watch`, `api.query` and the executors of `connect(client)`.
+   */
+  private startsOperation(call: Ast.CallExpression): boolean {
+    if (this.definitionUse(call)) return true;
+    const operation = this.operationFor(call);
+    const meta = operation && this.operationMeta.get(operation);
+    return !!meta && same(meta.call, call);
   }
 
 
@@ -7039,6 +7117,8 @@ export class ModuleAnalysis {
     // `startQuery(issue, n)`, `await api.fetch(issue, n)`: what the definition's callback
     // returns, read through consumer fragments its operation spreads.
     const use = this.definitionUse(call);
+    // `fetch(def)` after `const { fetch } = api`: reported where the method was taken (NOGQL1120).
+    if (!use && this.takenMethods.size && this.isTakenMethod(call.expression)) return { targets: EMPTY.targets, why: REPORTED };
     if (use) {
       if (use.kind === 'preload' || use.kind === 'watch') return EMPTY;
       if (!use.fn) return { targets: EMPTY.targets, why: REPORTED };
@@ -7126,6 +7206,11 @@ export class ModuleAnalysis {
       return { targets: EMPTY.targets, why: this.acrossRenders(`"${hook}"`) + pages };
     }
 
+    // `todos.map((todo) => ({ todo, label: todo.text }))`: a list of the objects the callback
+    // makes, read like the pages of a feed (indexing and array callbacks keep their members).
+    const objects = receiver && this.listOfObjects(call, receiver);
+    if (objects) return objects;
+
     // A library function cannot make up schema data: what it returns can only be data
     // it was given, so the result reads from the same selections as its receiver and
     // arguments.
@@ -7137,6 +7222,30 @@ export class ModuleAnalysis {
     if (!targets.length) return EMPTY;
     // `useMemo(() => todo, [])`: the value may be the one an earlier render computed.
     return { targets: RENDER_HOOKS.has(this.hookName(callee) ?? '') ? lateTargets(targets) : targets };
+  }
+
+  /** Whether an expression is a list of objects the code makes (see `listOfObjects`), whose type says nothing of schema data. */
+  private madeList(node: Ast.Node): boolean {
+    return this.facts.isList(this.withoutNullish(this.typeAt(node))) && !!this.resolve(node).page;
+  }
+
+  /**
+   * A list of objects the code makes, from an array method of a list: `map` with a
+   * callback returning object literals, and what keeps the elements of such a list
+   * (`filter`, `slice`, `find`, ...). Undefined for anything else.
+   */
+  private listOfObjects(call: Ast.CallExpression, receiver: Ast.Node): Value | undefined {
+    const member = this.calleeMember(this.skipOuter(call.expression));
+    if (!member?.name || !this.mayBeList(receiver)) return undefined;
+    if (member.name === 'map') {
+      const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
+      if (!callback || !this.isFunctionLiteral(callback)) return undefined;
+      const made = this.union(this.returnsOf(callback as FnNode));
+      return made.members || made.lazy ? { ...made, page: true } : undefined;
+    }
+    if (!ELEMENT_KEEPERS.has(member.name)) return undefined;
+    const list = this.resolve(receiver);
+    return list.page ? list : undefined;
   }
 
   // ---------------------------------------------------------------------------
@@ -7205,7 +7314,7 @@ export class ModuleAnalysis {
       if (item.kind === 'object') {
         const members = new Map<string, readonly Returned[]>();
         for (const [member, nested] of item.members) members.set(member, this.withQueryTypes(fn, name, nested, [...path, member]));
-        return { kind: 'object', members };
+        return item.list ? { kind: 'object', members, list: true } : { kind: 'object', members };
       }
       if (item.kind !== 'query') return item;
       const own = this.ownReturns.get(keyOf(fn))?.get(path.join('.'));
@@ -7235,7 +7344,7 @@ export class ModuleAnalysis {
       // An object literal may hold functions it makes, which no type says carry data, and
       // a value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`).
       if (!carried && !this.typeHolds(this.typeAt(node)) && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
-        !(this.typeAt(node).flags & this.host.backend.sync.TypeFlags.TypeParameter)) continue;
+        !(this.typeAt(node).flags & this.host.backend.sync.TypeFlags.TypeParameter) && !this.madeList(node)) continue;
       this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
     }
     return out;
@@ -7301,11 +7410,12 @@ export class ModuleAnalysis {
       const computed: Returned[] = [];
       for (const { get } of value.computed ?? []) this.returned(fn, name, get(), false, node, [...path, COMPUTED], depth + 1, computed);
       if (computed.length) members.set(COMPUTED, [...(members.get(COMPUTED) ?? []), ...computed]);
-      out.push({ kind: 'object', members });
+      out.push(value.page ? { kind: 'object', members, list: true } : { kind: 'object', members });
       if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
     }
     // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
-    if (carried && !value.targets.length && !value.param && !value.feed) {
+    // A list of objects the code made (`todos.map((todo) => ({ todo }))`) is summarized by its members.
+    if (carried && !value.targets.length && !value.param && !value.feed && !value.page) {
       opaque(value.why ?? `"${name}" returns "${this.text(node)}", which cannot be traced`, value.lost ?? this.lossIn(node));
     }
   }
@@ -7362,7 +7472,7 @@ export class ModuleAnalysis {
           if (name === COMPUTED) computed = [{ get }];
           else lazy.set(name, get);
         }
-        return { targets: EMPTY.targets, lazy, computed };
+        return returned.list ? { targets: EMPTY.targets, lazy, computed, page: true } : { targets: EMPTY.targets, lazy, computed };
       }
       case 'slot': {
         const arg = call.arguments[returned.index];
@@ -9476,9 +9586,15 @@ export class ModuleAnalysis {
         !isCompositeType(getNamedType(candidate.type)))?.name ?? 'name';
       const list = this.facts.isList(this.checker.getNonNullableType(this.typeAt(expression)));
       const fix = list ? `${name}.map((item) => ({ ${field}: item.${field} }))` : `{ ${field}: ${name}.${field} }`;
-      this.report('warning', codes.serializedData, expression,
-        `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${this.calleeTextOf(expression)}) ` +
-        `reads no field the compiler can see. Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`);
+      // A definition's data has readers elsewhere, whose fields its one operation fetches too.
+      const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
+      const callee = this.calleeTextOf(expression);
+      const what = shared
+        ? `Nothing here reads a field of "${name}", and code that serializes or copies it (${callee}) reads none the compiler can see: ` +
+          `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
+        : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
+          'reads no field the compiler can see.';
+      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`);
     }
   }
 
@@ -9986,6 +10102,7 @@ export class ModuleAnalysis {
     this.ran = true;
     const { accesses, bindings, stores, calls, flows, casts } = this.prepare();
     this.checkExecutorUses(accesses, bindings);
+    this.checkApiMethods(accesses, bindings);
 
     const { TypeFlags } = this.host.backend.sync;
     const objectLike = TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter;
@@ -10214,24 +10331,187 @@ export class ModuleAnalysis {
       if (param && param.name.kind !== this.kind.Identifier) bind(param);
       const nextParam = meta.pages.next?.parameters[1];
       if (nextParam && this.nextBound.has(meta.pages)) bind(nextParam);
-      if (!param) text = `() => [${entries}, undefined]`;
-      else {
+      // A definition's read takes the argument as resolved here: its defaults, and those
+      // inside its destructuring, are evaluated once per run, and what is read is what was sent.
+      const definition = meta.pages.kind === 'definition' && param && param.name.kind !== this.kind.Identifier;
+      const resolved = definition
+        ? `{ ${this.namesBound(param.name).map((name) => `${name.text}: ${this.pageParamText(name)}`).join(', ')} }`
+        : paramName;
+      if (!param) {
+        // An ad-hoc query's read gets what its callback captures as of the call (see `adhocCaptures`).
+        const captured = meta.pages.kind === 'adhoc' ? this.adhocCaptures(meta.pages.page) : [];
+        text = `() => [${entries}, ${captured.length ? `{ ${captured.join(', ')} }` : 'undefined'}]`;
+      } else {
         const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}`;
         text = bindings.length
-          ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${paramName}]; }`
-          : `(${head}) => [${entries}, ${paramName}]`;
+          ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${resolved}]; }`
+          : `(${head}) => [${entries}, ${resolved}]`;
       }
     }
     if (meta.pages?.kind === 'definition') {
       // Plain data, so that a module of definitions imports no runtime: what every way of
       // running the definition reads (see the runtime's `CompiledDefinition`).
       const arity = meta.pages.page.parameters.length > 1 ? 1 : 0;
+      const param = meta.pages.param;
       return [
         { start: meta.call.getStart(this.sourceFile), end: next.getStart(this.sourceFile), text: `{ artifact: ${binding}, arity: ${arity}, variables: ${text}, read: ` },
+        ...(param && (this.hasDefaults(param) || param.name.kind !== this.kind.Identifier) ? [this.resolvedParamEdit(param)] : []),
         { start: next.end, end: meta.call.end, text: ' }' },
       ];
     }
-    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }];
+    const captured = meta.pages?.kind === 'adhoc' ? this.capturesEdit(meta.pages.page) : undefined;
+    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }, ...(captured ? [captured] : [])];
+  }
+
+  /**
+   * The imports of the generated module that compiled code no longer needs from it:
+   * `defineQuery` is compiled away (kept as a type, for `typeof defineQuery`), and
+   * `connect` comes from the framework-free core (`core`), the same function. A module of
+   * definitions, or a script that only connects, then loads no view library, whatever
+   * runtime the generated module binds its hooks to.
+   */
+  importEdits(core: string | undefined): Edit[] {
+    const k = this.kind;
+    const out: Edit[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      const clause = declaration.importClause;
+      // `import type { ... }` and `import defer` (a phase modifier) stay as written.
+      if (!clause || clause.phaseModifier !== undefined || clause.name || clause.namedBindings?.kind !== k.NamedImports) continue;
+      const kept: string[] = [];
+      const types: string[] = [];
+      const moved: string[] = [];
+      let changed = false;
+      for (const specifier of (clause.namedBindings as Ast.NamedImports).elements) {
+        const text = this.text(specifier);
+        if (specifier.isTypeOnly) {
+          types.push(text.replace(/^type\s+/, ''));
+          continue;
+        }
+        // Only a name the generated module exports as defineQuery or connect is resolved.
+        const exported = (specifier.propertyName ?? specifier.name) as Ast.Node;
+        if (!WATCHED_IMPORTS.has(this.text(exported))) {
+          kept.push(text);
+          continue;
+        }
+        let symbol = this.symbolAt(specifier.name);
+        if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
+        const generated = symbol?.declarations.some((handle) => handle.path === this.host.generatedPath) ? symbol!.name : undefined;
+        if (generated === DEFINE_QUERY) types.push(text);
+        else if (generated === CONNECT && core) moved.push(text);
+        else {
+          kept.push(text);
+          continue;
+        }
+        changed = true;
+      }
+      if (!changed) continue;
+      const from = this.text(declaration.moduleSpecifier);
+      const parts: string[] = [];
+      if (moved.length) parts.push(`import { ${moved.join(', ')} } from ${JSON.stringify(core)};`);
+      if (kept.length) parts.push(`import { ${[...kept, ...types.map((text) => `type ${text}`)].join(', ')} } from ${from};`);
+      else if (types.length) parts.push(`import type { ${types.join(', ')} } from ${from};`);
+      out.push({ start: declaration.getStart(this.sourceFile), end: declaration.end, text: parts.join(' ') });
+    }
+    return out;
+  }
+
+  /** The names a binding pattern binds, in order: `{ a, b: { c = 1 }, ...rest }` binds a, c and rest. */
+  private namesBound(name: Ast.Node): Ast.Identifier[] {
+    const k = this.kind;
+    if (name.kind === k.Identifier) return [name as Ast.Identifier];
+    if (name.kind !== k.ObjectBindingPattern && name.kind !== k.ArrayBindingPattern) return [];
+    return (name as Ast.ObjectBindingPattern).elements.flatMap((element) =>
+      element.kind === k.BindingElement ? this.namesBound((element as Ast.BindingElement).name!) : []);
+  }
+
+  /**
+   * A definition's parameter in its read, which is given the argument resolved by the
+   * variables function: the names it binds, without defaults to evaluate a second time.
+   */
+  private resolvedParamEdit(param: Ast.ParameterDeclaration): Edit {
+    const start = param.getStart(this.sourceFile);
+    if (param.name.kind === this.kind.Identifier) {
+      const end = (param.type ?? param.questionToken ?? param.name).end;
+      return { start, end: param.end, text: this.sourceFile.text.slice(start, end) };
+    }
+    return { start, end: param.end, text: `{ ${this.namesBound(param.name).map((name) => name.text).join(', ')} }` };
+  }
+
+  /**
+   * The names an ad-hoc query's callback reads from around the call that a statement
+   * could change before the response is in: bindings declared with `let` or `var`, and
+   * parameters. Their values as of the call are handed to the read (see `capturesEdit`),
+   * so two calls in flight each read their own. A name the callback assigns stays live.
+   */
+  private adhocCaptures(callback: FnNode): string[] {
+    const known = this.captures.get(keyOf(callback));
+    if (known) return known;
+    const k = this.kind;
+    const assigned = new Set<string>();
+    const names = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        const target = this.skipOuter(binary.left);
+        if (binary.operatorToken.kind >= k.FirstAssignment && binary.operatorToken.kind <= k.LastAssignment && target.kind === k.Identifier) {
+          assigned.add((target as Ast.Identifier).text);
+        }
+      } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        const target = this.skipOuter(unary.operand);
+        if ((unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) && target.kind === k.Identifier) assigned.add((target as Ast.Identifier).text);
+      } else if (node.kind === k.Identifier && this.isValueReference(node)) {
+        const declaration = this.declarationOf(node);
+        if (declaration && !within(declaration, callback) && this.isMutableBinding(declaration)) names.add((node as Ast.Identifier).text);
+      }
+      node.forEachChild(visit);
+    };
+    callback.body && visit(callback.body);
+    const out = [...names].filter((name) => !assigned.has(name)).sort();
+    this.captures.set(keyOf(callback), out);
+    return out;
+  }
+
+  /** An identifier that names a value where it stands: not a property name, a key or a label. */
+  private isValueReference(node: Ast.Node): boolean {
+    const k = this.kind;
+    const parent = node.parent;
+    if (!parent) return false;
+    if (parent.kind === k.PropertyAccessExpression) return !same((parent as Ast.PropertyAccessExpression).name, node);
+    if (parent.kind === k.PropertyAssignment) return !same((parent as Ast.PropertyAssignment).name, node);
+    if (parent.kind === k.BindingElement) return false;
+    if (parent.kind === k.VariableDeclaration || parent.kind === k.Parameter) return false;
+    if (parent.kind === k.MethodDeclaration || parent.kind === k.PropertyDeclaration || parent.kind === k.PropertySignature) return false;
+    if (parent.kind === k.LabeledStatement || parent.kind === k.BreakStatement || parent.kind === k.ContinueStatement) return false;
+    if (parent.kind === k.TypeReference || parent.kind === k.QualifiedName || parent.kind === k.TypeQuery) return false;
+    if (parent.kind === k.JsxAttribute) return false;
+    return true;
+  }
+
+  /** A binding that can hold another value later: declared with `let` or `var`, or a parameter. */
+  private isMutableBinding(declaration: Ast.Node): boolean {
+    const k = this.kind;
+    if (declaration.kind === k.Parameter) return true;
+    if (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement) return false;
+    let node: Ast.Node | undefined = declaration;
+    while (node && node.kind === k.BindingElement) node = node.parent?.parent;
+    if (node?.kind === k.Parameter) return true;
+    if (node?.kind !== k.VariableDeclaration) return false;
+    return !this.isConstName((declaration as Ast.VariableDeclaration).name);
+  }
+
+  /** Hands an ad-hoc query's read the values its call captured: `(query) =>` becomes `(query, { limit }) =>`. */
+  private capturesEdit(callback: FnNode): Edit | undefined {
+    const captured = this.adhocCaptures(callback);
+    const first = callback.parameters[0];
+    if (!captured.length || !first) return undefined;
+    const object = `{ ${captured.join(', ')} }`;
+    const before = this.sourceFile.text.slice(callback.getStart(this.sourceFile), first.getStart(this.sourceFile));
+    // `query => ...`, without parentheses.
+    if (!before.includes('(')) return { start: first.getStart(this.sourceFile), end: first.end, text: `(${this.text(first)}, ${object})` };
+    return { start: first.end, end: first.end, text: `, ${object}` };
   }
 
   // ---------------------------------------------------------------------------
@@ -10439,6 +10719,46 @@ export class ModuleAnalysis {
     };
     visit(this.sourceFile);
     return out.sort((a, b) => a.at - b.at);
+  }
+
+  /**
+   * `api.fetch`, `preload`, `watch` and `query` are compiled where they are called on
+   * what `connect(client)` returned: the definition they run (or the ad-hoc callback) is
+   * found at the call. A method taken off the object and called later is not seen as one.
+   */
+  private checkApiMethods(accesses: readonly Ast.Node[], bindings: readonly Ast.BindingElement[]): void {
+    const k = this.kind;
+    const methods = new Set(['fetch', 'preload', 'watch', 'query']);
+    const message = (name: string) =>
+      `Call ${name}() on what connect(client) returned, api.${name}(...), instead of taking it off the object: the compiler ` +
+      `finds what api.${name}() runs at that call, and what is read from its result would not be fetched otherwise.`;
+    for (const access of accesses) {
+      if (access.kind !== k.PropertyAccessExpression) continue;
+      const name = (access as Ast.PropertyAccessExpression).name.text;
+      if (!methods.has(name)) continue;
+      let callee: Ast.Node = access;
+      while (callee.parent && this.isWrapper(callee.parent)) callee = callee.parent;
+      if (callee.parent?.kind === k.CallExpression && same((callee.parent as Ast.CallExpression).expression, callee)) continue;
+      if (!this.facts.isApi(this.typeAt((access as Ast.PropertyAccessExpression).expression))) continue;
+      this.report('error', codes.apiMethodNotCalled, access, message(name));
+      const holder = callee.parent;
+      if (holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, callee)) this.takenMethods.add(keyOf(holder));
+    }
+    for (const binding of bindings) {
+      const name = this.nameOfProperty(binding.propertyName ?? binding.name);
+      if (!name || !methods.has(name) || binding.parent.kind !== k.ObjectBindingPattern) continue;
+      if (!this.facts.isApi(this.typeAt(binding.parent))) continue;
+      this.report('error', codes.apiMethodNotCalled, binding, message(name));
+      this.takenMethods.add(keyOf(binding));
+    }
+  }
+
+  /** Whether a callee names a method reported as taken off `connect(client)` (see `checkApiMethods`). */
+  private isTakenMethod(callee: Ast.Node): boolean {
+    const name = this.skipOuter(callee);
+    if (name.kind !== this.kind.Identifier) return false;
+    const declaration = this.declarationOf(name);
+    return !!declaration && this.takenMethods.has(keyOf(declaration));
   }
 
   /**

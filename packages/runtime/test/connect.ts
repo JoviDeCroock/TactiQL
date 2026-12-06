@@ -3,7 +3,7 @@
  * executor behind urql's document cache. The same scenarios run in React and Preact
  * (`react-connect.test.ts`, `preact-connect.test.ts`).
  */
-import { mapExchange, type Client } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, mapExchange, type RequestPolicy } from '@urql/core';
 import { afterEach, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
@@ -107,6 +107,71 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1 t2 t3 t4 t5 t6 t7'));
     await connect(client).preload(todos, arg);
     expect(server.requests.length).toBe(1);
+  });
+
+  /** The view shows this text, and a little later the server has seen no other request. */
+  const settles = async (text: string) => {
+    await until(() => expect(view.text()).toBe(text));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  };
+
+  it.each(['network-only', 'cache-and-network'])('uses a preload the cache answered for the first %s render', async (policy) => {
+    const server = createServer();
+    const client = server.client();
+    const api = connect(client);
+    const arg = ++limit;
+    await api.fetch(todos, arg);
+    await api.preload(todos, arg);
+    expect(server.requests.length).toBe(1);
+    server.revise('!');
+    view.render(app(client, h(List, { limit: arg, policy })));
+    await settles('t1 t2 t3 t4 t5 t6 t7');
+    expect(server.requests.length).toBe(1);
+    expect(fallbacks).toBe(0);
+  });
+
+  it.each(['network-only', 'cache-and-network'] as const)('uses a preload when %s is the client default rather than the call', async (policy) => {
+    const server = createServer();
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], requestPolicy: policy as RequestPolicy, fetch: server.fetch, preferGetMethod: false });
+    const arg = ++limit;
+    await connect(client).preload(todos, arg);
+    server.revise('!');
+    view.render(app(client, h(List, { limit: arg })));
+    await settles('t1 t2 t3 t4 t5 t6 t7');
+    expect(server.requests.length).toBe(1);
+    expect(fallbacks).toBe(0);
+  });
+
+  it.each(['cache-first', 'network-only', 'cache-and-network'])('does not keep a preload with partial data and errors: a %s render asks again', async (policy) => {
+    const server = createServer();
+    server.partialFailure = true;
+    const client = server.client();
+    const arg = ++limit;
+    await connect(client).preload(todos, arg);
+    server.partialFailure = false;
+    view.render(app(client, h(List, { limit: arg, policy })));
+    await settles('t1 t2 t3 t4 t5 t6 t7');
+    // React's Suspense asks twice on a network-only first load: at least once more.
+    expect(server.requests.length).toBeGreaterThan(1);
+  });
+
+  it('uses a preload once per preload: going back to it later follows network-only', async () => {
+    const server = createServer();
+    const client = server.client();
+    const a = ++limit;
+    const b = ++limit;
+    await connect(client).preload(todos, a);
+    view.render(app(client, h(List, { limit: a, policy: 'network-only' })));
+    await settles('t1 t2 t3 t4 t5 t6 t7');
+    server.revise('!');
+    view.render(app(client, h(List, { limit: b, policy: 'network-only' })));
+    await settles('t1! t2! t3! t4! t5! t6! t7!');
+    expect(server.requests.filter((request) => request.variables.limit === a).length).toBe(1);
+    const before = server.requests.length;
+    server.revise('?');
+    view.render(app(client, h(List, { limit: a, policy: 'network-only' })));
+    await settles('t1? t2? t3? t4? t5? t6? t7?');
+    expect(server.requests.slice(before).map((request) => request.variables.limit)).toContain(a);
   });
 
   it('throws when a preload is called while rendering, in development', async () => {

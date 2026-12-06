@@ -17,12 +17,12 @@ import {
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
-import { generateSchemaModule } from './codegen.ts';
+import { CORE_RUNTIME, generateSchemaModule } from './codegen.ts';
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
-import { type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type VariableDef } from './ir.ts';
+import { type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
 import { verifyInfo } from './verify.ts';
@@ -153,6 +153,15 @@ export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.f
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, code);
   return true;
+}
+
+/**
+ * The framework-free core of a runtime of the `@nogql/runtime` family (`/react`,
+ * `/preact`): what `connect` is imported from in compiled code. Undefined for a runtime
+ * of another package, whose exports the compiler cannot vouch for.
+ */
+function coreRuntimeOf(runtime: string): string | undefined {
+  return runtime === CORE_RUNTIME || runtime.startsWith(`${CORE_RUNTIME}/`) ? CORE_RUNTIME : undefined;
 }
 
 export class Compiler implements AnalysisHost {
@@ -793,7 +802,10 @@ export class Compiler implements AnalysisHost {
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = unique([...analysis.diagnostics, ...operations.flatMap((operation) => operation.diagnostics)]);
     const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
-    if (!operations.length && !analysis.edits.length) {
+    // What compiled code needs of the generated module's runtime comes from the core where it
+    // can: a module that only calls `connect` is rewritten for that alone.
+    const imports = analysis.importEdits(coreRuntimeOf(this.config.runtime));
+    if (!operations.length && !analysis.edits.length && !imports.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }
 
@@ -825,6 +837,7 @@ export class Compiler implements AnalysisHost {
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
+    edits.push(...imports);
     if (verify) declarations = analysis.verifyDeclarations(this.config.runtime) + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
@@ -835,7 +848,8 @@ export class Compiler implements AnalysisHost {
     if (!failed) {
       try {
         for (const edit of edits) {
-          if (edit.text) output.overwrite(edit.start, edit.end, edit.text);
+          if (edit.start === edit.end) output.appendLeft(edit.start, edit.text);
+          else if (edit.text) output.overwrite(edit.start, edit.end, edit.text);
           else output.remove(edit.start, edit.end);
         }
       } catch {
@@ -916,35 +930,54 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * Definitions whose own bodies select the same (fields and arguments, before what
+   * Definitions whose own bodies select the same root fields with the same arguments,
+   * computed from their argument the same way, under the same conditions (before what
    * their readers add): the same query written twice. Each would be its own request and
-   * cache entry, and fetch what the readers of the other read.
+   * cache entry, and fetch what the readers of the other read. Anything that differs
+   * (a variable's expression, an `@include`) is a different query, and is not reported.
    */
   private duplicateDefinitions(operations: readonly LinkedOperation[]): Diagnostic[] {
     const diagnostics: Diagnostic[] = [];
     const seen = new Map<string, OperationIR>();
     const elsewhere = (root: OperationIR) => ({ related: [this.locate(root.file, root.start, root.end, `the definition "${root.definition}"`)] });
     const shape = (set: SelectionSet): string =>
-      [...[...set.fields.values()].map((field) => `${field.key}${field.set ? `{${shape(field.set)}}` : ''}`),
-        ...[...set.inline].map(([type, inline]) => `...${type}{${shape(inline)}}`)].sort().join(' ');
+      [...[...set.fields.values()].map((field) => `${field.key}${field.include ? `@${field.include}` : ''}${field.set ? `{${shape(field.set)}}` : ''}`),
+        ...[...set.inline].map(([type, inline]) => `...${type}{${shape(inline)}}`),
+        ...[...set.spreads.values()].filter((spread) => !this.isDefinitionReader(spread))
+          .map((spread) => `...${spread.name}${spread.include ? `@${spread.include}` : ''}`)].sort().join(' ');
+    // How each variable is computed from the argument: printed arguments name variables only.
+    const computed = (operation: OperationIR) =>
+      operation.variables.map((variable) => `${variable.name}:${variable.type}=${variable.expr}${variable.default ? `=${variable.default}` : ''}`).sort().join(';');
     for (const linked of operations) {
       const operation = this.analyze(linked.file)?.operations.find((candidate) => candidate.name === linked.name);
       if (!operation?.definition || !operation.set.fields.size) continue;
       const analysis = this.analyze(operation.file)!;
       // A definition with an error is reported for that first.
       if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= operation.start && diagnostic.end <= operation.end)) continue;
-      const key = shape(operation.set);
+      const key = `${shape(operation.set)}|${computed(operation)}`;
       const other = seen.get(key);
       if (!other) {
         seen.set(key, operation);
         continue;
       }
+      // Two definitions of one name in different modules are told apart by their module.
+      const same = operation.definition === other.definition;
+      const self = `"${operation.definition}"${same ? ` of ${basename(operation.file)}` : ''}`;
+      const kept = `"${other.definition}"${same ? ` of ${basename(other.file)}` : ''}`;
       diagnostics.push(Object.assign(analysis.diagnostic('warning', codes.duplicateDefinition, operation.start, operation.end,
-        `The definition "${operation.definition}" reads the same fields as "${other.definition}": the same query written twice is two ` +
-        `requests and two cache entries. Import "${other.definition}" and run it instead (startQuery(${other.definition}, arg), ` +
-        `api.preload(${other.definition}, arg)), and delete this one.`), elsewhere(other)));
+        `The definition ${self} asks the server for the same root fields, with the same arguments computed the same way from ` +
+        `its argument, as ${kept}: one query written twice, two requests and two cache entries. Keep ${kept}: run it where ` +
+        `${self} runs (startQuery(${other.definition}, arg), api.preload(${other.definition}, arg)), compute what ${self} ` +
+        `returns from its result there, and delete ${self}.`), elsewhere(other)));
     }
     return diagnostics;
+  }
+
+  /** Whether a spread is what a reader of a definition reads from it (a consumer fragment), not the definition's own. */
+  private isDefinitionReader(spread: SpreadNode): boolean {
+    const analysis = this.analyze(spread.file);
+    const fragment = analysis?.fragments.get(spread.name);
+    return !!fragment && !!analysis!.ownerOf(fragment).definition;
   }
 
   /**

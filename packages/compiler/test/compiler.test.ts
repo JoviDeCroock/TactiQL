@@ -2660,7 +2660,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { code, diagnostics } = compiler.transform(file('definitions/queries.ts'))!;
       expect(diagnostics).toEqual([]);
       expect(code!.slice(code!.indexOf(' import ') + 1)).toMatchInlineSnapshot(`
-        "import { defineQuery, type Status } from '../graphql';
+        "import type { defineQuery, Status } from '../graphql';
 
         const PAGE = 10;
 
@@ -2668,7 +2668,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         export const todo = { artifact: $nogql_queries_todoQuery, arity: 1, variables: ($nogql_param: string) => [{ id: $nogql_param }, $nogql_param], read: (query, id: string) => query.todo_ddac779b };
 
         /** A filtered list, with a default argument. */
-        export const todos = { artifact: $nogql_queries_todosQuery, arity: 1, variables: ($nogql_param: { status: Status | null; page?: number } = { status: null }) => { const { status: $nogql_p_status, page: $nogql_p_page = 0 } = $nogql_param; return [{ status: $nogql_p_status, offset: $nogql_p_page * PAGE }, $nogql_param]; }, read: (query, { status, page = 0 }: { status: Status | null; page?: number } = { status: null }) =>
+        export const todos = { artifact: $nogql_queries_todosQuery, arity: 1, variables: ($nogql_param: { status: Status | null; page?: number } = { status: null }) => { const { status: $nogql_p_status, page: $nogql_p_page = 0 } = $nogql_param; return [{ status: $nogql_p_status, offset: $nogql_p_page * PAGE }, { status: $nogql_p_status, page: $nogql_p_page }]; }, read: (query, { status, page }) =>
           query.todos_0daaf967 };
 
         /** No argument. */
@@ -2684,17 +2684,78 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const source = stripTypeScriptTypes(code!.replace(/import \{[^}]*\} from '..\/graphql';/, ''), { mode: 'strip' });
       const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
       expect(module.todo.variables('a')).toEqual([{ id: 'a' }, 'a']);
-      expect(module.todos.variables(undefined)).toEqual([{ status: null, offset: 0 }, { status: null }]);
+      // The argument resolved, defaults applied, as the read takes it.
+      expect(module.todos.variables(undefined)).toEqual([{ status: null, offset: 0 }, { status: null, page: 0 }]);
       expect(module.todos.variables({ status: 'OPEN', page: 2 })).toEqual([{ status: 'OPEN', offset: 20 }, { status: 'OPEN', page: 2 }]);
       expect(module.viewer.variables(undefined)).toEqual([{}, undefined]);
       expect([module.todo.arity, module.todos.arity, module.viewer.arity]).toEqual([1, 1, 0]);
+    });
+
+    it('evaluates a definition\'s defaults once per run, and hands an ad-hoc read the values its call captured', async () => {
+      const { code, diagnostics } = compiler.transform(file('definitions/evaluated.ts'))!;
+      expect(diagnostics).toEqual([]);
+      expect(code).toContain('read: (query, { limit }) =>');
+      expect(code).toContain('api.query($nogql_evaluated_startQuery, () => [{ limit: limit }, { limit }], (query, { limit }) =>');
+      const sent: unknown[] = [];
+      (globalThis as { nogqlConnect?: unknown }).nogqlConnect = () => ({
+        query: (_artifact: unknown, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) => {
+          const [values, captured] = variables();
+          sent.push(values);
+          // Answered later, after the code around the call changed what it captured.
+          return () => read({ todos_10fafee0: Array.from({ length: values.limit as number }, () => ({})) }, captured);
+        },
+      });
+      const source = stripTypeScriptTypes(
+        // connect comes from the framework-free core in compiled code.
+        code!.replace('import { connect } from "@nogql/runtime";', 'const connect = (client) => globalThis.nogqlConnect(client);'),
+        { mode: 'strip' },
+      );
+      const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+      const [first, second, calls] = module.launch(undefined) as [() => unknown, () => unknown, number];
+      expect([first(), second()]).toEqual([{ count: 1, limit: 1 }, { count: 2, limit: 2 }]);
+      expect(sent).toEqual([{ limit: 1 }, { limit: 2 }]);
+      // The default runs once, for the variables; the read gets the value they were computed from.
+      const [variables, param] = module.counted.variables(undefined);
+      expect(variables).toEqual({ limit: calls + 1 });
+      expect(module.counted.read({ todos_10fafee0: [] }, param).limit).toBe(calls + 1);
+      expect(module.launch(undefined)[2]).toBe(calls + 1);
+    });
+
+    it('returns scalars through locals and destructured roots, and takes locals computed from the argument as the argument', async () => {
+      const { code, diagnostics, operations } = compiler.transform(file('definitions/locals.ts'))!;
+      expect(diagnostics).toEqual([]);
+      expect(operations.map((operation) => operation.document.replace(/\s+/g, ' ').trim())).toMatchInlineSnapshot(`
+        [
+          "query locals_viewerNameQuery { viewer { __typename name } }",
+          "query locals_rootNameQuery { viewer { __typename id } }",
+          "query locals_guardedNameQuery($_nogql_param: Boolean!) { viewer { __typename name @include(if: $_nogql_param) } }",
+          "query locals_aliasedQuery($limit: Int, $include: Boolean!) { todos_10fafee0: todos(limit: $limit) @include(if: $include) { __typename } }",
+        ]
+      `);
+      const source = stripTypeScriptTypes(code!.replace(/import \{[^}]*\} from '..\/graphql';/, ''), { mode: 'strip' });
+      const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+      expect(module.aliased.variables({ opts: { limit: 2 } })[0]).toEqual({ limit: 20, include: true });
+      expect(module.aliased.variables({})[0]).toEqual({ limit: 10, include: false });
+    });
+
+    it('puts reads of tuple slots and conditional roots under their own root, and follows objects a definition makes around its data', () => {
+      const { diagnostics } = compiler.transform(file('definitions/returned.ts'))!;
+      expect(diagnostics).toEqual([]);
+      const documents = ['returned_pairQuery', 'returned_eitherQuery', 'returned_rowsQuery'].map((name) => operation(name).document.replace(/\s+/g, ' ').trim());
+      expect(documents).toMatchInlineSnapshot(`
+        [
+          "query returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { text } } viewer { __typename ... on User { name } } }",
+          "query returned_eitherQuery($_nogql_param: Boolean!, $not__nogql_param: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $_nogql_param) { __typename ... on Todo { text } } viewer @include(if: $not__nogql_param) { __typename ... on User { name } } }",
+          "query returned_rowsQuery { todos_63f06fd0: todos(limit: 3) { __typename author { __typename name } text } }",
+        ]
+      `);
     });
 
     it('runs definitions, ad-hoc queries, mutations and subscriptions on connect(client)', () => {
       const { code, diagnostics, operations } = compiler.transform(file('definitions/script.ts'))!;
       expect(diagnostics).toEqual([]);
       expect(code!.slice(code!.indexOf(' import ') + 1)).toMatchInlineSnapshot(`
-        "import { connect, type Client } from '../graphql';
+        "import { connect } from "@nogql/runtime"; import type { Client } from '../graphql';
         import { todo, viewer } from './queries';
 
         export async function main(client: Client) {
@@ -2706,7 +2767,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           let after = 0;
           const texts: string[] = [];
           for (;;) {
-            const page = await api.query($nogql_script_main_pageQuery, () => [{ offset: after }, undefined], (query) => query.todos_fc46b7e2.map((t) => t.text));
+            const page = await api.query($nogql_script_main_pageQuery, () => [{ offset: after }, { after }], (query, { after }) => query.todos_fc46b7e2.map((t) => t.text));
             texts.push(...page);
             if (page.length < 2) break;
             after += 2;
@@ -2774,6 +2835,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "31:9 NOGQL1097",
           "32:31 NOGQL1098",
           "36:18 NOGQL1099",
+          "41:11 NOGQL1120",
+          "43:16 NOGQL1120",
+          "49:115 NOGQL1093",
+          "49:66 NOGQL1093",
+          "52:83 NOGQL1093",
           "7:61 NOGQL1092",
           "8:71 NOGQL1092",
           "9:55 NOGQL1091",
@@ -2782,11 +2848,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
       expect(message('NOGQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Without function calls."`);
       expect(message('NOGQL1095')).toMatchInlineSnapshot(`"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`);
+      // A method taken off connect(client): reported where it is taken; reads of what it returns stay quiet.
+      expect(message('NOGQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
       // The same query defined twice: project-wide, so in check().
       const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094');
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
         [
-          "definitions/definitionErrors.tsx:27 The definition "sameTodo" reads the same fields as "todo": the same query written twice is two requests and two cache entries. Import "todo" and run it instead (startQuery(todo, arg), api.preload(todo, arg)), and delete this one.",
+          "definitions/definitionErrors.tsx:27 The definition "sameTodo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "todo": one query written twice, two requests and two cache entries. Keep "todo": run it where "sameTodo" runs (startQuery(todo, arg), api.preload(todo, arg)), compute what "sameTodo" returns from its result there, and delete "sameTodo".",
         ]
       `);
     });
@@ -2798,8 +2866,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         [
           "7:15 warning NOGQL1096",
           "11:32 warning NOGQL1096",
+          "15:25 warning NOGQL1096",
         ]
       `);
+      // A definition's data: other readers decide what is sent, so the message does not claim only keys are.
+      expect(diagnostics.at(-1)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'y')", and code that serializes or copies it (JSON.stringify) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { text: await connect(client).fetch(todo, 'y').text }, or pass it where it is typed with the fields it needs."`);
       expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ text: item.text })), or pass it where it is typed with the fields it needs."`);
     });
 
@@ -2905,6 +2976,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'definitionErrors_fromLetQuery',
       'definitionErrors_fromStoreQuery',
       'definitionErrors_localQuery',
+      'definitionErrors_mutatesQuery',
+      'definitionErrors_mutates_addTodoMutation',
+      'definitionErrors_nestedOperationsQuery',
+      'definitionErrors_nestedOperationsQuery2',
       'definitionErrors_nestedQuery',
       'definitionErrors_nestedQuery2',
       'definitionErrors_readsNothingQuery',
@@ -2912,15 +2987,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'definitionErrors_twoArgsQuery',
       'directive_viewerNameQuery',
       'errors_lateVariableQuery',
+      'evaluated_countedQuery',
+      'evaluated_startQuery',
       'executorErrors_addAndCount_addTodoMutation',
       'fragmentHook_useFragmentTodoQuery',
       'kinds_AddButton_addTodoMutation',
       'kinds_KindsQuery',
+      'locals_aliasedQuery',
+      'locals_guardedNameQuery',
+      'locals_rootNameQuery',
+      'locals_viewerNameQuery',
       'mutations_clear_clearCompletedMutation',
       'mutations_onSubmit_addTodoMutation',
       'mutations_rename_updateTodoMutation',
       'mutations_save_addTodoMutation',
       'narrowedReceivers_NarrowedReceiversQuery',
+      'nearDuplicates_firstRowsQuery',
+      'nearDuplicates_maybeOneRowQuery',
+      'nearDuplicates_nextRowsQuery',
+      'nearDuplicates_oneRowQuery',
       'nestedQuery',
       'nestedQuery2',
       'pagesErrors_AccumulatedQuery',
@@ -2938,6 +3023,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
+      'returned_eitherQuery',
+      'returned_pairQuery',
+      'returned_rowsQuery',
       'returns_AuthorNameQuery',
       'returns_DashboardQuery',
       'returns_RenderedQuery',
@@ -2983,7 +3071,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([134, 7, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([150, 8, 6]);
   });
 });
 
@@ -2993,8 +3081,9 @@ describe('schema module', () => {
   it('generates no executors for a query-only schema', () => {
     const code = generate('type Query { hello: String }');
     expect(code).not.toMatch(/Mutation|Subscription/);
-    expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, defineQuery as $defineQuery, startPages as $startPages, refetch as $refetch, connect as $connect } from "@nogql/runtime/react";
+    expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
+      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch } from "@nogql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
     `);
   });
@@ -3088,8 +3177,9 @@ describe('schema module', () => {
         latest(listId: ID): [Todo!]
       }
     `);
-    expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, defineQuery as $defineQuery, startPages as $startPages, refetch as $refetch, connect as $connect, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
+    expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
+      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`

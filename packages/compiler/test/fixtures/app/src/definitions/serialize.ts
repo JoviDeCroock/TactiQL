@@ -10,3 +10,7 @@ export async function handler(client: Client): Promise<Response> {
   const one = await api.fetch(todo, 'x');
   return Response.json({ todo: one });
 }
+
+export async function report(client: Client): Promise<string> {
+  return JSON.stringify(await connect(client).fetch(todo, 'y'));
+}

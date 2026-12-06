@@ -91,6 +91,7 @@ export const codes = {
   adhocCallback: 'NOGQL1097',
   watchListener: 'NOGQL1098',
   streamUse: 'NOGQL1099',
+  apiMethodNotCalled: 'NOGQL1120',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -840,9 +841,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Two definitions are the same query',
     explanation:
       'Every reader of a definition adds its fields to the definition\'s one operation, so one definition serves every ' +
-      'component, loader and script that needs that data. A second definition with the same body is a second request ' +
-      'and a second cache entry: a preload of one does not help a render of the other. (The compiler cannot tell when a ' +
-      'component\'s own startQuery() repeats a definition: never write the query twice.)',
+      'component, loader and script that needs that data. A second definition that asks for the same root fields with ' +
+      'the same arguments, computed the same way from its argument, is a second request and a second cache entry: a ' +
+      'preload of one does not help a render of the other. Definitions whose arguments or conditions differ are different ' +
+      'queries and are not reported. Running the one that is kept and computing from its result what the other returned ' +
+      'changes no result. (The compiler cannot tell when a component\'s own startQuery() repeats a definition: never ' +
+      'write the query twice.)',
     recipes: [
       {
         title: 'Import the definition that exists and run it',
@@ -872,7 +876,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
       'any value and read every field the object has at runtime, which the compiler cannot see: when nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
-      'only when this module selects nothing on the data, so logging data that is read anyway stays quiet.',
+      'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
+      'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
     recipes: [
       {
         title: 'Send the fields you mean',
@@ -924,6 +929,21 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Loop over the events with for await',
         before: 'const events = api.subscription.todoAdded()[Symbol.asyncIterator]();\nconst { value } = await events.next();\nshow(value.text);',
         after: 'for await (const todo of api.subscription.todoAdded()) {\n  show(todo.text);\n  break;\n}',
+      },
+    ],
+  },
+  NOGQL1120: {
+    title: 'A method of connect(client) is not called on it',
+    explanation:
+      'The compiler finds the definition a call runs, and the callback of an ad-hoc query, at calls written as ' +
+      'api.fetch(definition, arg), api.preload(...), api.watch(...) and api.query(...). A method taken off the object ' +
+      '(const { fetch } = api, const load = api.fetch) and called later is a call the compiler does not see as one of ' +
+      'these, so what is read from its result would not be fetched.',
+    recipes: [
+      {
+        title: 'Call the method on what connect(client) returned',
+        before: 'const { fetch } = connect(client);\nconst todo = await fetch(todoById, id);',
+        after: 'const api = connect(client);\nconst todo = await api.fetch(todoById, id);',
       },
     ],
   },

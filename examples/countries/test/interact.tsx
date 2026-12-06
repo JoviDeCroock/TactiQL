@@ -7,12 +7,12 @@ import { Root } from '../src/Root';
 import { recordedFetch } from './recorded';
 import recordings from './recordings.json';
 
-async function until(condition: () => boolean, what: string): Promise<void> {
+async function until(condition: () => boolean, what: string, requests: string[]): Promise<void> {
   for (let attempt = 0; attempt < 500; attempt++) {
     if (condition()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  throw new Error(`Timed out waiting for ${what}. The page is:\n${document.body.innerHTML}`);
+  throw new Error(`Timed out waiting for ${what}. The requests were ${JSON.stringify(requests)}, and the page is:\n${document.body.innerHTML}`);
 }
 
 function type(input: HTMLInputElement, value: string) {
@@ -39,23 +39,23 @@ export async function interact(): Promise<Record<string, unknown>> {
       <App />
     </Root>,
   );
-  await until(() => text().includes('Retry'), 'the error boundary');
+  await until(() => text().includes('Retry'), 'the error boundary', recorded.requests);
   snapshots.offline = text();
   button(container, 'Retry').click();
-  await until(() => text().includes('Belgium') && text().includes('Oceania'), 'the continents and the countries of Europe');
+  await until(() => text().includes('Belgium') && text().includes('Oceania'), 'the continents and the countries of Europe', recorded.requests);
   snapshots.loaded = container.innerHTML;
 
   type(container.querySelector('input')!, 'bel');
-  await until(() => !text().includes('France'), 'the search');
+  await until(() => !text().includes('France'), 'the search', recorded.requests);
   snapshots.searched = text();
 
   button(container, 'Belgium').click();
-  await until(() => text().includes('Brussels'), 'the details of Belgium');
+  await until(() => text().includes('Brussels'), 'the details of Belgium', recorded.requests);
   snapshots.details = container.querySelector('section')!.textContent;
 
   type(container.querySelector('input')!, '');
   button(container, 'Oceania').click();
-  await until(() => text().includes('Fiji'), 'the countries of Oceania');
+  await until(() => text().includes('Fiji'), 'the countries of Oceania', recorded.requests);
   snapshots.oceania = text();
 
   snapshots.requests = recorded.requests;

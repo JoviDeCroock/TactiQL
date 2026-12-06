@@ -315,7 +315,8 @@ Mistakes: a second definition or a component's own `startQuery()` repeating one 
 run the one definition); `defineQuery()` inside a function (NOGQL1090); reading state or a signal in
 the callback instead of taking it as the argument (NOGQL1092); `api.preload()` while rendering (call
 it from a handler, effect or loader); `JSON.stringify(data)` of fields nothing reads (NOGQL1096: map
-to the fields you mean); `await api.preload()` in a route loader (blocks navigation: start it, return).
+to the fields you mean); `await api.preload()` in a route loader (blocks navigation: start it, return);
+`const { fetch } = api` or `api.watch` passed as a value (NOGQL1120: call methods on the object).
 
 ## Costs to know
 
