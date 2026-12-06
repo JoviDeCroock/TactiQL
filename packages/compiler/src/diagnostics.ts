@@ -27,6 +27,8 @@ export const codes = {
   anonymousFragment: 'NOGQL1006',
   slotNotTraceable: 'NOGQL1007',
   typeCondition: 'NOGQL1008',
+  notKnownWhenSent: 'NOGQL1009',
+  executorNotCalled: 'NOGQL1010',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',

@@ -123,9 +123,10 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     const latest = executorParams(def, ['options?: $SubscriptionOptions']);
     const reducer = `reducer: (previous: R | undefined, event: ${event}) => R`;
     const folded = executorParams(def, [reducer, 'options?: $SubscriptionOptions'], true);
+    // The reducer overload comes first: it only matches when a function is passed.
     return (
-      `${comment}  ${def.name}(${latest}): ${event} | undefined;\n` +
-      `${comment}  ${def.name}<R>(${folded}): R | undefined;\n`
+      `${comment}  ${def.name}<R>(${folded}): R | undefined;\n` +
+      `${comment}  ${def.name}(${latest}): ${event} | undefined;\n`
     );
   };
 

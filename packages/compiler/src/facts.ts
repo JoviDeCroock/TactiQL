@@ -1,5 +1,8 @@
 import type { Backend, Sync } from './backend.ts';
+import { MUTATION_EXECUTOR, SUBSCRIPTION_EXECUTOR } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
+
+export type ExecutorKind = 'mutation' | 'subscription';
 
 const NONE: readonly string[] = Object.freeze([]);
 
@@ -16,6 +19,7 @@ export class TypeFacts {
   private objectNames = new Map<number, string | null>();
   private directNames = new Map<number, readonly string[]>();
   private carriedNames = new Map<number, readonly string[]>();
+  private executorKinds = new Map<number, ExecutorKind | null>();
 
   constructor(backend: Backend, checker: Sync.Checker, schema: SchemaModel, generatedPath: string) {
     this.backend = backend;
@@ -43,6 +47,32 @@ export class TypeFacts {
       this.objectNames.set(type.id, name);
     }
     return name ?? undefined;
+  }
+
+  /**
+   * Whether the type is the generated `$Mutation` / `$Subscription` executor (possibly
+   * nullable), whose method calls are operations.
+   */
+  executorKind(type: Sync.Type): ExecutorKind | undefined {
+    let kind = this.executorKinds.get(type.id);
+    if (kind === undefined) {
+      kind = null;
+      const { TypeFlags } = this.backend.sync;
+      if (type.flags & TypeFlags.Union) {
+        const kinds = new Set<ExecutorKind | undefined>();
+        for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) {
+          if (!(member.flags & (TypeFlags.Null | TypeFlags.Undefined))) kinds.add(this.executorKind(member));
+        }
+        const [only] = kinds;
+        if (kinds.size === 1 && only) kind = only;
+      } else if (type.flags & TypeFlags.Object) {
+        const symbol = type.getSymbol();
+        const name = symbol?.name === MUTATION_EXECUTOR ? 'mutation' : symbol?.name === SUBSCRIPTION_EXECUTOR ? 'subscription' : undefined;
+        if (name && symbol!.declarations.some((declaration) => declaration.path === this.generatedPath)) kind = name;
+      }
+      this.executorKinds.set(type.id, kind);
+    }
+    return kind ?? undefined;
   }
 
   /**

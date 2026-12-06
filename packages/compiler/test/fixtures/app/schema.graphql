@@ -43,3 +43,20 @@ enum Status {
   OPEN
   DONE
 }
+
+input TodoInput {
+  id: ID!
+  text: String
+}
+
+type Mutation {
+  """Adds a todo to the list."""
+  addTodo(text: String!, done: Boolean): Todo!
+  updateTodo(input: TodoInput!): Todo
+  clearCompleted: Int!
+}
+
+type Subscription {
+  todoAdded(authorId: ID): Todo!
+  tick: Int!
+}

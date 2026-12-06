@@ -44,22 +44,32 @@ export interface VariableDef {
   name: string;
   /** Printed GraphQL input type, e.g. `[ID!]!`. */
   type: string;
-  /** JavaScript source text evaluated where the query starts. */
+  /**
+   * JavaScript source text evaluated where the query starts. For a mutation or
+   * subscription, values written in the call's arguments are evaluated right there.
+   */
   expr: string;
 }
 
+export type OperationType = 'query' | 'mutation' | 'subscription';
+
 export interface OperationIR {
   kind: 'operation';
-  operation: 'query';
+  operation: OperationType;
   name: string;
   file: string;
   set: SelectionSet;
   variables: VariableDef[];
-  /** Range of the `startQuery()` call in the source file. */
+  /** Range of the `startQuery()` call, or of the `executor.field(...)` call, in the source file. */
   start: number;
   end: number;
   /** Offset right after the callee, where the compiled arguments get written. */
   argsStart: number;
+}
+
+/** The local binding compiled code declares for an operation's artifact. */
+export function artifactBinding(operation: OperationIR): string {
+  return `$nogql_${operation.name}`;
 }
 
 export interface FragmentIR {

@@ -8,6 +8,6 @@ export { SchemaModel } from './schema.ts';
 export { formatDiagnostic } from './diagnostics.ts';
 export type { Diagnostic, Severity } from './diagnostics.ts';
 export { printFragment, printOperation } from './print.ts';
-export type { FragmentIR, OperationIR, SelectionSet, VariableDef } from './ir.ts';
+export type { FragmentIR, OperationIR, OperationType, SelectionSet, VariableDef } from './ir.ts';
 export type { BackendName } from './backend.ts';
 export type { ModuleAnalysis } from './analyze.ts';

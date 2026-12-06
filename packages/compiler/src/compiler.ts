@@ -9,15 +9,23 @@ import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
-import { walkSelectionSets, type FragmentIR, type OperationIR, type SelectionSet, type VariableDef } from './ir.ts';
+import {
+  artifactBinding,
+  walkSelectionSets,
+  type FragmentIR,
+  type OperationIR,
+  type OperationType,
+  type SelectionSet,
+  type VariableDef,
+} from './ir.ts';
 import { printFragment, printOperation } from './print.ts';
 import { SchemaModel } from './schema.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
   name: string;
-  kind: 'query';
-  /** Module containing the `startQuery()` call. */
+  kind: OperationType;
+  /** Module containing the `startQuery()` or executor call. */
   file: string;
   /** The full GraphQL document: the operation followed by the fragments it uses. */
   document: string;
@@ -239,7 +247,9 @@ export class Compiler implements AnalysisHost {
 
   /**
    * Compiles one module: `startQuery()` calls receive their operation and variables,
-   * and calls of fields with arguments become reads of the aliased response key.
+   * executor calls (`mutation.addTodo(args)`) become `mutation(operation, "addTodo",
+   * variables)`, and calls of fields with arguments become reads of the aliased
+   * response key.
    */
   transform(file: string, code?: string): TransformResult | undefined {
     let analysis = this.analyze(file);
@@ -264,10 +274,12 @@ export class Compiler implements AnalysisHost {
     let declarations = '';
     analysis.operations.forEach((operation, index) => {
       const linked = operations[index]!;
-      const local = `$nogql_${operation.name}`;
+      const local = artifactBinding(operation);
       const artifact: Record<string, string> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.document;
       declarations += `const ${local} = ${JSON.stringify(artifact)};`;
+      // The analyzer already rewrote executor calls: their arguments stay in place.
+      if (operation.operation !== 'query') return;
       const variables = operation.variables.length
         ? `, { ${operation.variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`
         : '';
@@ -312,7 +324,7 @@ export class Compiler implements AnalysisHost {
         const other = seenOperations.get(operation.name);
         if (other) {
           diagnostics.push(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
-            `Query "${operation.name}" is also produced by ${other}. Rename one of the functions or modules.`));
+            `Operation "${operation.name}" is also produced by ${other}. Rename one of the functions or modules.`));
         }
         seenOperations.set(operation.name, operation.file);
         const linked = this.link(operation);
