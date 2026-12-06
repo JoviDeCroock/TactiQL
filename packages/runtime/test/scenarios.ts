@@ -691,6 +691,25 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe(',t2,'));
   });
 
+  it('a first page with partial data shows it and does not throw, like a query', async () => {
+    const server = createServer();
+    server.partialFailure = true;
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe(',t2 +'));
+    await sleep(30);
+    expect(view.text()).toBe(',t2 +');
+    // Later pages with partial data are pages that failed.
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe(',t2 + !'));
+  });
+
+  it('a first page without data goes to the error boundary', async () => {
+    const server = createServer();
+    server.fail = 1;
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toContain('error: [GraphQL] The server is down'));
+  });
+
   it('keeps an offset feed contiguous if loadMore overlaps a refetch', async () => {
     const server = createServer();
     start(server, h(List, null));

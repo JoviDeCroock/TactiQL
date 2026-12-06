@@ -668,8 +668,11 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   stays. Only a query's first load throws to an error boundary.
 - A result with errors is a failure, also when it has partial data (a field's resolver
   threw): it never replaces data already on screen, whether it answers a refetch, new data
-  after a mutation, or a page. A first load with partial data shows it as urql hands it
-  out (the failed fields are `null`) and does not throw; a first load without data throws.
+  after a mutation, or a page. A first load is the exception, for `startQuery()` and a
+  feed's first page alike: with partial data it shows it as urql hands it out (the failed
+  fields are `null`, which the schema allows) and does not throw; without data it throws to
+  the error boundary. There is nothing on screen to keep, and a field that may be `null`
+  is one the component already handles.
 - Every mounted component that started the query refetches the request it has on screen
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while
@@ -755,11 +758,12 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
   (`flatMap`, `map`, passing an item to a component) select fields like reads of query
   data, and so do reads of a feed a hook returns.
-- The first page suspends, and its errors go to an error boundary. `loadMore()` does
-  not suspend: it sets `loading`, then `error` when the page fails (the pages stay; call
-  it again to retry), and resolves when the page is in or failed; it never rejects.
-  Calls while a page loads share it. A page with partial data (a field failed) is a page
-  that failed.
+- The first page suspends like a query's first load: without data it throws to an error
+  boundary, with partial data it shows it ([Refetching](#refetching) says why). `loadMore()`
+  does not suspend: it sets `loading`, then `error` when the page fails (the pages stay;
+  call it again to retry), and resolves when the page is in or failed; it never rejects.
+  Calls while a page loads share it. Any later page with partial data (a field failed) is
+  a page that failed.
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
