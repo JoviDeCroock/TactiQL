@@ -599,13 +599,21 @@ export function createPages(host: PagesHost) {
       owners.set(feed, site);
       site.draft = feed;
     }
-    feed.callbacks = callbacks;
     const current = feed;
+    // What this render made of the feed, committed with it: a render React does not commit
+    // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the
+    // pages' subscriptions go by, nor the list they keep on screen.
+    const rendered: { callbacks: Callbacks; shown: Shown | undefined } = { callbacks, shown: undefined };
     host.useLayoutEffect(() => {
       site.feed = current;
       if (site.draft === current) site.draft = undefined;
       return () => {};
     }, [site, current]);
+    host.useLayoutEffect(() => {
+      current.callbacks = rendered.callbacks;
+      if (rendered.shown) current.shown = rendered.shown;
+      return () => {};
+    }, [current, rendered]);
     host.useEffect(() => {
       site.mounted = true;
       activate(current);
@@ -631,20 +639,23 @@ export function createPages(host: PagesHost) {
       first.sent = stamp(result.data, clock);
     }
     const now = consistent(feed, callbacks);
+    const before = feed.shown;
+    let shown: Shown;
     if (now) {
-      const before = feed.shown;
       const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
         before.values.every((value, index) => value === now.values[index]);
-      if (!same) feed.shown = now;
-    } else if (feed.shown) {
-      feed.shown = repatched(feed, feed.shown, callbacks);
+      shown = same ? before : now;
+    } else if (before) {
+      shown = repatched(feed, before, callbacks);
+    } else {
+      // The first page is in, so the feed has been consistent at least with that page alone.
+      shown = {
+        values: [valueOf(feed, first, callbacks)],
+        hasMore: next(chainOf(feed, first, callbacks), first.param) !== undefined,
+        sources: [sourceOf(first)],
+      };
     }
-    // The first page is in, so the feed has been consistent at least with that page alone.
-    const shown = (feed.shown ??= {
-      values: [valueOf(feed, first, callbacks)],
-      hasMore: next(chainOf(feed, first, callbacks), first.param) !== undefined,
-      sources: [sourceOf(first)],
-    });
+    rendered.shown = shown;
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);
     const last = site.last;
     if (last && last.pages === shown.values && last.hasMore === shown.hasMore && last.loading === loading && last.error === feed.error) {

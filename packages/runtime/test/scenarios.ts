@@ -875,4 +875,50 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1', 't']);
   });
 
+  // The transition changes only what the second callback captures, so the feed stays the
+  // same; the callbacks of the render that has not committed must not reach it.
+  if (view.transition) it('refetches a feed with the callbacks committed while a transition changing them is pending', async () => {
+    const server = createServer();
+    const client = server.client();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let ready = false;
+    let narrowRenders = 0;
+    function Sibling({ narrow }: { narrow: boolean }) {
+      if (narrow && !ready) throw held;
+      return null;
+    }
+    function Capped({ narrow }: { narrow: boolean }) {
+      if (narrow) narrowRenders++;
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset, limit: 2 }, offset],
+        (query) => (query as { todoList: Todo[] }).todoList,
+        (page, offset) => (!narrow && (page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+      );
+      seen.feed = feed as Pages<unknown>;
+      return h('p', null, feed.pages.flat().map((todo) => todo.text).join(','));
+    }
+    const tree = (narrow: boolean) => app(client, [h(Capped, { key: 'feed', narrow }), h(Sibling, { key: 'sibling', narrow })]);
+    view.render(tree(false));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+    const committed = seen.feed;
+    server.requests.length = 0;
+    view.transition!(() => view.render(tree(true)));
+    await until(() => expect(narrowRenders).toBeGreaterThan(0));
+    expect(view.text()).toBe('t1,t2,t3,t4');
+    server.revise('!');
+    try {
+      await refetch(committed);
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+      expect(server.requests.map(({ variables }) => variables.offset)).toEqual([0, 2]);
+    } finally {
+      ready = true;
+      release();
+    }
+    // Once the transition commits, its callback cuts the list after the first page.
+    await until(() => expect(view.text()).toBe('t1!,t2!'));
+  });
 }
