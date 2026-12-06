@@ -239,7 +239,7 @@ describe('documented patterns compile and print the documents shown', () => {
 
   it('an error sample must fail with the code it names', () => {
     const markdown = (code: string) =>
-      `\n## Errors\n\n\`\`\`ts error ${code}\n// src/Title.ts\nimport { startQuery } from './graphql';\nexport function Title() {\n  return startQuery().todos;\n}\n\`\`\`\n`;
+      `\n## Errors\n\n\`\`\`ts error ${code}\n// src/Title.ts\nimport { startQuery } from './graphql';\nexport function Title() {\n  return startQuery().search;\n}\n\`\`\`\n`;
     expectCompiles(markdown('NOGQL1002'), '## Errors');
     expect(() => expectCompiles(markdown('NOGQL1001'), '## Errors')).toThrow('the error sample for NOGQL1001');
   });
