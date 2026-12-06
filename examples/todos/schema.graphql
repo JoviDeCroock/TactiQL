@@ -34,3 +34,15 @@ enum Status {
   OPEN
   DONE
 }
+
+type Mutation {
+  """Adds a todo, written by the viewer."""
+  addTodo(text: String!): Todo!
+  """Marks an open todo done, or a done one open again."""
+  toggleTodo(id: ID!): Todo!
+}
+
+type Subscription {
+  """Every todo that is added, as it is added."""
+  todoAdded: Todo!
+}

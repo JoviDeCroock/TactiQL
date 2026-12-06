@@ -1,4 +1,6 @@
 import { Suspense, useState } from 'react';
+import { AddTodo } from './AddTodo';
+import { LatestTodo } from './LatestTodo';
 import { Search } from './Search';
 import { TodoList } from './TodoList';
 
@@ -21,6 +23,8 @@ export function App() {
       <Suspense fallback={<p>Loading…</p>}>
         <TodoList limit={limit} showComments={showComments} />
       </Suspense>
+      <AddTodo />
+      <LatestTodo />
 
       <h2>Search</h2>
       <input value={text} onChange={(event) => setText(event.target.value)} />
