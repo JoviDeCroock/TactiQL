@@ -25,6 +25,8 @@ export interface OperationArtifact {
   verify?: {
     /** Fragment arguments by fragment, bound to an operation variable or a value; absent when spreads disagree. */
     fragments?: Readonly<Record<string, Readonly<Record<string, { variable: string } | { value: unknown }>>>>;
+    /** Defaults of the operation's variable definitions (`$n: Int = 2`): the value of a variable left out. */
+    defaults?: Readonly<Record<string, unknown>>;
     /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */
     conditions?: Readonly<Record<string, readonly string[]>>;
   };

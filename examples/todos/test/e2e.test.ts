@@ -104,7 +104,7 @@ describe('example app, compiled by the vite plugin', () => {
     expect(chunks.some((chunk) => chunk.includes('was read from the data of'))).toBe(true);
     // Hoisted arguments are checked where they are read.
     const app = [readFileSync(join(documents.outDir, 'entry-server.js'), 'utf8'), ...chunks].join('\n');
-    expect(app).toMatch(/\[verifyArguments\("todos_[0-9a-f]{8}"/);
+    expect(app).toMatch(/\[verifyArguments\(\w+, "todos_[0-9a-f]{8}"/);
 
     // Root fields, and a variable hoisted from props.
     expect(html).toContain('Signed in as <!-- -->Ada');

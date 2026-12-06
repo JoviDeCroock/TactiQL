@@ -9,8 +9,10 @@ import {
   printFragment,
   registry,
   useColor,
+  callsOnLine,
   why,
   whyLine,
+  type WhyCall,
   writeSchemaModule,
   type Diagnostic,
   type LinkedOperation,
@@ -51,21 +53,24 @@ const COMMANDS: Record<string, Command> = {
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
       'Checking a module that only has fragments reports its own problems; problems of a fragment inside a query\n' +
-      '(arguments, conflicts) are reported for the module that starts the query.',
+      '(arguments, conflicts) are reported for the module that starts the query. The operations of other modules\n' +
+      'that its reads are part of (the query of a hook it reads from) are checked too and listed (--json: feeds).',
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
     usage: 'nogql print [files-or-names...]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
-      'Arguments that are files select the operations and fragments of those modules (a fragment as written, with\n' +
-      'its arguments in the syntax of the fragment arguments RFC); other arguments select\n' +
-      'operations whose name contains them. With --json: name, kind, id, document, variables (with the source\n' +
-      'expression each is computed from) and the fragments each operation includes, with their modules.',
+      'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
+      'operations whose name contains them. A fragment prints as the operations that include it send it (what\n' +
+      'callers and callbacks read merged in, one copy per set of argument values); a merged fragment says where\n' +
+      'its fields landed. With --json: name, kind, id, document, variables (with the source expression each is\n' +
+      'computed from) and the fragments each operation includes, with their modules; each fragment as written\n' +
+      '(document, with its arguments in the syntax of the fragment arguments RFC) and as sent (sent).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
-    usage: 'nogql why <file>:<line>[:<column>]',
+    usage: 'nogql why <file>:<line>[:<column>] [--brief]',
     summary: 'Explain where the reads at a position or on a line end up, or why they cannot be traced',
     details:
       'Prints the field a read selects, the fragment or operation it lands in, the response path, and every\n' +
@@ -73,8 +78,10 @@ const COMMANDS: Record<string, Command> = {
       '"todo.author.avatar({ size: 48 })" past "author" means avatar. Without a column, explains every read on the line.\n' +
       'Each answer has a kind: read (selected), untraced (an error: which hop was lost), structural (a value typed\n' +
       'like { name: string }: selected where callers pass schema data in, listed with their positions), or none\n' +
-      '(no read there: the nearest read on the line is named).',
-    example: 'nogql why src/TodoItem.tsx:5',
+      '(no read there: the nearest read on the line is named). A line without reads lists its calls (array methods,\n' +
+      'functions) and what each does with schema data. --brief: one row per read and operation that includes it:\n' +
+      'line, column, text, kind, operation, path (and lost, the expression the compiler could not follow).',
+    example: 'nogql why src/TodoItem.tsx:5 --brief --json',
   },
   persist: {
     usage: 'nogql persist [file]',
@@ -235,7 +242,12 @@ class Context {
         expression: variable.expr,
         ...(variable.default !== undefined ? { default: variable.default } : {}),
       })),
-      fragments: operation.fragments.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file), ...ownerOf(compiler, fragment) })),
+      fragments: operation.fragments.map((fragment) => ({
+        name: fragment.name,
+        file: this.display(fragment.file),
+        ...ownerOf(compiler, fragment),
+        ...(fragment.merged ? { merged: true, into: fragment.into ?? [] } : {}),
+      })),
     };
   }
 }
@@ -270,6 +282,7 @@ export async function main(argv: string[]): Promise<void> {
         cwd: { type: 'string' },
         json: { type: 'boolean' },
         agents: { type: 'boolean' },
+        brief: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -330,7 +343,7 @@ async function run(
   context: Context,
   command: string,
   args: string[],
-  options: { config?: string | undefined; agents?: boolean | undefined },
+  options: { config?: string | undefined; agents?: boolean | undefined; brief?: boolean | undefined },
 ): Promise<number> {
   switch (command) {
     case 'explain':
@@ -363,9 +376,21 @@ async function run(
               id: operation.id,
               file: context.display(operation.file),
             })),
+            // Operations elsewhere that the modules' reads are part of.
+            ...(files ? {
+              feeds: result.fed.map((operation) => ({
+                name: operation.name,
+                kind: operation.kind,
+                id: operation.id,
+                file: context.display(operation.file),
+              })),
+            } : {}),
           });
         } else {
           if (ok) console.log(`${result.operations.length} operation(s) OK`);
+          for (const operation of result.fed) {
+            console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
+          }
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
         }
         return ok ? 0 : 1;
@@ -373,7 +398,7 @@ async function run(
     case 'print':
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
     case 'why':
-      return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0]));
+      return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0], options.brief ?? false));
     case 'persist':
       return withCompiler(context, options.config, (compiler) => {
         const result = compiler.check();
@@ -430,22 +455,43 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       !args.length || canonical.has(operation.file) || names.some((name) => operation.name.includes(name)),
   );
   // What a module fetches without starting a query is its fragments.
-  const fragments = [...canonical]
-    .flatMap((file) => [...compiler.analyze(file)!.fragments.values()])
-    .map((fragment) => {
-      const owner = ownerOf(compiler, fragment);
-      return {
-        name: fragment.name,
-        on: fragment.on,
-        file: context.display(fragment.file),
-        arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
-        document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
-        // What a call reads of a hook's data: merged into the hook's query, not spread.
-        ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
-        // What a callback reads of the data it is called with: merged where it is called.
-        ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
-      };
-    });
+  const written = [...canonical].flatMap((file) => [...compiler.analyze(file)!.fragments.values()]);
+  // The operations that include them, for what is sent: a fragment that spreads others
+  // is sent with those merged into it, and one with arguments as its specializations.
+  const including = written.length ? compiler.check().operations : [];
+  const fragments = written.map((fragment) => {
+    const owner = ownerOf(compiler, fragment);
+    const uses = including.flatMap((operation) =>
+      operation.fragments.filter((used) => used.name === fragment.name && used.file === fragment.file).map((used) => ({ operation, used })));
+    const sent = new Map<string, string[]>();
+    for (const { operation } of uses) {
+      for (const definition of sentDefinitions(operation.document, fragment.name)) {
+        sent.set(definition, [...(sent.get(definition) ?? []), operation.name]);
+      }
+    }
+    // Each root the fields landed in, with the operations where it did.
+    const landed = new Map<string, string[]>();
+    for (const { operation, used } of uses) {
+      for (const root of used.into ?? []) landed.set(root, [...(landed.get(root) ?? []), operation.name]);
+    }
+    const into = [...landed].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([root, operations]) =>
+      (operations.length === 1 && operations[0] === root ? root : `${root} (in ${operations.join(', ')})`));
+    return {
+      name: fragment.name,
+      on: fragment.on,
+      file: context.display(fragment.file),
+      arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
+      // As written; `sent` holds it as the operations that include it send it.
+      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
+      sent: [...sent].map(([document, operations]) => ({ document, operations })),
+      // What a call reads of a hook's data: merged into the hook's query, not spread.
+      ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
+      // What a callback reads of the data it is called with: merged where it is called.
+      ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
+      // Where a merged fragment's fields are: the operation, or the fragment as sent.
+      ...(into.length ? { into } : {}),
+    };
+  });
 
   if (context.json) {
     context.emit({
@@ -467,8 +513,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       const who = owner.function ? ` (${owner.function}${via})` : '';
       // A caller's reads of a hook's data, and a callback's reads of what it is called
       // with, are merged into the selection, not spread.
-      const verb = fragment.merged ? 'merges' : 'includes';
-      lines.push(`# ${verb} ${fragment.name} from ${context.display(fragment.file)}${who}`);
+      const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
+      lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
     }
     console.log(`${lines.join('\n')}\n${operation.document}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
@@ -477,16 +523,36 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     }
   }
   for (const fragment of fragments) {
+    const into = fragment.into ? `: its fields are in ${fragment.into.join(', ')}` : '';
     const merged = fragment.mergedInto
-      ? ` (merged into the query of ${fragment.mergedInto}(), not sent as a fragment)`
-      : fragment.calledBy ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}, not sent as a fragment)` : '';
-    console.log(`# ${fragment.name} in ${fragment.file}${merged}\n${fragment.document}\n`);
+      ? ` (merged into the query of ${fragment.mergedInto}()${into}; not sent as a fragment)`
+      : fragment.calledBy
+        ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)`
+        : fragment.into ? ` (merged where it is spread${into}; not sent as a fragment)` : '';
+    if (merged || !fragment.sent.length) {
+      const unused = merged ? '' : ' (no operation includes it yet; as written)';
+      console.log(`# ${fragment.name} in ${fragment.file}${merged}${unused}\n${fragment.document}\n`);
+      continue;
+    }
+    for (const { document, operations } of fragment.sent) {
+      console.log(`# ${fragment.name} in ${fragment.file}, as ${operations.join(', ')} send${operations.length > 1 ? '' : 's'} it\n${document}\n`);
+    }
   }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
   return ok ? 0 : 1;
 }
 
-function explainRead(context: Context, compiler: Compiler, spec: string | undefined): number {
+/**
+ * The definitions of a fragment in an operation's document: itself, or its
+ * specializations (`Name_<hash>`) when it takes arguments.
+ */
+function sentDefinitions(document: string, name: string): string[] {
+  const escaped = name.replace(/[$]/g, '\\$&');
+  const head = new RegExp(`^fragment ${escaped}(?:_[0-9a-f]{8,})? on `);
+  return document.split(/\n\n(?=fragment )/).filter((part) => head.test(part)).map((part) => part.trimEnd());
+}
+
+function explainRead(context: Context, compiler: Compiler, spec: string | undefined, brief: boolean): number {
   const match = spec && /^(.*?):(\d+)(?::(\d+))?$/.exec(spec);
   if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
   const [, file, line, column] = match;
@@ -494,6 +560,30 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
   const results = column === undefined ? whyLine(compiler, path!, Number(line))! : [why(compiler, path!, Number(line), Number(column))!];
   const diagnostics = [...new Set(results.flatMap((result) => result.diagnostics))];
   const ok = !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+  // A line without reads: what is on it instead.
+  const calls = column === undefined && !results.length ? callsOnLine(compiler, path!, Number(line))! : [];
+  if (brief) {
+    const rows = results.flatMap((result) => briefRows(result, (file) => context.display(file)));
+    if (context.json) {
+      context.emit({
+        ok,
+        diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+        file: context.display(path!),
+        reads: rows,
+        ...(calls.length ? { calls } : {}),
+      });
+    } else {
+      const where = `${context.display(path!)}:${line}`;
+      if (!results.length) console.log(formatCalls(where, calls));
+      for (const row of rows) {
+        const at = row.operation ? `${row.operation} data.${row.path}` : row.path ? `(no operation) ${row.path}` : '';
+        const lost = row.lost ? `lost at ${row.lost.file ? `${row.lost.file}:` : ''}${row.lost.line}:${row.lost.column} ${row.lost.text}` : '';
+        console.log([`${row.line}:${row.column}`, row.text, row.kind, at, lost].filter(Boolean).join('  '));
+      }
+      context.report(diagnostics);
+    }
+    return ok ? 0 : 1;
+  }
   if (context.json) {
     if (column === undefined) {
       context.emit({
@@ -502,17 +592,61 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         file: context.display(path!),
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
+        ...(calls.length ? { calls } : {}),
       });
     } else {
       context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;
-    if (!results.length) console.log(`${where}: no read of schema data on this line.`);
+    if (!results.length) console.log(formatCalls(where, calls));
     else console.log(results.map((result) => formatWhy(context, result)).join('\n\n'));
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/** What `why` says about a line without reads: its calls, or that there is nothing. */
+function formatCalls(where: string, calls: readonly WhyCall[]): string {
+  if (!calls.length) return `${where}: no read of schema data on this line.`;
+  return [`${where}: no read of schema data on this line. Its calls:`, ...calls.map((call) => `  ${call.line}:${call.column} ${call.text}: ${call.note}.`)].join('\n');
+}
+
+interface BriefRow {
+  line: number;
+  column: number;
+  text: string;
+  kind: WhyResult['kind'];
+  /** The operation that includes the read; null when none does (yet) or it is untraced. */
+  operation: string | null;
+  /** The response path in the operation's data, or in its fragment when no operation includes it. */
+  path: string | null;
+  /** For an untraced read: the expression the compiler could not follow. */
+  lost?: { file?: string; text: string; line: number; column: number };
+}
+
+/** `why --brief`: a read as one row per operation that includes it. */
+function briefRows(result: WhyResult, display: (file: string) => string): BriefRow[] {
+  // The position asked about: on a line, each read's name.
+  const base = { line: result.line, column: result.column, text: result.read?.text ?? '', kind: result.kind };
+  if (result.kind === 'untraced') {
+    const lost = result.untraced?.lost ?? result.untraced;
+    const file = lost && 'file' in lost && lost.file !== result.file ? { file: display(lost.file) } : {};
+    return [{ ...base, operation: null, path: null, ...(lost ? { lost: { ...file, text: lost.text, line: lost.line, column: lost.column } } : {}) }];
+  }
+  if (result.kind === 'none') return [{ ...base, operation: null, path: null }];
+  const rows = new Map<string, BriefRow>();
+  for (const inclusion of result.operations) {
+    const path = inclusion.path.join('.');
+    rows.set(`${inclusion.operation.name} ${path}`, { ...base, operation: inclusion.operation.name, path });
+  }
+  if (!rows.size) {
+    for (const landing of [...result.landings, ...result.selectedAt]) {
+      const path = `${landing.root.name}.${landing.path.join('.')}`;
+      rows.set(path, { ...base, operation: null, path });
+    }
+  }
+  return rows.size ? [...rows.values()] : [{ ...base, operation: null, path: null }];
 }
 
 function whyJson(context: Context, result: WhyResult) {
@@ -529,7 +663,10 @@ function whyJson(context: Context, result: WhyResult) {
       ...inclusion,
       operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
     })),
-    untraced: result.untraced,
+    untraced: result.untraced && {
+      ...result.untraced,
+      ...(result.untraced.lost ? { lost: { ...result.untraced.lost, file: context.display(result.untraced.lost.file) } } : {}),
+    },
     selectedAt: result.selectedAt.map((site) => ({ ...landing(site), file: context.display(site.file) })),
     nearest: result.nearest,
   };
@@ -557,6 +694,11 @@ function formatWhy(context: Context, result: WhyResult): string {
         `  "${result.read!.field}" is not fetched: the compiler cannot follow "${result.untraced!.text}" ` +
           `(${result.untraced!.line}:${result.untraced!.column}) back to a query or a parameter.`,
       );
+      const lost = result.untraced!.lost;
+      if (lost) {
+        const file = lost.file === result.file ? '' : `${context.display(lost.file)}:`;
+        lines.push(`  It is lost at "${lost.text}" (${file}${lost.line}:${lost.column}); the error there says why.`);
+      }
       return lines.join('\n');
     case 'structural':
       lines.push(

@@ -6,7 +6,6 @@ import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
   same,
-  VERIFY_BINDING,
   type AnalysisHost,
   type Binders,
   type Consumer,
@@ -22,7 +21,7 @@ import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
-import { artifactBinding, type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
+import { type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
 import { verifyInfo } from './verify.ts';
@@ -53,9 +52,10 @@ export interface LinkedOperation {
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
-   * callers read of a hook's data, what a callback reads of the data it is called with).
+   * callers read of a hook's data, what a callback reads of the data it is called with),
+   * with `into`: the operation or printed fragments whose selection holds their fields.
    */
-  fragments: readonly { name: string; file: string; merged?: true }[];
+  fragments: readonly { name: string; file: string; merged?: true; into?: readonly string[] }[];
   diagnostics: readonly Diagnostic[];
 }
 
@@ -82,6 +82,12 @@ export interface TransformOptions {
 export interface CheckResult {
   diagnostics: Diagnostic[];
   operations: LinkedOperation[];
+  /**
+   * When only some modules are checked: operations of other modules that their reads
+   * are part of (the query of a hook a component reads from). They are linked, and the
+   * problems they have are among `diagnostics`.
+   */
+  fed: LinkedOperation[];
   /** Persisted operation manifest: document text by id. */
   manifest: Record<string, string>;
 }
@@ -642,7 +648,9 @@ export class Compiler implements AnalysisHost {
       variables: result.variables,
       dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
-        result.merged.includes(fragment.name) ? { name: fragment.name, file: fragment.file, merged: true as const } : { name: fragment.name, file: fragment.file }),
+        result.merged.includes(fragment.name)
+          ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
+          : { name: fragment.name, file: fragment.file }),
       typenames: result.typenames,
       diagnostics,
     };
@@ -702,12 +710,10 @@ export class Compiler implements AnalysisHost {
         const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
         if (nullable) artifact.nullable = nullable;
       }
-      declarations += `const ${artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
+      declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
-    if (verify && analysis.verifies) {
-      declarations = `import { verifyArguments as ${VERIFY_BINDING} } from ${JSON.stringify(this.config.runtime)};` + declarations;
-    }
+    if (verify) declarations = analysis.verifyDeclarations(this.config.runtime) + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
@@ -787,8 +793,30 @@ export class Compiler implements AnalysisHost {
       }
     }
 
+    const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
+    for (const operation of fed) diagnostics.push(...operation.diagnostics);
+
     const manifest: Record<string, string> = {};
     for (const operation of operations) manifest[operation.id] = operation.persistedDocument;
-    return { diagnostics: unique(diagnostics), operations, manifest };
+    return { diagnostics: unique(diagnostics), operations, fed, manifest };
+  }
+
+  /**
+   * The operations of other modules that reads of these modules are part of: the query
+   * of a hook whose data they read, and so on (see `dependentsOf`).
+   */
+  operationsFedBy(files: readonly string[]): LinkedOperation[] {
+    const canonical = new Set(files.map((file) => this.analyze(file)?.file ?? file));
+    const out = new Set<LinkedOperation>();
+    for (const file of canonical) {
+      for (const dependent of this.dependentsOf(file)) {
+        if (canonical.has(dependent)) continue;
+        for (const operation of this.analyze(dependent)?.operations ?? []) {
+          const linked = this.link(operation);
+          if (linked.fragments.some((fragment) => canonical.has(fragment.file))) out.add(linked);
+        }
+      }
+    }
+    return [...out];
   }
 }

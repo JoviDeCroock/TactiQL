@@ -1930,7 +1930,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
     const [list] = compiler.transform(file('callbacks/List.tsx'))!.operations;
     // Merged into the selection, not spread: the callback's fragment is bookkeeping.
-    expect(list!.fragments).toContainEqual({ name: 'List_onSelect_t', file: file('callbacks/List.tsx'), merged: true });
+    expect(list!.fragments).toContainEqual({ name: 'List_onSelect_t', file: file('callbacks/List.tsx'), merged: true, into: ['Row_todo'] });
     expect(list!.dependencies).toEqual([file('callbacks/Row.tsx')]);
   });
 

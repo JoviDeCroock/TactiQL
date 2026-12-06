@@ -489,6 +489,26 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     expect(text()).toBe('t1:o t2:o t3:o t4:o');
   });
 
+  it('requests nothing again when the mutation fails: nothing changed on the server', async () => {
+    const server = createServer();
+    server.delay = (request) => (request.operation === 'ToggleMutation' ? 20 : 5);
+    server.fail = (request) => request.operation === 'ToggleMutation';
+    const client = start(server.client(), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('t1:o t2:o'));
+    await seen.feed!.loadMore();
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o'));
+    const before = server.requests.length;
+    const done = toggle('t3', true);
+    await until(() => expect(text()).toBe('t1:o t2:o t3:x t4:o'));
+    expect(await done.then(() => 'resolved', () => 'rejected')).toBe('rejected');
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o'));
+    await until(() => expect(plain(client)).toBe(true));
+    await sleep(30);
+    // The mutation only: urql's cache refetched every loaded page when the failed
+    // mutation's result carried its typenames.
+    expect(server.requests.slice(before).map((request) => request.operation)).toEqual(['ToggleMutation']);
+  });
+
   it('lets Graphcache write the result, and a later write of its own show through', async () => {
     const server = createServer();
     server.delay = (request) => (request.operation.startsWith('SetDone') ? 20 : 5);

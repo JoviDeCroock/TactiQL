@@ -65,6 +65,23 @@ describe('nogql CLI', () => {
     expect(nogql('check', 'src/TodoList.tsx').stderr).toMatch(/Checked 1 module\(s\) in \d+ms/);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['TodoListQuery']);
+    expect(json.feeds).toEqual([]);
+  });
+
+  it('check <file>: also lists the operations elsewhere its reads are part of, a hook\'s query', () => {
+    const { status, json } = nogql('check', 'src/hooks/callers.tsx', '--json');
+    expect(status).toBe(0);
+    expect(json.operations).toEqual([]);
+    expect(json.feeds.map((operation: { name: string; file: string }) => `${operation.name} ${operation.file}`)).toEqual([
+      'useTodosQuery src/hooks/useTodos.ts',
+      'useTodos_useViewerQuery src/hooks/useTodos.ts',
+      'useTodos_useDashboardQuery src/hooks/useTodos.ts',
+    ]);
+    expect(nogql('check', 'src/hooks/callers.tsx').stdout).toBe(
+      '0 operation(s) OK\nReads here are fetched by query useTodosQuery in src/hooks/useTodos.ts\n' +
+        'Reads here are fetched by query useTodos_useViewerQuery in src/hooks/useTodos.ts\n' +
+        'Reads here are fetched by query useTodos_useDashboardQuery in src/hooks/useTodos.ts\n',
+    );
   });
 
   it('print --json: documents, variables with their source expressions, and included fragments', () => {
@@ -117,10 +134,31 @@ describe('nogql CLI', () => {
     }]);
     // Callers' callbacks are merged into the query of the component that calls them.
     const { stdout } = nogql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
-    expect(stdout).toContain('# merges pickers_PickDone_onPick_todo from src/callbacks/pickers.tsx (PickDone, what Picker passes to onPick)');
-    expect(stdout).toContain('# pickers_PickDone_onPick_todo in src/callbacks/pickers.tsx (merged where Picker calls onPick, not sent as a fragment)');
+    expect(stdout).toContain('# merges pickers_PickDone_onPick_todo from src/callbacks/pickers.tsx (PickDone, what Picker passes to onPick) into PickerQuery');
+    expect(stdout).toContain(
+      '# pickers_PickDone_onPick_todo in src/callbacks/pickers.tsx (merged where Picker calls onPick: its fields are in PickerQuery; not sent as a fragment)',
+    );
     const printed = nogql('print', 'src/callbacks/pickers.tsx', '--json').json;
-    expect(printed.fragments[0]).toMatchObject({ name: 'pickers_PickDone_onPick_todo', calledBy: { function: 'Picker', as: 'onPick' } });
+    expect(printed.fragments[0]).toMatchObject({
+      name: 'pickers_PickDone_onPick_todo',
+      calledBy: { function: 'Picker', as: 'onPick' },
+      into: ['PickerQuery'],
+      sent: [],
+    });
+  });
+
+  it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
+    // Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
+    const { stdout } = nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
+    expect(stdout).toContain('# merges List_onSelect_t from src/callbacks/List.tsx (List, what Row passes to onSelect) into Row_todo\n');
+    expect(stdout).toContain('# Row_todo in src/callbacks/Row.tsx, as ListQuery sends it\nfragment Row_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
+    expect(stdout).not.toContain('...List_onSelect_t');
+    const { json } = nogql('print', 'src/callbacks/Row.tsx', '--json');
+    const row = json.fragments.find((fragment: { name: string }) => fragment.name === 'Row_todo');
+    expect(row.document).toContain('...List_onSelect_t');
+    expect(row.sent).toEqual([{ document: expect.stringContaining('  done\n'), operations: ['ListQuery'] }]);
+    const list = nogql('print', 'src/callbacks/List.tsx', '--json').json.operations.find((operation: { name: string }) => operation.name === 'ListQuery');
+    expect(list.fragments).toContainEqual(expect.objectContaining({ name: 'List_onSelect_t', merged: true, into: ['Row_todo'] }));
   });
 
   it('why: an untraceable read says which hop could not be followed', () => {
@@ -131,6 +169,56 @@ describe('nogql CLI', () => {
     expect(json.untraced).toEqual({ text: 'todo', line: 7, column: 10 });
     expect(json.landings).toEqual([]);
     expect(json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['NOGQL1001']);
+  });
+
+  it('why --brief: one row per read and operation; an untraced read names where the data was lost', () => {
+    const { status, json } = nogql('why', 'src/TodoItem.tsx:4', '--brief', '--json');
+    expect(status).toBe(0);
+    expect(json.reads).toContainEqual({
+      line: 4,
+      column: 22,
+      text: 'user.name',
+      kind: 'read',
+      operation: 'TodoListQuery',
+      path: expect.stringMatching(/^todos_[0-9a-f]+\.author\.name$/),
+    });
+    for (const row of json.reads) expect(Object.keys(row).sort()).toEqual(['column', 'kind', 'line', 'operation', 'path', 'text']);
+    const lost = nogql('why', 'src/soundness/lossErrors.ts:26', '--brief', '--json');
+    expect(lost.status).toBe(1);
+    expect(lost.json.reads).toEqual([{
+      line: 26,
+      column: 21,
+      text: 'ranked[0]!.done',
+      kind: 'untraced',
+      operation: null,
+      path: null,
+      lost: { file: 'src/soundness/lossSource.ts', text: 'rank(todos)', line: 8, column: 20 },
+    }]);
+    const human = nogql('why', 'src/soundness/lossErrors.ts:11', '--brief');
+    expect(human.stdout).toBe("11:21  sorted[0]!.text  untraced  lost at 10:18 sortBy(todos, 'text')\n");
+    expect(nogql('why', 'src/soundness/lossErrors.ts:11').stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
+  });
+
+  it('why: a line without reads lists its calls and what each does with schema data', () => {
+    const { json } = nogql('why', 'src/soundness/lossErrors.ts:10', '--json');
+    expect(json.reads).toEqual([]);
+    expect(json.calls).toEqual([{
+      line: 10,
+      column: 18,
+      text: "sortBy(todos, 'text')",
+      kind: 'library',
+      data: true,
+      traced: false,
+      note: expect.stringContaining('returns schema data the compiler cannot follow: "sortBy" is code the compiler does not see into'),
+    }]);
+    // An array method on a hook's pages: followed, its elements' reads explained where they are read.
+    const { stdout } = nogql('why', 'src/soundness/pagesHooksSource.ts:21', '--brief');
+    expect(stdout).toBe(
+      'src/soundness/pagesHooksSource.ts:21: no read of schema data on this line. Its calls:\n' +
+        '  21:21 .flatMap((page) => page.slice(0, 3)): .flatMap() returns schema data the compiler follows: ' +
+        'reads of what it returns are explained where they are read.\n' +
+        '  21:44 .slice(0, 3): .slice() returns schema data the compiler follows: reads of what it returns are explained where they are read.\n',
+    );
   });
 
   it('why inside a structurally typed function: selected at the call sites that pass schema data', () => {
@@ -240,8 +328,9 @@ describe('nogql agents', () => {
     for (const { code, title } of explained) expect(stdout).toContain(`| ${code} | ${title} | `);
     expect(stdout).not.toContain('<!-- nogql:recipes -->');
     // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
-    // codes made it longer; keep it near this size.
-    expect(stdout.split('\n').length).toBeLessThanOrEqual(345);
+    // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
+    // filter, rows that run a mutation) with the Pages contract; keep it near this size.
+    expect(stdout.split('\n').length).toBeLessThanOrEqual(385);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {

@@ -8,7 +8,7 @@
  * selects nothing where it is written: the callers that pass schema data select what
  * the type names. `why` finds those call sites through the property's declaration.
  */
-import type { ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+import type { LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { CheckResult, Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { FragmentIR, RootIR, SelectionSet } from './ir.ts';
@@ -64,8 +64,12 @@ export interface WhyResult {
   landings: WhyLanding[];
   /** Every operation whose document contains the field. */
   operations: WhyInclusion[];
-  /** The hop the compiler could not follow, when the read is untraceable. */
-  untraced: { text: string; line: number; column: number } | undefined;
+  /**
+   * The hop the compiler could not follow, when the read is untraceable, and `lost`: the
+   * expression inside or before it where the data was lost (a library call, an array
+   * method, a function), as NOGQL1001 names it.
+   */
+  untraced: { text: string; line: number; column: number; lost?: { file: string; text: string; line: number; column: number } } | undefined;
   /** For a structural read: the call sites that select it. */
   selectedAt: WhySite[];
   /** When there is no read at the position: the closest read on the same line. */
@@ -229,7 +233,15 @@ class Why {
   private describeRead(result: WhyResult, read: ReadProvenance): WhyResult {
     result.kind = read.untraced ? 'untraced' : 'read';
     result.read = { field: read.field, text: this.text.slice(read.start, read.end), start: read.start, end: read.end, ...this.position(read.start) };
-    if (read.untraced) result.untraced = { text: read.untraced.text, ...this.position(read.untraced.start) };
+    if (read.untraced) {
+      const { lost } = read.untraced;
+      const where = lost && (lost.file === this.analysis.file ? this.analysis : this.compiler.analyze(lost.file));
+      result.untraced = {
+        text: read.untraced.text,
+        ...this.position(read.untraced.start),
+        ...(lost && where ? { lost: { file: lost.file, text: lost.text, ...this.position(lost.start, where) } } : {}),
+      };
+    }
     for (const land of read.lands) {
       const inRoot = pathTo(land.root.set, land.set);
       if (!inRoot) continue;
@@ -313,6 +325,35 @@ export function why(compiler: Compiler, file: string, line: number, column: numb
   // A column past the end of the line stays on that line.
   const offset = start + Math.min(Math.max(0, column - 1), end - start);
   return { ...context.at(line, offset), line, column };
+}
+
+/** A call on a line that is not a read of schema data (see `ModuleAnalysis.callsIn`), at its 1-based position. */
+export interface WhyCall {
+  line: number;
+  column: number;
+  text: string;
+  kind: LineCall['kind'];
+  data: boolean;
+  traced: boolean;
+  note: string;
+}
+
+/**
+ * The calls on a 1-based line that are not reads (array methods, functions), with what
+ * each does with schema data: what `why` says about a line without reads.
+ */
+export function callsOnLine(compiler: Compiler, file: string, line: number): WhyCall[] | undefined {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return undefined;
+  const text = analysis.sourceText;
+  let start = 0;
+  for (let current = 1; current < line && start !== -1; current++) start = text.indexOf('\n', start) + 1 || -1;
+  if (start === -1) return [];
+  const end = text.indexOf('\n', start) === -1 ? text.length : text.indexOf('\n', start);
+  return analysis.callsIn(start, end).map((call) => {
+    const at = analysis.diagnostic('error', '', call.at, call.at, '');
+    return { line: at.line, column: at.column, text: call.text, kind: call.kind, data: call.data, traced: call.traced, note: call.note };
+  });
 }
 
 /** `why` for every read on a 1-based line, in source order; each one's column points at its name. */
