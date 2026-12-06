@@ -139,6 +139,102 @@ Lists refresh because the compiler puts every type an operation can return into 
 a `Todo` refetches. With a normalized cache (Graphcache), read the fields that change from
 the result (`const { status } = await mutation.toggleTodo({ id })`) so they are selected.
 
+**5. A Refresh button.**
+
+```tsx
+// src/Inbox.tsx
+import { refetch, startQuery } from './graphql';
+export function Inbox() {
+  const query = startQuery();
+  const todos = query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>);
+  return <div><button onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
+}
+```
+
+```graphql
+query InboxQuery { todos_c05b16f7: todos(limit: 5) { id text } }
+```
+
+`refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
+prop), keeps the data on screen and resolves when fresh data is in; it renders next, not in
+the closure that awaited. Lists already refresh after a mutation (pattern 4).
+
+**6. Page numbers**: the page is an argument; one page at a time.
+
+```tsx
+// src/PagedTodos.tsx
+import { startTransition, useState } from 'react';
+import { startQuery } from './graphql';
+export function PagedTodos() {
+  const [page, setPage] = useState(0);
+  const todos = startQuery().todos({ limit: 10, offset: page * 10 });
+  const next = () => startTransition(() => setPage(page + 1));
+  return <div><ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul><button onClick={next}>Next</button></div>;
+}
+```
+
+```graphql
+query PagedTodosQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $offset) { id text } }
+```
+
+`startTransition` keeps the page on screen while the next loads (Preact shows the fallback).
+
+**7. Pages as components**: each page starts its own query; the parent keeps the cursors.
+
+```tsx
+// src/TodoPages.tsx
+import { Suspense, useState } from 'react';
+import { startQuery } from './graphql';
+function TodoPage({ after, onMore }: { after: string | null; onMore?: (after: string) => void }) {
+  const { edges, pageInfo } = startQuery().todoPages({ first: 10, after });
+  const more = onMore && pageInfo.endCursor && <button onClick={() => onMore(pageInfo.endCursor!)}>More</button>;
+  return <>{edges.map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}{more}</>;
+}
+export function TodoPages() {
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const pages = cursors.map((after, index) => (
+    <Suspense key={after} fallback={<li>Loading…</li>}>
+      <TodoPage after={after} onMore={index === cursors.length - 1 ? (next) => setCursors([...cursors, next]) : undefined} />
+    </Suspense>
+  ));
+  return <ul>{pages}</ul>;
+}
+```
+
+```graphql
+query TodoPages_TodoPageQuery($after: String) {
+  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor } }
+}
+```
+
+**8. One list loaded page by page**: `startPages()`.
+
+```tsx
+// src/Feed.tsx
+import { refetch, startPages } from './graphql';
+export function Feed() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 10, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+  );
+  const items = feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>);
+  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>;
+  return <div><ul>{items}</ul>{more}<button onClick={() => refetch(feed)}>Refresh</button></div>;
+}
+```
+
+```graphql
+query Feed_feedPagesQuery($after: String) {
+  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor hasNextPage } }
+}
+```
+
+Both functions inline: the page from its query and the page parameter (its default is the
+first page's), then the next parameter or `undefined`. Offsets: `(query, offset = 0) => ...`,
+`(page, offset) => (page.length === 10 ? offset + 10 : undefined)`. The first page suspends;
+`loadMore()` sets `loading`, then `error`, keeping `pages`. Pages stay current; a mutation
+returning a `Todo` refetches each.
+
 ## Costs to know
 
 - A fragment spread on a list item is fetched for every item: a details panel given

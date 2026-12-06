@@ -14,7 +14,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { START_QUERY } from './codegen.ts';
+import { REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
 import { codes, enrich, type Diagnostic, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, TypeFacts } from './facts.ts';
 import {
@@ -192,6 +192,13 @@ interface Value {
   lazy?: ReadonlyMap<string, () => Value> | undefined;
   /** A function returned by a call: what calling it returns (see `Returned`). */
   result?: (() => Value) | undefined;
+  /** What a `startPages()` call returns: its `pages` read from this operation. */
+  feed?: OperationIR | undefined;
+  /**
+   * What a `startPages()` page function returns, read through `feed.pages`: indexing
+   * and array callbacks keep its members (`feed.pages.map((page) => page.list)`).
+   */
+  page?: true | undefined;
 }
 
 /**
@@ -315,6 +322,22 @@ interface OperationMeta {
   boundary: Ast.Node | undefined;
   /** Set for mutations and subscriptions: `executor.field(args, ...)`. */
   executor?: ExecutorMeta | undefined;
+  /** `startQuery(options)`: the options, which stay where they are written. */
+  options?: Ast.Node | undefined;
+  /** Set for `startPages(page, next)`. */
+  pages?: PagesMeta | undefined;
+}
+
+/**
+ * The two functions of a `startPages()` call. Each page is one run of the operation:
+ * `page` reads it from the query root, given the page parameter, and the variables
+ * are computed per page from that parameter and the values `page` captures.
+ */
+interface PagesMeta {
+  page: Ast.ArrowFunction | Ast.FunctionExpression;
+  next: Ast.ArrowFunction | Ast.FunctionExpression;
+  /** The page parameter, `after` in `(query, after = null) => ...`. */
+  param: Ast.ParameterDeclaration | undefined;
 }
 
 /** A call of a field on a generated `$Mutation` / `$Subscription` executor. */
@@ -606,6 +629,7 @@ export class ModuleAnalysis {
     | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; flows: Ast.Node[]; casts: Ast.Node[] }
     | undefined;
   private erasures = new Map<string, string | null>();
+  private preparing = false;
   private bases: Map<string, string> | undefined;
   private boundNames: Map<string, string> | undefined;
   /** How far uses of each name or property path (`q.viewer`) may narrow it, by path: see `narrowingOf`. */
@@ -1360,6 +1384,8 @@ export class ModuleAnalysis {
   }
 
   private callbackOfUncached(fn: Ast.ArrowFunction | Ast.FunctionExpression): Callback | undefined {
+    // The functions of `startPages()` get their data from its operation (see `resolveParameter`).
+    if (this.pagesOf(fn)) return undefined;
     const found = this.callbackSite(fn);
     if (!found) return undefined;
     this.prefetchTypes([...found.siblings, ...fn.parameters]);
@@ -1541,7 +1567,7 @@ export class ModuleAnalysis {
     this.entries.set(key, entry);
 
     const callback = fn.body ? this.callbackOf(fn) : undefined;
-    if (!fn.body || (callback && !callback.bound) || this.reducerOf(fn)) return undefined;
+    if (!fn.body || this.pagesOf(fn) || (callback && !callback.bound) || this.reducerOf(fn)) return undefined;
     const { TypeFlags } = this.host.backend.sync;
     const slots: Slot[] = [];
     let name: string | undefined;
@@ -1655,20 +1681,18 @@ export class ModuleAnalysis {
   // Operations
   // ---------------------------------------------------------------------------
 
-  private isStartQuery(call: Ast.CallExpression): boolean {
+  /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any. */
+  private generatedEntry(call: Ast.CallExpression): string | undefined {
     const callee = this.skipOuter(call.expression);
     const k = this.kind;
     let nameNode: Ast.Node;
     if (callee.kind === k.Identifier) nameNode = callee;
     else if (callee.kind === k.PropertyAccessExpression) nameNode = (callee as Ast.PropertyAccessExpression).name;
-    else return false;
+    else return undefined;
     let symbol = this.symbolAt(nameNode);
-    if (!symbol) return false;
+    if (!symbol) return undefined;
     if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
-    return (
-      symbol.name === START_QUERY &&
-      symbol.declarations.some((declaration) => declaration.path === this.host.generatedPath)
-    );
+    return symbol.declarations.some((declaration) => declaration.path === this.host.generatedPath) ? symbol.name : undefined;
   }
 
   /**
@@ -1759,10 +1783,13 @@ export class ModuleAnalysis {
     let operation = this.operationsByCall.get(key);
     if (operation !== undefined) return operation ?? undefined;
     this.operationsByCall.set(key, null);
-    if (!call.arguments.length && this.schema.queryType && this.isStartQuery(call)) {
-      operation = this.createOperation(call, 'query', 'Query', this.schema.queryType);
+    const entry = this.schema.queryType ? this.generatedEntry(call) : undefined;
+    if (entry === START_QUERY && call.arguments.length <= 1 && call.arguments[0]?.kind !== this.kind.SpreadElement) {
+      operation = this.createOperation(call, 'query', 'Query', this.schema.queryType!);
+      this.operationMeta.get(operation)!.options = call.arguments[0];
       return operation;
     }
+    if (entry === START_PAGES) return this.pagesOperation(call);
     const executor = this.executorCall(call);
     return executor && this.executorOperation(call, executor);
   }
@@ -1804,6 +1831,59 @@ export class ModuleAnalysis {
     this.operationsByCall.set(keyOf(call), operation);
     this.operationMeta.set(operation, { call, callStart: operation.start, boundary, executor });
     return operation;
+  }
+
+  /**
+   * `startPages(page, next)`: one query operation, run once per page. Named after the
+   * binding it is assigned to (`const feed = ...` in `Feed` is `Feed_feedPagesQuery`),
+   * so that two lists in one component get names of their own.
+   */
+  private pagesOperation(call: Ast.CallExpression): OperationIR | undefined {
+    const k = this.kind;
+    const [page, next] = call.arguments.map((arg) => this.skipOuter(arg));
+    if (call.arguments.length !== 2 || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
+      this.report('error', codes.pagesCallbacks, call,
+        `${START_PAGES}() takes two functions written inline: the page, (query, after = null) => query.field({ ..., after }), ` +
+        'and the parameter of the page after one, (page, after) => ... or undefined. The compiler builds the query from the first one ' +
+        'and computes its variables per page, so it has to see both.');
+      return undefined;
+    }
+    const shape = (fn: Ast.ArrowFunction | Ast.FunctionExpression, what: string): boolean => {
+      const flags = fn.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (fn as Ast.FunctionExpression).asteriskToken;
+      const rest = fn.parameters.find((parameter) => parameter.dotDotDotToken);
+      if (!flags && !rest && fn.parameters.length <= 2) return true;
+      this.report('error', codes.pagesShape, rest ?? fn,
+        `The ${what} of ${START_PAGES}() must be a plain function of at most two parameters, (query, after) for the page and ` +
+        '(page, after) for the next parameter, without rest parameters, async or function*: it runs while rendering, once per page.');
+      return false;
+    };
+    if (!shape(page, 'page function') || !shape(next, 'second function')) return undefined;
+
+    let holder: Ast.Node = call;
+    while (holder.parent && (holder.parent.kind === k.ParenthesizedExpression || holder.parent.kind === k.AsExpression ||
+      holder.parent.kind === k.SatisfiesExpression || holder.parent.kind === k.NonNullExpression)) holder = holder.parent;
+    const declaration = holder.parent?.kind === k.VariableDeclaration ? (holder.parent as Ast.VariableDeclaration) : undefined;
+    const binding = declaration?.name.kind === k.Identifier ? `_${graphqlName((declaration.name as Ast.Identifier).text)}` : '';
+    const operation = this.createOperation(call, 'query', `${binding}PagesQuery`, this.schema.queryType!);
+    this.operationMeta.get(operation)!.pages = { page, next, param: page.parameters[1] };
+    return operation;
+  }
+
+  /** The `startPages()` operation a function is the page function (0) or second function (1) of. */
+  private pagesOf(fn: Ast.Node): { operation: OperationIR; meta: PagesMeta; role: 0 | 1 } | undefined {
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    let node: Ast.Node = fn;
+    while (node.parent && (node.parent.kind === this.kind.ParenthesizedExpression || node.parent.kind === this.kind.AsExpression ||
+      node.parent.kind === this.kind.SatisfiesExpression)) node = node.parent;
+    const call = node.parent;
+    if (!call || call.kind !== this.kind.CallExpression || this.generatedEntry(call as Ast.CallExpression) !== START_PAGES) return undefined;
+    // Operations get their names in source order, whichever module asks first.
+    if (!this.collected && !this.preparing) this.prepare();
+    const operation = this.operationFor(call as Ast.CallExpression);
+    const meta = operation && this.operationMeta.get(operation)?.pages;
+    if (!operation || !meta) return undefined;
+    if (same(meta.page, fn)) return { operation, meta, role: 0 };
+    return same(meta.next, fn) ? { operation, meta, role: 1 } : undefined;
   }
 
   /**
@@ -2079,6 +2159,10 @@ export class ModuleAnalysis {
         const name = (declaration as Ast.VariableDeclaration).name;
         const binding = declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement || declaration.kind === k.Parameter;
         if (binding && name && this.writesOf(name).length) return false;
+        // In a page function, the page parameter is known for each page; its locals are not.
+        if (meta.pages && within(declaration, meta.pages.page)) return !!meta.pages.param && within(declaration, meta.pages.param);
+        // The variables are computed in a function of the page parameter, where its names shadow others.
+        if (meta.pages?.param && this.namesBoundBy(meta.pages.param.name).has((node as Ast.Identifier).text)) return false;
         if (meta.boundary && !within(declaration, meta.boundary)) return true;
         if (!meta.boundary && (declaration.kind === k.FunctionDeclaration || declaration.kind === k.ClassDeclaration)) return true;
         return declaration.end <= meta.callStart;
@@ -2128,6 +2212,23 @@ export class ModuleAnalysis {
         return this.checkHoist((node as Ast.ShorthandPropertyAssignment).name, meta);
     }
     return false;
+  }
+
+  /** The names a parameter or binding pattern declares. */
+  private namesBoundBy(name: Ast.Node): Set<string> {
+    const k = this.kind;
+    const out = new Set<string>();
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.Identifier) out.add((node as Ast.Identifier).text);
+      else if (node.kind === k.ObjectBindingPattern || node.kind === k.ArrayBindingPattern) {
+        for (const element of (node as Ast.ObjectBindingPattern).elements) {
+          const name = element.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
+          if (name) visit(name);
+        }
+      }
+    };
+    visit(name);
+    return out;
   }
 
   /** A function literal passed to an array method (`todos.map(...)`), which runs it right away. */
@@ -2217,7 +2318,7 @@ export class ModuleAnalysis {
 
     let child = access;
     let node = access.parent;
-    for (; node && !same(node, meta.boundary); child = node, node = node.parent) {
+    for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node) && !throughFunctions) return undefined;
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
@@ -3424,7 +3525,8 @@ export class ModuleAnalysis {
   private isTimely(site: Ast.Node, root: RootIR): boolean {
     const boundary = root.kind === 'operation' ? this.operationMeta.get(root)?.boundary : this.fragmentFns.get(root);
     if (boundary && !within(site, boundary)) return false;
-    for (let node = site.parent; node && !same(node, boundary); node = node.parent) {
+    const page = root.kind === 'operation' ? this.operationMeta.get(root)?.pages?.page : undefined;
+    for (let node = site.parent; node && !same(node, boundary) && !same(node, page); node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return false;
     }
     return true;
@@ -3474,7 +3576,7 @@ export class ModuleAnalysis {
     };
     let child = site;
     let node = site.parent;
-    for (; node && !same(node, meta.boundary); child = node, node = node.parent) {
+    for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true, unmodeled: true };
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
@@ -3881,8 +3983,15 @@ export class ModuleAnalysis {
         : written &&
         ` "${this.text(written.reference)}" is changed ${written.write ? `at line ${this.lineOf(written.write)}` : 'through another name'} ` +
         `after that, so the value would be stale where it is read. Compute the final value first, or pass it in as it should be sent.`;
+      const pages = this.operationMeta.get(root)!.pages;
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change);
-      else {
+      else if (pages) {
+        const param = pages.param ? `the page parameter ("${this.text(pages.param.name)}"), ` : '';
+        this.report('error', codes.notHoistable, expression,
+          `"${this.text(expression)}" must be known when a page is requested, before the page function runs: use ${param}values ` +
+          `declared before ${START_PAGES}(), and property reads of them, without calling functions or declaring variables in the ` +
+          `page function.${change ?? ''}`);
+      } else {
         const reassigned = this.reassignedBinding(expression);
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
@@ -4338,6 +4447,7 @@ export class ModuleAnalysis {
         }
         // Indexing into a list keeps reading from the same selection.
         const list = this.resolve(access.expression);
+        if (list.page) return list;
         return list.targets.length || !list.why ? { targets: list.targets } : { targets: EMPTY.targets, why: list.why };
       }
       case k.CallExpression:
@@ -4480,9 +4590,78 @@ export class ModuleAnalysis {
     return out;
   }
 
+  /**
+   * What the functions of a `startPages()` call may not do: start other operations
+   * (they run once per page, while rendering), let the query root out of the page
+   * function (it is the data of one page), take schema data as the page parameter (it
+   * becomes variables), or read nothing from the query.
+   */
+  private checkPages(operation: OperationIR): void {
+    const meta = this.operationMeta.get(operation)?.pages;
+    if (!meta) return;
+    const k = this.kind;
+    const starts = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION]);
+    const query = meta.page.parameters[0];
+    const root = query?.name.kind === k.Identifier ? query : undefined;
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.CallExpression) {
+        const entry = this.generatedEntry(node as Ast.CallExpression);
+        if (entry && starts.has(entry)) {
+          this.report('error', codes.startInPages, node,
+            `${entry}() cannot run inside a function of ${START_PAGES}(): those run once per page, and every page is read from ` +
+            'the one query the page function is given. Read what the page needs from that query, or start the other operation ' +
+            'in the component (or in a child component that renders a page).');
+        }
+      }
+      if (root && node.kind === k.Identifier && (node as Ast.Identifier).text === (root.name as Ast.Identifier).text &&
+          !same(node, root.name) && same(this.declarationOf(node), root)) {
+        const parent = node.parent;
+        const read = parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
+          same((parent as Ast.PropertyAccessExpression).expression, node);
+        if (!read) {
+          this.report('error', codes.queryRootEscapes, node,
+            `"${this.text(node)}" is the query root of one page; read fields from it here (${this.text(node)}.field(...)) rather than ` +
+            'handing it on or keeping it: what the page function returns is the page, and its fields are what gets fetched.');
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(meta.page);
+    visit(meta.next);
+    const param = meta.param;
+    if (param && (this.carriedAt(param).length || this.typeHolds(this.typeAt(param)))) {
+      this.report('error', codes.pageParameterData, param,
+        `The page parameter "${this.text(param.name)}" holds schema data, but it becomes variables of the query that ` +
+        'fetches the page. Make it what the server takes to find the page, such as a cursor, an offset or an id.');
+    }
+    const returns = this.returnsOf(meta.page);
+    if (!returns.some((node) => this.carriedAt(node).length || this.typeHolds(this.typeAt(node)))) {
+      this.report('error', codes.pageReadsNothing, meta.page,
+        `The page function of ${START_PAGES}() returns nothing read from its query, so there is nothing to fetch per page. ` +
+        'Return what the page reads: (query, after = null) => query.todoPages({ first: 10, after }).');
+    }
+  }
+
+  /** One page of a `startPages()` call: what its page function returns. */
+  private pageValue(meta: PagesMeta): Value {
+    const value = this.union(this.returnsOf(meta.page));
+    return value.members || value.lazy ? { ...value, page: true } : value;
+  }
+
   private resolveCall(call: Ast.CallExpression): Value {
     const k = this.kind;
     const operation = this.operationFor(call);
+    const pages = operation && this.operationMeta.get(operation)?.pages;
+    if (pages) {
+      return {
+        targets: EMPTY.targets,
+        feed: operation,
+        lazy: new Map([['pages', memo(() => this.pageValue(pages))]]),
+        // Only its pages are data: passed whole, nothing says what is read from them.
+        why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
+          'functions for what it does with the feed: onMore={() => feed.loadMore()}',
+      };
+    }
     if (operation?.operation === 'query') return { targets: [{ set: operation.set, root: operation }] };
     if (operation) return this.executorResult(call, operation);
 
@@ -4557,7 +4736,11 @@ export class ModuleAnalysis {
     // may come from an earlier render's query, so it is not traced at all.
     const hook = this.stateHook(callee);
     if (hook && (this.carriedAt(call).length || this.typeHolds(this.typeAt(call)))) {
-      return { targets: EMPTY.targets, why: this.acrossRenders(`"${hook}"`) };
+      const pages = this.accumulates(call)
+        ? `. Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and ` +
+          'keeps them all current'
+        : '';
+      return { targets: EMPTY.targets, why: this.acrossRenders(`"${hook}"`) + pages };
     }
 
     // A library function cannot make up schema data: what it returns can only be data
@@ -4721,7 +4904,8 @@ export class ModuleAnalysis {
       out.push({ kind: 'object', members });
       if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
     }
-    if (carried && !value.targets.length && !value.param) {
+    // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
+    if (carried && !value.targets.length && !value.param && !value.feed) {
       opaque(value.why ?? `"${name}" returns "${this.text(node)}", which cannot be traced`);
     }
   }
@@ -5108,6 +5292,46 @@ export class ModuleAnalysis {
   }
 
   /** Why a value that lives across renders is not traced, and what to do instead. */
+  /**
+   * `const [items, setItems] = useState(...)` where the setter appends to the list
+   * (`setItems((previous) => [...previous, ...more])`): pages kept in state.
+   */
+  private accumulates(call: Ast.CallExpression): boolean {
+    const k = this.kind;
+    const declaration = call.parent;
+    if (declaration?.kind !== k.VariableDeclaration) return false;
+    const pattern = (declaration as Ast.VariableDeclaration).name;
+    if (pattern.kind !== k.ArrayBindingPattern) return false;
+    const [value, setter] = (pattern as Ast.ArrayBindingPattern).elements;
+    if (value?.kind !== k.BindingElement || setter?.kind !== k.BindingElement || !this.isListValue(value)) return false;
+    const name = (setter as Ast.BindingElement).name;
+    if (name?.kind !== k.Identifier) return false;
+    let found = false;
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (node.kind === k.CallExpression) {
+        const update = node as Ast.CallExpression;
+        const fn = update.arguments[0] && this.skipOuter(update.arguments[0]);
+        const previous = fn && this.isFunctionLiteral(fn) ? fn.parameters[0]?.name : undefined;
+        if (previous?.kind === k.Identifier && this.skipOuter(update.expression).kind === k.Identifier &&
+            (this.skipOuter(update.expression) as Ast.Identifier).text === (name as Ast.Identifier).text &&
+            same(this.declarationOf(update.expression), setter)) {
+          const spreads = (expression: Ast.Node): boolean => {
+            const inner = this.skipOuter(expression);
+            return inner.kind === k.ArrayLiteralExpression && (inner as Ast.ArrayLiteralExpression).elements.some((element) =>
+              element.kind === k.SpreadElement && this.text((element as Ast.SpreadElement).expression) === (previous as Ast.Identifier).text);
+          };
+          found = this.returnsOf(fn as FnNode).some(spreads);
+        }
+      }
+      node.forEachChild(visit);
+    };
+    let scope: Ast.Node = call;
+    while (scope.parent && !this.isFunctionBoundary(scope)) scope = scope.parent;
+    visit(scope);
+    return found;
+  }
+
   private acrossRenders(what: string): string {
     return `${what} keeps its value across renders, so it may hold data of a query that has changed since. ` +
       'Keep the id instead (in state, a ref or a store) and look the object up in the current data, ' +
@@ -5499,6 +5723,23 @@ export class ModuleAnalysis {
       return targets.length ? { targets } : EMPTY;
     }
 
+    // `startPages()`: the page function reads from the query root; the second function
+    // gets what the page function returns. The page parameter is never schema data.
+    const pages = this.pagesOf(fn);
+    if (pages) {
+      // Schema data as the page parameter is an error of its own (see `checkPages`).
+      if (!same(fn.parameters[0], parameter)) return pages.role === 0 && this.carriedAt(parameter).length ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;
+      if (pages.role === 0) return { targets: [{ set: pages.operation.set, root: pages.operation }] };
+      return this.pageValue(pages.meta);
+    }
+
+    // Objects a page function returns, handed to an array callback: `feed.pages.map((page) => page.list)`.
+    if (same(fn.parameters[0], parameter) && this.isArrayCallback(fn)) {
+      const callee = this.skipOuter((fn.parent as Ast.CallExpression).expression) as Ast.PropertyAccessExpression;
+      const list = callee.name.kind === this.kind.Identifier && !callee.name.text.startsWith('reduce') ? this.resolve(callee.expression) : undefined;
+      if (list?.page) return list;
+    }
+
     const callback = this.callbackOf(fn);
     if (callback?.why) {
       // Reported once, at the callback, rather than at each read.
@@ -5733,6 +5974,11 @@ export class ModuleAnalysis {
   }
 
   private spreadsFor(node: CallLike): void {
+    // The generated entry points take no schema data, except `refetch()`, which only
+    // needs to know which query to run again.
+    const generated = node.kind === this.kind.CallExpression ? this.generatedEntry(node as Ast.CallExpression) : undefined;
+    if (generated === REFETCH) return this.checkRefetch(node as Ast.CallExpression);
+    if (generated === START_QUERY || generated === START_PAGES) return;
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
     // A callback parameter called with schema data: what the functions bound to it read.
@@ -5773,6 +6019,27 @@ export class ModuleAnalysis {
         this.sinkInput(input, context);
       }
     }
+  }
+
+  /**
+   * `refetch(target)` runs the query `target` was returned by again: it has to be what
+   * `startQuery()` or `startPages()` returned, which the runtime knows. Data read from
+   * it, or handed to a component, is not, and selects nothing here either way.
+   */
+  private checkRefetch(call: Ast.CallExpression): void {
+    const target = call.arguments[0];
+    if (!target || target.kind === this.kind.SpreadElement) return;
+    const value = this.resolve(target);
+    const root = (t: Target) =>
+      (t.root.kind === 'operation' && t.root.operation === 'query') || (t.root.kind === 'fragment' && this.consumers.has(t.root));
+    if (value.feed || (value.targets.length && value.targets.every((t) => root(t) && t.set === t.root.set && t.set.type === this.schema.queryType))) return;
+    // A hook's feed, returned to its caller.
+    if (!value.targets.length && value.lazy?.has('pages') && this.facts.carried(this.typeAt(target)).length) return;
+    this.report('error', codes.refetchTarget, target,
+      `refetch() takes what ${START_QUERY}() or ${START_PAGES}() returned (or a hook returned of it), so that it knows which query ` +
+      `to run again, and "${this.text(target)}" is something else: data read from a query, or data a component received. ` +
+      'Pass the query itself; a child component that needs to refresh its parent\'s query takes an onRefresh prop: ' +
+      '<TodoList todos={todos} onRefresh={() => refetch(query)} />.');
   }
 
   /**
@@ -6756,6 +7023,7 @@ export class ModuleAnalysis {
    */
   private prepare(): NonNullable<ModuleAnalysis['collected']> {
     if (this.collected) return this.collected;
+    this.preparing = true;
     const k = this.kind;
 
     const accesses: Ast.Node[] = [];
@@ -6812,9 +7080,9 @@ export class ModuleAnalysis {
     this.prefetchReceivers(typed);
 
     this.collected = { accesses, bindings, stores, calls, flows, casts };
-    // Calls without arguments may start a query (see `isStartQuery`).
+    // Any call may be of an entry point of the generated module (see `generatedEntry`).
     this.prefetchSymbols(calls.flatMap((call) => {
-      const name = call.kind === k.CallExpression && !call.arguments.length ? this.nameNodeOf(call.expression) : undefined;
+      const name = call.kind === k.CallExpression ? this.nameNodeOf(call.expression) : undefined;
       return name ? [name] : [];
     }));
     // Operations exist even when nothing is read from them yet.
@@ -6875,6 +7143,7 @@ export class ModuleAnalysis {
     this.ensureConsumers(calls);
     for (const fn of this.functions) this.spreadConsumers(fn);
     for (const operation of this.operations) if (operation.operation === 'subscription') this.spreadReducer(operation);
+    for (const operation of this.operations) this.checkPages(operation);
 
     // Every fragment a caller may spread has to exist, even when nothing is read.
     for (const fn of this.functions) {
@@ -6899,17 +7168,13 @@ export class ModuleAnalysis {
   /**
    * Every rewrite of the module, composed inside-out: an edit that contains others
    * carries their rewritten text, so queries, executor calls and field reads nest in
-   * any order. `queryArguments` gives the new argument list of a `startQuery()` call,
-   * which is known once the operation is linked; so are an operation's final
-   * variables (`variablesOf`), since linking adds those that fragment arguments need.
+   * any order. An operation's final variables (`variablesOf`) are known once it is
+   * linked, since linking adds those that fragment arguments need.
    */
-  rewrites(
-    queryArguments: (operation: OperationIR) => string,
-    variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables,
-  ): Edit[] {
+  rewrites(variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables): Edit[] {
     const edits: Edit[] = [...this.edits];
     for (const operation of this.operations) {
-      if (operation.operation === 'query') edits.push({ start: operation.argsStart, end: operation.end, text: queryArguments(operation) });
+      if (operation.operation === 'query') edits.push(this.queryEdit(operation, variablesOf(operation)));
     }
     // Inner calls first, so that an outer call's text includes theirs.
     const executors = this.operations
@@ -6917,6 +7182,33 @@ export class ModuleAnalysis {
       .sort((a, b) => a.end - a.start - (b.end - b.start));
     for (const operation of executors) edits.push(...this.executorEdits(operation, edits, variablesOf(operation)));
     return outermost(edits);
+  }
+
+  /**
+   * `startQuery(options?)` becomes `startQuery(artifact, variables, options)`, and
+   * `startPages(page, next)` becomes `startPages(artifact, variablesOf, page, next)`,
+   * where `variablesOf` computes a page's variables from its page parameter (the
+   * default when undefined) and hands back the parameter, defaulted. Arguments the
+   * source passes stay where they are, with any rewrites inside them.
+   */
+  private queryEdit(operation: OperationIR, variables: readonly VariableDef[]): Edit {
+    const meta = this.operationMeta.get(operation)!;
+    const binding = artifactBinding(operation);
+    const object = variables.length ? `{ ${variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }` : undefined;
+    const next = meta.pages ? meta.call.arguments[0] : meta.options;
+    if (!next) return { start: operation.argsStart, end: operation.end, text: `(${binding}${object ? `, ${object}` : ''})` };
+    let text = object ?? 'undefined';
+    if (meta.pages) {
+      const param = meta.pages.param;
+      const entries = object ?? '{}';
+      if (!param) text = `() => [${entries}, undefined]`;
+      else if (param.name.kind === this.kind.Identifier) text = `(${this.text(param)}) => [${entries}, ${this.text(param.name)}]`;
+      else {
+        const rest = this.sourceFile.text.slice(param.name.end, param.end);
+        text = `($nogql_param${rest}) => { const ${this.text(param.name)} = $nogql_param; return [${entries}, $nogql_param]; }`;
+      }
+    }
+    return { start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` };
   }
 
   // ---------------------------------------------------------------------------

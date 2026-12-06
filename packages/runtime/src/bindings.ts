@@ -14,9 +14,15 @@ import {
   withTypenames,
   type MutationOptions,
   type OperationArtifact,
+  type Pages,
+  type QueryOptions,
+  type RefetchOptions,
   type SubscriptionOptions,
 } from './index.ts';
 import { guardData } from './guard.ts';
+import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
+
+declare const process: { env: { NODE_ENV?: string } };
 
 /**
  * The hooks a view library and its urql binding provide. React with `urql` and Preact
@@ -34,6 +40,8 @@ export interface UrqlHooks {
   useClient(): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
+  /** Whether a component is rendering right now, for the development check in `refetch`. */
+  isRendering?(): boolean;
 }
 
 /**
@@ -67,7 +75,15 @@ export interface Bindings {
    * arguments; the compiler passes in the operation and its variables. It suspends
    * until the data is there, so the result reads like plain data.
    */
-  startQuery(artifact?: OperationArtifact, variables?: Record<string, unknown>): unknown;
+  startQuery(artifact?: OperationArtifact, variables?: Record<string, unknown>, options?: QueryOptions): unknown;
+  /**
+   * The runtime behind the generated `startPages`. Source code passes the two
+   * callbacks; the compiler puts the operation and a function computing each page's
+   * variables in front of them.
+   */
+  startPages(artifact?: OperationArtifact, variables?: PageVariables, page?: PageCallback, next?: NextCallback): Pages<unknown>;
+  /** Runs what `startQuery()` or `startPages()` returned again; see the generated `refetch`. */
+  refetch(target: unknown, options?: RefetchOptions): Promise<void>;
   /** The runtime behind the generated `startMutation`: a stable executor per client. */
   startMutation(): MutationExecutor;
   /** The runtime behind the generated `startSubscription`. */
@@ -81,13 +97,47 @@ interface Awaited {
   result: OperationResult | undefined;
 }
 
-/** One context per artifact: urql restarts a query whose context object changes. */
-const queryContexts = new WeakMap<OperationArtifact, Partial<OperationContext>>();
+/** One context per artifact and request policy: urql restarts a query whose context object changes. */
+const queryContexts = new WeakMap<OperationArtifact, Map<string, Partial<OperationContext>>>();
 
-function queryContext(artifact: OperationArtifact): Partial<OperationContext> {
-  let context = queryContexts.get(artifact);
-  if (!context) queryContexts.set(artifact, (context = withTypenames(artifact, SUSPENSE)!));
+function queryContext(artifact: OperationArtifact, requestPolicy?: QueryOptions['requestPolicy']): Partial<OperationContext> {
+  let byPolicy = queryContexts.get(artifact);
+  if (!byPolicy) queryContexts.set(artifact, (byPolicy = new Map()));
+  let context = byPolicy.get(requestPolicy ?? '');
+  if (!context) {
+    context = withTypenames(artifact, requestPolicy ? { ...SUSPENSE, requestPolicy } : SUSPENSE)!;
+    byPolicy.set(requestPolicy ?? '', context);
+  }
   return context;
+}
+
+/** A request `refetch` can run again. */
+interface Fetch {
+  client: Client;
+  query: DocumentInput;
+  variables: Record<string, unknown>;
+  key: number;
+  context: Partial<OperationContext>;
+}
+
+/** A `startQuery()` call site: what it asks for now, and the last data it showed. */
+interface QuerySite {
+  /**
+   * Rendered and not unmounted since. Preact cleans up the effects of a component that
+   * suspends and runs them again only after it paints the new data, so a site counts
+   * from its render on, not from its effect.
+   */
+  live: boolean;
+  /** The request of the latest render. */
+  request: Fetch | undefined;
+  /** The data of the latest result that had some, and the request it belongs to. */
+  good: { key: number; data: unknown } | undefined;
+}
+
+/** Data `startQuery()` handed out: the call sites that showed it, and the request it came from. */
+interface Root {
+  sites: Set<QuerySite>;
+  request: Fetch;
 }
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 
@@ -143,20 +193,23 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const mutationExecutors = new WeakMap<Client, MutationExecutor>();
   const awaited = new WeakMap<Client, Map<number, Awaited>>();
 
+  const roots = new WeakMap<object, Root>();
+
   /**
-   * The data for exactly this request, when the binding's own hook is still holding on
-   * to the result of earlier variables. Suspends (throws a promise) until it is there.
+   * The result for exactly this request, when the binding's own hook is still holding
+   * on to the result of earlier variables, or there is no hook. Suspends (throws a
+   * promise) until it is there.
    */
-  const current = (
+  const awaitResult = (
     client: Client,
     query: DocumentInput,
     variables: Record<string, unknown>,
     key: number,
     context: Partial<OperationContext>,
-  ): unknown => {
+  ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
     const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
-    if (cached && cached.data != null && !cached.error) return cached.data;
+    if (cached && cached.data != null && !cached.error) return cached;
 
     let requests = awaited.get(client);
     if (!requests) awaited.set(client, (requests = new Map()));
@@ -172,8 +225,59 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!entry.result) throw entry.promise;
     // Hand the result over once: from the next render on the hook has caught up.
     requests.delete(key);
-    if (entry.result.error && entry.result.data == null) throw entry.result.error;
-    return entry.result.data;
+    return entry.result;
+  };
+
+  /**
+   * Every piece of data `startQuery()` and `startPages()` hand out passes here: the
+   * development guard wraps it.
+   */
+  const handOut = (data: unknown, artifact: OperationArtifact): unknown => guardData(data, artifact);
+
+  /** Remembers which call site showed a query's data, so `refetch` can find what to run again. */
+  const remember = (value: unknown, data: unknown, site: QuerySite, request: Fetch) => {
+    if (typeof data !== 'object' || data === null) return;
+    let root = roots.get(data);
+    if (!root) {
+      root = { sites: new Set(), request };
+      roots.set(data, root);
+    }
+    if (typeof value === 'object' && value !== null && value !== data) roots.set(value, root);
+    root.sites.add(site);
+  };
+
+  const pages = createPages({
+    useClient: hooks.useClient,
+    useState: hooks.useState,
+    useEffect: hooks.useEffect,
+    awaitResult,
+    handOut,
+    queryContext: (artifact) => queryContext(artifact),
+    toDocument: (artifact) => toDocument(artifact),
+  });
+
+  /** Refetches running, by client and request key. */
+  const running = new WeakMap<Client, Map<number, Promise<void>>>();
+
+  /**
+   * Runs a request again; resolves once the fresh (not stale) result is in. A refetch
+   * of a request that is being refetched already shares that one. urql drops a
+   * request whose key is in flight otherwise, and this one then gets that result.
+   */
+  const execute = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
+    let byKey = running.get(request.client);
+    if (!byKey) running.set(request.client, (byKey = new Map()));
+    const known = byKey.get(request.key);
+    if (known) return known;
+    const promise = request.client
+      .query(request.query, request.variables, { ...request.context, requestPolicy })
+      .toPromise()
+      .then((result) => {
+        if (result.error) throw result.error;
+      })
+      .finally(() => byKey.delete(request.key));
+    byKey.set(request.key, promise);
+    return promise;
   };
 
   const subscribe: SubscriptionExecutor = (artifact, field, variables = NO_VARIABLES, reducerOrOptions, options) => {
@@ -224,19 +328,78 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const subscriptionExecutor = guardUncompiled(subscribe, 'startSubscription');
 
   return {
-    startQuery(artifact, variables = NO_VARIABLES) {
+    startQuery(artifact, variables = NO_VARIABLES, options) {
       if (!artifact) notCompiled();
       const client = hooks.useClient();
       const query = toDocument(artifact);
-      const context = queryContext(artifact);
+      const context = queryContext(artifact, options?.requestPolicy);
       const { key } = createRequest(query, variables);
       const [result] = hooks.useQuery({ query, variables, context });
-      // A binding can hand back the previous result while new variables load. Its shape
-      // belongs to those earlier variables (an @include may have been off), so the reads
-      // this render makes could be missing from it: wait for the right result instead.
-      if (result.operation?.key !== key) return guardData(current(client, query, variables, key, context), artifact);
-      if (result.error && !result.data) throw result.error;
-      return guardData(result.data, artifact);
+      const [site] = hooks.useState<QuerySite>(() => ({ live: false, request: undefined, good: undefined }));
+      hooks.useEffect(() => {
+        site.live = true;
+        return () => void (site.live = false);
+      }, [site]);
+      site.live = true;
+      const request: Fetch = { client, query, variables, key, context };
+      site.request = request;
+
+      let data: unknown;
+      if (result.operation?.key !== key) {
+        // A binding can hand back the previous result while new variables load. Its shape
+        // belongs to those earlier variables (an @include may have been off), so the reads
+        // this render makes could be missing from it: wait for the right result instead.
+        const awaitedResult = awaitResult(client, query, variables, key, context);
+        if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
+        data = awaitedResult.data;
+      } else if (result.error && result.data == null) {
+        // A refetch that failed keeps what is on screen; a first load goes to the error boundary.
+        if (site.good?.key !== key) throw result.error;
+        data = site.good.data;
+      } else {
+        data = result.data;
+      }
+      site.good = { key, data };
+      const value = handOut(data, artifact);
+      remember(value, data, site, request);
+      return value;
+    },
+
+    startPages(artifact, variables, page, next) {
+      if (!artifact || !variables || !page || !next) notCompiled('startPages');
+      return pages.startPages(artifact, variables, page, next);
+    },
+
+    refetch(target, options) {
+      if (process.env.NODE_ENV !== 'production' && hooks.isRendering?.()) {
+        throw new Error(
+          'nogql: refetch() was called while rendering. Call it from an event handler or an effect, ' +
+            'e.g. <button onClick={() => refetch(query)}>; rendering again must not start a request.',
+        );
+      }
+      const requestPolicy = options?.requestPolicy ?? 'network-only';
+      const feed = pages.refetcher(target);
+      if (feed) return feed(requestPolicy);
+      const root = typeof target === 'object' && target !== null ? roots.get(target) : undefined;
+      if (!root) {
+        throw new Error(
+          'nogql: refetch() takes what startQuery() or startPages() returned, and this is something else ' +
+            '(a copy, part of the data, or data a component received). Pass the value startQuery() returned; ' +
+            'a child component that needs to refresh its parent\'s query should take an onRefresh prop.',
+        );
+      }
+      // What each call site showing this data asks for now: a handler from an earlier
+      // render refreshes what is on screen. Without one, the request that produced it.
+      const requests = new Map<Client, Map<number, Fetch>>();
+      const live = [...root.sites].filter((site) => site.live && site.request).map((site) => site.request!);
+      for (const request of live.length ? live : [root.request]) {
+        let byKey = requests.get(request.client);
+        if (!byKey) requests.set(request.client, (byKey = new Map()));
+        byKey.set(request.key, request);
+      }
+      return Promise.all([...requests.values()].flatMap((byKey) => [...byKey.values()].map((request) => execute(request, requestPolicy)))).then(
+        () => undefined,
+      );
     },
 
     startMutation() {

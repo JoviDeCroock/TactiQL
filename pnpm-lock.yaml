@@ -306,6 +306,9 @@ importers:
       '@urql/preact':
         specifier: ^5.0.0
         version: 5.0.0(@urql/core@6.0.4(graphql@17.1.0))(preact@11.3.0)
+      graphql:
+        specifier: ^17.1.0
+        version: 17.1.0
       happy-dom:
         specifier: ^20.14.6
         version: 20.14.6

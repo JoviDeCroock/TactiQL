@@ -125,13 +125,17 @@ describe('example app, compiled by the vite plugin', () => {
     expect(viewer.query).not.toContain('fragment Header_useViewer');
     expect(viewer.query).toMatch(/viewer \{[^}]*\bname\b/);
 
-    expect(requests).toHaveLength(3);
+    // The first page of every todo, and the button for the next.
+    expect(html).toMatch(/<h2>All todos<\/h2><!--\$--><section><ul>(<li>.*?<\/li>){2}<\/ul><button>Load more<\/button>/);
+
+    expect(requests).toHaveLength(4);
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
     expect(Object.values(documents.manifest).map((document) => /^\w+ \w+/.exec(document)![0]).sort()).toEqual([
       'mutation AddTodo_onSubmit_addTodoMutation',
       'mutation TodoItem_toggleTodoMutation',
+      'query AllTodos_feedPagesQuery',
       'query SearchQuery',
       'query TodoListQuery',
       'query useViewerQuery',
@@ -164,6 +168,17 @@ describe('example app, compiled by the vite plugin', () => {
     expect(result.toggled).toContain('<p>Marked “Write the compiler” done</p>');
     const [toggled] = find(requests, documents.manifest, 'mutation TodoItem_toggleTodoMutation');
     expect(toggled!.variables).toEqual({ id: 't1' });
+
+    // startPages(): the next page is requested after the cursor of the last one.
+    expect(result.paged.match(/<li>/g)).toHaveLength(4);
+    const pages = find(requests, documents.manifest, 'query AllTodos_feedPagesQuery').map((request) => request.variables);
+    expect(pages).toContainEqual({ after: null });
+    expect(pages).toContainEqual({ after: 't2' });
+    // refetch() fetched what changed on the server, without showing a fallback.
+    expect(result.refreshed).toContain('Wire up urql, twice');
+    expect(result.refreshedAll).toContain('Wire up urql, twice');
+    expect(result.refreshedAll.match(/<li>/g)).toHaveLength(4);
+    expect(result.fallback).toBe('false');
   });
 
   it('sends only ids when documents are stripped', async () => {
@@ -172,7 +187,7 @@ describe('example app, compiled by the vite plugin', () => {
 
     expect(html).toContain('Write the compiler');
     expect(html).toContain('User: Ada');
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
     for (const request of requests) {
       expect(request.query).toBeUndefined();
       expect(persisted.manifest[request.documentId!]).toMatch(/^query /);

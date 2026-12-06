@@ -1,8 +1,23 @@
 // What the fixture needs from the runtime the generated module imports.
 declare module '@nogql/runtime/react' {
   export const startQuery: unknown;
+  export const startPages: unknown;
+  export const refetch: unknown;
   export const startMutation: unknown;
   export const startSubscription: unknown;
+  export interface QueryOptions {
+    requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
+  }
+  export interface RefetchOptions {
+    requestPolicy?: 'network-only' | 'cache-and-network';
+  }
+  export interface Pages<T> {
+    readonly pages: readonly T[];
+    readonly hasMore: boolean;
+    readonly loading: boolean;
+    readonly error: Error | undefined;
+    loadMore(): Promise<void>;
+  }
   export interface MutationOptions {
     context?: object;
   }

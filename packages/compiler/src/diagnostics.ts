@@ -67,6 +67,13 @@ export const codes = {
   tooManyPassedThrough: 'NOGQL1040',
   callbackUnbound: 'NOGQL1055',
   callbackReturn: 'NOGQL1056',
+  pagesCallbacks: 'NOGQL1060',
+  startInPages: 'NOGQL1061',
+  queryRootEscapes: 'NOGQL1062',
+  pagesShape: 'NOGQL1063',
+  pageReadsNothing: 'NOGQL1064',
+  pageParameterData: 'NOGQL1065',
+  refetchTarget: 'NOGQL1066',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -525,6 +532,104 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Read the fields in the callback instead',
         before: 'const picked = props.pick(todos);\nreturn <b>{picked.text}</b>;',
         after: '// pick: (todos: Todo[]) => string, returning the text it reads\nreturn <b>{props.pick(todos)}</b>;',
+      },
+    ],
+  },
+  NOGQL1060: {
+    title: 'startPages() is not given two inline functions',
+    explanation:
+      'The compiler builds the query of a paginated list from the page function, and computes its variables per page from ' +
+      'the page parameter, so it has to see the function itself. The second function says which page comes next; the runtime ' +
+      'runs it on every page it loads.',
+    recipes: [
+      {
+        title: 'Write both functions inline',
+        before: 'const feed = startPages(readPage, nextCursor);',
+        after:
+          'const feed = startPages(\n  (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n' +
+          '  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),\n);',
+      },
+    ],
+  },
+  NOGQL1061: {
+    title: 'An operation is started inside a startPages() function',
+    explanation:
+      'The functions of startPages() run once per page, while rendering. Every page is read from the one query the page ' +
+      'function is given, so starting another query, a mutation or a subscription there would start one per page.',
+    recipes: [
+      {
+        title: 'Read the data from the page query, or start the operation in the component',
+        before: '(query, after = null) => {\n  const viewer = startQuery().viewer;\n  return query.todoPages({ first: 10, after });\n}',
+        after: 'const viewer = startQuery().viewer;\nconst feed = startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), next);',
+      },
+    ],
+  },
+  NOGQL1062: {
+    title: 'The query root of a page is used other than to read from it',
+    explanation:
+      'The page function is given the query root of one page. What it returns is the page, and the fields read from the root ' +
+      'are what gets fetched; the root itself handed on or kept elsewhere would be the data of one page, read where the compiler ' +
+      'does not follow it.',
+    recipes: [
+      {
+        title: 'Read the fields in the page function and return them',
+        before: '(query, after = null) => ({ query, after })',
+        after: '(query, after: string | null = null) => query.todoPages({ first: 10, after })',
+      },
+    ],
+  },
+  NOGQL1063: {
+    title: 'A startPages() function has a shape the runtime cannot call',
+    explanation:
+      'The page function is called as (query, pageParameter) and the second function as (page, pageParameter), once per page, ' +
+      'while rendering. Rest parameters, more parameters, async functions and generators do not fit that.',
+    recipes: [
+      {
+        title: 'Take the query and the page parameter, and return synchronously',
+        before: 'async (query, after = null) => query.todoPages({ first: 10, after })',
+        after: '(query, after: string | null = null) => query.todoPages({ first: 10, after })',
+      },
+    ],
+  },
+  NOGQL1064: {
+    title: 'The page function reads nothing from its query',
+    explanation:
+      'Each page is one run of the query the page function reads from. A page function that returns nothing read from its ' +
+      'query leaves nothing to fetch.',
+    recipes: [
+      {
+        title: 'Return what the page reads from the query',
+        before: '(query, offset = 0) => offset',
+        after: '(query, offset = 0) => query.todos({ limit: 10, offset })',
+      },
+    ],
+  },
+  NOGQL1065: {
+    title: 'The page parameter holds schema data',
+    explanation:
+      'The page parameter becomes variables of the query that fetches each page, so it has to be something the server takes ' +
+      'to find a page: a cursor, an offset or an id. Schema data cannot be sent as a variable.',
+    recipes: [
+      {
+        title: 'Pass the cursor or the id instead of the object',
+        before: '(page) => page.edges.at(-1)?.node',
+        after: '(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined)',
+      },
+    ],
+  },
+  NOGQL1066: {
+    title: 'refetch() is not given what startQuery() or startPages() returned',
+    explanation:
+      'refetch() runs the query that returned its argument again, and the runtime knows which one only for the value ' +
+      'startQuery() or startPages() returned (or a hook returned of it). Data read from a query, or received by a component, ' +
+      'cannot tell which query it came from.',
+    recipes: [
+      {
+        title: 'Refetch where the query starts, and pass a callback down',
+        before: 'function TodoList({ todos }: { todos: Todo[] }) {\n  return <button onClick={() => refetch(todos)}>Refresh</button>;\n}',
+        after:
+          'function TodoList({ todos, onRefresh }: { todos: Todo[]; onRefresh: () => void }) {\n' +
+          '  return <button onClick={onRefresh}>Refresh</button>;\n}\n// in the parent: <TodoList todos={query.todos()} onRefresh={() => refetch(query)} />',
       },
     ],
   },

@@ -24,9 +24,9 @@ import {
   SchemaModel,
   generateSchemaModule,
   resolveConfig,
+  why,
   type BackendName,
   type LinkedOperation,
-  why,
 } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -2222,6 +2222,229 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
   });
 
+  it('compiles startPages() into a query run once per page, with variables computed from the page parameter', () => {
+    const result = compiler.transform(file('pages/Feed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations.map((operation) => operation.name)).toEqual([
+      'Feed_feedPagesQuery',
+      'Feed_Offsets_feedPagesQuery',
+      'Feed_Board_openPagesQuery',
+      'Feed_Board_donePagesQuery',
+      'Feed_Discussed_feedPagesQuery',
+    ]);
+    // Cursors: what the second function reads from a page is selected on it.
+    expect(result.operations[0]!.document).toMatchInlineSnapshot(`
+      "query Feed_feedPagesQuery($after: String, $status: Status) {
+        todoPages_4c2f651e: todoPages(after: $after, first: 10, status: $status) {
+          __typename
+          edges {
+            __typename
+            node {
+              __typename
+              ...TodoItem_todo
+            }
+          }
+          pageInfo {
+            __typename
+            endCursor
+            hasNextPage
+          }
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+      "
+    `);
+    // Offsets; a guard on the page parameter; an object as the page parameter.
+    expect(result.operations.slice(1, 4).map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
+      "query Feed_Offsets_feedPagesQuery($offset: Int) {
+        todos_dcffc55c: todos(limit: 10, offset: $offset) {
+          __typename
+          text
+        }
+      }
+
+      query Feed_Board_openPagesQuery($first: Int!, $after: String, $include: Boolean!) {
+        todoPages_94b6ec02: todoPages(after: $after, first: $first, status: OPEN) {
+          __typename
+          edges {
+            __typename
+            node {
+              __typename
+              text
+            }
+          }
+          pageInfo {
+            __typename
+            endCursor
+          }
+        }
+        viewer @include(if: $include) {
+          __typename
+          name
+        }
+      }
+
+      query Feed_Board_donePagesQuery($first: Int!, $after: String) {
+        todoPages_87023aef: todoPages(after: $after, first: $first, status: DONE) {
+          __typename
+          edges {
+            __typename
+            node {
+              __typename
+              done
+            }
+          }
+          pageInfo {
+            __typename
+            endCursor
+            hasNextPage
+          }
+        }
+      }
+      "
+    `);
+    // A fragment argument passed where the pages are rendered.
+    expect(result.operations[4]!.document).toMatchInlineSnapshot(`
+      "query Feed_Discussed_feedPagesQuery($offset: Int, $first: Int) {
+        todos_92e396f8: todos(limit: 5, offset: $offset) {
+          __typename
+          ...Feed_Comments_todo_b8c3f149
+        }
+      }
+
+      fragment Feed_Comments_todo_b8c3f149 on Todo {
+        __typename
+        comments_115ad97c: comments(first: $first) {
+          __typename
+          body
+        }
+      }
+      "
+    `);
+  });
+
+  it('passes startPages() a function from the page parameter to the variables and the parameter, defaulted', () => {
+    const code = body('pages/Feed.tsx');
+    const calls = code.split('\n').filter((line) => line.includes('startPages($nogql'));
+    expect(calls.join('\n')).toMatchInlineSnapshot(`
+      "  const feed = startPages($nogql_Feed_feedPagesQuery, (after: string | null = null) => [{ after: after, status: status }, after], (query, after: string | null = null) => query.todoPages_4c2f651e,
+        const feed = startPages($nogql_Feed_Offsets_feedPagesQuery, (offset = 0) => [{ offset: offset }, offset], (query, offset = 0) => query.todos_dcffc55c,
+        const open = startPages($nogql_Feed_Board_openPagesQuery, (after: string | null = null) => [{ first: size, after: after, include: !!(after === null) }, after], (query, after: string | null = null) => ({
+        const done = startPages($nogql_Feed_Board_donePagesQuery, ($nogql_param: { after: string | null; first: number } = { after: null, first: size }) => { const { after, first } = $nogql_param; return [{ first: first, after: after }, $nogql_param]; }, (query, { after, first }: { after: string | null; first: number } = { after: null, first: size }) =>
+        const feed = startPages($nogql_Feed_Discussed_feedPagesQuery, (offset = 0) => [{ offset: offset, first: first }, offset], (query, offset = 0) => query.todos_92e396f8,"
+    `);
+  });
+
+  it('compiles a hook that returns a feed like one that returns its query data', () => {
+    expect(documents('pages/useFeed.ts')).toMatchInlineSnapshot(`
+      "query useFeed_useTodoFeedPagesQuery($limit: Int, $offset: Int) {
+        todos_f83836c2: todos(limit: $limit, offset: $offset) {
+          __typename
+          ...TodoItem_todo
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+
+      query useFeed_useViewerQuery {
+        viewer {
+          __typename
+          name
+        }
+      }
+
+      query useFeed_useTodoPages_feedPagesQuery($offset: Int) {
+        todos_f62013be: todos(limit: 3, offset: $offset) {
+          __typename
+          text
+        }
+      }
+      "
+    `);
+    expect(compiler.transform(file('pages/callers.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('compiles refetch() and request policies without selecting anything more', () => {
+    expect(documents('pages/callers.tsx')).toMatchInlineSnapshot(`
+      "query callers_RefreshableQuery {
+        viewer {
+          __typename
+          name
+        }
+      }
+      "
+    `);
+    expect(body('pages/callers.tsx')).toContain(
+      "startQuery($nogql_callers_RefreshableQuery, undefined, { requestPolicy: 'network-only' })",
+    );
+    expect(body('pages/useFeed.ts')).toContain("startQuery($nogql_useFeed_useViewerQuery, undefined, { requestPolicy: 'cache-and-network' })");
+  });
+
+  it('names the pages query in why', () => {
+    const lines = readFileSync(file('pages/Feed.tsx'), 'utf8').split('\n');
+    const line = lines.findIndex((text) => text.includes('edge.node.done')) + 1;
+    const result = why(compiler, file('pages/Feed.tsx'), line, lines[line - 1]!.lastIndexOf('done') + 1)!;
+    expect(result.read?.text).toBe('edge.node.done');
+    expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')])).toEqual([
+      ['Feed_Board_donePagesQuery', 'todoPages_87023aef.edges.node.done'],
+    ]);
+  });
+
+  it('reports what startPages() and refetch() cannot compile', () => {
+    const { diagnostics } = compiler.transform(file('pages/pagesErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
+      [
+        "105:23 NOGQL1001",
+        "15:22 NOGQL1061",
+        "28:14 NOGQL1062",
+        "39:5 NOGQL1063",
+        "48:5 NOGQL1064",
+        "57:13 NOGQL1065",
+        "68:28 NOGQL1004",
+        "77:41 NOGQL1066",
+        "7:16 NOGQL1060",
+        "83:86 NOGQL1066",
+        "92:11 NOGQL1001",
+        "92:47 NOGQL1001",
+        "96:42 NOGQL1001",
+      ]
+    `);
+    const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
+    expect(message('NOGQL1004')).toMatchInlineSnapshot(`""limit" must be known when a page is requested, before the page function runs: use the page parameter ("offset"), values declared before startPages(), and property reads of them, without calling functions or declaring variables in the page function."`);
+    expect(message('NOGQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
+    // Pages kept in state point to startPages().
+    expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
+    // A feed passed whole to a component.
+    expect(diagnostics.find((diagnostic) => diagnostic.line === 105)!.message).toContain('it is what startPages() returned, not data');
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
@@ -2234,6 +2457,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'ArgList_ArgRowsQuery',
       'ArgList_ArgSpreadQuery',
       'ArgList_ArgTwiceQuery',
+      'Feed_Board_donePagesQuery',
+      'Feed_Board_openPagesQuery',
+      'Feed_Discussed_feedPagesQuery',
+      'Feed_Offsets_feedPagesQuery',
+      'Feed_feedPagesQuery',
       'ListQuery',
       'PickerQuery',
       'TodoListQuery',
@@ -2277,6 +2505,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'bindings_ReboundQuery',
       'byId_ByIdQuery',
       'callbackErrors_CallbackErrorsQuery',
+      'callers_RefreshableQuery',
       'chain_ChainQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
@@ -2292,6 +2521,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'narrowedReceivers_NarrowedReceiversQuery',
       'nestedQuery',
       'nestedQuery2',
+      'pagesErrors_AccumulatedQuery',
+      'pagesErrors_DataParameter_feedPagesQuery',
+      'pagesErrors_Escapes_feedPagesQuery',
+      'pagesErrors_LocalInPage_feedPagesQuery',
+      'pagesErrors_NothingRead_feedPagesQuery',
+      'pagesErrors_PassesFeed_feedPagesQuery',
+      'pagesErrors_RefetchDataQuery',
+      'pagesErrors_StartsInside_feedPagesQuery',
+      'pagesErrors_feedQuery',
       'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
@@ -2324,6 +2562,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
       'subscriptions_Feed_todoAddedSubscription3',
+      'useFeed_useTodoFeedPagesQuery',
+      'useFeed_useTodoPages_feedPagesQuery',
+      'useFeed_useViewerQuery',
       'useTodosQuery',
       'useTodos_useDashboardQuery',
       'useTodos_useViewerQuery',
@@ -2332,7 +2573,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([92, 6, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([110, 6, 4]);
   });
 });
 
@@ -2341,8 +2582,46 @@ describe('schema module', () => {
 
   it('generates no executors for a query-only schema', () => {
     const code = generate('type Query { hello: String }');
-    expect(code).not.toMatch(/Mutation|Subscription|import type/);
-    expect(code.split('\n')[2]).toBe('import { startQuery as $startQuery } from "@nogql/runtime/react";');
+    expect(code).not.toMatch(/Mutation|Subscription/);
+    expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
+      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch } from "@nogql/runtime/react";
+      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions } from "@nogql/runtime/react";"
+    `);
+  });
+
+  it('generates startPages and refetch next to startQuery', () => {
+    const code = generate('type Query { hello: String }');
+    expect(code.slice(code.indexOf('/**\n * Starts a query'))).toMatchInlineSnapshot(`
+      "/**
+       * Starts a query. Read fields off the returned object like plain data: the nogql
+       * compiler follows what you read and builds the GraphQL operation from it.
+       */
+      export const startQuery: (options?: $QueryOptions) => Query = $startQuery as never;
+
+      /** What \`startPages()\` returns: the pages loaded so far, and how to load the next one. */
+      export type Pages<T> = $Pages<T>;
+
+      /** The page parameter of a \`startPages()\` page function, with its default applied. */
+      type $PageParam<F> = F extends (query: never, param: infer P) => unknown ? Exclude<P, undefined> : undefined;
+
+      /**
+       * Reads one list page by page. \`page\` reads one page from its query, given the page
+       * parameter (the first page gets the parameter's default); \`next\` returns the parameter
+       * of the page after a page, or \`undefined\` when there is none. Write both inline.
+       */
+      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | undefined) => Pages<ReturnType<F>> = $startPages as never;
+
+      /**
+       * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
+       * until the fresh data is in. Call it from an event handler or an effect.
+       */
+      export const refetch: (target: Query | Pages<unknown>, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+      "
+    `);
+    // A schema type called `Pages` keeps its name.
+    const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
+    expect(clash).not.toMatch(/export type Pages/);
+    expect(clash).toMatch(/=> \$Pages<ReturnType<F>>/);
   });
 
   it('generates executors for mutation and subscription roots', () => {
@@ -2362,8 +2641,8 @@ describe('schema module', () => {
       }
     `);
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions } from "@nogql/runtime/react";"
+      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
+      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {

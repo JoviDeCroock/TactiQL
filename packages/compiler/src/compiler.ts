@@ -522,13 +522,7 @@ export class Compiler implements AnalysisHost {
       if (linked.typenames.length) artifact.typenames = linked.typenames;
       declarations += `const ${artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
-    const edits = analysis.rewrites((operation) => {
-      const linked = linkedOf.get(operation)!;
-      const variables = linked.variables.length
-        ? `, { ${linked.variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`
-        : '';
-      return `(${artifactBinding(operation)}${variables})`;
-    }, (operation) => linkedOf.get(operation)!.variables);
+    const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables);
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);

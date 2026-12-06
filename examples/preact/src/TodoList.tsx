@@ -1,4 +1,4 @@
-import { startQuery } from './graphql';
+import { refetch, startQuery } from './graphql';
 import { TodoItem } from './TodoItem';
 
 export function TodoList({ limit, detailed }: { limit: number; detailed: boolean }) {
@@ -8,7 +8,8 @@ export function TodoList({ limit, detailed }: { limit: number; detailed: boolean
   return (
     <section>
       <p>
-        Signed in as {query.viewer.name}, {todos.length} todos
+        Signed in as {query.viewer.name}, {todos.length} todos{' '}
+        <button onClick={() => refetch(query)}>Refresh</button>
       </p>
       <ul>
         {todos.map((todo) => (
