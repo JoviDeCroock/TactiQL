@@ -586,6 +586,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(collapsed.comments_4b8075e8).toBeUndefined();
   });
 
+  /** The linked operation of a fixture, in inline or native mode, without diagnostics. */
+  const operation = (name: string, operationName: string, mode: 'inline' | 'native' = 'inline') => {
+    const result = (mode === 'native' ? native : compiler).transform(file(name))!;
+    const found = result.operations.find((candidate) => candidate.name === operationName)!;
+    expect(found.diagnostics).toEqual([]);
+    return found;
+  };
+
+  it('keeps a key with a dot apart from a property path', () => {
+    const dotted = operation('argBindings.tsx', 'argBindings_DottedKeysQuery', 'native');
+    expect(dotted.persistedDocument).toContain('...argBindings_Dotted_todo(a_b: true, a_b_2: false)');
+    expect(dotted.persistedDocument).toContain('done @include(if: $a_b_2)');
+    expect(dotted.persistedDocument).toContain('text @include(if: $a_b)');
+    expect(dotted.document).toContain('  text\n');
+    expect(dotted.document).not.toContain('done');
+  });
+
   it('picks up edited files', () => {
     const source = compiler.analyze(file('basic.ts'))!.sourceText;
     const edited = source.replace('x.id', 'x.text');
@@ -798,6 +815,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'argBindings_DottedKeysQuery',
       'argErrors_ConflictQuery',
       'argErrors_MissingSizeQuery',
       'argErrors_RowSizeQuery',
@@ -823,7 +841,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([23, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([24, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

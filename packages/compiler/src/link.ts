@@ -17,6 +17,7 @@ import { START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import {
   createSelectionSet,
+  passedValueKey,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -123,11 +124,11 @@ function lookup(spread: SpreadNode, slot: ArgSlot): PassedValue | undefined {
   if (passed.restFrom !== undefined && slot.index >= passed.restFrom) return unknown('opaque');
   const [first, ...rest] = slot.path;
   if (first !== undefined && passed.literal.has(slot.index)) {
-    const property = passed.values.get(`${slot.index}.${first}`);
+    const property = passed.values.get(passedValueKey(slot.index, first));
     if (property) return dig(property, rest);
     return passed.open.has(slot.index) ? unknown('spread') : undefined;
   }
-  const whole = passed.values.get(String(slot.index));
+  const whole = passed.values.get(passedValueKey(slot.index));
   // JSX props as a whole are an object the compiler never sees as one value.
   if (!whole && first === undefined && passed.literal.has(slot.index)) return unknown('opaque');
   return whole && dig(whole, slot.path);

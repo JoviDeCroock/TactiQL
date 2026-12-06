@@ -17,6 +17,7 @@ import {
   artifactBinding,
   createSelectionSet,
   mergeCondition,
+  passedValueKey,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -1336,7 +1337,7 @@ export class ModuleAnalysis {
       read_.forEach((entry, position) => {
         if (!entry || isSchemaSlot(index, entry[0])) return;
         const [name, expression] = entry;
-        const key = `${index}.${name}`;
+        const key = passedValueKey(index, name);
         if (position < lastSpread) values.set(key, this.unknownPassed('spread', list[position]!));
         else if (!expression) values.set(key, { kind: 'literal', value: true });
         else {
@@ -1361,7 +1362,7 @@ export class ModuleAnalysis {
       // Children are a prop too, but not one the compiler can see as a value.
       const element = node.parent as Ast.JsxElement;
       if (node.kind === k.JsxOpeningElement && element.children.length && !isSchemaSlot(0, 'children')) {
-        values.set('0.children', this.unknownPassed('local', element));
+        values.set(passedValueKey(0, 'children'), this.unknownPassed('local', element));
       }
     } else {
       const args = node.arguments ?? [];
@@ -1374,7 +1375,7 @@ export class ModuleAnalysis {
         }
         if (isSchemaSlot(index)) continue;
         const value = this.classifyPassed(arg, root, timely);
-        if (value) values.set(String(index), value);
+        if (value) values.set(passedValueKey(index), value);
         const object = this.skipOuter(arg);
         if (object.kind !== k.ObjectLiteralExpression) continue;
         properties(index, (object as Ast.ObjectLiteralExpression).properties, (property) => {

@@ -77,7 +77,12 @@ export interface ArgSlot {
   readonly path: readonly string[];
 }
 
-export const slotKey = (slot: ArgSlot): string => [slot.index, ...slot.path].join('.');
+/** Identifies a slot. Structural, so a key containing a dot (`'a.b'`) is not the path `a.b`. */
+export const slotKey = (slot: ArgSlot): string => JSON.stringify([slot.index, ...slot.path]);
+
+/** Key in `PassedValues.values`: a positional argument, or one property of it. */
+export const passedValueKey = (index: number, property?: string): string =>
+  JSON.stringify(property === undefined ? [index] : [index, property]);
 
 /**
  * How a fragment uses a slot: its value inside field arguments, or as an `@include`
@@ -125,7 +130,7 @@ export type PassedValue =
     };
 
 export interface PassedValues {
-  /** By positional index (`"1"`) or by property of a positional argument (`"0.comments"`). */
+  /** By positional index or by property of a positional argument; see `passedValueKey`. */
   readonly values: ReadonlyMap<string, PassedValue>;
   /** Positional arguments written as object literals (JSX props always are). */
   readonly literal: ReadonlySet<number>;
