@@ -760,6 +760,95 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  it('follows reassignments, computed keys, children, defaults and guards of hoisted values', () => {
+    expect(documents('review.tsx')).toMatchInlineSnapshot(`
+      "query review_ReassignedQuery {
+        todo_58c353e4: todo(id: "1") {
+          __typename
+          text
+        }
+        todo_6eb47651: todo(id: "2") {
+          __typename
+          text
+        }
+      }
+
+      query review_ComputedKeysQuery {
+        todo_8d3818bc: todo(id: "3") {
+          __typename
+          id
+          text
+        }
+        viewer {
+          __typename
+          name
+        }
+      }
+
+      query review_WithChildrenQuery {
+        todo_87252cf7: todo(id: "5") {
+          __typename
+          ...review_Child_children
+        }
+      }
+
+      fragment review_Child_children on Todo {
+        __typename
+        text
+      }
+
+      query review_DefaultsQuery {
+        todos {
+          __typename
+          ...review_row_t
+        }
+      }
+
+      fragment review_row_t on Todo {
+        __typename
+        done
+      }
+
+      query review_GuardedQuery($limit: Int, $id: ID = "", $opts: Boolean!, $id_2: Boolean!) {
+        todo_ddac779b: todo(id: $id) @include(if: $id_2) {
+          __typename
+          text
+        }
+        todos_10fafee0: todos(limit: $limit) @include(if: $opts) {
+          __typename
+          id
+        }
+      }
+
+      query review_EarlyExitQuery($id: ID = "", $user: Boolean!) {
+        todo_ddac779b: todo(id: $id) @include(if: $user) {
+          __typename
+          text
+        }
+      }
+      "
+    `);
+    const { code } = compiler.transform(file('review.tsx'))!;
+    expect(code).toContain('limit: p.opts ? p.opts.limit : undefined');
+    // A required variable that may be missing falls back to a placeholder; the field is skipped then.
+    expect(code).toContain('{ id: (p.user ? p.user.id : undefined) ?? undefined, user: !!(p.user) }');
+  });
+
+  it('reports colliding fragment names and response keys, unknown keys and guards it cannot hoist', () => {
+    const { diagnostics } = compiler.transform(file('reviewErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '13:45 NOGQL1014',
+      '19:10 NOGQL1013',
+      '25:45 NOGQL1015',
+      '8:28 NOGQL2001',
+    ]);
+    const [collision, key, guard, name] = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(collision).toContain('todos(limit: 67493) and todos(limit: 48275) get the same response key "todos_02babecf"');
+    expect(key).toContain('the key "props.key as any" is not a string literal');
+    expect(guard).toContain('"p.opts.limit" is only safe to evaluate when "ready && p.opts" holds');
+    expect(name).toContain('Two different fragments are named "Row_t"');
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
@@ -785,6 +874,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'mutations_onSubmit_addTodoMutation',
       'mutations_rename_updateTodoMutation',
       'mutations_save_addTodoMutation',
+      'reviewErrors_AnyKeyQuery',
+      'reviewErrors_BothRowsQuery',
+      'reviewErrors_CollideQuery',
+      'reviewErrors_LateGuardQuery',
+      'review_ComputedKeysQuery',
+      'review_DefaultsQuery',
+      'review_EarlyExitQuery',
+      'review_GuardedQuery',
+      'review_ReassignedQuery',
+      'review_WithChildrenQuery',
       'subscriptions_Feed_tickSubscription',
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
@@ -792,7 +891,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([18, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([28, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

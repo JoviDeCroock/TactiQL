@@ -32,7 +32,7 @@ import {
   type SpreadNode,
   type VariableDef,
 } from './ir.ts';
-import { literalToValue, truthy } from './literal.ts';
+import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printFragment, printOperation, printValue } from './print.ts';
 
 export type FragmentArgumentsMode = 'inline' | 'native';
@@ -332,7 +332,7 @@ class OperationLink {
     if (!this.problems.has(id)) this.problems.set(id, { code, message, at });
   }
 
-  private resolve(spread: SpreadNode, stack: readonly string[]): FragmentIR | undefined {
+  private resolve(spread: SpreadNode, stack: readonly string[], root: RootIR): FragmentIR | undefined {
     if (stack.includes(spread.name)) {
       this.problem(codes.fragmentCycle,
         `Fragments cannot be recursive, but ${[...stack, spread.name].join(' → ')} spreads itself. Recursive components need a query per level.`);
@@ -346,7 +346,9 @@ class OperationLink {
     const existing = this.fragments.get(spread.name);
     if (existing && existing !== fragment) {
       this.problem(codes.duplicateName,
-        `Two different fragments are named "${spread.name}" (${existing.file} and ${fragment.file}). Rename one of the functions or modules.`);
+        `Two different fragments are named "${spread.name}" (${existing.file} and ${fragment.file}), and this query uses both. ` +
+        'Rename one of the functions or modules.',
+        { file: root.file, start: spread.start, end: spread.end });
       return undefined;
     }
     this.fragments.set(spread.name, fragment);
@@ -434,8 +436,24 @@ class OperationLink {
         }
         return value;
       }
-      case 'hoist':
-        return variable(this.addVariable(passed.hint ?? arg.name, arg.type, passed.expr, arg.default && printValue(arg.default)));
+      case 'hoist': {
+        const fallback = arg.default && printValue(arg.default);
+        if (!passed.guarded || !arg.type.endsWith('!') || fallback !== undefined) {
+          return variable(this.addVariable(passed.hint ?? arg.name, arg.type, passed.expr, fallback));
+        }
+        // Undefined when its guard does not hold, and then nothing reads the fragment's
+        // field; a required variable still needs a value.
+        const placeholder = placeholderFor(this.linker.inputType(arg.type));
+        if (placeholder === undefined) {
+          this.problem(codes.unknownArgument,
+            `"${prop}" of ${child.name} is only known here when a guard holds, and ${arg.type} has no value to send otherwise. ` +
+            'Render the component from a parent that has the value.', site);
+          return undefined;
+        }
+        // `null` would be sent as is (and rejected); `undefined` leaves the variable out.
+        const expr = `${/^[\w$.]+$/.test(passed.expr) ? passed.expr : `(${passed.expr})`} ?? undefined`;
+        return variable(this.addVariable(passed.hint ?? arg.name, arg.type.slice(0, -1), expr, placeholder));
+      }
       case 'slot': {
         const key = slotKey(passed.slot);
         const own = rootArgs.find((other) => other.use === 'value' && other.type === arg.type && slotKey(other.slot) === key);
@@ -507,7 +525,7 @@ class OperationLink {
 
     const seen = new Map<string, { values: string; spread: SpreadNode }>();
     for (const spread of bySite(set)) {
-      const child = this.resolve(spread, stack);
+      const child = this.resolve(spread, stack, root);
       if (!child) continue;
       const args = this.linker.argumentsOf(child);
       const bindings = this.bindingsOf(spread, child, root);
@@ -548,7 +566,7 @@ class OperationLink {
     // selection set. Value differences are errors already; guards that differ widen.
     const groups = new Map<string, { child: FragmentIR; bindings: Map<string, ArgValue | undefined>; spreads: SpreadNode[] }>();
     for (const spread of bySite(set)) {
-      const child = this.resolve(spread, stack);
+      const child = this.resolve(spread, stack, root);
       if (!child) continue;
       const bindings = this.bindingsOf(spread, child, root);
       const group = groups.get(child.name);

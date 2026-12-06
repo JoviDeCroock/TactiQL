@@ -114,7 +114,14 @@ export type SlotDefault =
  */
 export type PassedValue =
   | { readonly kind: 'literal'; readonly value: JsLiteral }
-  | { readonly kind: 'hoist'; readonly expr: string; readonly hint: string | undefined; readonly timely: boolean }
+  | {
+      readonly kind: 'hoist';
+      readonly expr: string;
+      readonly hint: string | undefined;
+      readonly timely: boolean;
+      /** Undefined when a guard around it does not hold (see `placeholderFor`). */
+      readonly guarded?: boolean | undefined;
+    }
   | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly default: SlotDefault; readonly timely: boolean }
   | {
       readonly kind: 'unknown';

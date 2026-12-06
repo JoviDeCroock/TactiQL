@@ -4,6 +4,7 @@ import {
   getNamedType,
   getNullableType,
   isEnumType,
+  isNonNullType,
   isInputObjectType,
   isListType,
   type GraphQLField,
@@ -34,7 +35,7 @@ import {
   type SlotDefault,
   type VariableDef,
 } from './ir.ts';
-import { literalToValue, truthy } from './literal.ts';
+import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
 import type { SchemaModel } from './schema.ts';
 
@@ -99,7 +100,16 @@ interface ParamPath {
 interface Value {
   targets: readonly Target[];
   param?: ParamPath | undefined;
+  /** Why there are no targets although the expression carries schema data, for the error. */
+  why?: string | undefined;
 }
+
+/** A way a binding is written after its declaration, as far as the compiler can follow it. */
+type Write =
+  | { kind: 'value'; node: Ast.Node }
+  | { kind: 'element'; source: Ast.Node }
+  | { kind: 'member'; source: Ast.Node; name: string; at: Ast.Node }
+  | { kind: 'opaque'; node: Ast.Node };
 
 interface OperationMeta {
   call: Ast.CallExpression;
@@ -136,6 +146,9 @@ interface Guard {
 }
 
 const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
+
+/** What a value that is still being resolved contributes to itself: nothing. */
+const CYCLE: Value = Object.freeze({ targets: EMPTY.targets });
 
 const NOTHING_PASSED: PassedValues = Object.freeze({
   values: new Map(),
@@ -207,6 +220,8 @@ export class ModuleAnalysis {
   private symbols = new Map<string, Sync.Symbol | null>();
   private values = new Map<string, Value>();
   private resolving = new Set<string>();
+  /** Bumped whenever a cycle cuts resolution short; values computed meanwhile are not cached. */
+  private cycles = 0;
   private entries = new Map<string, Entry | null>();
   private operationsByCall = new Map<string, OperationIR | null>();
   private operationMeta = new Map<OperationIR, OperationMeta>();
@@ -221,6 +236,9 @@ export class ModuleAnalysis {
   private guards = new Map<FragmentIR, Map<string, Guard>>();
   private passedCache = new Map<string, PassedValues>();
   private assignments = new Map<string, Set<string>>();
+  /** Names this module assigns to anywhere; bindings with other names are never written. */
+  private writtenNames: Set<string> | undefined;
+  private writes = new Map<string, readonly Write[]>();
 
   constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
     this.host = host;
@@ -352,6 +370,16 @@ export class ModuleAnalysis {
     const k = this.kind;
     if (name.kind === k.Identifier || name.kind === k.StringLiteral || name.kind === k.NoSubstitutionTemplateLiteral) {
       return (name as Ast.Identifier).text;
+    }
+    return undefined;
+  }
+
+  /** A key written as a literal: `x["name"]`, `x[0]`. */
+  private literalKey(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    node = this.skipOuter(node);
+    if (node.kind === k.StringLiteral || node.kind === k.NoSubstitutionTemplateLiteral || node.kind === k.NumericLiteral) {
+      return (node as Ast.StringLiteral).text;
     }
     return undefined;
   }
@@ -584,7 +612,7 @@ export class ModuleAnalysis {
     const name =
       callee.kind === k.PropertyAccessExpression
         ? this.nameOfProperty((callee as Ast.PropertyAccessExpression).name)
-        : this.nameOfProperty((callee as Ast.ElementAccessExpression).argumentExpression);
+        : this.literalKey((callee as Ast.ElementAccessExpression).argumentExpression);
     const root = kind === 'mutation' ? this.schema.mutationType : this.schema.subscriptionType;
     const field = name === undefined || !root ? undefined : this.schema.field(root, name);
     return field && { kind, field, receiver };
@@ -894,18 +922,19 @@ export class ModuleAnalysis {
     return this.checker.isArrayType(receiver) || this.checker.isTupleType(receiver);
   }
 
-  private addVariable(operation: OperationIR, hint: string, type: string, expr: string, node?: Ast.Node): string {
+  private addVariable(operation: OperationIR, hint: string, type: string, expr: string, node?: Ast.Node, fallback?: string): string {
     // A value written in a mutation's arguments runs exactly once where it is written,
     // so two equal texts (`uuid()`) are still two values.
     const inPlace = !!node && this.isInPlace(node, operation);
-    const existing = !inPlace && operation.variables.find((variable) => variable.expr === expr && variable.type === type);
+    const existing =
+      !inPlace && operation.variables.find((variable) => variable.expr === expr && variable.type === type && variable.default === fallback);
     if (existing) return existing.name;
     const base = graphqlName(hint);
     let name = base;
     for (let suffix = 2; operation.variables.some((variable) => variable.name === name); suffix++) {
       name = `${base}_${suffix}`;
     }
-    const variable: VariableDef = { name, type, expr };
+    const variable: VariableDef = fallback === undefined ? { name, type, expr } : { name, type, expr, default: fallback };
     operation.variables.push(variable);
     if (inPlace) this.inPlace.set(variable, node!);
     return name;
@@ -921,20 +950,44 @@ export class ModuleAnalysis {
     // Mutations and subscriptions start when they are called; there is no earlier
     // moment at which a guard could be decided.
     if (root.operation !== 'query') return null;
-    const meta = this.operationMeta.get(root)!;
+    const guards = this.guardsOnPath(access, root, false);
+    if (!guards?.hoisted.length) return null;
+    return new Set([guards.hoisted.map(({ expression, positive }) => `${positive ? '!!' : '!'}(${this.text(expression)})`).join(' && ')]);
+  }
+
+  /**
+   * The guards on the way from an access up to the function that starts the query,
+   * outermost first: branches of `if`, `?:`, `&&` and `||`, and early exits before it
+   * (`if (!user) return null;`). `hoisted` are those that can be evaluated where the
+   * query starts; `blocked` is the first that cannot. A guard is only as good as the
+   * moment it runs, and code in a nested function may run long after the query
+   * started, so unless `throughFunctions` is set only array callbacks are seen
+   * through; undefined when the walk cannot reach that function.
+   */
+  private guardsOnPath(
+    access: Ast.Node,
+    operation: OperationIR,
+    throughFunctions: boolean,
+  ): { hoisted: { expression: Ast.Node; positive: boolean }[]; blocked: Ast.Node | undefined } | undefined {
+    const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
-    const parts: string[] = [];
+    const hoisted: { expression: Ast.Node; positive: boolean }[] = [];
+    let blocked: Ast.Node | undefined;
     const guard = (expression: Ast.Node, positive: boolean) => {
-      if (this.canHoist(expression, root)) parts.push(`${positive ? '!!' : '!'}(${this.text(expression)})`);
+      // `if (!user) return` guards on `user`.
+      expression = this.skipOuter(expression);
+      while (expression.kind === k.PrefixUnaryExpression && (expression as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
+        positive = !positive;
+        expression = this.skipOuter((expression as Ast.PrefixUnaryExpression).operand);
+      }
+      if (this.canHoist(expression, operation)) hoisted.push({ expression, positive });
+      else blocked = expression; // the outermost one, since the walk goes outwards
     };
 
     let child = access;
     let node = access.parent;
     for (; node && !same(node, meta.boundary); child = node, node = node.parent) {
-      // A guard is only as good as the moment it runs. Code in a nested function may
-      // run long after the query started (an event handler, an effect), when the
-      // guard can have a different outcome, so only array callbacks are seen through.
-      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return null;
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node) && !throughFunctions) return undefined;
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
         if (same(child, statement.thenStatement)) guard(statement.expression, true);
@@ -949,12 +1002,105 @@ export class ModuleAnalysis {
           if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard(binary.left, true);
           else if (binary.operatorToken.kind === k.BarBarToken) guard(binary.left, false);
         }
+      } else if (node.kind === k.Block || node.kind === k.SourceFile) {
+        // Statements before this one that leave early: `if (!user) return null;`. The
+        // closest is pushed first, so that after reversing they read in source order.
+        const exits: Ast.IfStatement[] = [];
+        for (const statement of (node as Ast.Block).statements) {
+          if (same(statement, child)) break;
+          if (statement.kind !== k.IfStatement) continue;
+          const conditional = statement as Ast.IfStatement;
+          if (!conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
+        }
+        for (const exit of exits.reverse()) guard(exit.expression, false);
       }
     }
     // Reads outside the function that starts the query cannot be tied to its guards.
-    if (meta.boundary && !node) return null;
-    if (!parts.length) return null;
-    return new Set([parts.reverse().join(' && ')]);
+    if (meta.boundary && !node) return undefined;
+    return { hoisted: hoisted.reverse(), blocked };
+  }
+
+  /** Whether a statement always returns or throws. */
+  private exits(statement: Ast.Node): boolean {
+    const k = this.kind;
+    if (statement.kind === k.ReturnStatement || statement.kind === k.ThrowStatement) return true;
+    if (statement.kind !== k.Block) return false;
+    const last = (statement as Ast.Block).statements.at(-1);
+    return !!last && this.exits(last);
+  }
+
+  /**
+   * Whether evaluating an expression early can throw: it reads a property of
+   * something whose declared type admits null or undefined (`p.opts.limit`), which the
+   * code where it is written may only do because a guard ruled that out.
+   */
+  private mayThrow(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (
+        (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) &&
+        !(node as Ast.PropertyAccessExpression).questionDotToken &&
+        this.mayBeNullish((node as Ast.PropertyAccessExpression).expression)
+      ) {
+        found = true;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  private mayBeNullish(node: Ast.Node): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    while (node.kind === k.ParenthesizedExpression) node = (node as Ast.ParenthesizedExpression).expression;
+    if (node.kind === k.NonNullExpression || node.kind === k.ThisKeyword) return false;
+    // The declared type, before any narrowing at this location.
+    let type: Sync.Type | undefined;
+    const name = node.kind === k.PropertyAccessExpression ? (node as Ast.PropertyAccessExpression).name : node.kind === k.Identifier ? node : undefined;
+    const symbol = name && this.symbolAt(name);
+    if (symbol) type = this.checker.getTypeOfSymbol(symbol);
+    type ??= this.typeAt(node);
+    const nullish = TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown;
+    if (type.flags & nullish) return true;
+    return !!(type.flags & TypeFlags.Union) && (type as Sync.UnionOrIntersectionType).getTypes().some((member) => member.flags & nullish);
+  }
+
+  /**
+   * Source text that evaluates an expression where the operation starts. One that may
+   * throw there is wrapped in the guards it is written under: `p.opts ? q.todos({
+   * limit: p.opts.limit }) : []` hoists `p.opts ? p.opts.limit : undefined`. Undefined
+   * when such a guard cannot be evaluated there (reported when `report` is set).
+   * `guarded` is set when the value may be undefined there although the code reading
+   * the field can rely on it (the guard narrowed it).
+   */
+  private hoistedText(expression: Ast.Node, operation: OperationIR, report: boolean): { text: string; guarded: boolean } | undefined {
+    const text = this.text(expression);
+    if (this.isInPlace(expression, operation)) return { text, guarded: false };
+    if (!this.mayThrow(expression)) return { text, guarded: this.mayBeNullish(this.skipOuter(expression)) };
+    const guards = this.guardsOnPath(expression, operation, true);
+    if (!guards) return { text, guarded: true };
+    if (guards.blocked) {
+      if (report) {
+        this.report('error', codes.guardNotHoistable, expression,
+          `"${text}" is only safe to evaluate when "${this.text(guards.blocked)}" holds, but that is not known when the ` +
+          `${operation.operation === 'query' ? `query starts (${START_QUERY}() runs)` : `${operation.operation} is sent`}, ` +
+          'where the value is needed. Guard it with values declared before that point, or pass the value in from a parent.');
+      }
+      return undefined;
+    }
+    if (!guards.hoisted.length) return { text, guarded: true };
+    const condition = guards.hoisted
+      .map(({ expression: guard, positive }) => {
+        const inner = this.text(guard);
+        const simple = /^[\w$.]+$/.test(inner);
+        return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;
+      })
+      .join(' && ');
+    return { text: `${condition} ? ${/^[\w$.]+$/.test(text) ? text : `(${text})`} : undefined`, guarded: true };
   }
 
   // ---------------------------------------------------------------------------
@@ -1281,8 +1427,11 @@ export class ModuleAnalysis {
     if (literal) return literal.value === undefined ? undefined : { kind: 'literal', value: literal.value };
     if (root.kind === 'operation') {
       if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
-      const expr = this.text(node);
-      return { kind: 'hoist', expr, hint: /^[\w$.]+$/.test(expr) ? expr.split('.').pop() : undefined, timely };
+      const hoisted = this.hoistedText(node, root, false);
+      if (!hoisted) return this.unknownPassed('late', node);
+      const text = this.text(node);
+      const hint = /^[\w$.]+$/.test(text) ? text.split('.').pop() : undefined;
+      return { kind: 'hoist', expr: hoisted.text, hint, timely, guarded: hoisted.guarded };
     }
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
@@ -1417,7 +1566,23 @@ export class ModuleAnalysis {
         `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions.`);
       return undefined;
     }
-    return { kind: 'variable', name: this.addVariable(root, hint, String(type), this.text(expression), expression) };
+    const hoisted = this.hoistedText(expression, root, true);
+    if (!hoisted) return undefined;
+    if (!hoisted.guarded || !isNonNullType(type)) {
+      return { kind: 'variable', name: this.addVariable(root, hint, String(type), hoisted.text, expression) };
+    }
+    // When the guard does not hold the value is undefined and nothing reads the field,
+    // but a required variable must still be given: it falls back to a placeholder.
+    const placeholder = placeholderFor(type);
+    if (placeholder === undefined) {
+      this.report('error', codes.guardNotHoistable, expression,
+        `"${this.text(expression)}" is only known when its guard holds, and ${String(type)} has no value to send otherwise. ` +
+        'Move the read into a child component that receives the value as a prop.');
+      return undefined;
+    }
+    // `null` would be sent as is (and rejected); `undefined` leaves the variable out.
+    const text = `${/^[\w$.]+$/.test(hoisted.text) ? hoisted.text : `(${hoisted.text})`} ?? undefined`;
+    return { kind: 'variable', name: this.addVariable(root, hint, String(type.ofType), text, expression, placeholder) };
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
@@ -1580,6 +1745,14 @@ export class ModuleAnalysis {
         if (definition.args.length && call) this.rewriteFieldCall(access, call, key);
 
         let field = set.fields.get(key);
+        if (field && (field.name !== fieldName || printArguments(field.args) !== printArguments(args))) {
+          // The key is a short hash of the arguments, so that every module computes the
+          // same one on its own; two argument lists can still hash alike.
+          this.report('error', codes.responseKeyCollision, access,
+            `${fieldName}${printArguments(args)} and ${field.name}${printArguments(field.args)} get the same response key "${key}" ` +
+            `in this selection, so one would overwrite the other. Read one of them from its own query (a component with its own ${START_QUERY}()).`);
+          continue;
+        }
         if (field) field.cond = mergeCondition(field.cond, cond);
         else set.fields.set(key, (field = { key, name: fieldName, args, set: undefined, cond }));
 
@@ -1623,17 +1796,38 @@ export class ModuleAnalysis {
     const key = keyOf(node);
     const known = this.values.get(key);
     if (known) return known;
-    if (this.resolving.has(key)) return EMPTY;
+    if (this.resolving.has(key)) {
+      // A value that depends on itself (`t = t.done ? t : other`): this path adds
+      // nothing new, but what was computed meanwhile is incomplete.
+      this.cycles++;
+      return CYCLE;
+    }
     this.resolving.add(key);
+    const cycles = this.cycles;
     const value = this.resolveUncached(node);
     this.resolving.delete(key);
-    this.values.set(key, value);
+    if (this.cycles === cycles || !this.resolving.size) this.values.set(key, value);
     return value;
   }
 
+  /**
+   * Where a value that may be one of several expressions comes from. When one of them
+   * carries schema data that cannot be traced, neither can the whole: reads on it
+   * would be attributed to the others only.
+   */
   private union(nodes: readonly (Ast.Node | undefined)[]): Value {
+    const present = nodes.filter((node): node is Ast.Node => !!node);
+    const values = present.map((node) => this.resolve(node));
+    const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param;
+    this.prefetchTypes(present.filter((_, index) => lost(values[index]!)));
     const targets: Target[] = [];
-    for (const node of nodes) if (node) targets.push(...this.resolve(node).targets);
+    for (let index = 0; index < present.length; index++) {
+      const value = values[index]!;
+      if (lost(value) && this.carriedAt(present[index]!).length) {
+        return { targets: EMPTY.targets, why: value.why ?? `"${this.text(present[index]!)}" may be the value here, and it cannot be traced` };
+      }
+      targets.push(...value.targets);
+    }
     return targets.length ? { targets: dedupeTargets(targets) } : EMPTY;
   }
 
@@ -1651,9 +1845,9 @@ export class ModuleAnalysis {
       }
       case k.ElementAccessExpression: {
         const access = node as Ast.ElementAccessExpression;
-        const name = this.nameOfProperty(access.argumentExpression);
-        if (name !== undefined && this.facts.direct(this.typeAt(access.expression)).length) {
-          return this.resolveMember(access, access.expression, name);
+        if (this.facts.direct(this.typeAt(access.expression)).length) {
+          const keys = this.keysOf(access.argumentExpression, access);
+          return keys ? this.unionValues(keys.map((key) => this.resolveMember(access, access.expression, key))) : EMPTY;
         }
         // Indexing into a list keeps reading from the same selection.
         return { targets: this.resolve(access.expression).targets };
@@ -1678,8 +1872,12 @@ export class ModuleAnalysis {
           case k.QuestionQuestionToken:
           case k.BarBarToken:
           case k.AmpersandAmpersandToken:
+          case k.QuestionQuestionEqualsToken:
+          case k.BarBarEqualsToken:
+          case k.AmpersandAmpersandEqualsToken:
             return this.union([binary.left, binary.right]);
           case k.CommaToken:
+          case k.EqualsToken:
             return this.resolve(binary.right);
         }
         return EMPTY;
@@ -1690,13 +1888,44 @@ export class ModuleAnalysis {
     return EMPTY;
   }
 
+  /**
+   * The field names a computed key can stand for: a literal, or an expression typed as
+   * a string literal or a union of them (each is selected). Any other key on schema
+   * data is an error, since the compiler cannot tell which field is read.
+   */
+  private keysOf(expression: Ast.Node, at: Ast.Node, report = true): string[] | undefined {
+    const literal = this.literalKey(expression);
+    if (literal !== undefined) return [literal];
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(expression);
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const keys: string[] = [];
+    for (const member of members) {
+      if (member.flags & TypeFlags.StringLiteral) keys.push((member as Sync.StringLiteralType).value);
+      else if (member.flags & TypeFlags.NumberLiteral) keys.push(String((member as Sync.NumberLiteralType).value));
+      else {
+        if (report) this.report('error', codes.computedKey, at,
+          `Cannot tell which field "${this.text(at)}" reads: the key "${this.text(expression)}" is not a string literal or a union of them. ` +
+          `Read the field by name (x.${'name'}), or type the key as the field names it can be ('id' | 'name').`);
+        return undefined;
+      }
+    }
+    return keys;
+  }
+
+  private unionValues(values: readonly Value[]): Value {
+    if (values.length === 1) return values[0]!;
+    const targets = values.flatMap((value) => value.targets);
+    return targets.length ? { targets: dedupeTargets(targets) } : EMPTY;
+  }
+
   private resolveMember(access: Ast.Node, receiver: Ast.Node, name: string): Value {
     const typenames = this.facts.direct(this.typeAt(receiver));
     if (typenames.length) {
       if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
       const base = this.resolve(receiver);
       if (!base.targets.length) {
-        this.untraceable(receiver);
+        this.untraceable(receiver, base.why);
         return EMPTY;
       }
       return { targets: this.selectField(base.targets, typenames, name, access) };
@@ -1713,10 +1942,15 @@ export class ModuleAnalysis {
     return { targets: EMPTY.targets, param: next };
   }
 
-  private untraceable(node: Ast.Node): void {
+  private untraceable(node: Ast.Node, why?: string): void {
+    const reason = why ? `: ${why}.` : '.';
     this.report('error', codes.untraceable, node,
-      `Cannot tell where "${this.text(node)}" comes from. Schema data has to be read from ${START_QUERY}() or from a ` +
+      `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.');
+  }
+
+  private lineOf(node: Ast.Node): number {
+    return this.sourceFile.getLineAndCharacterOfPosition(node.getStart(this.sourceFile)).line + 1;
   }
 
   private compatible(targets: readonly Target[], typenames: readonly string[]): readonly Target[] {
@@ -1753,13 +1987,15 @@ export class ModuleAnalysis {
     let receiver: Ast.Node | undefined;
     if (callee.kind === k.PropertyAccessExpression || callee.kind === k.ElementAccessExpression) {
       receiver = (callee as Ast.PropertyAccessExpression).expression;
-      const name =
-        callee.kind === k.PropertyAccessExpression
-          ? (callee as Ast.PropertyAccessExpression).name.text
-          : this.nameOfProperty((callee as Ast.ElementAccessExpression).argumentExpression);
       const typenames = this.facts.direct(this.typeAt(receiver));
+      const names =
+        callee.kind === k.PropertyAccessExpression
+          ? [(callee as Ast.PropertyAccessExpression).name.text]
+          : typenames.length
+            ? this.keysOf((callee as Ast.ElementAccessExpression).argumentExpression, callee, false)
+            : undefined;
       // A field with arguments: `x.todos({ limit: 10 })`.
-      if (name !== undefined && typenames.some((typename) => this.schema.field(typename, name))) {
+      if (names?.some((name) => typenames.some((typename) => this.schema.field(typename, name)))) {
         return this.resolve(callee);
       }
     }
@@ -1779,15 +2015,204 @@ export class ModuleAnalysis {
 
   private resolveDeclaration(declaration: Ast.Node): Value {
     const k = this.kind;
+    let value: Value;
+    let source: Ast.Node | undefined;
     switch (declaration.kind) {
-      case k.VariableDeclaration:
-        return this.resolveVariable(declaration as Ast.VariableDeclaration);
+      case k.VariableDeclaration: {
+        const variable = declaration as Ast.VariableDeclaration;
+        value = this.resolveVariable(variable);
+        source = variable.initializer;
+        break;
+      }
       case k.BindingElement:
-        return this.resolveBindingElement(declaration as Ast.BindingElement);
+        value = this.resolveBindingElement(declaration as Ast.BindingElement);
+        source = (declaration as Ast.BindingElement).name;
+        break;
       case k.Parameter:
-        return this.resolveParameter(declaration as Ast.ParameterDeclaration);
+        value = this.resolveParameter(declaration as Ast.ParameterDeclaration);
+        source = declaration;
+        break;
+      default:
+        return EMPTY;
     }
-    return EMPTY;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    const writes = this.writesOf(name);
+    if (!writes.length) return value;
+    // What the declaration starts out with cannot be traced: neither can the binding.
+    if (!value.targets.length && !value.param && source && this.carriedAt(source).length) return value;
+    return this.withWrites(value, name as Ast.Identifier, writes);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Writes: bindings that are assigned after their declaration
+  // ---------------------------------------------------------------------------
+
+  private isAssignment(node: Ast.Node): node is Ast.BinaryExpression {
+    const k = this.kind;
+    if (node.kind !== k.BinaryExpression) return false;
+    const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+    return operator >= k.FirstAssignment && operator <= k.LastAssignment;
+  }
+
+  /** Every name this module may assign to: a cheap filter before asking the checker. */
+  private assignedNames(): Set<string> {
+    if (this.writtenNames) return this.writtenNames;
+    const k = this.kind;
+    const names = new Set<string>();
+    const collect = (node: Ast.Node) => {
+      if (node.kind === k.Identifier) names.add((node as Ast.Identifier).text);
+      node.forEachChild(collect);
+    };
+    const visit = (node: Ast.Node) => {
+      if (this.isAssignment(node)) collect(node.left);
+      else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) collect(unary.operand);
+      } else if (node.kind === k.ForOfStatement || node.kind === k.ForInStatement) {
+        const initializer = (node as Ast.ForOfStatement).initializer;
+        if (initializer.kind !== k.VariableDeclarationList) collect(initializer);
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return (this.writtenNames = names);
+  }
+
+  /** How the binding a declaration name introduces is written after it is declared. */
+  private writesOf(name: Ast.Node): readonly Write[] {
+    if (name.kind !== this.kind.Identifier || !this.assignedNames().has((name as Ast.Identifier).text)) return [];
+    const key = keyOf(name);
+    const known = this.writes.get(key);
+    if (known) return known;
+    const out: Write[] = [];
+    const symbol = this.checker.getSymbolAtLocation(name);
+    if (symbol) {
+      for (const handle of this.checker.getReferencesToSymbolInFile(this.file, symbol)) {
+        const reference = handle.resolve();
+        if (reference && !same(reference, name)) this.classifyWrite(reference, out);
+      }
+    }
+    this.writes.set(key, out);
+    return out;
+  }
+
+  /** Adds what a reference to a binding writes to it, if it is written there at all. */
+  private classifyWrite(reference: Ast.Node, out: Write[]): void {
+    const k = this.kind;
+    let node = reference;
+    let parent = node.parent;
+    while (
+      parent &&
+      (parent.kind === k.ParenthesizedExpression ||
+        parent.kind === k.NonNullExpression ||
+        parent.kind === k.AsExpression ||
+        parent.kind === k.SatisfiesExpression ||
+        parent.kind === k.TypeAssertionExpression)
+    ) {
+      node = parent;
+      parent = node.parent;
+    }
+    if (parent && this.isAssignment(parent) && same(parent.left, node)) {
+      const operator = parent.operatorToken.kind;
+      // Arithmetic and concatenation (`+=`) cannot produce schema objects.
+      if (
+        operator === k.EqualsToken ||
+        operator === k.QuestionQuestionEqualsToken ||
+        operator === k.BarBarEqualsToken ||
+        operator === k.AmpersandAmpersandEqualsToken
+      ) {
+        out.push({ kind: 'value', node: parent.right });
+      }
+      // `[x = fallback] = list`: the default is one value, the element another.
+      if (operator === k.EqualsToken) this.destructuredWrite(parent, reference, out);
+      return;
+    }
+    this.destructuredWrite(node, reference, out);
+  }
+
+  /** `({ a: x } = value)`, `[x] = list`, `for (x of list)`: what `x` gets out of a pattern. */
+  private destructuredWrite(start: Ast.Node, reference: Ast.Node, out: Write[]): void {
+    const k = this.kind;
+    // From the binding up to the pattern: property names, or null for list elements.
+    const steps: (string | null)[] = [];
+    let opaque = false;
+    let node = start;
+    for (;;) {
+      const parent = node.parent;
+      if (!parent) return;
+      if (parent.kind === k.ShorthandPropertyAssignment && same((parent as Ast.ShorthandPropertyAssignment).name, node)) {
+        const fallback = (parent as Ast.ShorthandPropertyAssignment).objectAssignmentInitializer;
+        if (fallback) out.push({ kind: 'value', node: fallback });
+        steps.push((node as Ast.Identifier).text);
+        node = parent.parent;
+      } else if (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node)) {
+        const name = this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        if (name === undefined) opaque = true;
+        steps.push(name ?? '');
+        node = parent.parent;
+      } else if (parent.kind === k.SpreadAssignment) {
+        opaque = true; // `{ ...rest } = value`: a copy of the remaining properties
+        node = parent.parent;
+      } else if (parent.kind === k.SpreadElement || parent.kind === k.ArrayLiteralExpression) {
+        steps.push(null);
+        node = parent.kind === k.SpreadElement ? parent.parent : parent;
+      } else if (this.isAssignment(parent) && parent.operatorToken.kind === k.EqualsToken && same(parent.left, node)) {
+        if (!steps.length) return; // a plain assignment, handled by the caller
+        return this.pushPatternWrite(steps.reverse(), parent.right, reference, opaque, out);
+      } else if (parent.kind === k.ForOfStatement && same((parent as Ast.ForOfStatement).initializer, node)) {
+        return this.pushPatternWrite([null, ...steps.reverse()], (parent as Ast.ForOfStatement).expression, reference, opaque, out);
+      } else {
+        return; // a read
+      }
+      if (!node) return;
+    }
+  }
+
+  private pushPatternWrite(steps: (string | null)[], source: Ast.Node, at: Ast.Node, opaque: boolean, out: Write[]): void {
+    const names = steps.filter((step) => step !== null);
+    if (opaque || names.length > 1 || (names.length === 1 && steps[0] === null)) out.push({ kind: 'opaque', node: at });
+    else if (names.length === 1) out.push({ kind: 'member', source, name: names[0]!, at });
+    else out.push({ kind: 'element', source });
+  }
+
+  /** A binding's value together with every value it is assigned later. */
+  private withWrites(value: Value, name: Ast.Identifier, writes: readonly Write[]): Value {
+    const label = name.text;
+    if (value.param) {
+      return { targets: EMPTY.targets, why: `"${label}" is a parameter that is assigned to, so it does not hold what callers pass` };
+    }
+    const targets = [...value.targets];
+    for (const write of writes) {
+      let written: Value;
+      let node: Ast.Node;
+      switch (write.kind) {
+        case 'opaque':
+          return {
+            targets: EMPTY.targets,
+            why: `"${label}" is assigned at line ${this.lineOf(write.node)} in a way the compiler cannot follow; assign it with "${label} = value" instead`,
+          };
+        case 'value':
+          node = write.node;
+          written = this.resolve(write.node);
+          break;
+        case 'element':
+          node = write.source;
+          written = { targets: this.resolve(write.source).targets };
+          break;
+        case 'member':
+          node = write.at;
+          written = this.resolveMember(write.at, write.source, write.name);
+          break;
+      }
+      if (written !== CYCLE && !written.targets.length && this.carriedAt(node).length) {
+        return {
+          targets: EMPTY.targets,
+          why: written.why ?? `"${label}" is assigned at line ${this.lineOf(node)} a value that cannot be traced`,
+        };
+      }
+      targets.push(...written.targets);
+    }
+    return targets.length ? { targets: dedupeTargets(targets) } : EMPTY;
   }
 
   private resolveVariable(declaration: Ast.VariableDeclaration): Value {
@@ -1822,19 +2247,26 @@ export class ModuleAnalysis {
     // Array patterns and rest elements keep reading from the same selection.
     if (pattern.kind === k.ArrayBindingPattern || element.dotDotDotToken) return { targets: source.targets };
 
-    const name = this.nameOfProperty(element.propertyName ?? element.name);
-    if (name === undefined) return EMPTY;
     const typenames = this.facts.direct(this.typeAt(pattern));
-    if (typenames.length) {
-      if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
-      if (!source.targets.length) {
-        this.untraceable(element);
-        return EMPTY;
-      }
-      return { targets: this.selectField(source.targets, typenames, name, element) };
+    const property = element.propertyName;
+    if (property && property.kind === k.ComputedPropertyName && typenames.length) {
+      const keys = this.keysOf((property as Ast.ComputedPropertyName).expression, element);
+      return keys ? this.unionValues(keys.map((key) => this.bindingMember(element, source, typenames, key))) : EMPTY;
     }
+    const name = this.nameOfProperty(property ?? element.name);
+    if (name === undefined) return EMPTY;
+    if (typenames.length) return this.bindingMember(element, source, typenames, name);
     if (source.param) return this.paramMember(source.param, name, element.name ?? element);
     return EMPTY;
+  }
+
+  private bindingMember(element: Ast.BindingElement, source: Value, typenames: readonly string[], name: string): Value {
+    if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
+    if (!source.targets.length) {
+      this.untraceable(element, source.why);
+      return EMPTY;
+    }
+    return { targets: this.selectField(source.targets, typenames, name, element) };
   }
 
   private resolveParameter(parameter: Ast.ParameterDeclaration): Value {
@@ -1934,6 +2366,19 @@ export class ModuleAnalysis {
     return out;
   }
 
+  /** Expressions written as children of a JSX element: together they are its `children` prop. */
+  private jsxChildren(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): Ast.Node[] {
+    const k = this.kind;
+    if (node.kind !== k.JsxOpeningElement) return [];
+    const out: Ast.Node[] = [];
+    for (const child of (node.parent as Ast.JsxElement).children) {
+      if (child.kind !== k.JsxExpression) continue;
+      const expression = (child as Ast.JsxExpression).expression;
+      if (expression) out.push(expression);
+    }
+    return out;
+  }
+
   private objectProperties(node: Ast.Node): Map<string, Ast.Node> | undefined {
     const k = this.kind;
     const literal = this.skipOuter(node);
@@ -1961,7 +2406,10 @@ export class ModuleAnalysis {
       // Spreads passing different values stay apart; linking decides whether they differ
       // in a way the fragment cares about.
       const passedId = passedKey(passed);
-      const key = passedId ? `${slot.fragment}(${passedId})` : slot.fragment;
+      // Keyed by the module too: two modules can produce fragments of the same name,
+      // which linking reports instead of one silently replacing the other.
+      const id = `${entry.file}#${slot.fragment}`;
+      const key = passedId ? `${id}(${passedId})` : id;
       const existing = target.set.spreads.get(key);
       if (existing) existing.cond = mergeCondition(existing.cond, cond);
       else {
@@ -1974,10 +2422,11 @@ export class ModuleAnalysis {
   private spreadsFor(node: CallLike): void {
     const jsx = !this.isCallLike(node);
     const attributes = jsx ? this.jsxAttributes(node) : undefined;
+    const children = jsx ? this.jsxChildren(node) : [];
     const args: readonly Ast.Node[] = jsx ? [] : (node.arguments ?? []);
 
     // Only calls that are handed schema data can need a fragment.
-    const passed: Ast.Node[] = attributes ? [...attributes.values()] : [];
+    const passed: Ast.Node[] = attributes ? [...attributes.values(), ...children] : [];
     for (const arg of args) {
       const properties = this.objectProperties(arg);
       if (properties) passed.push(...properties.values());
@@ -1995,11 +2444,12 @@ export class ModuleAnalysis {
 
     const spread = (expression: Ast.Node, slot: Slot, entry: Entry) => {
       if (!this.carriedAt(expression).length) return; // null, undefined, ...
-      const targets = this.resolve(expression).targets;
-      if (!targets.length) {
-        this.untraceable(expression);
+      const value = this.resolve(expression);
+      if (!value.targets.length) {
+        this.untraceable(expression, value.why);
         return;
       }
+      const targets = value.targets;
       this.addSpread(targets, slot, entry, expression, node);
     };
 
@@ -2011,6 +2461,7 @@ export class ModuleAnalysis {
           if (slot.index !== 0 || slot.path.length !== 1) continue;
           const expression = attributes.get(slot.path[0]!);
           if (expression) spread(expression, slot, entry!);
+          else if (slot.path[0] === 'children') for (const child of children) spread(child, slot, entry!);
           continue;
         }
         const arg = args[slot.index];
@@ -2044,6 +2495,39 @@ export class ModuleAnalysis {
         for (const slot of entry.slots) if (!slot.path.length) this.addSpread(targets, slot, entry, node, undefined);
       }
     }
+  }
+
+  /**
+   * A default parameter value is what the function gets when a caller passes nothing,
+   * so the parameter's fragment is spread on it like on any argument.
+   */
+  private spreadDefaults(fn: FnNode): void {
+    const k = this.kind;
+    const entry = this.entryOf(fn);
+    if (!entry) return;
+    for (const slot of entry.slots) {
+      const parameter = fn.parameters[slot.index];
+      if (!parameter) continue;
+      let fallback: Ast.Node | undefined;
+      if (!slot.path.length) fallback = parameter.initializer;
+      else if (slot.path.length === 1) {
+        fallback = parameter.initializer && this.objectProperties(parameter.initializer)?.get(slot.path[0]!);
+        if (parameter.name.kind === k.ObjectBindingPattern) {
+          const element = (parameter.name as Ast.ObjectBindingPattern).elements.find(
+            (candidate) => this.nameOfProperty(candidate.propertyName ?? candidate.name) === slot.path[0],
+          );
+          if (element?.initializer) this.spreadDefault(element.initializer, slot, entry);
+        }
+      }
+      if (fallback) this.spreadDefault(fallback, slot, entry);
+    }
+  }
+
+  private spreadDefault(fallback: Ast.Node, slot: Slot, entry: Entry): void {
+    if (!this.carriedAt(fallback).length) return;
+    const value = this.resolve(fallback);
+    if (!value.targets.length) this.untraceable(fallback, value.why);
+    else this.addSpread(value.targets, slot, entry, fallback, undefined);
   }
 
   // ---------------------------------------------------------------------------
@@ -2122,6 +2606,7 @@ export class ModuleAnalysis {
       if (this.facts.direct(this.typeAt(binding.parent)).length) this.resolveBindingElement(binding);
     }
     for (const call of calls) this.spreadsFor(call);
+    for (const fn of this.functions) this.spreadDefaults(fn);
     for (const operation of this.operations) if (operation.operation === 'subscription') this.spreadReducer(operation);
 
     // Every fragment a caller may spread has to exist, even when nothing is read.
