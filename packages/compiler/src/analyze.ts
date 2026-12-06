@@ -15,7 +15,7 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
-import { codes, enrich, type Diagnostic, type Severity } from './diagnostics.ts';
+import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, TypeFacts } from './facts.ts';
 import { optimisticShape, optimisticValue, type OptimisticHost } from './optimistic.ts';
 import {
@@ -123,6 +123,8 @@ export interface AnalysisHost {
   entryFor(fn: FnNode): Entry | undefined;
   /** What a function declared anywhere in the project returns, computed in its own module. */
   summaryFor(fn: FnNode): readonly Returned[];
+  /** A second location for a diagnostic, with its line and column. */
+  locate(file: string, start: number, end: number, message: string): RelatedLocation;
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
   consumersOf(fn: FnNode): readonly Consumer[];
   /** What a function declared anywhere in the project changes in the objects passed to it and the places it reaches. */
@@ -194,7 +196,23 @@ export type Returned =
   | { readonly kind: 'query'; readonly on: string }
   /** A function it makes (`return (text) => mutation.addTodo({ text })`): what calling it returns. */
   | { readonly kind: 'function'; readonly returns: readonly Returned[] }
-  | { readonly kind: 'opaque'; readonly why: string };
+  | { readonly kind: 'opaque'; readonly why: string; readonly lost?: Lost | undefined };
+
+/**
+ * Where tracing schema data stops: the expression whose value the compiler can no
+ * longer follow although what is inside it is traced (`page.slice(0, 3)` in a hook,
+ * `sortBy(todos)`), and why, for NOGQL1001 to point at it.
+ */
+export interface Lost {
+  readonly file: string;
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+  /** A library call, a project function, a cast, a computed key, or a value that comes from elsewhere. */
+  readonly cause: 'library' | 'array' | 'function' | 'cast' | 'key' | 'value';
+  /** The name of the callee for a call. */
+  readonly callee?: string | undefined;
+}
 
 /** The member path segment for what a returned function returns when it is called. */
 const CALLED = '()';
@@ -234,6 +252,8 @@ interface Value {
   param?: ParamPath | undefined;
   /** Why there are no targets although the expression carries schema data, for the error. */
   why?: string | undefined;
+  /** Where it was lost, when that is somewhere else (inside a function it calls). */
+  lost?: Lost | undefined;
   /** A plain object literal: what each property is written as. */
   members?: ReadonlyMap<string, readonly Ast.Node[]> | undefined;
   /** Properties not in `members` may come from a spread the compiler cannot follow. */
@@ -690,6 +710,29 @@ function outermost(edits: readonly Edit[]): Edit[] {
     outer !== edit && outer.start <= edit.start && edit.end <= outer.end && outer.end - outer.start > edit.end - edit.start;
   return edits.filter((edit) => !edits.some((outer) => inside(edit, outer)));
 }
+
+/** Why data is lost at an expression (see `Lost`), for NOGQL1001. */
+const LOSS_CAUSES: Record<Lost['cause'], (lost: Lost) => string> = {
+  library: (lost) => `"${lost.callee}" is code the compiler does not see into, so it cannot tell what it returns`,
+  array: (lost) => `".${lost.callee}()" is not an array method the compiler follows`,
+  function: (lost) => `"${lost.callee}" returns data the compiler cannot trace back to what it is given or to its own query`,
+  cast: () => 'a cast hides where the value comes from',
+  key: () => 'the key does not name the property the compiler should follow',
+  value: () => 'its value does not come from a query or a parameter the compiler can follow',
+};
+
+/** What to do about it. */
+const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
+  library: (lost) =>
+    `Read the fields where the data is still traced and hand "${lost.callee}" those values (or a plain object of them), ` +
+    'or transform the list with array methods the compiler follows: map, filter, flat, flatMap, slice, at, find, concat, a spread.',
+  array: () => 'Use one the compiler follows (map, filter, flat, flatMap, slice, at, find, concat, reduce, a spread), or copy first: [...list].sort(...).',
+  function: (lost) =>
+    `Fix the error inside "${lost.callee}" (\`nogql check\` lists it), or have it return the data it is given or reads from its own query unchanged.`,
+  cast: () => 'Remove the cast and type the value with the generated types (Todo, Query[\'todos\']).',
+  key: () => 'Read the property by name, or type the key as the names it can be.',
+  value: () => 'Pass the data in as a parameter, or read it from startQuery() where it is used.',
+};
 
 /** Module name used to prefix operation and fragment names, Relay style. */
 export function moduleNameOf(file: string): string {
@@ -5500,7 +5543,7 @@ export class ModuleAnalysis {
         // Indexing into a list keeps reading from the same selection.
         const list = this.resolve(access.expression);
         if (list.page) return list;
-        return list.targets.length || !list.why ? { targets: list.targets } : { targets: EMPTY.targets, why: list.why };
+        return list.targets.length || !list.why ? { targets: list.targets } : { targets: EMPTY.targets, why: list.why, lost: list.lost };
       }
       case k.CallExpression:
         return this.resolveCall(node as Ast.CallExpression);
@@ -5586,7 +5629,7 @@ export class ModuleAnalysis {
       }
       const base = this.resolve(receiver);
       if (!base.targets.length) {
-        this.untraceable(receiver, base.why, access, name);
+        this.untraceable(receiver, base.why, access, name, base.lost);
         return EMPTY;
       }
       // A type the targets cannot be (`isUser(todo)` on a Todo): reading it selects nothing.
@@ -5640,13 +5683,109 @@ export class ModuleAnalysis {
   }
 
   /** `read` and `field` record the read it loses for `nogql why`. */
-  private untraceable(node: Ast.Node, why?: string, read?: Ast.Node, field?: string): void {
+  private untraceable(node: Ast.Node, why?: string, read?: Ast.Node, field?: string, lost?: Lost): void {
     if (read && field !== undefined) this.recordUntraced(read, field, node);
     if (why === REPORTED) return;
     const reason = why ? `: ${why}.` : '.';
+    const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
+      'parameter of the function it is used in, so the compiler knows which query to add the fields to.';
+    const at = lost ?? this.lossIn(node);
+    // Lost right in the expression, whose reason is already given: nothing to add.
+    const inside = at && at.file === this.file && at.start >= node.getStart(this.sourceFile) && at.end <= node.end;
+    if (!at || (inside && (why || (at.start === node.getStart(this.sourceFile) && at.end === node.end)))) {
+      this.report('error', codes.untraceable, node, message);
+      return;
+    }
+    const where = this.host.locate(at.file, at.start, at.end, `the compiler loses the data here: ${LOSS_CAUSES[at.cause](at)}`);
     this.report('error', codes.untraceable, node,
-      `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
-      'parameter of the function it is used in, so the compiler knows which query to add the fields to.');
+      `${message} "${at.text}" at ${basename(at.file)}:${where.line} is where the compiler loses it: ${LOSS_CAUSES[at.cause](at)}.`,
+      { related: [where], help: LOSS_HELP[at.cause](at) });
+  }
+
+  /**
+   * Where the data in an untraceable expression was lost: walking in from the
+   * expression (through member reads, calls, casts and `const` bindings), the first
+   * expression whose inside is traced. Inside an array callback, its return. Undefined
+   * when nothing inside is traced either.
+   */
+  private lossIn(expression: Ast.Node, depth = 0): Lost | undefined {
+    const k = this.kind;
+    const traced = (value: Value) =>
+      value.targets.length > 0 || !!(value.param || value.members || value.lazy || value.result || value.feed || value.page || value.computed);
+    let node = expression;
+    for (let steps = 0; steps < 16 && depth < 4; steps++) {
+      // Lost inside a function it calls, which says where.
+      const own = this.resolve(node).lost;
+      if (own) return own;
+      const inner = this.lossInner(node);
+      if (!inner) return undefined;
+      if (node.kind === k.CallExpression) {
+        // `feed.pages.flatMap((page) => page.slice(0, 3))`: lost in what the callback returns.
+        for (const arg of (node as Ast.CallExpression).arguments) {
+          const fn = this.skipOuter(arg);
+          if (!this.isFunctionLiteral(fn)) continue;
+          for (const returned of this.returnsOf(fn)) {
+            if (!this.carriedAt(returned).length || traced(this.resolve(returned))) continue;
+            const deeper = this.lossIn(returned, depth + 1);
+            if (deeper) return deeper;
+          }
+        }
+      }
+      if (traced(this.resolve(inner))) return this.lostAt(node);
+      node = inner;
+    }
+    return undefined;
+  }
+
+  /** The expression inside one that `lossIn` walks into: what a read, call or cast is made of. */
+  private lossInner(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    switch (node.kind) {
+      case k.ParenthesizedExpression:
+      case k.NonNullExpression:
+      case k.SatisfiesExpression:
+      case k.AsExpression:
+      case k.TypeAssertionExpression:
+      case k.AwaitExpression:
+      case k.PropertyAccessExpression:
+      case k.ElementAccessExpression:
+        return (node as Ast.PropertyAccessExpression).expression;
+      case k.CallExpression: {
+        const call = node as Ast.CallExpression;
+        const callee = this.skipOuter(call.expression);
+        const receiver = callee.kind === k.PropertyAccessExpression || callee.kind === k.ElementAccessExpression
+          ? (callee as Ast.PropertyAccessExpression).expression
+          : undefined;
+        // The receiver or argument that carries the data.
+        const candidates = [...(receiver ? [receiver] : []), ...call.arguments.filter((arg) => !this.isFunctionLiteral(this.skipOuter(arg)))];
+        return candidates.find((candidate) => this.carriedAt(candidate).length > 0 || this.typeHolds(this.typeAt(candidate)));
+      }
+      case k.Identifier: {
+        const declaration = this.declarationOf(node);
+        if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+        const variable = declaration as Ast.VariableDeclaration;
+        return variable.initializer && variable.name.kind === k.Identifier && this.isConstName(variable.name) ? variable.initializer : undefined;
+      }
+    }
+    return undefined;
+  }
+
+  /** `node` as the place data is lost, with what kind of expression loses it. */
+  private lostAt(node: Ast.Node): Lost {
+    const k = this.kind;
+    const text = this.text(node).replace(/\s+/g, ' ');
+    const base = { file: this.file, start: node.getStart(this.sourceFile), end: node.end, text: text.length > 60 ? `${text.slice(0, 57)}...` : text };
+    if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) return { ...base, cause: 'cast' };
+    if (node.kind === k.ElementAccessExpression) return { ...base, cause: 'key' };
+    if (node.kind !== k.CallExpression) return { ...base, cause: 'value' };
+    const call = node as Ast.CallExpression;
+    const callee = this.skipOuter(call.expression);
+    const name = this.calleeName(call);
+    const label = name ? this.text(name) : this.text(callee);
+    if (!this.isExternalCall(call) && this.calleeBodies(call).length) return { ...base, cause: 'function', callee: label };
+    const member = this.calleeMember(callee);
+    const list = member && this.facts.isList(this.withoutNullish(this.typeAt(member.receiver)));
+    return { ...base, cause: list ? 'array' : 'library', callee: label };
   }
 
   private lineOf(node: Ast.Node): number {
@@ -5954,7 +6093,7 @@ export class ModuleAnalysis {
     depth: number,
     out: Returned[],
   ): void {
-    const opaque = (why: string) => void out.push({ kind: 'opaque', why });
+    const opaque = (why: string, lost?: Lost) => void out.push(lost ? { kind: 'opaque', why, lost } : { kind: 'opaque', why });
     if (value.why === REPORTED) return opaque(REPORTED);
     let own = false;
     for (const target of value.targets) {
@@ -6009,7 +6148,7 @@ export class ModuleAnalysis {
     }
     // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
     if (carried && !value.targets.length && !value.param && !value.feed) {
-      opaque(value.why ?? `"${name}" returns "${this.text(node)}", which cannot be traced`);
+      opaque(value.why ?? `"${name}" returns "${this.text(node)}", which cannot be traced`, value.lost ?? this.lossIn(node));
     }
   }
 
@@ -6041,7 +6180,7 @@ export class ModuleAnalysis {
   private fromReturned(returned: Returned, call: Ast.CallExpression, fn: FnNode, path: readonly string[]): Value {
     switch (returned.kind) {
       case 'opaque':
-        return { targets: EMPTY.targets, why: returned.why };
+        return returned.lost ? { targets: EMPTY.targets, why: returned.why, lost: returned.lost } : { targets: EMPTY.targets, why: returned.why };
       case 'query': {
         const consumer = this.consumerFragment(call, fn, path, returned.on);
         if (consumer) return { targets: [{ set: consumer.set, root: consumer }] };

@@ -315,6 +315,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('reviewAccepted.ts', 'Asserted', 2)).value).toEqual([2, 2]);
   });
 
+  it('keeps a feed\'s elements through a hook\'s return, and an object it returns, as in the component', async () => {
+    // {flat, flatMap, map, filter, slice, at, spread} x {in the component, returned, in an object}.
+    expect(Object.keys(documents('pagesHooks.ts'))).toHaveLength(8);
+    expect(documents('pagesHooksSource.ts')).toEqual({
+      pagesHooksSource_useFeedPagesQuery: expect.stringContaining('todos_fc46b7e2: todos(limit: 2, offset: $offset) {\n    __typename\n    id\n    text\n  }'),
+    });
+    expect(compiler.check([file('pagesHooks.ts')]).diagnostics).toEqual([]);
+  });
+
+  it('says where the compiler loses data it cannot trace, in the module that loses it', async () => {
+    const diagnostics = compile('lossErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1001');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column}`)).toEqual(['11:10', '26:10']);
+    const [library, hook] = diagnostics;
+    expect(library!.message).toContain('"sortBy(todos, \'text\')" at lossErrors.ts:10 is where the compiler loses it: "sortBy" is code the compiler does not see into');
+    expect(library!.related).toEqual([expect.objectContaining({ line: 10, column: 18 })]);
+    expect(library!.help).toContain('Read the fields where the data is still traced and hand "sortBy" those values');
+    // Inside the hook another module's caller reads from.
+    expect(hook!.message).toContain('"rank(todos)" at lossSource.ts:8 is where the compiler loses it');
+    expect(hook!.related).toEqual([expect.objectContaining({ file: file('lossSource.ts'), line: 8 })]);
+  });
+
   it('rejects every stale argument of the last review, which the development check caught before', async () => {
     // Before the static fixes these compiled and threw at the read in development
     // (the commit adding the check runs them so); now each is an error.
