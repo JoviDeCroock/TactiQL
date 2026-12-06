@@ -61,8 +61,10 @@ function todoAddedEvents(): AsyncIterableIterator<{ todoAdded: Todo }> {
 }
 
 const rootValue = {
-  todos: ({ limit, status }: { limit?: number; status?: string }) =>
-    todos.filter((todo) => !status || todo.status === status).slice(0, limit ?? undefined),
+  todos: ({ limit, offset, status }: { limit?: number; offset?: number; status?: string }) =>
+    todos
+      .filter((todo) => !status || todo.status === status)
+      .slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit),
   search: ({ text }: { text: string }) => {
     const needle = text.toLowerCase();
     return [

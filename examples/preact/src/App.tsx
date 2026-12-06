@@ -1,6 +1,7 @@
 import { Suspense } from 'preact/compat';
 import { useState } from 'preact/hooks';
 import { AddTodo } from './AddTodo';
+import { AllTodos } from './AllTodos';
 import { LatestTodo } from './LatestTodo';
 import { TodoList } from './TodoList';
 
@@ -23,6 +24,10 @@ export function App() {
       </Suspense>
       <AddTodo />
       <LatestTodo />
+      <h2>All todos</h2>
+      <Suspense fallback={<p>Loading…</p>}>
+        <AllTodos />
+      </Suspense>
     </main>
   );
 }
