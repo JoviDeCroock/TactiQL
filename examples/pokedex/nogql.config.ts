@@ -1,0 +1,9 @@
+import { defineConfig } from '@nogql/compiler';
+
+// A public endpoint has no persisted-operations manifest: send documents as they are.
+export default defineConfig({
+  schema: 'schema.graphql',
+  output: 'src/graphql.ts',
+  // Hasura's Postgres scalars. A `jsonb` value is whatever JSON the column holds.
+  scalars: { smallint: 'number', float8: 'number', jsonb: 'unknown' },
+});
