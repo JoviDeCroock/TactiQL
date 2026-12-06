@@ -1666,11 +1666,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "query useTodosQuery($limit: Int) {
         todos_10fafee0: todos(limit: $limit) {
           __typename
-          ...callers_TodoCount_useAliased
-          ...callers_TodoCount_useTodos
-          ...callers_TodoCount_useTodos_2
-          ...hookErrors_Indirect_useTodos
-          ...useTodos_useOpen_useTodos
+          author {
+            __typename
+            name
+          }
+          comments {
+            __typename
+          }
+          done
+          text
+          ...TodoItem_todo
         }
       }
 
@@ -1689,74 +1694,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      fragment callers_TodoCount_useAliased on Todo {
-        __typename
-        author {
-          __typename
-          name
-        }
-        text
-      }
-
-      fragment callers_TodoCount_useOpen on Todo {
-        __typename
-        text
-      }
-
-      fragment callers_TodoCount_useTodos on Todo {
-        __typename
-        done
-      }
-
-      fragment callers_TodoCount_useTodos_2 on Todo {
-        __typename
-        ...TodoItem_todo
-      }
-
-      fragment hookErrors_Indirect_useTodos on Todo {
-        __typename
-        comments {
-          __typename
-        }
-      }
-
-      fragment useTodos_useOpen_useTodos on Todo {
-        __typename
-        done
-        ...callers_TodoCount_useOpen
-      }
-
       query useTodos_useViewerQuery {
         viewer {
           __typename
-          ...callers_TodoCount_useViewer
+          id
         }
-      }
-
-      fragment callers_TodoCount_useViewer on User {
-        __typename
-        id
       }
 
       query useTodos_useDashboardQuery {
         todos_63f06fd0: todos(limit: 3) {
           __typename
-          ...callers_TodoCount_useDashboard_todos
+          id
         }
         viewer {
           __typename
-          ...callers_TodoCount_useDashboard_viewer
+          name
         }
-      }
-
-      fragment callers_TodoCount_useDashboard_todos on Todo {
-        __typename
-        id
-      }
-
-      fragment callers_TodoCount_useDashboard_viewer on User {
-        __typename
-        name
       }
       "
     `);
@@ -1794,13 +1747,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(compiler.dependentsOf(later)).toEqual([file('hooks/useTodos.ts')]);
       const hook = compiler.transform(file('hooks/useTodos.ts'))!;
       expect(hook.dependencies).toContain(later);
-      expect(hook.operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!.document).toContain(
-        'fragment later_Later_useViewer on User {\n  __typename\n  name\n}',
-      );
+      // What the new caller reads is merged into the hook's selection.
+      const viewer = hook.operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!;
+      expect(viewer.document).toContain('viewer {\n    __typename\n    id\n    name\n  }');
+      expect(viewer.fragments.map((fragment) => fragment.name)).toContain('later_Later_useViewer');
     } finally {
       compiler.update({ overlay: { [later]: original } });
     }
     expect(compiler.transform(file('hooks/useTodos.ts'))!.dependencies).not.toContain(later);
+  });
+
+  it('leaves a hook document and its id unchanged when a new caller reads fields already selected', () => {
+    const later = file('hooks/later.tsx');
+    const original = readFileSync(later, 'utf8');
+    const viewerOf = () => compiler.transform(file('hooks/useTodos.ts'))!.operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!;
+    const before = viewerOf();
+    try {
+      compiler.update({
+        overlay: { [later]: "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.id;\n}\n" },
+      });
+      const after = viewerOf();
+      expect(after.fragments.map((fragment) => fragment.name)).toContain('later_Later_useViewer');
+      expect(after.document).toBe(before.document);
+      expect(after.persistedDocument).toBe(before.persistedDocument);
+      expect(after.id).toBe(before.id);
+    } finally {
+      compiler.update({ overlay: { [later]: original } });
+    }
   });
 
   it('does not trace values kept across renders, and says how to keep a selection instead', () => {

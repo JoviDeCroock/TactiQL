@@ -121,7 +121,9 @@ describe('example app, compiled by the vite plugin', () => {
     // A custom hook with its own query: the fields its caller reads are fetched by the hook.
     expect(html).toContain('Hello, <!-- -->Ada');
     const viewer = requests.find((request) => request.query?.includes('query useViewerQuery'))!;
-    expect(viewer.query).toContain('fragment Header_useViewer on User');
+    // What Header reads of the hook's data is merged into the hook's query.
+    expect(viewer.query).not.toContain('fragment Header_useViewer');
+    expect(viewer.query).toMatch(/viewer \{[^}]*\bname\b/);
 
     expect(requests).toHaveLength(3);
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;

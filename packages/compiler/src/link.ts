@@ -760,26 +760,38 @@ class OperationLink {
   /**
    * A copy of a selection set with fragment arguments compiled away: `env` holds the
    * values of the root fragment's arguments. Spreads point at specializations of their
-   * fragment, one per distinct set of argument values.
+   * fragment, one per distinct set of argument values. Consumer fragments are merged
+   * into `out` instead (see `isMerged`).
    */
-  private inline(set: SelectionSet, root: RootIR, env: Env | undefined, stack: readonly string[]): SelectionSet {
-    const out = createSelectionSet(set.type);
+  private inline(
+    set: SelectionSet,
+    root: RootIR,
+    env: Env | undefined,
+    stack: readonly string[],
+    out = createSelectionSet(set.type),
+    seen = new Map<string, { values: string; spread: SpreadNode }>(),
+  ): SelectionSet {
     for (const [key, field] of set.fields) {
       const include = resolveInclude(field.include, env);
       if (include === false) continue;
-      out.fields.set(key, {
-        ...field,
-        args: substituteArguments(field.args, env),
-        include,
-        set: field.set && this.inline(field.set, root, env, stack),
-      });
+      const args = substituteArguments(field.args, env);
+      const existing = out.fields.get(key);
+      if (existing) {
+        this.mergeField(existing, { ...field, args, include }, root);
+        if (field.set && existing.set) this.inline(field.set, root, env, stack, existing.set);
+        continue;
+      }
+      out.fields.set(key, { ...field, args, include, set: field.set && this.inline(field.set, root, env, stack) });
     }
-    for (const [type, inner] of set.inline) out.inline.set(type, this.inline(inner, root, env, stack));
+    for (const [type, inner] of set.inline) out.inline.set(type, this.inline(inner, root, env, stack, out.inline.get(type)));
 
-    const seen = new Map<string, { values: string; spread: SpreadNode }>();
     for (const spread of bySite(set)) {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
+      if (this.isMerged(spread, child, env)) {
+        this.inline(child.set, child, new Map(), [...stack, child.name], out, seen);
+        continue;
+      }
       const args = this.linker.argumentsOf(child);
       const bindings = this.bindingsOf(spread, child, root);
       const childEnv = new Map<string, ArgValue | undefined>();
@@ -808,6 +820,30 @@ class OperationLink {
       out.spreads.set(spreadKey(node), node);
     }
     return out;
+  }
+
+  /**
+   * Whether a spread's fragment is merged into the set it is spread on rather than
+   * printed: a consumer fragment, which is the compiler's own bookkeeping of what a
+   * call reads of a function's query, not a component's. Spread unconditionally (the
+   * compiler spreads them so) and without arguments, its fields land in the same
+   * response object either way. Merged, any number of callers make one selection, and
+   * one that reads what is already selected leaves the document as it is.
+   */
+  private isMerged(spread: SpreadNode, child: FragmentIR, env: Env | undefined): boolean {
+    return child.consumer !== undefined && resolveInclude(spread.include, env) === undefined && !this.linker.argumentsOf(child).length;
+  }
+
+  /** A field read again into a set that selects it: one selection, included whenever either is. */
+  private mergeField(existing: FieldNode, field: FieldNode, root: RootIR): void {
+    if (existing.name !== field.name || printArguments(existing.args) !== printArguments(field.args)) {
+      this.problem(codes.argumentConflict,
+        `${root.name} reads ${field.name}${printArguments(field.args)} where ${existing.name}${printArguments(existing.args)} is read under the ` +
+        `same response key "${existing.key}": one would overwrite the other. Read one of them from its own query.`,
+        { file: root.file, start: root.start, end: root.end });
+      return;
+    }
+    if (existing.include !== field.include) existing.include = undefined;
   }
 
   /**
@@ -908,16 +944,25 @@ class OperationLink {
    * every fragment is printed once. Which arguments each fragment declares is settled
    * by `widenNative`, once guards that cannot be passed as they are have widened.
    */
-  private native(set: SelectionSet, root: RootIR, stack: readonly string[]): SelectionSet {
-    const out = createSelectionSet(set.type);
+  private native(set: SelectionSet, root: RootIR, stack: readonly string[], out = createSelectionSet(set.type)): SelectionSet {
     for (const [key, field] of set.fields) {
+      const existing = out.fields.get(key);
+      if (existing) {
+        this.mergeField(existing, field, root);
+        if (field.set && existing.set) this.native(field.set, root, stack, existing.set);
+        continue;
+      }
       out.fields.set(key, { ...field, set: field.set && this.native(field.set, root, stack) });
     }
-    for (const [type, inner] of set.inline) out.inline.set(type, this.native(inner, root, stack));
+    for (const [type, inner] of set.inline) out.inline.set(type, this.native(inner, root, stack, out.inline.get(type)));
 
     for (const spread of bySite(set)) {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
+      if (this.isMerged(spread, child, undefined)) {
+        this.native(child.set, child, [...stack, child.name], out);
+        continue;
+      }
       const bindings = this.bindingsOf(spread, child, root);
       const args: Argument[] = [];
       for (const arg of this.linker.argumentsOf(child)) {

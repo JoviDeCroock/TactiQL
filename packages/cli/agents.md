@@ -15,8 +15,8 @@ write: a compiler reads the TypeScript and writes the queries from what the code
 4. A parameter typed structurally (`{ author }: { author: { name: string } }`) accepts schema
    data and plain objects. It selects exactly the fields its type names, where data is passed.
 5. A function (a hook) may start a query and return its data. The hook owns the query: one
-   operation, named after the hook. What each caller reads from the result becomes a
-   fragment owned by the caller, spread into the hook's query.
+   operation, named after the hook. What each caller reads from the result is merged into
+   the hook's query (`nogql print` and `nogql why` name the caller it came from).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })`
    call site is its own operation; what you read from the awaited result is what it selects.
 7. Arguments that are not literals become variables, computed where the query starts.
@@ -68,9 +68,8 @@ export function TodoRow({ todo }: { todo: Todo }) {
 
 ```graphql
 query useOpenTodosQuery($limit: Int) {
-  todos_27b4e5cb: todos(limit: $limit, status: OPEN) { id ...OpenTodos_useOpenTodos }
+  todos_27b4e5cb: todos(limit: $limit, status: OPEN) { id ...TodoRow_todo }
 }
-fragment OpenTodos_useOpenTodos on Todo { id ...TodoRow_todo }
 fragment TodoRow_todo on Todo { id text }
 ```
 
@@ -173,7 +172,7 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 ```
 check [files...]           operations: [{ name, kind, id, file }]
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
-                             fragments: [{ name, file, function, readsFrom? }] }], fragments: [{ name, on, file, document }]
+                             fragments: [{ name, file, function, readsFrom? }] }], fragments: [{ name, on, file, document, mergedInto? }]
 why <file>:<line>[:<col>]  kind, read: { field, text, range }, landings: [{ root, on, field, key, path, structural? }],
                            operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?
                            (without <col>: file, line, reads: [{ line, column, kind, ... }])

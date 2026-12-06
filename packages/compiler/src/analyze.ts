@@ -3929,9 +3929,10 @@ export class ModuleAnalysis {
         arguments: [],
         start: call.getStart(this.sourceFile),
         end: call.end,
+        consumer: this.functionName(fn) ?? this.text(call.expression),
       };
       this.fragments.set(name, fragment);
-      this.consumers.set(fragment, this.functionName(fn) ?? this.text(call.expression));
+      this.consumers.set(fragment, fragment.consumer!);
       this.feeds.add(fn.getSourceFile().fileName);
     }
     return fragment;

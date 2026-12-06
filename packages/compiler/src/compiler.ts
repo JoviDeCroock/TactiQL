@@ -35,7 +35,10 @@ export interface LinkedOperation {
   dependencies: readonly string[];
   /** Every object type the response can contain: urql's `additionalTypenames`. */
   typenames: readonly string[];
-  /** The fragments the document is built from (before specialization), and their modules. */
+  /**
+   * The fragments the document is built from (before specialization), and their modules:
+   * spread ones, and what callers read of a hook's data, which is merged into its selection.
+   */
   fragments: readonly { name: string; file: string }[];
   diagnostics: readonly Diagnostic[];
 }
