@@ -3805,13 +3805,17 @@ export class ModuleAnalysis {
    * development check compares the value at the read with the one sent.
    */
   private argumentWrite(reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
+    // A value with no property on the way or inside (a number) no field write changes.
+    const names = this.namesRead(reference);
+    if (!names.names.size && !names.index && !names.any) return undefined;
+    // Most functions write nothing after the query starts: then where the value is does not matter.
+    const sites = this.windowSites(this.readRoots(reference), meta.boundary).filter((site) => !site.binding && !site.assumed);
+    if (!sites.length) return undefined;
     const read = this.placeOf(reference);
     if (!read) return undefined;
-    const roots = this.readRoots(reference);
     const once = this.readOnce(reference, meta);
     let inside: PropertyNames | undefined;
-    for (const site of this.windowSites(roots, meta.boundary)) {
-      if (site.binding || site.assumed) continue;
+    for (const site of sites) {
       const written = this.sitePlace(site);
       if (!written || written.root !== read.root) continue;
       const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(reference)));
@@ -3922,16 +3926,20 @@ export class ModuleAnalysis {
   private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
     if (!fn.body) return false;
     const node = this.skipOuter(reference);
+    const sites = this.fieldSitesIn(fn).sites;
+    if (!sites.length) return false;
     const roots = this.readRoots(node);
-    const read = this.placeOf(node);
+    let read: Place | null | undefined;
     let inside: PropertyNames | undefined;
-    for (const site of this.fieldSitesIn(fn).sites) {
+    for (const site of sites) {
       if (site.binding) {
         const declaration = this.declarationOf(site.binding);
         if (declaration && roots.has(keyOf(declaration))) return true;
         continue;
       }
-      const written = read && !site.assumed ? this.sitePlace(site) : undefined;
+      if (site.assumed) continue;
+      read ??= this.placeOf(node) ?? null;
+      const written = read && this.sitePlace(site);
       if (!read || !written || written.root !== read.root) continue;
       if (this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(node))) !== undefined) return true;
     }
