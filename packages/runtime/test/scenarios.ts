@@ -57,6 +57,8 @@ export function createServer(count = 7) {
     failIf: (_variables: Record<string, unknown>) => false,
     /** The resolver of `text` throws for the first and third todo: a result with data and errors. */
     partialFailure: false,
+    /** The resolver of `text` throws in mutations: a mutation that rejects with partial data. */
+    mutationTextFailure: false,
     /** Milliseconds each response takes, by request number. */
     delay: (_request: number, _variables: Record<string, unknown>) => 5,
     /** Changes every todo's text: a refetch shows it. */
@@ -103,6 +105,9 @@ export function createServer(count = 7) {
       rootValue,
       variableValues: variables,
       fieldResolver(source, args, context, info) {
+        if (mutation && server.mutationTextFailure && info.parentType.name === 'Todo' && info.fieldName === 'text') {
+          throw new Error('Mutation text failed');
+        }
         if (server.partialFailure && info.parentType.name === 'Todo' && info.fieldName === 'text' && source === server.todos[0]) {
           throw new Error('Text resolver failed');
         }
@@ -689,6 +694,24 @@ export function scenarios(view: View, bindings: Bindings): void {
     server.partialFailure = true;
     start(server, h(Todos, { limit: 3 }));
     await until(() => expect(view.text()).toBe(',t2,'));
+  });
+
+  it('a mutation that rejects with partial data refetches the queries of its types (urql\'s document cache)', async () => {
+    const server = createServer();
+    server.mutationTextFailure = true;
+    let remove!: () => Promise<unknown>;
+    const artifact = { ...removeMutation, document: 'mutation RemoveMutation($id: ID!) { removeTodo(id: $id) { __typename id text } }' };
+    function Remover() {
+      const mutate = startMutation();
+      remove = () => mutate(artifact, 'removeTodo', { id: 't1' });
+      return null;
+    }
+    start(server, [h(Todos, { key: 'q', limit: 2 }), h(Remover, { key: 'm' })]);
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    server.requests.length = 0;
+    await expect(remove()).rejects.toThrow('Mutation text failed');
+    await until(() => expect(view.text()).toBe('t2,t3'));
+    expect(server.requests.map((request) => request.operation)).toEqual(['RemoveMutation', 'TodosQuery']);
   });
 
   it('a first page with partial data shows it and does not throw, like a query', async () => {

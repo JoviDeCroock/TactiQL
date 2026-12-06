@@ -595,8 +595,8 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   otherwise.
 - Every field written in it is selected, so the server's answer replaces each one. When
   the mutation fails, the value is taken back and the call rejects; nothing is
-  refetched, so call `refetch(query)` if the failure may have changed something on the
-  server. When it succeeds, the server's values stay on
+  refetched unless the failure came with partial data ([the cache](#the-cache)), so call
+  `refetch(query)` if the failure may have changed something on the server. When it succeeds, the server's values stay on
   screen until each query has data from after the mutation, or data that agrees with it
   and no older request still on its way: a refetch that answers with data from before
   the mutation does not flash the old value back, and a query that has nothing newer
@@ -633,7 +633,10 @@ default document cache this means a query refetches after a mutation returns one
 types, even when the query's list came back empty and so had no `Todo` in it to go by.
 A mutation goes by the types in its result: one that fails, with no data, refetches
 nothing (urql would otherwise refetch every query of its types, every loaded page of a
-feed included).
+feed included). One that rejects with partial data (a field's resolver threw) still
+refetches the queries of the types in that data: urql's document cache invalidates by the
+typenames it finds in the response before the runtime rejects it. Graphcache writes the
+partial data instead and refetches nothing.
 
 ## Refetching
 
