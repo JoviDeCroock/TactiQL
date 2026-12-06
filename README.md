@@ -630,7 +630,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_dcffc55c: todos(limit: 10
   (NOGQL1004); conditions on them become `@include`.
 - The second function gets a page and its parameter and returns the next page's
   parameter, or `undefined` when there is none. What it reads from the page is selected;
-  keep it free of effects. Both functions are written inline (NOGQL1060) and start no
+  keep it free of effects. Its parameter is the page's own parameter, so a fragment
+  argument or a condition computed from it is a page variable too. Both functions are written inline (NOGQL1060) and start no
   other operation (NOGQL1061). The page parameter is a cursor, an offset or an id, never
   schema data (NOGQL1065).
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
