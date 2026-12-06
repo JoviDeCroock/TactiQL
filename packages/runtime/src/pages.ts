@@ -27,6 +27,8 @@ export interface PagesHost {
   useLayoutEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** The result for a request, suspending (throwing a promise) until there is one. */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>): OperationResult;
+  /** A mounted call site received a result of the request itself: what `awaitResult` holds for it is let go. */
+  release(client: Client, key: number): void;
   /** Every piece of data handed out passes here. */
   handOut(data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown;
   queryContext(artifact: OperationArtifact): Partial<OperationContext>;
@@ -309,6 +311,7 @@ export function createPages(host: PagesHost) {
     const sent = page.running ?? page.opened;
     page.running = undefined;
     clock++;
+    if (page === feed.pages[0]) host.release(feed.client, page.key);
     if (page.good && result.data === page.good.data) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
@@ -320,11 +323,8 @@ export function createPages(host: PagesHost) {
       page.sent = stamp(result.data, sent);
       page.failed = undefined;
     }
-    const more = page.more;
-    if (more) page.more = undefined;
     settle(feed);
     site(feed)?.update();
-    more?.resolve();
   };
 
   /**
@@ -351,7 +351,27 @@ export function createPages(host: PagesHost) {
     } finally {
       feed.settling = false;
     }
+    deliver(feed);
     checkRefresh(feed);
+  };
+
+  /**
+   * Settles the `loadMore()` calls whose page can be shown now: it is part of the
+   * consistent list. A page that arrived while the pages before it are being refetched
+   * waits for them; one that failed, or that waits behind a page that failed (which only
+   * `loadMore()` or `refetch(feed)` asks for again), is done.
+   */
+  const deliver = (feed: Feed) => {
+    if (!feed.pages.some((page) => page.more)) return;
+    const shown = consistent(feed, feed.callbacks)?.values.length ?? 0;
+    let blocked = false;
+    feed.pages.forEach((page, index) => {
+      blocked ||= !!page.failed;
+      const more = page.more;
+      if (!more || (!blocked && index >= shown)) return;
+      page.more = undefined;
+      more.resolve();
+    });
   };
 
   const step = (feed: Feed) => {
@@ -490,7 +510,9 @@ export function createPages(host: PagesHost) {
       },
       reexecute: (key) => {
         const page = feed.pages.find((candidate) => candidate.key === key);
-        if (page && feed.active) request(feed, page, 'network-only');
+        if (!page || !feed.active) return false;
+        request(feed, page, 'network-only');
+        return true;
       },
     });
 
@@ -555,7 +577,9 @@ export function createPages(host: PagesHost) {
     const feed = site.feed;
     if (!feed) return Promise.resolve();
     if (feed.refresh) return feed.refresh.promise;
-    const refresh: Refresh = { ...deferred(), stamp: clock, policy, error: undefined };
+    // A tick of its own: data already in, even when no result advanced the clock since (a
+    // feed whose subscriptions have not opened yet), is from before it.
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined };
     feed.refresh = refresh;
     feed.error = NO_ERROR;
     for (const page of feed.pages) page.failed = undefined;
@@ -594,13 +618,21 @@ export function createPages(host: PagesHost) {
       owners.set(feed, site);
       site.draft = feed;
     }
-    feed.callbacks = callbacks;
     const current = feed;
+    // What this render made of the feed, committed with it: a render React does not commit
+    // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the
+    // pages' subscriptions go by, nor the list they keep on screen.
+    const rendered: { callbacks: Callbacks; shown: Shown | undefined } = { callbacks, shown: undefined };
     host.useLayoutEffect(() => {
       site.feed = current;
       if (site.draft === current) site.draft = undefined;
       return () => {};
     }, [site, current]);
+    host.useLayoutEffect(() => {
+      current.callbacks = rendered.callbacks;
+      if (rendered.shown) current.shown = rendered.shown;
+      return () => {};
+    }, [current, rendered]);
     host.useEffect(() => {
       site.mounted = true;
       activate(current);
@@ -626,20 +658,23 @@ export function createPages(host: PagesHost) {
       first.sent = stamp(result.data, clock);
     }
     const now = consistent(feed, callbacks);
+    const before = feed.shown;
+    let shown: Shown;
     if (now) {
-      const before = feed.shown;
       const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
         before.values.every((value, index) => value === now.values[index]);
-      if (!same) feed.shown = now;
-    } else if (feed.shown) {
-      feed.shown = repatched(feed, feed.shown, callbacks);
+      shown = same ? before : now;
+    } else if (before) {
+      shown = repatched(feed, before, callbacks);
+    } else {
+      // The first page is in, so the feed has been consistent at least with that page alone.
+      shown = {
+        values: [valueOf(feed, first, callbacks)],
+        hasMore: next(chainOf(feed, first, callbacks), first.param) !== undefined,
+        sources: [sourceOf(first)],
+      };
     }
-    // The first page is in, so the feed has been consistent at least with that page alone.
-    const shown = (feed.shown ??= {
-      values: [valueOf(feed, first, callbacks)],
-      hasMore: next(chainOf(feed, first, callbacks), first.param) !== undefined,
-      sources: [sourceOf(first)],
-    });
+    rendered.shown = shown;
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);
     const last = site.last;
     if (last && last.pages === shown.values && last.hasMore === shown.hasMore && last.loading === loading && last.error === feed.error) {

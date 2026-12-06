@@ -265,7 +265,7 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 
 | `Pages` | |
 |---|---|
-| first page | suspends; its error goes to the error boundary |
+| first page | suspends; partial data is shown (failed fields `null`), no data goes to the error boundary |
 | `loadMore()` | sets `loading`; resolves when the page is in or failed, never rejects; calls while loading share it |
 | a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
 | `error` clears | when `loadMore()` or `refetch(feed)` is called |

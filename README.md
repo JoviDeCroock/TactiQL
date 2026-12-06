@@ -148,7 +148,9 @@ query was started with, naming the operation, the argument and both values. It
 compares with the values as they were sent, so an input object changed in place
 afterwards counts as a change; a read off a copy of the data (`{ ...todo }`) is not
 checked. Inside a component that receives data it compares with the value the parent
-passed, or the default of its parameter when the parent left it out. A field
+passed, or the default of its parameter when the parent left it out; a component one
+query renders twice with different values is compared with the values passed where the
+data it reads came from. A field
 behind a condition that changed after the start (`show && q.todos(...)` with `show`
 turned on later) is missing from the response, and the guard says so. Build output is
 unchanged (same documents and ids, plain reads), and `setRuntimeGuard(false)` turns the
@@ -492,7 +494,7 @@ Values that live across renders (`useState`, `useRef`, `useContext`, store hooks
 What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
 
 - **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, apart from the writes the compiler sees, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies. In development a broken assumption throws at the read instead of fetching with stale values (see [the rules](#the-rules)).
-- **Code out of sight does not change what it is given.** The compiler sees assignments, `++`, `Object.assign`, `Object.defineProperty`, `Reflect.set`, array methods such as `push`, and what each call of a project function writes: under its parameters (rest parameters and `arguments` too), under `this` (the object a method is called on), and in bindings it reaches otherwise (a module-level object, a variable it captures), at the call. A write to an element (`items.forEach((item) => item.n++)`, `for (const item of items)`) is a write to the list. A function passed to a call runs as the callee runs it: an array method and a project function that calls it, right away; code out of sight, at any time. A function that is only defined or handed to a component (`onClick={() => { o.n++ }}`) has not run yet, but a value it changes cannot be an argument of a query in the same scope. A call into a function whose body the compiler cannot see (a library, a declaration) is assumed not to change its arguments.
+- **Code out of sight does not change what it is given.** The compiler sees assignments, `++`, `Object.assign`, `Object.defineProperty`, `Reflect.set`, array methods such as `push`, and what each call of a project function writes: under its parameters (rest parameters and `arguments` too), under `this` (the object a method is called on), and in bindings it reaches otherwise (a module-level object, a variable it captures), at the call. A write to an element (`items.forEach((item) => item.n++)`, `for (const item of items)`) is a write to the list. So is one through what a built-in hands back of what it was given: the target `Object.assign` and `Object.freeze`-like functions return, the members `Object.values` and `Object.entries` list, and the list or elements array methods return (`sort`, `find`, `at`, `filter`, `slice`, `values`, `entries`, ...); a slot of the new list itself (`copy[0] = other`) is its own. A function passed to a call runs as the callee runs it: an array method and a project function that calls it, right away; code out of sight, at any time. A function that is only defined or handed to a component (`onClick={() => { o.n++ }}`) has not run yet, but a value it changes cannot be an argument of a query in the same scope. A call into a function whose body the compiler cannot see (a library, a declaration) is assumed not to change its arguments.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
 ## Mutations and subscriptions
@@ -595,8 +597,8 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   otherwise.
 - Every field written in it is selected, so the server's answer replaces each one. When
   the mutation fails, the value is taken back and the call rejects; nothing is
-  refetched, so call `refetch(query)` if the failure may have changed something on the
-  server. When it succeeds, the server's values stay on
+  refetched unless the failure came with partial data ([the cache](#the-cache)), so call
+  `refetch(query)` if the failure may have changed something on the server. When it succeeds, the server's values stay on
   screen until each query has data from after the mutation, or data that agrees with it
   and no older request still on its way: a refetch that answers with data from before
   the mutation does not flash the old value back, and a query that has nothing newer
@@ -633,7 +635,10 @@ default document cache this means a query refetches after a mutation returns one
 types, even when the query's list came back empty and so had no `Todo` in it to go by.
 A mutation goes by the types in its result: one that fails, with no data, refetches
 nothing (urql would otherwise refetch every query of its types, every loaded page of a
-feed included).
+feed included). One that rejects with partial data (a field's resolver threw) still
+refetches the queries of the types in that data: urql's document cache invalidates by the
+typenames it finds in the response before the runtime rejects it. Graphcache writes the
+partial data instead and refetches nothing.
 
 ## Refetching
 
@@ -668,8 +673,11 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   stays. Only a query's first load throws to an error boundary.
 - A result with errors is a failure, also when it has partial data (a field's resolver
   threw): it never replaces data already on screen, whether it answers a refetch, new data
-  after a mutation, or a page. A first load with partial data shows it as urql hands it
-  out (the failed fields are `null`) and does not throw; a first load without data throws.
+  after a mutation, or a page. A first load is the exception, for `startQuery()` and a
+  feed's first page alike: with partial data it shows it as urql hands it out (the failed
+  fields are `null`, which the schema allows) and does not throw; without data it throws to
+  the error boundary. There is nothing on screen to keep, and a field that may be `null`
+  is one the component already handles.
 - Every mounted component that started the query refetches the request it has on screen
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while
@@ -755,11 +763,12 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
   (`flatMap`, `map`, passing an item to a component) select fields like reads of query
   data, and so do reads of a feed a hook returns.
-- The first page suspends, and its errors go to an error boundary. `loadMore()` does
-  not suspend: it sets `loading`, then `error` when the page fails (the pages stay; call
-  it again to retry), and resolves when the page is in or failed; it never rejects.
-  Calls while a page loads share it. A page with partial data (a field failed) is a page
-  that failed.
+- The first page suspends like a query's first load: without data it throws to an error
+  boundary, with partial data it shows it ([Refetching](#refetching) says why). `loadMore()`
+  does not suspend: it sets `loading`, then `error` when the page fails (the pages stay;
+  call it again to retry), and resolves when the page is in or failed; it never rejects.
+  Calls while a page loads share it. Any later page with partial data (a field failed) is
+  a page that failed.
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that

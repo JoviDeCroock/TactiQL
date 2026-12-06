@@ -99,6 +99,12 @@ export interface LinkResult {
    */
   bindings: Map<string, ReadonlyMap<string, ArgValue | undefined>>;
   /**
+   * Each specialization of a fragment with arguments, by printed name: the fragment it
+   * was made from and the values its arguments take there. When spreads pass different
+   * values, `bindings` has none for the fragment, and these tell them apart.
+   */
+  specialized: Map<string, { fragment: string; env: ReadonlyMap<string, ArgValue | undefined> }>;
+  /**
    * Every object type the response can contain, sorted. Caches use them to know which
    * results a mutation may change, even when a list came back empty.
    */
@@ -222,6 +228,8 @@ interface Specialization {
   readonly child: FragmentIR;
   /** Every argument value, in a form no two different sets of values share. */
   readonly signature: string;
+  /** The argument values themselves. */
+  readonly env: ReadonlyMap<string, ArgValue | undefined>;
   readonly fragment: FragmentIR;
   readonly uses: { set: SelectionSet; node: SpreadNode }[];
 }
@@ -568,6 +576,8 @@ class OperationLink {
       merged: [...this.mergedNames].filter((name) => !this.printedNames.has(name)).sort(),
       mergedInto: this.landings(),
       bindings: new Map([...this.envs].flatMap(([name, known]) => (known ? [[name, known.env] as const] : []))),
+      specialized: new Map([...this.specializations.values()].flatMap(({ child, env, fragment }) =>
+        this.linker.argumentsOf(child).length ? [[fragment.name, { fragment: child.name, env }] as const] : [])),
       typenames: this.typenames(inlineSet),
       problems: [...this.problems.values()],
     };
@@ -914,7 +924,7 @@ class OperationLink {
       let specialization = this.specializations.get(id);
       if (!specialization) {
         const fragment: FragmentIR = { ...child, arguments: [], set: createSelectionSet(child.on) };
-        specialization = { child, signature, fragment, uses: [] };
+        specialization = { child, signature, env: childEnv, fragment, uses: [] };
         this.specializations.set(id, specialization);
         fragment.set = this.inline(child.set, child, childEnv, [...stack, child.name]);
       }

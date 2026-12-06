@@ -137,7 +137,7 @@ export class Compiler implements AnalysisHost {
   private analyses = new Map<string, ModuleAnalysis | null>();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
-  private linkBindings = new WeakMap<LinkedOperation, LinkResult['bindings']>();
+  private linkBindings = new WeakMap<LinkedOperation, Pick<LinkResult, 'bindings' | 'specialized'>>();
   private linker!: Linker;
   private overlay = new Map<string, string>();
   private binders = new Map<string, Binders>();
@@ -655,7 +655,7 @@ export class Compiler implements AnalysisHost {
       diagnostics,
     };
     this.links.set(operation, linked);
-    this.linkBindings.set(linked, result.bindings);
+    this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
     return linked;
   }
 
@@ -702,7 +702,8 @@ export class Compiler implements AnalysisHost {
       if (!strip) artifact.document = linked.document;
       if (linked.typenames.length) artifact.typenames = linked.typenames;
       if (verify) {
-        const info = verifyInfo(linked.document, this.linkBindings.get(linked) ?? new Map());
+        const bound = this.linkBindings.get(linked);
+        const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized);
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;

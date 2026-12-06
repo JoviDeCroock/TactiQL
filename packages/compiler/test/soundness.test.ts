@@ -229,6 +229,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     );
     expect((await run('verify.ts', 'FragmentArgument', { n: 1 }, () => {})).value).toBe(1);
     expect((await run('verify.ts', 'FragmentLiteral')).value).toBe(2);
+    // Spread twice with different values: against the spread the data is under.
+    expect((await run('verify.ts', 'FragmentTwice', { a: 1, b: 3 }, () => {})).value).toEqual([1, 3]);
+    await expect(run('verify.ts', 'FragmentTwice', { a: 1, b: 3 }, (o: { a: number }) => void o.a++)).rejects.toThrow(
+      /at todo_\w+ with first = 2, but verify_FragmentTwiceQuery was started with \$a = 1 for it/,
+    );
+    await expect(run('verify.ts', 'FragmentTwice', { a: 1, b: 3 }, (o: { b: number }) => void o.b--)).rejects.toThrow(
+      /at todo_\w+ with first = 2, but verify_FragmentTwiceQuery was started with \$b = 3 for it/,
+    );
     // A guard that changed: the field is not in the response, and the message says why.
     await expect(run('verify.ts', 'Guarded', { show: false }, touch)).rejects.toThrow(
       /selects it only under a condition, and verify_GuardedQuery was started with \$\w+ = false/,
@@ -290,6 +298,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(names).toContain('import { verifyArguments as $nogqlVerify$1 }');
     expect(names).toContain('let $nogqlReceiver$1;const $nogql_verifyNames_CollidesQuery$1 = ');
     expect(names).toContain('($nogql_param$1: string | null = null) => [{ after: $nogql_param$1 }, $nogql_param$1]');
+    // Spelled with Unicode escapes, they are the same names.
+    expect((await run('verifyEscapedNames.ts', 'Escaped')).value).toBe(1 + 40 + 1);
+    const escaped = compile('verifyEscapedNames.ts', true).code!;
+    expect(escaped).toContain('import { verifyArguments as $nogqlVerify$1 }');
+    expect(escaped).toContain('let $nogqlReceiver$1;');
   });
 
   it('sees writes through setters, constructor-stored fields, parameter defaults and callbacks a helper returns', async () => {
@@ -350,6 +363,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
     expect(reads).toHaveLength(6);
     expect(errors('staleReproducers.ts')).toEqual(reads);
+  });
+
+  it('sees writes through what built-ins return or yield of what they were given, and not through what they make anew', async () => {
+    const source = readFileSync(file('builtinAliasesErrors.ts'), 'utf8').split('\n');
+    // Each function, by name, and the line of its read.
+    const reads = source.flatMap((line, index) => {
+      const at = line.indexOf('q.todos({ limit: ');
+      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
+    });
+    const functions = source.filter((line) => line.startsWith('export function')).map((line) => /function (\w+)/.exec(line)![1]);
+    expect(functions).toEqual([
+      'AssignReturned', 'AssignAlias', 'SealReturned', 'EntriesLoop', 'EntriesIndexed', 'ValuesLoop', 'ValuesIndexed',
+      'Find', 'AtAlias', 'FilterIndexed', 'SliceLoop', 'ListEntriesLoop', 'SortedChain', 'AssignedLater',
+    ]);
+    expect(reads).toHaveLength(functions.length);
+    expect(errors('builtinAliasesErrors.ts')).toEqual(reads);
+    const items = () => ({ items: [{ n: 1 }, { n: 2 }] });
+    expect((await run('builtinAliases.ts', 'OwnSlot', items())).value).toEqual([1, 5]);
+    expect((await run('builtinAliases.ts', 'OwnPair', { item: { n: 2 } })).value).toEqual([2, 5]);
+    expect((await run('builtinAliases.ts', 'ReadOnly', { item: { n: 2 } })).value).toEqual([2, 6]);
   });
 
   it('sees writes along every syntactic axis: dotted or bracket, object or array pattern, direct, alias or returned, call or new, sync or async', async () => {

@@ -88,6 +88,14 @@ export function FragmentArgument(p: { n: number }, touch: (o: { n: number }) => 
   return countComments(todo, p.n);
 }
 
+// One fragment spread twice with different values: each read is checked against the
+// value of the spread its data is under.
+export function FragmentTwice(p: { a: number; b: number }, touch: (o: { a: number; b: number }) => void) {
+  const q = startQuery();
+  touch(p);
+  return [countComments(q.todo({ id: '1' })!, p.a), countComments(q.todo({ id: '2' })!, p.b)];
+}
+
 export function FragmentLiteral() {
   const todo = startQuery().todo({ id: '1' })!;
   return countComments(todo, 2);

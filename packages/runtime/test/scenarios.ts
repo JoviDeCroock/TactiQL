@@ -57,6 +57,8 @@ export function createServer(count = 7) {
     failIf: (_variables: Record<string, unknown>) => false,
     /** The resolver of `text` throws for the first and third todo: a result with data and errors. */
     partialFailure: false,
+    /** The resolver of `text` throws in mutations: a mutation that rejects with partial data. */
+    mutationTextFailure: false,
     /** Milliseconds each response takes, by request number. */
     delay: (_request: number, _variables: Record<string, unknown>) => 5,
     /** Changes every todo's text: a refetch shows it. */
@@ -103,6 +105,9 @@ export function createServer(count = 7) {
       rootValue,
       variableValues: variables,
       fieldResolver(source, args, context, info) {
+        if (mutation && server.mutationTextFailure && info.parentType.name === 'Todo' && info.fieldName === 'text') {
+          throw new Error('Mutation text failed');
+        }
         if (server.partialFailure && info.parentType.name === 'Todo' && info.fieldName === 'text' && source === server.todos[0]) {
           throw new Error('Text resolver failed');
         }
@@ -342,6 +347,20 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
     await sleep(50);
     expect(view.text()).toBe('t1,t2t1,t2');
+  });
+
+  it('mounts three readers of one query with a client without a cache under separate boundaries', async () => {
+    const server = createServer();
+    const readers = ['a', 'b', 'c'].map((key) => boundary(key, h(Todos, { limit: 2 })));
+    view.render(app(server.client(false), readers));
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
+    await sleep(50);
+    const mounted = server.requests.length;
+    await sleep(100);
+    expect(view.text()).toBe('t1,t2t1,t2t1,t2');
+    expect(server.requests).toHaveLength(mounted);
+    // Without a cache each hook that subscribes sends the request once more; none repeats.
+    expect(mounted).toBeLessThanOrEqual(readers.length + 1);
   });
 
   it('refetches two mounted readers of one query with one request', async () => {
@@ -677,6 +696,43 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe(',t2,'));
   });
 
+  it('a mutation that rejects with partial data refetches the queries of its types (urql\'s document cache)', async () => {
+    const server = createServer();
+    server.mutationTextFailure = true;
+    let remove!: () => Promise<unknown>;
+    const artifact = { ...removeMutation, document: 'mutation RemoveMutation($id: ID!) { removeTodo(id: $id) { __typename id text } }' };
+    function Remover() {
+      const mutate = startMutation();
+      remove = () => mutate(artifact, 'removeTodo', { id: 't1' });
+      return null;
+    }
+    start(server, [h(Todos, { key: 'q', limit: 2 }), h(Remover, { key: 'm' })]);
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    server.requests.length = 0;
+    await expect(remove()).rejects.toThrow('Mutation text failed');
+    await until(() => expect(view.text()).toBe('t2,t3'));
+    expect(server.requests.map((request) => request.operation)).toEqual(['RemoveMutation', 'TodosQuery']);
+  });
+
+  it('a first page with partial data shows it and does not throw, like a query', async () => {
+    const server = createServer();
+    server.partialFailure = true;
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe(',t2 +'));
+    await sleep(30);
+    expect(view.text()).toBe(',t2 +');
+    // Later pages with partial data are pages that failed.
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe(',t2 + !'));
+  });
+
+  it('a first page without data goes to the error boundary', async () => {
+    const server = createServer();
+    server.fail = 1;
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toContain('error: [GraphQL] The server is down'));
+  });
+
   it('keeps an offset feed contiguous if loadMore overlaps a refetch', async () => {
     const server = createServer();
     start(server, h(List, null));
@@ -689,9 +745,10 @@ export function scenarios(view: View, bindings: Bindings): void {
     const refreshed = refetch(seen.feed);
     await until(() => expect(server.requests).toHaveLength(1));
     const more = seen.feed!.loadMore();
-    await more;
+    // The page loadMore asked for answers first; it is shown only against the refetched pages.
+    await until(() => expect(server.responses).toBe(2 + 1));
     server.todos.unshift({ id: 't0', text: 't0' });
-    await refreshed;
+    await Promise.all([refreshed, more]);
     await until(() => expect(seen.feed!.loading).toBe(false));
     await sleep(50);
     expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
@@ -706,6 +763,43 @@ export function scenarios(view: View, bindings: Bindings): void {
     await expect(refetch(seen.query)).rejects.toMatchObject({ name: 'CombinedError' });
     await sleep(50);
     expect(view.text()).toBe('t1,t2');
+  });
+
+  for (const [name, Component, key, first, third] of [['offset', List, 'offset', 0, 4], ['cursor', Feed, 'after', null, 't4']] as const) {
+    it(`loadMore during a refetch resolves once its page is shown (${name} feed)`, async () => {
+      const server = createServer();
+      start(server, h(Component, null));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      server.requests.length = 0;
+      server.delay = (_number, vars) => (vars[key] === first ? 150 : 5);
+      const refreshed = refetch(seen.feed);
+      await until(() => expect(server.requests.some(({ variables }) => variables[key] === first)).toBe(true));
+      let shown: string | undefined;
+      const more = seen.feed!.loadMore().then(() => void (shown = view.text()));
+      await until(() => expect(server.requests.some(({ variables }) => variables[key] === third)).toBe(true));
+      await sleep(40);
+      // The third page answered, but the refetched pages before it are not in yet.
+      expect(shown).toBeUndefined();
+      expect(seen.feed!.loading).toBe(true);
+      await Promise.all([more, refreshed]);
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4,t5,t6 +'));
+      expect(seen.feed!.loading).toBe(false);
+    });
+  }
+
+  it('loadMore during a refetch that fails resolves with the list as it was', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.delay = (_number, vars) => (vars.offset === 0 ? 60 : 5);
+    server.failIf = (vars) => vars.offset === 0;
+    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    const more = seen.feed!.loadMore();
+    expect(await refreshed).toBe('rejected');
+    await more;
+    expect(view.text()).toBe('t1,t2 +');
   });
 
   it('treats a partially failed later page as a failed loadMore', async () => {
@@ -776,6 +870,35 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1,t2 +t1,t2,t3,t4 +'));
   });
 
+  // Identical feeds mounting together share the first page's request: a call site never
+  // starts a request again for what it asked for before the result came in. A request
+  // that starts over when another reader takes the result would loop.
+  for (const cache of [true, false]) {
+    for (const layout of ['one boundary', 'separate boundaries'] as const) {
+      for (const count of [2, 3]) {
+        for (const strict of view.StrictMode ? [false, true] : [false]) {
+          it(`mounts ${count} identical feeds, ${cache ? 'with' : 'without'} a cache, under ${layout}${strict ? ', in StrictMode' : ''}`, async () => {
+            const server = createServer();
+            const feeds = Array.from({ length: count }, (_, index) =>
+              layout === 'one boundary' ? h(Feed, { key: String(index) }) : boundary(String(index), h(Feed, null)),
+            );
+            const tree = app(server.client(cache), feeds);
+            view.render(strict ? h(view.StrictMode, null, tree) : tree);
+            await until(() => expect(view.text()).toBe('t1,t2 +'.repeat(count)));
+            await sleep(50);
+            const mounted = server.requests.length;
+            await sleep(100);
+            expect(view.text()).toBe('t1,t2 +'.repeat(count));
+            expect(server.requests).toHaveLength(mounted);
+            // The request the feeds suspend on, and without a cache the one the page's
+            // subscription sends when it opens (urql shares it between the feeds).
+            expect(mounted).toBe(cache ? 1 : 2);
+          });
+        }
+      }
+    }
+  }
+
   if (view.StrictMode) it('keeps pages mounted and refetchable under React StrictMode', async () => {
     const server = createServer();
     start(server, h(view.StrictMode, null, h(Feed, null)));
@@ -832,4 +955,50 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1', 't']);
   });
 
+  // The transition changes only what the second callback captures, so the feed stays the
+  // same; the callbacks of the render that has not committed must not reach it.
+  if (view.transition) it('refetches a feed with the callbacks committed while a transition changing them is pending', async () => {
+    const server = createServer();
+    const client = server.client();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let ready = false;
+    let narrowRenders = 0;
+    function Sibling({ narrow }: { narrow: boolean }) {
+      if (narrow && !ready) throw held;
+      return null;
+    }
+    function Capped({ narrow }: { narrow: boolean }) {
+      if (narrow) narrowRenders++;
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset, limit: 2 }, offset],
+        (query) => (query as { todoList: Todo[] }).todoList,
+        (page, offset) => (!narrow && (page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+      );
+      seen.feed = feed as Pages<unknown>;
+      return h('p', null, feed.pages.flat().map((todo) => todo.text).join(','));
+    }
+    const tree = (narrow: boolean) => app(client, [h(Capped, { key: 'feed', narrow }), h(Sibling, { key: 'sibling', narrow })]);
+    view.render(tree(false));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+    const committed = seen.feed;
+    server.requests.length = 0;
+    view.transition!(() => view.render(tree(true)));
+    await until(() => expect(narrowRenders).toBeGreaterThan(0));
+    expect(view.text()).toBe('t1,t2,t3,t4');
+    server.revise('!');
+    try {
+      await refetch(committed);
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+      expect(server.requests.map(({ variables }) => variables.offset)).toEqual([0, 2]);
+    } finally {
+      ready = true;
+      release();
+    }
+    // Once the transition commits, its callback cuts the list after the first page.
+    await until(() => expect(view.text()).toBe('t1!,t2!'));
+  });
 }
