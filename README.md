@@ -458,8 +458,8 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 
 | `Pages` | |
 |---|---|
-| first page | suspends; its error goes to the error boundary |
-| `loadMore()` | sets `loading`; resolves when the page is in or failed, never rejects; calls while loading share it |
+| first page | suspends; its error goes to the error boundary, and a reset boundary asks again |
+| `loadMore()` | sets `loading`; resolves when the page is in or failed (or one before it failed), never rejects; calls while loading share it |
 | a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
 | `error` clears | when `loadMore()` or `refetch(feed)` is called |
 | `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
@@ -670,7 +670,8 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   render; a variable read before the `await` keeps its old value: after
   `await refetch(query)`, `query` is still the data of the render that called it.
 - When it fails, the promise rejects with urql's `CombinedError` and the last good data
-  stays. Only a query's first load throws to an error boundary.
+  stays. Only a query's first load throws to an error boundary; resetting the boundary (or
+  mounting the component again) sends the request again.
 - A result with errors is a failure, also when it has partial data (a field's resolver
   threw): it never replaces data already on screen, whether it answers a refetch, new data
   after a mutation, or a page. A first load is the exception, for `startQuery()` and a
