@@ -2,6 +2,7 @@ import { Window } from 'happy-dom';
 import { describe } from 'vitest';
 import { scenarios, type View } from './scenarios.ts';
 import { verifyScenarios } from './verify-scenarios.ts';
+import { policyScenarios } from './policy.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -45,4 +46,8 @@ describe('refetch and startPages (Preact)', () => {
 
 describe('the development check of hoisted arguments (Preact)', () => {
   verifyScenarios(view, bindings);
+});
+
+describe('QueryBoundary, skipping, polling, keepPrevious, useAction and hydration (Preact)', () => {
+  policyScenarios(view, bindings);
 });

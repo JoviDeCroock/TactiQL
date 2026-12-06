@@ -149,6 +149,13 @@ const fromNetwork = (result: OperationResult): boolean => {
  * One context per artifact, request policy and Suspense mode: urql restarts a query
  * whose context object changes.
  */
+/**
+ * Clients on which a query committed. Before that, urql's cache holds only what server
+ * rendering put there (urql's `ssrExchange` restores it), so a first render that finds data
+ * in it is hydrating what the server rendered.
+ */
+const committed = new WeakSet<Client>();
+
 const queryContexts = new WeakMap<OperationArtifact, Map<string, Partial<OperationContext>>>();
 
 function queryContext(artifact: OperationArtifact, requestPolicy?: QueryOptions['requestPolicy'], suspense = true): Partial<OperationContext> {
@@ -194,6 +201,12 @@ interface QuerySite {
   /** The latest result of the request on screen, and whether it is being refreshed. */
   last: object | undefined;
   loading: boolean;
+  /**
+   * The request the call site mounted with while its client was hydrating (no query on it
+   * had committed yet): `cache-and-network` reads it as `cache-first`. Cleared when the
+   * variables change.
+   */
+  hydrating: number | undefined;
   /** What was handed out of `good`: the data with any optimistic overlays applied. */
   handed: unknown;
   /** Renders the call site again, when overlays change what it shows. */
@@ -307,6 +320,25 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * there is no hook. Suspends (throws a promise) until it is there; every call site
    * waiting for one request shares it.
    */
+  /**
+   * Failures of urql's hook that went to an error boundary. The renders of that moment
+   * (React retrying at once, siblings under one boundary) see the failure again; after
+   * that, the hook handing it back means the boundary was reset or the tree mounted again,
+   * and the request is asked for anew.
+   */
+  const thrownBefore = new WeakSet<object>();
+  const throwing = (client: Client, key: number, result: object) => {
+    if (throwingNow.has(result) || thrownBefore.has(result)) return;
+    throwingNow.add(result);
+    queueMicrotask(() => {
+      throwingNow.delete(result);
+      thrownBefore.add(result);
+      // A request `awaitResult` started for it answered too: a later render asks again.
+      release(client, key);
+    });
+  };
+  const throwingNow = new Set<object>();
+
   const awaitResult = (
     client: Client,
     query: DocumentInput,
@@ -543,12 +575,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const partial = !!options?.partial;
       const keep = !!options?.keepPrevious;
       const skipped = skippedBy(artifact, variables);
-      // With `keepPrevious` urql's hook must not suspend for new variables: the call site
-      // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
-      const context = queryContext(artifact, options?.requestPolicy, keep ? false : (hooks.suspense ?? true));
       const { key } = createRequest(query, variables);
-      // A skipped query keeps its hook, paused: hooks are called in the same order every render.
-      const [result] = hooks.useQuery({ query, variables, context, pause: skipped });
       const [, setVersion] = hooks.useState(() => 0);
       const [site] = hooks.useState<QuerySite>(() => ({
         live: false,
@@ -558,12 +585,25 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         empty: undefined,
         last: undefined,
         loading: false,
+        hydrating: committed.has(client) ? undefined : key,
         handed: undefined,
         update: () => setVersion((version) => version + 1),
       }));
+      if (site.hydrating !== key) site.hydrating = undefined;
+      // Hydrating, the data the server rendered with is not fetched again: `cache-and-network`
+      // reads the cache first. Without server rendering the cache is empty at that point, so
+      // the query is sent either way.
+      let policy = options?.requestPolicy;
+      if (policy === 'cache-and-network' && site.hydrating !== undefined) policy = 'cache-first';
+      // With `keepPrevious` urql's hook must not suspend for new variables: the call site
+      // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
+      const context = queryContext(artifact, policy, keep ? false : (hooks.suspense ?? true));
+      // A skipped query keeps its hook, paused: hooks are called in the same order every render.
+      const [result] = hooks.useQuery({ query, variables, context, pause: skipped });
       const request: Fetch | undefined = skipped ? undefined : { artifact, client, query, variables, key, context };
       // `refetch` acts on what is on screen: the request is registered when the render commits.
       useLayoutEffect(() => {
+        committed.add(client);
         site.live = true;
         site.request = request;
         return () => void (site.live = false);
@@ -637,7 +677,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // and another call site waiting for the same request may have taken it since; asking
         // again would start the request over, and then that call site the same.
         good = had;
-      } else if (result.operation?.key !== key || (!had && result.stale && fails(result))) {
+      } else if (result.operation?.key !== key || (!had && fails(result) && (result.stale || thrownBefore.has(result)))) {
+        // A failure handed back is one an error boundary had: urql replays it to every new
+        // reader while its hook holds it, so the request is asked for on the network.
+        const again = result.operation?.key === key;
         const previous = site.good ?? site.shown;
         const cached = keep && previous && sameShape(artifact, previous.variables, variables) ? readCached(client, query, variables, context) : undefined;
         if (keep && previous && !cached && sameShape(artifact, previous.variables, variables)) {
@@ -652,7 +695,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           // Outside Suspense mode the hook has no result at all until the request is in.
           // A failure handed out again, marked stale, is the failure of an earlier mount (the
           // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
-          const awaitedResult = cached ?? awaitResult(client, query, variables, key, context);
+          const awaitedResult = cached ?? awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context);
           if (fails(awaitedResult)) throw queryError(artifact, query, awaitedResult.error!);
           good = snapshot(awaitedResult);
         }
@@ -662,6 +705,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         good = had;
       } else if (fails(result)) {
         // A first load that failed goes to the error boundary, also with partial data.
+        throwing(client, key, result);
         throw queryError(artifact, query, result.error!);
       } else {
         good = had && had.data === result.data ? had : snapshot(result);
@@ -790,7 +834,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         site.action = action as never;
         return () => {};
       }, [site, action]);
-      hooks.useEffect(() => {
+      // Mounted as the render commits, so a handler called right after sees it.
+      useLayoutEffect(() => {
         site.mounted = true;
         return () => void (site.mounted = false);
       }, [site]);
