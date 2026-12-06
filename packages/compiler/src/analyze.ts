@@ -520,7 +520,7 @@ function memo<T>(get: () => T): () => T {
 const fileIds = new Map<string, number>();
 /** By source file object: reading `fileName` decodes it from the file's buffer each time. */
 const fileIdOf = new WeakMap<Ast.SourceFile, number>();
-const keyOf = (node: Ast.Node): string => {
+const fileIdOfNode = (node: Ast.Node): number => {
   const file = node.getSourceFile();
   let id = fileIdOf.get(file);
   if (id === undefined) {
@@ -529,15 +529,17 @@ const keyOf = (node: Ast.Node): string => {
     if (id === undefined) fileIds.set(name, (id = fileIds.size));
     fileIdOf.set(file, id);
   }
-  return `${id}:${node.pos}:${node.end}:${node.kind}`;
+  return id;
 };
+const keyOf = (node: Ast.Node): string => `${fileIdOfNode(node)}:${node.pos}:${node.end}:${node.kind}`;
 
 /** Identities of a symbol's declarations, comparable between modules of one program. */
 const declarationKeys = (symbol: Sync.Symbol): string[] =>
   symbol.declarations.map((declaration) => `${declaration.path}:${declaration.index}`);
 
-const same = (a: Ast.Node | undefined, b: Ast.Node | undefined): boolean =>
-  !!a && !!b && a.pos === b.pos && a.end === b.end && a.kind === b.kind;
+/** The same node: nodes of two files can share a span. */
+export const same = (a: Ast.Node | undefined, b: Ast.Node | undefined): boolean =>
+  !!a && !!b && a.pos === b.pos && a.end === b.end && a.kind === b.kind && fileIdOfNode(a) === fileIdOfNode(b);
 
 const within = (node: Ast.Node, container: Ast.Node): boolean =>
   node.pos >= container.pos && node.end <= container.end;
@@ -658,6 +660,8 @@ export class ModuleAnalysis {
   private ran = false;
   private types = new Map<string, Sync.Type>();
   private signatures = new Map<string, Sync.Signature>();
+  /** Whether the symbols of all callees were fetched (see `callersOf`). */
+  private calleesFetched = false;
   private symbols = new Map<string, Sync.Symbol | null>();
   private values = new Map<string, Value>();
   private resolving = new Set<string>();
@@ -5563,8 +5567,7 @@ export class ModuleAnalysis {
    */
   private callsFunction(call: Ast.CallExpression, fn: FnNode): boolean {
     if (this.isDirectCall(call, fn)) return true;
-    const file = fn.getSourceFile().fileName;
-    return !!this.calledFunctions(call.expression)?.some((other) => same(other, fn) && other.getSourceFile().fileName === file);
+    return !!this.calledFunctions(call.expression)?.some((other) => same(other, fn));
   }
 
   /**
@@ -5575,7 +5578,7 @@ export class ModuleAnalysis {
    * Only syntax the hook's module follows back from the function is accepted, so both
    * agree on which calls read its data.
    */
-  private calledFunctions(expression: Ast.Node, depth = 0): FnNode[] | undefined {
+  calledFunctions(expression: Ast.Node, depth = 0): FnNode[] | undefined {
     if (depth > 6) return undefined;
     const k = this.kind;
     const node = this.skipOuter(expression);
@@ -5638,7 +5641,7 @@ export class ModuleAnalysis {
       const initializer = (declaration as Ast.VariableDeclaration).initializer;
       target = initializer && this.skipOuter(initializer);
     }
-    return !!target && same(target, fn) && target.getSourceFile().fileName === fn.getSourceFile().fileName;
+    return same(target, fn);
   }
 
   /**
@@ -5647,6 +5650,28 @@ export class ModuleAnalysis {
    * than once. Only syntax goes into it, so both modules compute the same name in any
    * order. Undefined when the call is not direct.
    */
+  /**
+   * The calls of this module that run `fn` the way `consumerBase` accepts, with their
+   * consumer base names, in source order.
+   */
+  callersOf(fn: FnNode): { base: string; start: number }[] {
+    const k = this.kind;
+    const calls = this.prepare().calls.filter((call): call is Ast.CallExpression => call.kind === k.CallExpression);
+    if (!this.calleesFetched) {
+      this.calleesFetched = true;
+      this.prefetchSymbols(calls.flatMap((call) => {
+        const name = this.nameNodeOf(call.expression);
+        return name ? [name] : [];
+      }));
+    }
+    const out: { base: string; start: number }[] = [];
+    for (const call of calls) {
+      const base = this.consumerBase(call, fn);
+      if (base) out.push({ base, start: call.pos });
+    }
+    return out;
+  }
+
   consumerBase(call: Ast.CallExpression, fn: FnNode): string | undefined {
     if (!this.callsFunction(call, fn)) return undefined;
     const callee = this.skipOuter(call.expression);

@@ -5,6 +5,7 @@ import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
+  same,
   type AnalysisHost,
   type Binders,
   type Consumer,
@@ -13,6 +14,7 @@ import {
   type FunctionWrites,
   type Returned,
 } from './analyze.ts';
+import { CallerIndex, DEFAULT_READ } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
@@ -119,6 +121,11 @@ export class Compiler implements AnalysisHost {
   private overlay = new Map<string, string>();
   private binders = new Map<string, Binders>();
   private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
+  /** Kept across snapshots: unchanged files are not tokenized again. */
+  private readonly callers = new CallerIndex();
+  private indexFresh = false;
+  private consumers = new Map<string, readonly Consumer[]>();
+  private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
 
   private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
     this.config = config;
@@ -157,6 +164,9 @@ export class Compiler implements AnalysisHost {
     this.links.clear();
     this.binders.clear();
     this.callSites.clear();
+    this.consumers.clear();
+    this.exportTables.clear();
+    this.indexFresh = false;
     this.keyFields.clear();
     this.linker = new Linker({
       schema: this.schema.schema,
@@ -267,87 +277,140 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(fn.getSourceFile().fileName)?.functionWrites(fn) ?? { parameters: [], self: [], outer: [], callbacks: [] };
   }
 
+  /**
+   * The direct calls of a function across the project, each named by its caller's module
+   * (`ModuleAnalysis.consumerBase` alone decides whether a call runs it). Only modules
+   * that can name the function are asked: those whose text holds a name it is visible
+   * under (its own, or one a module exports it as, found through export tables), and,
+   * where a module exports it as `default` or `export =`, the modules importing that one
+   * and those reading a `.default` property. See `CallerIndex` for why that is all of them.
+   */
   consumersOf(fn: FnNode): readonly Consumer[] {
     const k = this.backend.ast.SyntaxKind;
-    // Call sites are found by declaration: the function itself, or the const it is assigned to.
-    let declaration: Ast.Node | undefined = fn;
-    if (fn.kind === k.ArrowFunction || fn.kind === k.FunctionExpression) {
+    // Callers are found by declaration: the function itself, or the const it is assigned to.
+    let name: string | undefined;
+    // A computed method name (`[key]() {}`) may be any name: every module is a candidate.
+    let anyName = false;
+    if (fn.kind === k.FunctionDeclaration || fn.kind === k.MethodDeclaration) {
+      // An unnamed function is a default export, found through export tables; a private
+      // method (`#use`) is only called in its own class.
+      const named = fn.name;
+      if (named && (named.kind === k.Identifier || named.kind === k.StringLiteral || named.kind === k.NumericLiteral)) name = (named as Ast.Identifier).text;
+      else if (named && named.kind === k.ComputedPropertyName) anyName = true;
+    } else {
       let node = fn.parent;
       while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
-      declaration = node && node.kind === k.VariableDeclaration ? node : undefined;
+      if (!node || node.kind !== k.VariableDeclaration) return [];
+      const variable = node as Ast.VariableDeclaration;
+      name = variable.name.kind === k.Identifier ? (variable.name as Ast.Identifier).text : undefined;
     }
-    if (!declaration) return [];
-    const calls = new Map<string, Ast.CallExpression>();
-    this.callsThrough(declaration, undefined, calls, 0);
+    const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${fn.kind}`;
+    const cached = this.consumers.get(key);
+    if (cached) return cached;
+
+    const index = this.callerIndex();
+    const names = new Set<string>();
+    const visited = new Set<string>();
+    const queue: string[] = [];
+    const visit = (file: string) => {
+      if (visited.has(file)) return;
+      visited.add(file);
+      queue.push(file);
+    };
+    const addName = (named: string) => {
+      if (names.has(named)) return;
+      names.add(named);
+      for (const file of index.filesWith(named)) visit(file);
+    };
+    visit(fn.getSourceFile().fileName);
+    if (name !== undefined) addName(name);
+    if (anyName) for (const file of index.allFiles()) visit(file);
     const found = new Map<string, Consumer & { start: number }>();
-    for (const call of calls.values()) {
+    while (queue.length) {
+      const file = queue.pop()!;
+      for (const entry of this.exportsOf(file)) {
+        if (!this.denotes(entry.declaration, fn)) continue;
+        if (entry.name === 'default' || entry.name === 'export=') {
+          const importers = entry.module !== undefined ? index.importersOfSpecifier(entry.module) : index.importersOf(file);
+          for (const importer of importers) visit(importer);
+          for (const reader of index.filesWith(DEFAULT_READ)) visit(reader);
+        } else {
+          addName(entry.name);
+        }
+      }
       // The caller's module decides whether it reads through the call, and names it.
-      const analysis = this.analysisOf(call.getSourceFile().fileName);
-      const base = analysis?.consumerBase(call, fn);
-      if (analysis && base) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start: call.pos });
+      const analysis = this.analysisOf(file);
+      if (!analysis) continue;
+      for (const { base, start } of analysis.callersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
     }
-    // Spreads print in the order they are added: keep it independent of the language service.
-    return [...found.values()]
+    // Spreads print in the order they are added: keep it independent of the search order.
+    const consumers = [...found.values()]
       .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start))
       .map(({ file, base }) => ({ file, base }));
+    this.consumers.set(key, consumers);
+    return consumers;
+  }
+
+  /** Whether a declaration a module exports is `fn`, or a `const` holding it as callers follow one (see `calledFunctions`). */
+  private denotes(declaration: Ast.Node, fn: FnNode): boolean {
+    if (same(declaration, fn)) return true;
+    const k = this.backend.ast.SyntaxKind;
+    if (declaration.kind !== k.VariableDeclaration) return false;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    if (!initializer) return false;
+    const analysis = this.analysisOf(declaration.getSourceFile().fileName);
+    return !!analysis?.calledFunctions(initializer)?.some((other) => same(other, fn));
   }
 
   /**
-   * The calls of what a declaration declares (or of its property `property`): by name,
-   * and through what `ModuleAnalysis.calledFunctions` follows: a `const` it initializes,
-   * a property of a `const` object literal, either branch of a conditional.
+   * What a module makes visible to other modules, by name: its exports (aliases
+   * resolved to their declarations), those of the ambient modules it declares (`module`
+   * is their name), and for a script, its top-level declarations, which are global.
    */
-  private callsThrough(declaration: Ast.Node, property: string | undefined, out: Map<string, Ast.CallExpression>, depth: number): void {
-    if (depth > 6) return;
+  private exportsOf(file: string): readonly { name: string; declaration: Ast.Node; module?: string }[] {
+    const known = this.exportTables.get(file);
+    if (known) return known;
     const k = this.backend.ast.SyntaxKind;
-    // Only a key written as a literal (`R['useData']`) names it in syntax, as the caller's module requires.
-    const literalKey = (key: Ast.Node) =>
-      key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral ? (key as Ast.StringLiteral).text : undefined;
-    for (const usage of this.languageService.getSignatureUsage(declaration)) {
-      const call = usage.call?.resolve();
-      if (property === undefined && call?.kind === k.CallExpression) {
-        out.set(`${call.getSourceFile().fileName}:${call.pos}:${call.end}`, call as Ast.CallExpression);
-        continue;
+    const { SymbolFlags } = this.backend.sync;
+    const table: { name: string; declaration: Ast.Node; module?: string }[] = [];
+    const addExports = (owner: Ast.Node, module: string | undefined) => {
+      const symbol = this.checker.getSymbolOfNode(owner);
+      if (!symbol) return;
+      for (const exported of this.checker.getExportsOfModule(symbol)) {
+        const target = exported.flags & SymbolFlags.Alias ? this.facts.aliased(exported) : exported;
+        for (const handle of target.declarations) {
+          const declaration = handle.resolve();
+          if (declaration) table.push(module === undefined ? { name: exported.name, declaration } : { name: exported.name, declaration, module });
+        }
       }
-      let node = usage.name.resolve() as Ast.Node | undefined;
-      if (!node) continue;
-      // `R.useData`, `R['useData']`: the namespace member (or key) names it.
-      if (node.parent?.kind === k.ElementAccessExpression && (node.parent as Ast.ElementAccessExpression).argumentExpression === node) node = node.parent;
-      else if (node.parent?.kind === k.PropertyAccessExpression && (node.parent as Ast.PropertyAccessExpression).name === node) node = node.parent;
-      let pending = property;
-      for (;;) {
-        const parent: Ast.Node | undefined = node.parent;
-        if (!parent) break;
-        const outer = parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression ||
-          parent.kind === k.NonNullExpression || parent.kind === k.TypeAssertionExpression;
-        const branch = parent.kind === k.ConditionalExpression && (parent as Ast.ConditionalExpression).condition !== node;
-        const member = pending !== undefined && (parent as Ast.PropertyAccessExpression).expression === node && (
-          (parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name.text === pending) ||
-          (parent.kind === k.ElementAccessExpression && literalKey((parent as Ast.ElementAccessExpression).argumentExpression) === pending));
-        if (!outer && !branch && !member) break;
-        if (member) pending = undefined;
-        node = parent;
-      }
-      const parent = node.parent;
-      if (!parent) continue;
-      if (pending === undefined && parent.kind === k.CallExpression && (parent as Ast.CallExpression).expression === node) {
-        out.set(`${parent.getSourceFile().fileName}:${parent.pos}:${parent.end}`, parent as Ast.CallExpression);
-      } else if (parent.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === node) {
-        // `const use = useViewer`: calls of `use`. The caller's module checks it is a `const`.
-        this.callsThrough(parent, pending, out, depth + 1);
-      } else if (pending === undefined && (parent.kind === k.ShorthandPropertyAssignment ||
-          (parent.kind === k.PropertyAssignment && (parent as Ast.PropertyAssignment).initializer === node))) {
-        // `const hooks = { useViewer }`: calls of `hooks.useViewer`.
-        const name = (parent as Ast.PropertyAssignment).name;
-        let object: Ast.Node = parent.parent;
-        while (object.parent && (object.parent.kind === k.ParenthesizedExpression || object.parent.kind === k.AsExpression ||
-          object.parent.kind === k.SatisfiesExpression)) object = object.parent;
-        const holder = object.parent;
-        if (name.kind === k.Identifier && holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).initializer === object) {
-          this.callsThrough(holder, (name as Ast.Identifier).text, out, depth + 1);
+    };
+    const sourceFile = this.program.getSourceFile(file);
+    if (sourceFile) {
+      const isModule = !!sourceFile.externalModuleIndicator;
+      if (isModule) addExports(sourceFile, undefined);
+      for (const statement of sourceFile.statements) {
+        if (statement.kind === k.ModuleDeclaration && (statement as Ast.ModuleDeclaration).name.kind === k.StringLiteral) {
+          addExports(statement, ((statement as Ast.ModuleDeclaration).name as Ast.StringLiteral).text);
+        } else if (!isModule && statement.kind === k.FunctionDeclaration && (statement as Ast.FunctionDeclaration).name) {
+          table.push({ name: (statement as Ast.FunctionDeclaration).name!.text, declaration: statement });
+        } else if (!isModule && statement.kind === k.VariableStatement) {
+          for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+            if (declaration.name.kind === k.Identifier) table.push({ name: (declaration.name as Ast.Identifier).text, declaration });
+          }
         }
       }
     }
+    this.exportTables.set(file, table);
+    return table;
+  }
+
+  /** The caller index, brought up to date with this snapshot's files. */
+  private callerIndex(): CallerIndex {
+    if (!this.indexFresh) {
+      this.indexFresh = true;
+      this.callers.refresh(this.program, this.api);
+    }
+    return this.callers;
   }
 
   position(node: Ast.Node): string {
