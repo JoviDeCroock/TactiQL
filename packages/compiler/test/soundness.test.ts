@@ -1,0 +1,118 @@
+/**
+ * Soundness: code that compiles without diagnostics fetches every field it reads and
+ * sends the variable values the source computes. Each fixture under
+ * `fixtures/app/src/soundness/` is compiled, then run against a GraphQL server built
+ * from the fixture schema, with the development guard on: a read the document does not
+ * select throws, as it would in a dev session.
+ */
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSchema, executeSync, parse } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { guardData } from '../../runtime/src/guard.ts';
+import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const file = (name: string) => join(root, 'src', 'soundness', name);
+const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+
+/** The server's data: a few todos, their authors, and a viewer. */
+function rootValue() {
+  const user = (n: number) => ({
+    id: `u${n}`,
+    name: `user ${n}`,
+    avatar: ({ size }: { size: number }) => `avatar-${size}`,
+    todos: () => [],
+  });
+  const todo = (id: string) => ({
+    id,
+    text: `todo ${id}`,
+    done: id === '2',
+    author: user(Number(id) || 0),
+    comments: ({ first }: { first?: number | null }) =>
+      Array.from({ length: first ?? 2 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}`, author: user(9) })),
+  });
+  return {
+    todo: ({ id }: { id: string }) => todo(id),
+    todos: ({ limit }: { limit?: number | null }) => ['1', '2', '3'].slice(0, limit ?? undefined).map(todo),
+    viewer: () => user(0),
+    addTodo: ({ text }: { text: string }) => ({ ...todo('9'), text }),
+  };
+}
+
+interface Artifact {
+  kind: string;
+  name: string;
+  document: string;
+}
+
+/** What running a compiled module did: the variables each operation was sent with. */
+interface Run {
+  value: unknown;
+  sent: { operation: string; variables: Record<string, unknown> | undefined }[];
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
+  let compiler: Compiler;
+
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+  });
+  afterAll(() => compiler.close());
+
+  const compile = (name: string) => compiler.transform(file(name))!;
+
+  /** Diagnostics as `line:column CODE`, for fixtures that must be rejected. */
+  const errors = (name: string) =>
+    compile(name).diagnostics.map((diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
+
+  /** The documents of a module that must compile cleanly, by operation name. */
+  const documents = (name: string): Record<string, string> => {
+    const result = compile(name);
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`)).toEqual([]);
+    return Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+  };
+
+  /**
+   * Compiles a module of plain TypeScript (no JSX, no imports but `../graphql`) and calls
+   * one of its functions, with the development guard on the data it reads.
+   */
+  const run = async (name: string, fn: string, ...args: unknown[]): Promise<Run> => {
+    const { code, diagnostics } = compile(name);
+    expect(diagnostics).toEqual([]);
+    const sent: Run['sent'] = [];
+    const execute = (artifact: Artifact, variables: Record<string, unknown> | undefined) => {
+      // As urql serializes them: undefined values are left out.
+      const variableValues = JSON.parse(JSON.stringify(variables ?? {}));
+      sent.push({ operation: artifact.name, variables: variableValues });
+      const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+      expect(result.errors).toBeUndefined();
+      return guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', id: artifact.name, name: artifact.name });
+    };
+    const startQuery = (artifact: Artifact, variables?: Record<string, unknown>) => execute(artifact, variables);
+    const startMutation = () => async (artifact: Artifact, field: string, variables?: Record<string, unknown>) =>
+      (execute(artifact, variables) as Record<string, unknown>)[field];
+    const startSubscription = () => (artifact: Artifact, field: string, variables?: Record<string, unknown>) => {
+      sent.push({ operation: artifact.name, variables: JSON.parse(JSON.stringify(variables ?? {})) });
+      return null;
+    };
+    const source = stripTypeScriptTypes(
+      code!
+        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+        .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
+    );
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription)[fn](...args);
+    return { value, sent };
+  };
+
+  it('rewrites computed field keys at their brackets, keeping keys with effects', async () => {
+    expect((await run('rewrites.ts', 'BracketInKey')).value).toBe('todo 1');
+    expect((await run('rewrites.ts', 'BracketInComment')).value).toBe('todo 1');
+    const p = { n: 1 };
+    expect((await run('rewrites.ts', 'KeyWithEffects', p)).value).toEqual(['todo 1', 2]);
+    expect(p.n).toBe(2);
+  });
+});

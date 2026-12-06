@@ -968,6 +968,41 @@ export class ModuleAnalysis {
     return node.kind === k.PropertyAccessExpression && this.isEffectFree((node as Ast.PropertyAccessExpression).expression);
   }
 
+  /**
+   * An expression that dropping from the compiled code loses nothing: no calls,
+   * assignments, updates, `delete`, `await` or `yield` anywhere in it.
+   */
+  private isPure(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let pure = true;
+    const visit = (node: Ast.Node) => {
+      if (!pure) return;
+      switch (node.kind) {
+        case k.CallExpression:
+        case k.NewExpression:
+        case k.TaggedTemplateExpression:
+        case k.DeleteExpression:
+        case k.AwaitExpression:
+        case k.YieldExpression:
+        case k.PostfixUnaryExpression:
+          pure = false;
+          return;
+        case k.PrefixUnaryExpression: {
+          const operator = (node as Ast.PrefixUnaryExpression).operator;
+          if (operator === k.PlusPlusToken || operator === k.MinusMinusToken) pure = false;
+          break;
+        }
+        case k.BinaryExpression:
+          if (this.isAssignment(node)) pure = false;
+          break;
+      }
+      // Function literals in a key are values; their bodies do not run here.
+      if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
+    };
+    visit(expression);
+    return pure;
+  }
+
   private operationFor(call: Ast.CallExpression): OperationIR | undefined {
     const key = keyOf(call);
     let operation = this.operationsByCall.get(key);
@@ -2548,9 +2583,26 @@ export class ModuleAnalysis {
       const name = (access as Ast.PropertyAccessExpression).name;
       edit = { start: name.getStart(this.sourceFile), end: name.end, text: key };
     } else if (access.kind === this.kind.ElementAccessExpression) {
+      // The `[` token ends where the key's leading trivia starts, comments included, so
+      // its position comes from the tree rather than from searching the text.
       const argument = (access as Ast.ElementAccessExpression).argumentExpression;
-      const bracket = this.sourceFile.text.lastIndexOf('[', argument.getStart(this.sourceFile));
-      edit = { start: bracket, end: access.end, text: `[${JSON.stringify(key)}]` };
+      const bracket = argument.pos - 1;
+      const close = access.end - 1;
+      if (this.sourceFile.text[bracket] !== '[' || this.sourceFile.text[close] !== ']') return;
+      if (this.isPure(argument)) {
+        edit = { start: bracket, end: access.end, text: `[${JSON.stringify(key)}]` };
+      } else {
+        // The key has effects (`q[(n++, 'todo')]`): it still runs, then the response key is read.
+        edit = { start: bracket, end: bracket + 1, text: '[(' };
+        const after: Edit = { start: close, end: access.end, text: `, ${JSON.stringify(key)})]` };
+        const known = this.aliasEdits.get(`${id}:close`);
+        if (known && known.text !== after.text) {
+          this.report('error', codes.untraceable, access,
+            'This call feeds more than one query with different arguments. Read it from a single query.');
+          return;
+        }
+        this.aliasEdits.set(`${id}:close`, after);
+      }
     } else {
       return;
     }
