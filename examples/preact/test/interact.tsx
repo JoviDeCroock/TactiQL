@@ -5,7 +5,9 @@ import { Provider } from '@nogql/runtime/preact';
 import { render } from 'preact';
 import { App } from '../src/App';
 import { createClient } from '../src/client';
+import { connect } from '../src/graphql';
 import { heldResponses, holdResponses, requests } from '../src/server';
+import { titleFor, viewer } from '../src/Viewer';
 
 export { requests } from '../src/server';
 
@@ -20,8 +22,13 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 export async function interact(): Promise<Record<string, string>> {
   const container = document.createElement('div');
   document.body.append(container);
+  // As main.tsx does: the viewer is preloaded before the first render, and a plain
+  // function reads it too. The three share one request.
+  const client = createClient();
+  void connect(client).preload(viewer);
+  const title = titleFor(client);
   render(
-    <Provider value={createClient()}>
+    <Provider value={client}>
       <App />
     </Provider>,
     container,
@@ -31,6 +38,8 @@ export async function interact(): Promise<Record<string, string>> {
 
   await until(() => html().includes('Write the compiler'), 'the todo list');
   snapshots.loaded = html();
+  snapshots.title = await title;
+  snapshots.viewerRequests = String(requests.filter((request) => request.query?.includes('query Viewer_viewerQuery')).length);
 
   const listRequests = () => requests.filter((request) => request.variables?.limit === 3).length;
   const listedBefore = listRequests();
