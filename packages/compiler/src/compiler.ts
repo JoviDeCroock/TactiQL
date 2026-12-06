@@ -56,6 +56,10 @@ export interface CheckResult {
 export interface UpdateOptions {
   /** Files that changed on disk. */
   changed?: readonly string[];
+  /** Files that were added to the project. */
+  created?: readonly string[];
+  /** Files that were removed. */
+  deleted?: readonly string[];
   /** In-memory contents that take precedence over what is on disk. */
   overlay?: Readonly<Record<string, string>>;
 }
@@ -144,6 +148,7 @@ export class Compiler implements AnalysisHost {
     for (const [file, text] of Object.entries(options.overlay ?? {})) this.overlay.set(file, text);
     // Snapshots keep earlier overlays, so a file that changed on disk has to be
     // overlaid again with what is there now.
+    for (const file of options.deleted ?? []) this.overlay.delete(file);
     for (const file of options.changed ?? []) {
       if (!this.overlay.has(file)) continue;
       if (existsSync(file)) this.overlay.set(file, readFileSync(file, 'utf8'));
@@ -151,7 +156,10 @@ export class Compiler implements AnalysisHost {
     }
     const previous = this.snapshot;
     this.snapshot = previous.update({
-      fileNotifications: options.changed?.length ? { changed: [...options.changed] } : undefined,
+      fileNotifications:
+        options.changed?.length || options.created?.length || options.deleted?.length
+          ? { changed: [...(options.changed ?? [])], created: [...(options.created ?? [])], deleted: [...(options.deleted ?? [])] }
+          : undefined,
       fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
       ensurePrograms: true,
     });
@@ -169,6 +177,10 @@ export class Compiler implements AnalysisHost {
   close(): void {
     this.snapshot.dispose();
     this.api.close();
+  }
+
+  private isProjectSource(file: string): boolean {
+    return /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test(file) && !file.includes('/node_modules/') && file !== this.config.output;
   }
 
   /** Source files of the project that may contain selections. */
@@ -237,6 +249,11 @@ export class Compiler implements AnalysisHost {
    */
   transform(file: string, code?: string): TransformResult | undefined {
     let analysis = this.analyze(file);
+    if (!analysis && code !== undefined && this.isProjectSource(file) && existsSync(file)) {
+      // A file the checker has not heard of yet, typically one that was just created.
+      this.update({ created: [file] });
+      analysis = this.analyze(file);
+    }
     if (!analysis) return undefined;
     if (code !== undefined && code !== analysis.sourceText) {
       this.update({ overlay: { [analysis.file]: code } });
@@ -251,8 +268,17 @@ export class Compiler implements AnalysisHost {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }
 
+    // Code with errors is not rewritten: its edits may not even be well-formed (a field
+    // call nested in another field call's arguments), and the diagnostics are what matter.
+    if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+    }
+
     const output = new MagicString(analysis.sourceText);
-    for (const edit of analysis.edits) output.overwrite(edit.start, edit.end, edit.text);
+    for (const edit of analysis.edits) {
+      if (edit.text) output.overwrite(edit.start, edit.end, edit.text);
+      else output.remove(edit.start, edit.end);
+    }
 
     const strip = this.config.persisted?.stripDocuments ?? false;
     let declarations = '';
@@ -270,10 +296,9 @@ export class Compiler implements AnalysisHost {
       output.overwrite(operation.argsStart, operation.end, `(${local}${variables})`);
     });
     if (declarations) {
-      // Kept on the first line so line numbers stay stable, but after any directives.
-      const at = analysis.prologueEnd;
-      if (at === 0) output.prepend(declarations + ' ');
-      else output.appendRight(at, ' ' + declarations);
+      // Kept on an existing line so line numbers stay stable.
+      const { at, before, after } = analysis.insertion;
+      output.appendRight(at, before + declarations + after);
     }
 
     return {

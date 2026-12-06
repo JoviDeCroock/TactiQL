@@ -411,15 +411,27 @@ export class ModuleAnalysis {
     return this.sourceFile.text;
   }
 
-  /** End of the directive prologue ("use client"), where module-level code may be inserted. */
-  get prologueEnd(): number {
-    let end = 0;
-    for (const statement of this.sourceFile.statements) {
+  /**
+   * Where module-level declarations can be inserted without changing line numbers or
+   * meaning: after the directive prologue ("use client"), and otherwise right before
+   * the first statement, so a leading shebang or pragma comment such as
+   * `@jsxImportSource` stays the first thing in the file.
+   */
+  get insertion(): { at: number; before: string; after: string } {
+    const statements = this.sourceFile.statements;
+    let prologue: Ast.Node | undefined;
+    for (const statement of statements) {
       const expression = (statement as Ast.ExpressionStatement).expression;
       if (statement.kind !== this.kind.ExpressionStatement || expression.kind !== this.kind.StringLiteral) break;
-      end = statement.end;
+      prologue = statement;
     }
-    return end;
+    if (prologue) {
+      // A directive may rely on semicolon insertion; code on the same line needs a real one.
+      const terminated = this.sourceFile.text[prologue.end - 1] === ';';
+      return { at: prologue.end, before: terminated ? ' ' : '; ', after: '' };
+    }
+    const first = statements[0];
+    return { at: first ? first.getStart(this.sourceFile) : this.sourceFile.text.length, before: '', after: ' ' };
   }
 
   // ---------------------------------------------------------------------------
@@ -1596,13 +1608,16 @@ export class ModuleAnalysis {
   /** Compiled code reads the response key instead of calling the field. */
   private rewriteFieldCall(access: Ast.Node, call: Ast.CallExpression, key: string): void {
     const id = keyOf(access);
+    // Two separate edits, the member name and the argument list, so everything
+    // between them survives: `?.`, and parentheses around the callee.
     let edit: Edit;
     if (access.kind === this.kind.PropertyAccessExpression) {
       const name = (access as Ast.PropertyAccessExpression).name;
-      edit = { start: name.getStart(this.sourceFile), end: call.end, text: key };
+      edit = { start: name.getStart(this.sourceFile), end: name.end, text: key };
     } else if (access.kind === this.kind.ElementAccessExpression) {
-      const expression = (access as Ast.ElementAccessExpression).expression;
-      edit = { start: expression.end, end: call.end, text: `[${JSON.stringify(key)}]` };
+      const argument = (access as Ast.ElementAccessExpression).argumentExpression;
+      const bracket = this.sourceFile.text.lastIndexOf('[', argument.getStart(this.sourceFile));
+      edit = { start: bracket, end: access.end, text: `[${JSON.stringify(key)}]` };
     } else {
       return;
     }
@@ -1613,6 +1628,7 @@ export class ModuleAnalysis {
       return;
     }
     this.aliasEdits.set(id, edit);
+    this.aliasEdits.set(`${id}:call`, { start: call.expression.end, end: call.end, text: '' });
   }
 
   // ---------------------------------------------------------------------------

@@ -59,10 +59,16 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
   const root = resolve(cwd, config.root ?? '.');
   const abs = (path: string) => (isAbsolute(path) ? path : resolve(root, path));
   const persisted = config.persisted === true ? {} : config.persisted || undefined;
+  const schema = (Array.isArray(config.schema) ? config.schema : [config.schema]).map(abs);
+  const output = abs(config.output ?? 'src/graphql.ts');
+  // The output is overwritten on every run; make sure that can only hit a generated module.
+  if (schema.includes(output) || !/\.[cm]?tsx?$/.test(output)) {
+    throw new Error(`nogql: "output" must be a TypeScript file of its own, but is ${output}. It is where the generated schema module is written.`);
+  }
   return {
     root,
-    schema: (Array.isArray(config.schema) ? config.schema : [config.schema]).map(abs),
-    output: abs(config.output ?? 'src/graphql.ts'),
+    schema,
+    output,
     tsconfig: abs(config.tsconfig ?? 'tsconfig.json'),
     backend: config.backend,
     runtime: config.runtime ?? '@nogql/runtime/react',

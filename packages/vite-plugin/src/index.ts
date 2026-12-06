@@ -26,7 +26,8 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
   let lastUpdate = '';
   /** Modules whose compiled output embeds fragments of the keyed module. */
   const dependents = new Map<string, Set<string>>();
-  const operations = new Map<string, LinkedOperation>();
+  /** The operations each compiled module contains, so a module that changes replaces its own. */
+  const operations = new Map<string, readonly LinkedOperation[]>();
 
   const describe = (diagnostic: Diagnostic) => ({
     message: `${diagnostic.code}: ${diagnostic.message}`,
@@ -71,20 +72,27 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
         if (!modules) dependents.set(dependency, (modules = new Set()));
         modules.add(id);
       }
-      for (const operation of result.operations) operations.set(operation.name, operation);
+      operations.set(id, result.operations);
 
       if (result.code === undefined) return;
       return { code: result.code, map: result.map as never };
     },
 
-    hotUpdate({ file, timestamp }) {
+    hotUpdate({ type, file, timestamp }) {
       if (!compiler) return;
       // The hook runs once per environment; the compiler only needs to hear it once.
       const update = `${file}@${timestamp}`;
       if (update !== lastUpdate) {
         lastUpdate = update;
         if (config.schema.includes(file)) compiler.reloadSchema();
-        else if (SOURCE.test(file)) compiler.update({ changed: [file] });
+        else if (SOURCE.test(file)) {
+          // The checker only looks at files it was told about: a new file is otherwise
+          // served uncompiled until the next restart.
+          if (type === 'create') compiler.update({ created: [file] });
+          else if (type === 'delete') compiler.update({ deleted: [file] });
+          else compiler.update({ changed: [file] });
+        }
+        if (type === 'delete') operations.delete(file);
       }
 
       // A fragment change alters the query text embedded in the modules that spread it.
@@ -102,7 +110,16 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     writeBundle() {
       if (!config.persisted) return;
       const manifest: Record<string, string> = {};
-      for (const operation of [...operations.values()].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const named = new Map<string, LinkedOperation>();
+      const all = [...operations.values()].flat().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
+      for (const operation of all) {
+        // Servers and tooling tell operations apart by name; two different ones under
+        // one name would silently shadow each other.
+        const other = named.get(operation.name);
+        if (other && other.id !== operation.id) {
+          this.error(`nogql: two operations are named "${operation.name}" (${other.file} and ${operation.file}). Rename one of the functions or modules.`);
+        }
+        named.set(operation.name, operation);
         manifest[operation.id] = operation.persistedDocument;
       }
       mkdirSync(dirname(config.persisted.manifest), { recursive: true });

@@ -378,7 +378,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // The child module compiles against the unsubstituted arguments: the alias is the
     // same whatever the callers pass.
     expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo.comments_6f3bf6b4.map(');
-    expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8']);
+    expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8', '']);
   });
 
   it('widens guards that do not hold what the caller passed', () => {
@@ -760,6 +760,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  it('inserts the operation after a directive that has no semicolon', () => {
+    const { code } = compiler.transform(file('transforms/directive.ts'))!;
+    const lines = code!.split('\n');
+    expect(lines[0]).toMatch(/^'use client'; const \$nogql_directive_viewerNameQuery = \{.*\};$/);
+    expect(lines[1]).toBe("import { startQuery } from '../graphql';");
+  });
+
+  it('keeps a leading pragma first, and rewrites parenthesized and optional element calls', () => {
+    const { code } = compiler.transform(file('transforms/shapes.ts'))!;
+    const lines = code!.split('\n');
+    expect(lines[0]).toBe('/** @jsxImportSource preact */');
+    expect(lines[1]).toMatch(/^const \$nogql_shapes_todoCountQuery = .*; import \{ startQuery \} from '..\/graphql';$/);
+    expect(lines[3]).toMatch(/^export const todoCount = \(\) => \(startQuery\(\$nogql_shapes_todoCountQuery\)\.todos_[0-9a-f]+\)\.length;$/);
+    expect(lines[5]).toMatch(/^export const avatar = \(\) => startQuery\(\$nogql_shapes_avatarQuery\)\.viewer\?\.\["avatar_[0-9a-f]+"\];$/);
+  });
+
+  it('reports a field call nested in arguments instead of failing to rewrite', () => {
+    const result = compiler.transform(file('transforms/nested.ts'))!;
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
+    expect(result.code).toBeUndefined();
+  });
+
+  it('refuses an output path that would overwrite the schema', () => {
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', output: 'schema.graphql' })).toThrow(/"output" must be/);
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
@@ -779,12 +805,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'basic_ComponentQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
+      'directive_viewerNameQuery',
       'errors_lateVariableQuery',
       'executorErrors_addAndCount_addTodoMutation',
       'mutations_clear_clearCompletedMutation',
       'mutations_onSubmit_addTodoMutation',
       'mutations_rename_updateTodoMutation',
       'mutations_save_addTodoMutation',
+      'nestedQuery',
+      'nestedQuery2',
+      'shapes_avatarQuery',
+      'shapes_todoCountQuery',
       'subscriptions_Feed_tickSubscription',
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
@@ -792,7 +823,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([18, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([23, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });
