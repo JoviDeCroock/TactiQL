@@ -129,10 +129,14 @@ is not in the response throws (naming the operation, the field and the path) ins
 of returning `undefined`. That catches what static analysis cannot see, such as a
 cast through `any` or code outside the TypeScript project. It is off when
 `NODE_ENV` is `production`, so bundlers remove it; `setRuntimeGuard(false)` from
-`@nogql/runtime` turns it off. The wrapped data cannot be copied by the structured
-clone algorithm (`structuredClone`, `postMessage`, IndexedDB), which throws
-`DataCloneError: #<Object> could not be cloned` in development only: pass
-`unguarded(todo)` from `@nogql/runtime` to those, which is the data itself.
+`@nogql/runtime` turns it off. The structured clone algorithm cannot copy the wrapped
+data, so the guard also wraps `structuredClone`, `postMessage`, `history.pushState` /
+`replaceState` and IndexedDB's `put` / `add` / `update`: when one of them throws
+`DataCloneError` for a value that holds query data, it is called again with the plain
+data. Two places it cannot reach still throw `DataCloneError: #<Object> could not be
+cloned` in development only: `postMessage` to another window (`parent`, an iframe), and
+a reference to one of those functions taken before the first query returned. Pass
+`unguarded(todo)` from `@nogql/runtime` there, which is the data itself.
 
 ## Queries
 

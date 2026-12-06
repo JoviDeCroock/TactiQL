@@ -77,8 +77,9 @@ describe('the development guard', () => {
   it('hands out the plain data for structured cloning', () => {
     const raw = response();
     const data = guardData(raw, artifact);
-    // A proxy cannot be cloned: `unguarded` gives the response data it wraps.
-    expect(() => structuredClone(data.todos[0])).toThrow();
+    // The guard makes the structured clone algorithm copy the data its proxies wrap
+    // (see clone.test.ts); `unguarded` gives that data where it cannot.
+    expect(structuredClone(data.todos[0])).toEqual(raw.todos[0]);
     expect(structuredClone(unguarded(data.todos[0]))).toEqual(raw.todos[0]);
     expect(unguarded(data)).toBe(raw);
     expect(unguarded(raw)).toBe(raw);
