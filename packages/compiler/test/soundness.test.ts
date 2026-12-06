@@ -267,6 +267,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       .toEqual(compile('verify.ts').operations.map((operation) => [operation.id, operation.document]));
   });
 
+  it('follows elements through built-ins that box them again, and copies', async () => {
+    const table: [string, unknown[], unknown][] = [
+      ['GroupBy', [], ['todo 1', 'todo 3']],
+      ['MapGroupBy', [], ['todo 2']],
+      ['ArrayFrom', [], ['todo 1', 'todo 2', 'todo 3']],
+      ['ById', ['2'], 'todo 2'],
+      ['SetIteration', [], ['todo 1', 'todo 2', 'todo 3']],
+      ['Entries', [], ['todo 1', [false, true, false], ['u1', 'u2', 'u3']]],
+      ['Cloned', [], ['todo 1', 'todo 2', 'todo 3']],
+      ['GroupedFromEntries', [], [['OPEN', ['user 1', 'user 3']], ['DONE', ['user 2']]]],
+    ];
+    for (const [fn, args, value] of table) expect([fn, (await run('reboxed.ts', fn, ...args)).value]).toEqual([fn, value]);
+  });
+
+  it('selects what callbacks in the items of a list read, where the callee calls them', async () => {
+    expect((await run('columns.ts', 'Inline')).value).toEqual([['todo 1', 'user 1'], ['todo 2', 'user 2']]);
+    expect((await run('columns.ts', 'Named')).value).toEqual([[false, 1]]);
+  });
+
   it('reads signals where the query starts, guards included, with the check on', async () => {
     const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
     const peeked = await run('signals.ts', 'Peeked', signal(2), signal(true));

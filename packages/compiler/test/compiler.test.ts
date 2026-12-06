@@ -2383,6 +2383,57 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics[0]!.message).toContain('`first.value = 2` at line 10 may change "first.value"');
   });
 
+  it('compiles plain objects spread as props, and feeds and query roots in hook dependency lists', () => {
+    expect(compiler.transform(file('flows/plainSpread.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('follows callbacks held in the items of a list passed as a prop (column definitions)', () => {
+    expect(documents('flows/columns.tsx')).toMatchInlineSnapshot(`
+      "query columns_OrdersQuery {
+        todos {
+          __typename
+          ...columns_DataTable_rows
+        }
+      }
+
+      fragment columns_DataTable_rows on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        done
+        id
+        text
+      }
+
+      query columns_InlineQuery {
+        todos {
+          __typename
+          ...columns_DataTable_rows
+        }
+      }
+
+      fragment columns_DataTable_rows on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        done
+        id
+        text
+      }
+      "
+    `);
+    // What the compiler cannot see into: a list from code out of sight, or one added to later.
+    const { diagnostics } = compiler.transform(file('flows/columnErrors.tsx'))!;
+    expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'NOGQL2001').map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '26:44 NOGQL1055',
+      '26:96 NOGQL1055',
+    ]);
+  });
+
   it('does not trace values kept across renders, and says how to keep a selection instead', () => {
     const { diagnostics } = compiler.transform(file('state.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
@@ -2626,7 +2677,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         "83:86 NOGQL1066",
         "92:11 NOGQL1001",
         "92:47 NOGQL1001",
-        "96:42 NOGQL1001",
       ]
     `);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
