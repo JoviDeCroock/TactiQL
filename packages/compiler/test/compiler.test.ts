@@ -2600,6 +2600,220 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.find((diagnostic) => diagnostic.line === 105)!.message).toContain('it is what startPages() returned, not data');
   });
 
+  describe('query definitions', () => {
+    const operation = (name: string) => compiler.check().operations.find((candidate) => candidate.name === name)!;
+
+    it('builds a definition operation from what its readers read, anywhere in the project', () => {
+      // TodoPage reads text and spreads Author; useTodo's caller reads tags; a script reads
+      // done after api.fetch(); definitionErrors reads comments.
+      expect(operation('queries_todoQuery').document).toMatchInlineSnapshot(`
+        "query queries_todoQuery($id: ID!) {
+          todo_ddac779b: todo(id: $id) {
+            __typename
+            comments {
+              __typename
+            }
+            done
+            tags
+            text
+            ...TodoPage_Author_todo
+          }
+        }
+
+        fragment TodoPage_Author_todo on Todo {
+          __typename
+          author {
+            __typename
+            name
+          }
+        }
+        "
+      `);
+      expect(operation('queries_viewerQuery').document).toMatchInlineSnapshot(`
+        "query queries_viewerQuery {
+          todos_63f06fd0: todos(limit: 3) {
+            __typename
+          }
+          viewer {
+            __typename
+            name
+          }
+        }
+        "
+      `);
+    });
+
+    it('compiles a definition into plain data with a function computing its variables', () => {
+      const { code, diagnostics } = compiler.transform(file('definitions/queries.ts'))!;
+      expect(diagnostics).toEqual([]);
+      expect(code!.slice(code!.indexOf(' import ') + 1)).toMatchInlineSnapshot(`
+        "import { defineQuery, type Status } from '../graphql';
+
+        const PAGE = 10;
+
+        /** One todo by id: its readers decide what is fetched. */
+        export const todo = { artifact: $nogql_queries_todoQuery, arity: 1, variables: ($nogql_param: string) => [{ id: $nogql_param }, $nogql_param], read: (query, id: string) => query.todo_ddac779b };
+
+        /** A filtered list, with a default argument. */
+        export const todos = { artifact: $nogql_queries_todosQuery, arity: 1, variables: ($nogql_param: { status: Status | null; page?: number } = { status: null }) => { const { status: $nogql_p_status, page: $nogql_p_page = 0 } = $nogql_param; return [{ status: $nogql_p_status, offset: $nogql_p_page * PAGE }, $nogql_param]; }, read: (query, { status, page = 0 }: { status: Status | null; page?: number } = { status: null }) =>
+          query.todos_0daaf967 };
+
+        /** No argument. */
+        export const viewer = { artifact: $nogql_queries_viewerQuery, arity: 0, variables: () => [{}, undefined], read: (query) => ({ me: query.viewer, recent: query.todos_63f06fd0 }) };
+        "
+      `);
+      // The call is gone: a definition is data, and running it is the runtime's.
+      expect(code).not.toMatch(/defineQuery\(/);
+    });
+
+    it('computes the variables from the argument, with its default', async () => {
+      const { code } = compiler.transform(file('definitions/queries.ts'))!;
+      const source = stripTypeScriptTypes(code!.replace(/import \{[^}]*\} from '..\/graphql';/, ''), { mode: 'strip' });
+      const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+      expect(module.todo.variables('a')).toEqual([{ id: 'a' }, 'a']);
+      expect(module.todos.variables(undefined)).toEqual([{ status: null, offset: 0 }, { status: null }]);
+      expect(module.todos.variables({ status: 'OPEN', page: 2 })).toEqual([{ status: 'OPEN', offset: 20 }, { status: 'OPEN', page: 2 }]);
+      expect(module.viewer.variables(undefined)).toEqual([{}, undefined]);
+      expect([module.todo.arity, module.todos.arity, module.viewer.arity]).toEqual([1, 1, 0]);
+    });
+
+    it('runs definitions, ad-hoc queries, mutations and subscriptions on connect(client)', () => {
+      const { code, diagnostics, operations } = compiler.transform(file('definitions/script.ts'))!;
+      expect(diagnostics).toEqual([]);
+      expect(code!.slice(code!.indexOf(' import ') + 1)).toMatchInlineSnapshot(`
+        "import { connect, type Client } from '../graphql';
+        import { todo, viewer } from './queries';
+
+        export async function main(client: Client) {
+          const api = connect(client);
+          await api.preload(todo, 'a');
+          const one = await api.fetch(todo, 'a');
+          const stop = api.watch(viewer, (state) => console.log(state.data?.me?.name, state.loading));
+          stop();
+          let after = 0;
+          const texts: string[] = [];
+          for (;;) {
+            const page = await api.query($nogql_script_main_pageQuery, () => [{ offset: after }, undefined], (query) => query.todos_fc46b7e2.map((t) => t.text));
+            texts.push(...page);
+            if (page.length < 2) break;
+            after += 2;
+          }
+          const added = await api.mutation($nogql_script_main_addTodoMutation, "addTodo", undefined);
+          for await (const event of api.subscription($nogql_script_main_todoAddedSubscription, "todoAdded", undefined)) {
+            console.log(event.text);
+            break;
+          }
+          return [one?.done, texts, added.id];
+        }
+        "
+      `);
+      expect(operations.map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
+        "query script_main_pageQuery($offset: Int) {
+          todos_fc46b7e2: todos(limit: 2, offset: $offset) {
+            __typename
+            text
+          }
+        }
+
+        mutation script_main_addTodoMutation {
+          addTodo(text: "x") {
+            __typename
+            id
+          }
+        }
+
+        subscription script_main_todoAddedSubscription {
+          todoAdded(authorId: "1") {
+            __typename
+            text
+          }
+        }
+        "
+      `);
+    });
+
+    it('names the definition in why for a read of startQuery(definition, arg)', () => {
+      const lines = readFileSync(file('definitions/TodoPage.tsx'), 'utf8').split('\n');
+      const line = lines.findIndex((text) => text.includes('data.text')) + 1;
+      const result = why(compiler, file('definitions/TodoPage.tsx'), line, lines[line - 1]!.indexOf('data.text') + 6)!;
+      expect(result.read?.text).toBe('data.text');
+      expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')])).toEqual([
+        ['queries_todoQuery', 'todo_ddac779b.text'],
+      ]);
+      const owner = compiler.analyze(file('definitions/TodoPage.tsx'))!;
+      expect(owner.ownerOf(owner.fragments.get('TodoPage_todo')!)).toEqual({ function: 'TodoPage', readsFrom: 'todo', definition: true });
+    });
+
+    it('accepts what startQuery(definition) returned in refetch(), also through a hook', () => {
+      expect(compiler.transform(file('definitions/hook.tsx'))!.diagnostics).toEqual([]);
+    });
+
+    it('reports what a definition, api.query() and api.watch() cannot compile', () => {
+      const { diagnostics } = compiler.transform(file('definitions/definitionErrors.tsx'))!;
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
+        [
+          "10:112 NOGQL1092",
+          "10:63 NOGQL1093",
+          "11:41 NOGQL1064",
+          "14:17 NOGQL1090",
+          "20:32 NOGQL1095",
+          "23:46 NOGQL1005",
+          "31:9 NOGQL1097",
+          "32:31 NOGQL1098",
+          "7:61 NOGQL1092",
+          "8:71 NOGQL1092",
+          "9:55 NOGQL1091",
+        ]
+      `);
+      const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
+      expect(message('NOGQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Without function calls."`);
+      expect(message('NOGQL1095')).toMatchInlineSnapshot(`"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`);
+      // The same query defined twice: project-wide, so in check().
+      const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094');
+      expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
+        [
+          "definitions/definitionErrors.tsx:27 The definition "sameTodo" reads the same fields as "todo": the same query written twice is two requests and two cache entries. Import "todo" and run it instead (startQuery(todo, arg), api.preload(todo, arg)), and delete this one.",
+        ]
+      `);
+    });
+
+    it('warns when data whose fields nothing reads is serialized', () => {
+      const { diagnostics } = compiler.transform(file('definitions/serialize.ts'))!;
+      // Logging data that is read anyway (read.map) stays quiet.
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`)).toMatchInlineSnapshot(`
+        [
+          "7:15 warning NOGQL1096",
+          "11:32 warning NOGQL1096",
+        ]
+      `);
+      expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ text: item.text })), or pass it where it is typed with the fields it needs."`);
+    });
+
+    it('sends the same document for every runner, and a reader that reads nothing new changes nothing', async () => {
+      const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        const before = own.check().operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        const extra = file('definitions/extraReader.ts');
+        own.update({
+          created: [extra],
+          overlay: {
+            [extra]: "import { connect, type Client } from '../graphql';\nimport { todo } from './queries';\n" +
+              "export async function title(client: Client) {\n  const api = connect(client);\n  await api.preload(todo, 'b');\n  return (await api.fetch(todo, 'b'))?.text;\n}\n",
+          },
+        });
+        const after = own.check().operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        expect(after.id).toBe(before.id);
+        expect(after.document).toBe(before.document);
+        own.update({ overlay: { [extra]: own.analyze(extra)!.sourceText.replace('?.text', "?.comments({ first: 2 }).length") } });
+        const more = own.check().operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        expect(more.id).not.toBe(before.id);
+        expect(more.document).toContain('comments(first: 2)');
+      } finally {
+        own.close();
+      }
+    });
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
@@ -2673,6 +2887,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'chain_ChainQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
+      'definitionErrors_fromLetQuery',
+      'definitionErrors_fromStoreQuery',
+      'definitionErrors_localQuery',
+      'definitionErrors_nestedQuery',
+      'definitionErrors_nestedQuery2',
+      'definitionErrors_readsNothingQuery',
+      'definitionErrors_sameTodoQuery',
+      'definitionErrors_twoArgsQuery',
       'directive_viewerNameQuery',
       'errors_lateVariableQuery',
       'executorErrors_addAndCount_addTodoMutation',
@@ -2695,6 +2917,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'pagesErrors_RefetchDataQuery',
       'pagesErrors_StartsInside_feedPagesQuery',
       'pagesErrors_feedQuery',
+      'queries_todoQuery',
+      'queries_todosQuery',
+      'queries_viewerQuery',
       'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
@@ -2711,6 +2936,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'review_GuardedQuery',
       'review_ReassignedQuery',
       'review_WithChildrenQuery',
+      'script_main_addTodoMutation',
+      'script_main_pageQuery',
+      'script_main_todoAddedSubscription',
+      'serialize_handler_allQuery',
+      'serialize_handler_readQuery',
       'shapes_avatarQuery',
       'shapes_todoCountQuery',
       'sinkErrors_DynamicQuery',
@@ -2738,7 +2968,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([120, 6, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([134, 7, 5]);
   });
 });
 
@@ -2749,8 +2979,8 @@ describe('schema module', () => {
     const code = generate('type Query { hello: String }');
     expect(code).not.toMatch(/Mutation|Subscription/);
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch } from "@nogql/runtime/react";
-      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions } from "@nogql/runtime/react";"
+      "import { startQuery as $startQuery, defineQuery as $defineQuery, startPages as $startPages, refetch as $refetch, connect as $connect } from "@nogql/runtime/react";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
     `);
   });
 
@@ -2759,9 +2989,13 @@ describe('schema module', () => {
     expect(code.slice(code.indexOf('/**\n * Starts a query'))).toMatchInlineSnapshot(`
       "/**
        * Starts a query. Read fields off the returned object like plain data: the nogql
-       * compiler follows what you read and builds the GraphQL operation from it.
+       * compiler follows what you read and builds the GraphQL operation from it. Given a
+       * definition and its argument, runs the definition and returns what its callback returns.
        */
-      export const startQuery: (options?: $QueryOptions) => Query = $startQuery as never;
+      export const startQuery: {
+        (options?: $QueryOptions): Query;
+        <R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $QueryOptions>): R;
+      } = $startQuery as never;
 
       /** What \`startPages()\` returns: the pages loaded so far, and how to load the next one. */
       export type Pages<T> = $Pages<T>;
@@ -2780,13 +3014,47 @@ describe('schema module', () => {
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
        * until the fresh data is in. Call it from an event handler or an effect.
        */
-      export const refetch: (target: Query | Pages<unknown>, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+      export const refetch: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+
+      /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: \`connect(client)\`. */
+      export interface $Api {
+        readonly client: $Client;
+        /**
+         * Starts the definition's request unless the cache has it. Resolves when the result is
+         * cached; never rejects. Call it from a loader or an event handler, not while rendering.
+         */
+        preload<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...arg: $Arg<P>): globalThis.Promise<void>;
+        /** Runs the definition (\`network-only\` unless \`requestPolicy\` says otherwise); rejects with \`CombinedError\` on any error. */
+        fetch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;
+        /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */
+        query<R>(callback: (query: Query) => R, options?: $FetchOptions): globalThis.Promise<R>;
+        /** Calls the listener with \`{ data, loading, error }\` as the definition's result changes; returns what stops it. */
+        watch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;
+      }
+      export type Api = $Api;
+
+      /** Binds definitions and operations to a urql client; the same client gives the same object. */
+      export const connect: (client: $Client) => $Api = $connect as never;
       "
     `);
     // A schema type called `Pages` keeps its name.
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
     expect(clash).not.toMatch(/export type Pages/);
     expect(clash).toMatch(/=> \$Pages<ReturnType<F>>/);
+  });
+
+  it('generates definitions and connect without hooks for @nogql/runtime', () => {
+    const code = generateSchemaModule(
+      SchemaModel.fromSDL('type Query { hello: String } type Mutation { touch: Int } type Subscription { tick: Int }'),
+      { runtime: '@nogql/runtime' },
+    );
+    expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
+      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, StreamOptions as $StreamOptions } from "@nogql/runtime";"
+    `);
+    expect(code).toContain('export const defineQuery');
+    expect(code).toContain('export const connect');
+    expect(code).not.toMatch(/startQuery|startPages|startMutation|startSubscription|refetch/);
   });
 
   it('generates executors for mutation and subscription roots', () => {
@@ -2806,8 +3074,8 @@ describe('schema module', () => {
       }
     `);
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions } from "@nogql/runtime/react";"
+      "import { startQuery as $startQuery, defineQuery as $defineQuery, startPages as $startPages, refetch as $refetch, connect as $connect, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
@@ -2841,6 +3109,16 @@ describe('schema module', () => {
 
       /** Returns the subscription executor; every call site is one GraphQL subscription. */
       export const startSubscription: () => $Subscription = $startSubscription as never;
+
+      /**
+       * Subscriptions of \`connect(client)\`: each call returns an async iterable of the events;
+       * breaking out of \`for await\` unsubscribes. Every call site is one GraphQL subscription.
+       */
+      export interface $SubscriptionStream {
+        todoAdded(args: { listId: string }, options?: $StreamOptions): AsyncIterable<Todo>;
+        tick(options?: $StreamOptions): AsyncIterable<number | null>;
+        latest(args?: { listId?: string | null }, options?: $StreamOptions): AsyncIterable<readonly Todo[] | null>;
+      }
       "
     `);
   });
