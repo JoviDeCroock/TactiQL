@@ -81,6 +81,15 @@ export interface AnalysisHost {
   entryFor(fn: FnNode): Entry | undefined;
   /** What a function declared anywhere in the project returns, computed in its own module. */
   summaryFor(fn: FnNode): readonly Returned[];
+  /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
+  consumersOf(fn: FnNode): readonly Consumer[];
+}
+
+/** A direct call of a function that returns data of its own query, in another module or this one. */
+export interface Consumer {
+  readonly file: string;
+  /** Name of the caller's consumer fragments, before the member path (see `consumerName`). */
+  readonly base: string;
 }
 
 /** A field read on the way from a parameter's data down to what a function returns. */
@@ -102,7 +111,13 @@ export interface ReturnStep {
 export type Returned =
   | { readonly kind: 'slot'; readonly index: number; readonly path: readonly string[]; readonly steps: readonly ReturnStep[] }
   | { readonly kind: 'object'; readonly members: ReadonlyMap<string, readonly Returned[]> }
+  /** Data of the function's own query: each caller reads it through a consumer fragment. */
+  | { readonly kind: 'query'; readonly on: string }
   | { readonly kind: 'opaque'; readonly why: string };
+
+/** The consumer fragment of a call for what the callee returns at a member path. */
+export const consumerName = (base: string, path: readonly string[]): string =>
+  path.length ? `${base}_${path.map(graphqlName).join('_')}` : base;
 
 /** Where selections made on a value end up. */
 interface Target {
@@ -322,6 +337,12 @@ export class ModuleAnalysis {
   private writtenNames: Set<string> | undefined;
   private writes = new Map<string, readonly Write[]>();
   private summaries = new Map<string, readonly Returned[]>();
+  /** Data of this module's own queries that functions return, by function and member path. */
+  private ownReturns = new Map<string, Map<string, { path: readonly string[]; targets: Target[]; site: Ast.Node }>>();
+  /** Consumer fragments: reads of data a called function's query fetches, by the function's name. */
+  private consumers = new Map<FragmentIR, string>();
+  /** Modules whose queries spread this module's consumer fragments. */
+  readonly feeds = new Set<string>();
   private summarizing = new Set<string>();
   private callbacks = new Map<string, Callback | null>();
   private collected:
@@ -1787,6 +1808,13 @@ export class ModuleAnalysis {
     const constant = this.constantValue(expression, type);
     if (constant !== undefined) return constant;
     if (root.kind !== 'operation') {
+      const hook = this.consumers.get(root);
+      if (hook !== undefined) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${this.text(expression)}" is not a constant, and "${hook}" starts the query this data comes from before it is known. ` +
+          `Move the argument into "${hook}" (read the field there, with the value passed to it as a parameter) and return the result.`);
+        return undefined;
+      }
       const fn = this.fragmentFns.get(root);
       const param = fn && this.slotOf(expression, fn);
       if (param) return this.valueArgument(root, param, expression, type);
@@ -2416,34 +2444,74 @@ export class ModuleAnalysis {
     this.summarizing.add(key);
     const returns = this.returnsOf(fn);
     this.prefetchTypes(returns);
-    const summary = this.summarize(fn, name, returns, 0);
+    const summary = this.withQueryTypes(fn, name, this.summarize(fn, name, returns, [], 0), []);
     this.summarizing.delete(key);
     this.summaries.set(key, summary);
     return summary;
   }
 
-  private summarize(fn: FnNode, name: string, nodes: readonly Ast.Node[], depth: number): Returned[] {
+  /** Fills in the type each member path of the function's own query data is on. */
+  private withQueryTypes(fn: FnNode, name: string, items: readonly Returned[], path: readonly string[]): Returned[] {
+    return items.map((item): Returned => {
+      if (item.kind === 'object') {
+        const members = new Map<string, readonly Returned[]>();
+        for (const [member, nested] of item.members) members.set(member, this.withQueryTypes(fn, name, nested, [...path, member]));
+        return { kind: 'object', members };
+      }
+      if (item.kind !== 'query') return item;
+      const own = this.ownReturns.get(keyOf(fn))?.get(path.join('.'));
+      const typenames = [...new Set(own?.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)) ?? [])].sort();
+      const on = own?.targets.every((target) => target.set.type === own.targets[0]!.set.type)
+        ? own.targets[0]!.set.type
+        : this.schema.typeConditionFor(typenames);
+      return on ? { kind: 'query', on } : { kind: 'opaque', why: `"${name}" returns data of types no GraphQL type covers` };
+    });
+  }
+
+  private summarize(fn: FnNode, name: string, nodes: readonly Ast.Node[], path: readonly string[], depth: number): Returned[] {
     const out: Returned[] = [];
     for (const node of nodes) {
       const carried = this.carriedAt(node).length > 0;
       if (!carried && !this.typeHolds(this.typeAt(node))) continue;
-      this.returned(fn, name, this.resolve(node), carried, this.text(node), depth, out);
+      this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
     }
     return out;
   }
 
-  private returned(fn: FnNode, name: string, value: Value, carried: boolean, label: string, depth: number, out: Returned[]): void {
+  private returned(
+    fn: FnNode,
+    name: string,
+    value: Value,
+    carried: boolean,
+    node: Ast.Node,
+    path: readonly string[],
+    depth: number,
+    out: Returned[],
+  ): void {
     const opaque = (why: string) => void out.push({ kind: 'opaque', why });
     if (value.why === REPORTED) return opaque(REPORTED);
+    let own = false;
     for (const target of value.targets) {
       const root = target.root;
+      // Data of a query this module starts, or that a function it calls returns (a
+      // consumer fragment): callers read it through consumer fragments of their own.
+      if ((root.kind === 'operation' && root.operation === 'query') || (root.kind === 'fragment' && this.consumers.has(root))) {
+        let byPath = this.ownReturns.get(keyOf(fn));
+        if (!byPath) this.ownReturns.set(keyOf(fn), (byPath = new Map()));
+        const pathKey = path.join('.');
+        let entry = byPath.get(pathKey);
+        if (!entry) byPath.set(pathKey, (entry = { path, targets: [], site: node }));
+        if (!entry.targets.includes(target)) entry.targets.push(target);
+        own = true;
+        continue;
+      }
       const owned = root.kind === 'fragment' && this.fragmentFns.get(root) === fn;
       const slot = owned ? this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === root.name) : undefined;
       const steps = slot && this.stepsTo(root.set, target.set);
       if (!slot || !steps) {
         opaque(
           root.kind === 'operation'
-            ? `"${name}" returns data of its own query`
+            ? `"${name}" returns the result of a ${root.operation}, which only it can read`
             : `"${name}" returns data it does not get through its parameters`,
         );
         continue;
@@ -2454,6 +2522,7 @@ export class ModuleAnalysis {
       }
       out.push({ kind: 'slot', index: slot.index, path: slot.path, steps });
     }
+    if (own) out.push({ kind: 'query', on: '' });
     if (value.param) {
       if (same(value.param.fn, fn)) out.push({ kind: 'slot', index: value.param.index, path: value.param.path, steps: [] });
       else opaque(`"${name}" returns an object it does not get through its parameters`);
@@ -2461,19 +2530,19 @@ export class ModuleAnalysis {
     if ((value.members || value.lazy) && depth < 4) {
       const members = new Map<string, readonly Returned[]>();
       for (const [member, nodes] of value.members ?? []) {
-        const summary = this.summarize(fn, name, nodes, depth + 1);
+        const summary = this.summarize(fn, name, nodes, [...path, member], depth + 1);
         if (summary.length) members.set(member, summary);
       }
       for (const [member, get] of value.lazy ?? []) {
         const summary: Returned[] = [];
-        this.returned(fn, name, get(), false, member, depth + 1, summary);
+        this.returned(fn, name, get(), false, node, [...path, member], depth + 1, summary);
         if (summary.length) members.set(member, summary);
       }
       out.push({ kind: 'object', members });
       if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
     }
     if (carried && !value.targets.length && !value.param) {
-      opaque(value.why ?? `"${name}" returns "${label}", which cannot be traced`);
+      opaque(value.why ?? `"${name}" returns "${this.text(node)}", which cannot be traced`);
     }
   }
 
@@ -2499,17 +2568,27 @@ export class ModuleAnalysis {
   private callResult(call: Ast.CallExpression, fn: FnNode): Value | undefined {
     const summary = this.host.summaryFor(fn);
     if (!summary.length) return undefined;
-    return this.mergeLost(summary.map((returned) => this.fromReturned(returned, call)));
+    return this.mergeLost(summary.map((returned) => this.fromReturned(returned, call, fn, [])));
   }
 
-  private fromReturned(returned: Returned, call: Ast.CallExpression): Value {
+  private fromReturned(returned: Returned, call: Ast.CallExpression, fn: FnNode, path: readonly string[]): Value {
     switch (returned.kind) {
       case 'opaque':
         return { targets: EMPTY.targets, why: returned.why };
+      case 'query': {
+        const consumer = this.consumerFragment(call, fn, path, returned.on);
+        if (consumer) return { targets: [{ set: consumer.set, root: consumer }] };
+        const name = this.functionName(fn) ?? 'the function';
+        return {
+          targets: EMPTY.targets,
+          why: `"${this.text(call.expression)}" runs "${name}", which returns data of its own query, and only calls that name it directly ` +
+            `(${name}(...)) get their reads added to that query`,
+        };
+      }
       case 'object': {
         const lazy = new Map<string, () => Value>();
         for (const [name, members] of returned.members) {
-          lazy.set(name, memo(() => this.mergeLost(members.map((member) => this.fromReturned(member, call)))));
+          lazy.set(name, memo(() => this.mergeLost(members.map((member) => this.fromReturned(member, call, fn, [...path, name])))));
         }
         return { targets: EMPTY.targets, lazy };
       }
@@ -2531,6 +2610,127 @@ export class ModuleAnalysis {
         if (!targets.length) return { targets, why: value.why ?? `"${this.text(arg)}" cannot be traced` };
         for (const step of returned.steps) targets = this.selectField(targets, step.on, step.name, call, step);
         return { targets };
+      }
+    }
+  }
+
+  /** Whether a call names a function directly (through imports), the way its module finds its call sites. */
+  private isDirectCall(call: Ast.CallExpression, fn: FnNode): boolean {
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    const name =
+      callee.kind === k.Identifier ? callee : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name : undefined;
+    const declaration = name && this.declarationOf(name);
+    if (!declaration) return false;
+    let target: Ast.Node | undefined = declaration;
+    if (declaration.kind === k.VariableDeclaration) {
+      const initializer = (declaration as Ast.VariableDeclaration).initializer;
+      target = initializer && this.skipOuter(initializer);
+    }
+    return !!target && same(target, fn) && target.getSourceFile().fileName === fn.getSourceFile().fileName;
+  }
+
+  /**
+   * Name of the consumer fragments of a direct call of `fn` in this module:
+   * `<Module>_<function>_<callee>`, with an ordinal when the function calls it more
+   * than once. Only syntax goes into it, so both modules compute the same name in any
+   * order. Undefined when the call is not direct.
+   */
+  consumerBase(call: Ast.CallExpression, fn: FnNode): string | undefined {
+    if (!this.isDirectCall(call, fn)) return undefined;
+    const k = this.kind;
+    const { calls } = this.prepare();
+    const calleeName = (node: Ast.CallExpression) => {
+      const callee = this.skipOuter(node.expression);
+      if (callee.kind === k.Identifier) return (callee as Ast.Identifier).text;
+      if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
+      return undefined;
+    };
+    const owner = (node: Ast.Node) => {
+      for (let parent = node.parent; parent; parent = parent.parent) {
+        if (this.isFnNode(parent) && this.functionName(parent)) return parent;
+      }
+      return undefined;
+    };
+    const name = calleeName(call)!;
+    const fnOwner = owner(call);
+    let ordinal = 1;
+    for (const other of calls) {
+      if (other.kind !== k.CallExpression || other.pos >= call.pos) continue;
+      if (calleeName(other as Ast.CallExpression) !== name) continue;
+      const otherOwner = owner(other);
+      if (otherOwner === fnOwner || (otherOwner && fnOwner && same(otherOwner, fnOwner))) ordinal++;
+    }
+    const base = `${this.qualifiedName(fnOwner && this.functionName(fnOwner))}_${graphqlName(name)}`;
+    return ordinal > 1 ? `${base}_${ordinal}` : base;
+  }
+
+  /** The fragment a direct call reads what `fn` returns at a member path through. */
+  private consumerFragment(call: Ast.CallExpression, fn: FnNode, path: readonly string[], on: string): FragmentIR | undefined {
+    const base = this.consumerBase(call, fn);
+    if (!base) return undefined;
+    const name = consumerName(base, path);
+    let fragment = this.fragments.get(name);
+    if (fragment && !this.consumers.has(fragment)) {
+      this.report('error', codes.duplicateName, call,
+        `The fragment for what this call returns is named "${name}", like another fragment of this module. Rename one of the functions.`);
+      return undefined;
+    }
+    if (!fragment) {
+      fragment = {
+        kind: 'fragment',
+        name,
+        on,
+        file: this.file,
+        set: createSelectionSet(on),
+        arguments: [],
+        start: call.getStart(this.sourceFile),
+        end: call.end,
+      };
+      this.fragments.set(name, fragment);
+      this.consumers.set(fragment, this.functionName(fn) ?? this.text(call.expression));
+      this.feeds.add(fn.getSourceFile().fileName);
+    }
+    return fragment;
+  }
+
+  /** Every call of a function returning its own query data needs its consumer fragments, read or not. */
+  private ensureConsumers(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const candidates = calls.filter((call): call is Ast.CallExpression => call.kind === k.CallExpression && !this.operationsByCall.get(keyOf(call)));
+    this.prefetchTypes(candidates);
+    for (const call of candidates) {
+      if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) continue;
+      const signature = this.checker.getResolvedSignature(call);
+      const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+      if (!declaration || isExternalPath(declaration.path)) continue;
+      const fn = declaration.resolve();
+      if (!fn || !this.isFnNode(fn) || !fn.body) continue;
+      const visit = (items: readonly Returned[], path: readonly string[]) => {
+        for (const item of items) {
+          if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on);
+          else if (item.kind === 'object') for (const [name, nested] of item.members) visit(nested, [...path, name]);
+        }
+      };
+      visit(this.host.summaryFor(fn), []);
+    }
+  }
+
+  /** Spreads the consumer fragments of every direct call on what a function returns from its own query. */
+  private spreadConsumers(fn: FnNode): void {
+    const own = this.ownReturns.get(keyOf(fn));
+    if (!own) return;
+    const consumers = this.host.consumersOf(fn);
+    for (const { path, targets, site } of own.values()) {
+      const start = site.getStart(this.sourceFile);
+      for (const consumer of consumers) {
+        const name = consumerName(consumer.base, path);
+        for (const target of targets) {
+          const key = `${consumer.file}#${name}`;
+          if (!target.set.spreads.has(key)) {
+            target.set.spreads.set(key, { name, file: consumer.file, cond: null, passed: NOTHING_PASSED, start, end: site.end });
+          }
+        }
       }
     }
   }
@@ -3599,6 +3799,8 @@ export class ModuleAnalysis {
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);
+    this.ensureConsumers(calls);
+    for (const fn of this.functions) this.spreadConsumers(fn);
     for (const operation of this.operations) if (operation.operation === 'subscription') this.spreadReducer(operation);
 
     // Every fragment a caller may spread has to exist, even when nothing is read.

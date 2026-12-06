@@ -1091,6 +1091,148 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  it('adds what callers read of a hook\'s own query data to that query, through consumer fragments', () => {
+    expect(documents('hooks/useTodos.ts')).toMatchInlineSnapshot(`
+      "query useTodosQuery($limit: Int) {
+        todos_10fafee0: todos(limit: $limit) {
+          __typename
+          ...callers_TodoCount_useAliased
+          ...callers_TodoCount_useTodos
+          ...callers_TodoCount_useTodos_2
+          ...hookErrors_Indirect_useTodos
+          ...useTodos_useOpen_useTodos
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+
+      fragment callers_TodoCount_useAliased on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        text
+      }
+
+      fragment callers_TodoCount_useOpen on Todo {
+        __typename
+        text
+      }
+
+      fragment callers_TodoCount_useTodos on Todo {
+        __typename
+        done
+      }
+
+      fragment callers_TodoCount_useTodos_2 on Todo {
+        __typename
+        ...TodoItem_todo
+      }
+
+      fragment hookErrors_Indirect_useTodos on Todo {
+        __typename
+        comments {
+          __typename
+        }
+      }
+
+      fragment useTodos_useOpen_useTodos on Todo {
+        __typename
+        done
+        ...callers_TodoCount_useOpen
+      }
+
+      query useTodos_useViewerQuery {
+        viewer {
+          __typename
+          ...callers_TodoCount_useViewer
+        }
+      }
+
+      fragment callers_TodoCount_useViewer on User {
+        __typename
+        id
+      }
+
+      query useTodos_useDashboardQuery {
+        todos_63f06fd0: todos(limit: 3) {
+          __typename
+          ...callers_TodoCount_useDashboard_todos
+        }
+        viewer {
+          __typename
+          ...callers_TodoCount_useDashboard_viewer
+        }
+      }
+
+      fragment callers_TodoCount_useDashboard_todos on Todo {
+        __typename
+        id
+      }
+
+      fragment callers_TodoCount_useDashboard_viewer on User {
+        __typename
+        name
+      }
+      "
+    `);
+    const { dependencies } = compiler.transform(file('hooks/useTodos.ts'))!;
+    expect(dependencies.map((dependency) => dependency.slice(root.length))).toEqual([
+      '/src/TodoItem.tsx',
+      '/src/hooks/callers.tsx',
+      '/src/hooks/hookErrors.tsx',
+    ]);
+    expect(compiler.dependentsOf(file('hooks/callers.tsx'))).toEqual([file('hooks/useTodos.ts')]);
+    expect(compiler.transform(file('hooks/callers.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('reports hook data read through indirect calls, and dynamic arguments in consumer fragments', () => {
+    const { diagnostics } = compiler.transform(file('hooks/hookErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "7:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls that name it directly (useTodos(...)) get their reads added to that query. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "7:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result.",
+        ]
+      `);
+  });
+
+  it('recompiles a hook when a module starts calling it', () => {
+    const later = file('hooks/later.tsx');
+    const original = readFileSync(later, 'utf8');
+    expect(compiler.dependentsOf(later)).toEqual([]);
+    expect(compiler.transform(file('hooks/useTodos.ts'))!.dependencies).not.toContain(later);
+    try {
+      compiler.update({
+        overlay: { [later]: "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.name;\n}\n" },
+      });
+      // What a watcher asks when the caller changes: the hook's module has to be recompiled.
+      expect(compiler.dependentsOf(later)).toEqual([file('hooks/useTodos.ts')]);
+      const hook = compiler.transform(file('hooks/useTodos.ts'))!;
+      expect(hook.dependencies).toContain(later);
+      expect(hook.operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!.document).toContain(
+        'fragment later_Later_useViewer on User {\n  __typename\n  name\n}',
+      );
+    } finally {
+      compiler.update({ overlay: { [later]: original } });
+    }
+    expect(compiler.transform(file('hooks/useTodos.ts'))!.dependencies).not.toContain(later);
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
@@ -1147,10 +1289,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
       'subscriptions_Feed_todoAddedSubscription3',
+      'useTodosQuery',
+      'useTodos_useDashboardQuery',
+      'useTodos_useViewerQuery',
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([45, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([48, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

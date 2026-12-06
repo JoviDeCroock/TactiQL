@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import MagicString, { type SourceMap } from 'magic-string';
-import { ModuleAnalysis, type AnalysisHost, type Entry, type FnNode, type Returned } from './analyze.ts';
-import { loadBackend, type Backend, type Sync } from './backend.ts';
+import { ModuleAnalysis, type AnalysisHost, type Consumer, type Entry, type FnNode, type Returned } from './analyze.ts';
+import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
@@ -90,6 +90,7 @@ export class Compiler implements AnalysisHost {
   private readonly api: Sync.API;
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
+  private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   private links = new Map<OperationIR, LinkedOperation>();
   private linker!: Linker;
@@ -121,6 +122,7 @@ export class Compiler implements AnalysisHost {
     if (!project) throw new Error(`nogql: could not load the TypeScript project at ${config.tsconfig}.`);
     this.program = project.program;
     this.checker = project.checker;
+    this.languageService = project.languageService;
     const generated = this.program.getSourceFile(config.output);
     if (!generated) {
       throw new Error(`nogql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
@@ -200,6 +202,49 @@ export class Compiler implements AnalysisHost {
 
   summaryFor(fn: FnNode): readonly Returned[] {
     return this.analysisOf(fn.getSourceFile().fileName)?.summaryOf(fn) ?? [];
+  }
+
+  consumersOf(fn: FnNode): readonly Consumer[] {
+    const k = this.backend.ast.SyntaxKind;
+    // Call sites are found by declaration: the function itself, or the const it is assigned to.
+    let declaration: Ast.Node | undefined = fn;
+    if (fn.kind === k.ArrowFunction || fn.kind === k.FunctionExpression) {
+      let node = fn.parent;
+      while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+      declaration = node && node.kind === k.VariableDeclaration ? node : undefined;
+    }
+    if (!declaration) return [];
+    const found: (Consumer & { start: number })[] = [];
+    for (const usage of this.languageService.getSignatureUsage(declaration)) {
+      const call = usage.call?.resolve();
+      if (!call || call.kind !== k.CallExpression) continue;
+      const analysis = this.analysisOf(call.getSourceFile().fileName);
+      const base = analysis?.consumerBase(call as Ast.CallExpression, fn);
+      if (analysis && base) found.push({ file: analysis.file, base, start: call.pos });
+    }
+    // Spreads print in the order they are added: keep it independent of the language service.
+    found.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start));
+    return found.map(({ file, base }) => ({ file, base }));
+  }
+
+  /**
+   * Modules whose documents embed reads of this one, besides those that spread its
+   * fragments: the modules of functions it calls that return data of their own query,
+   * and so on. A new call site does not make it a dependency of anything yet, so
+   * watchers have to ask.
+   */
+  dependentsOf(file: string): string[] {
+    const seen = new Set<string>();
+    const visit = (current: string) => {
+      for (const next of this.analyze(current)?.feeds ?? []) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        visit(next);
+      }
+    };
+    visit(file);
+    seen.delete(this.analysisOf(file)?.file ?? file);
+    return [...seen].sort();
   }
 
   /** Resolves the fragments an operation spreads, across modules, into one document. */
