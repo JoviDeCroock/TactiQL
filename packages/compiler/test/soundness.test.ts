@@ -192,6 +192,71 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
 
+  it('sees writes through this, callbacks, outer bindings, rest parameters and arguments', async () => {
+    expect(errors('unseenWriteErrors.ts')).toEqual([
+      // `this` in a method, a method called on the object, and one it calls.
+      '13:29 NOGQL1004',
+      '26:27 NOGQL1004',
+      '32:27 NOGQL1004',
+      // A callback's parameter and a loop variable: forEach, map, for...of, for...in,
+      // a project function that calls its callback, a function passed by name, passed on.
+      '39:27 NOGQL1004',
+      '45:27 NOGQL1004',
+      '51:27 NOGQL1004',
+      '57:27 NOGQL1004',
+      '67:27 NOGQL1004',
+      '77:27 NOGQL1004',
+      '87:27 NOGQL1004',
+      // A module-level object, in this module and another, and a captured parameter.
+      '98:27 NOGQL1004',
+      '104:27 NOGQL1004',
+      '113:27 NOGQL1004',
+      // Rest parameters, `arguments`, spread arguments.
+      '124:27 NOGQL1004',
+      '134:27 NOGQL1004',
+      '144:27 NOGQL1004',
+      '150:27 NOGQL1004',
+    ]);
+    const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
+    expect(diagnostics[1]!.message).toContain('"p.n" is changed at line 25 after that');
+    expect(diagnostics[11]!.message).toContain('"limits.n" is changed at line 103 after that');
+    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'writes_MethodBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'writes_ForEachBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_RestBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'OtherMember', { n: 3 })).value).toBe(3);
+    // The guard widens: the field is fetched whatever the flag was when the query started.
+    expect((await run('writes.ts', 'GuardByMethod')).value).toBe('todo 1');
+    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { limit: 1 } }]);
+  });
+
+  it('follows overloaded functions and methods into their implementation', async () => {
+    expect((await run('overloads.ts', 'Overloaded')).value).toBe('todo 1');
+    expect((await run('overloads.ts', 'OverloadedMethod')).value).toBe('user 2');
+    expect((await run('overloads.ts', 'OverloadedReader')).value).toBe('> todo 3');
+    // A global declared in a `.d.ts` and implemented in the project is one function to
+    // the checker; a module's `.d.ts` stays out of sight.
+    expect(errors('declared.ts')).toEqual(['14:23 NOGQL1007']);
+    expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
+  });
+
+  it('merges what callers read from a hook\'s mutation or subscription result into its operation', async () => {
+    // A returned function that performs the mutation, alone and in an object.
+    expect((await run('executorHooks.ts', 'Add')).value).toBe('9');
+    // The fixture server has no updateTodo: it resolves to null.
+    expect((await run('executorHooks.ts', 'Actions')).value).toEqual(['y', undefined]);
+    const operations = compile('executorHooks.ts').operations;
+    const fragments = (name: string) => operations.find((operation) => operation.name === `executorHooks_${name}`)!.fragments.map((fragment) => fragment.name);
+    // A returned event and a reducer's value; callers in another module too.
+    expect(fragments('useLatest_todoAddedSubscription')).toEqual(['executorCallers_Elsewhere_useLatest', 'executorHooks_Latest_useLatest']);
+    expect(fragments('useAll_todoAddedSubscription')).toEqual(['executorHooks_All_useAll']);
+    expect(fragments('useAddTodo_addTodoMutation')).toEqual(['executorCallers_Elsewhere_useAddTodo_result', 'executorHooks_Add_useAddTodo_result']);
+    const document = (name: string) => operations.find((operation) => operation.name === `executorHooks_${name}`)!.document.replace(/\s+/g, ' ');
+    expect(document('useLatest_todoAddedSubscription')).toContain('todoAdded(authorId: $authorId) { __typename author { __typename name } text }');
+    expect(document('useAll_todoAddedSubscription')).toContain('todoAdded(authorId: $authorId) { __typename done }');
+    expect(document('update_updateTodoMutation')).toContain('updateTodo(input: {id: $id}) { __typename done text }');
+    expect(compile('../hooks/executorCallers.ts').diagnostics).toEqual([]);
+  });
+
   it('selects what every place a value is handed on to can read', async () => {
     // Each function returns the value as the place it was handed to holds it; the
     // test reads `text` from it, out of the compiler's sight, through the guard.

@@ -299,8 +299,8 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Reassignments and destructuring:** `let todo = a; todo = b` selects on both. A variable that changes after the query starts can't be used as a query argument.
 - **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names.
-- **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. A function returning an object (`const { todos } = useData(props)`) works per property.
-- **Custom hooks with their own query** (pattern 1): what each direct call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. Call hooks by name: a hook stored in a variable and called later can't be tracked. Field arguments inside such reads must be constants; move dynamic ones into the hook.
+- **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property.
+- **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
 - **Render props and callbacks:** `<List items={todos} renderItem={(todo) => <Row todo={todo} />} />` works when `List` is generic in the item type (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or comes from a library. A non-generic callee could call the function with any data, so that is an error (NOGQL1018). A callback that only needs some fields says so in its type: `onSelect: (todo: Pick<Todo, 'id' | 'status'>) => void` selects `id` and `status` where the callee calls it; or pass the id. For higher-order components, render the component where the data is passed to it.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
 
@@ -311,7 +311,7 @@ Values that live across renders (`useState`, `useRef`, `useContext`, store hooks
 What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
 
 - **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, apart from the writes the compiler sees, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies.
-- **Code out of sight does not change what it is given.** The compiler sees assignments, `++`, `Object.assign`, `Object.defineProperty`, `Reflect.set`, array methods such as `push`, and project functions that write to their parameters. A call into a function whose body it cannot see (a library, a declaration) is assumed not to change its arguments. A function's writes to objects it reaches other than through its parameters (a module-level object, `this`) and writes through a callback's parameter (`items.forEach((item) => item.n++)`) or a `for...of` element are not seen either.
+- **Code out of sight does not change what it is given.** The compiler sees assignments, `++`, `Object.assign`, `Object.defineProperty`, `Reflect.set`, array methods such as `push`, and what each call of a project function writes: under its parameters (rest parameters and `arguments` too), under `this` (the object a method is called on), and in bindings it reaches otherwise (a module-level object, a variable it captures), at the call. A write to an element (`items.forEach((item) => item.n++)`, `for (const item of items)`) is a write to the list. A function passed to a call runs as the callee runs it: an array method and a project function that calls it, right away; code out of sight, at any time. A function that is only defined or handed to a component (`onClick={() => { o.n++ }}`) has not run yet, but a value it changes cannot be an argument of a query in the same scope. A call into a function whose body the compiler cannot see (a library, a declaration) is assumed not to change its arguments.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
 ## Mutations and subscriptions
@@ -368,6 +368,9 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
 - Passing the result, an event or a reducer's value into a component spreads its
   fragment, like query data. `@include` is not used: these operations start when they
   are called.
+- A hook can return the result, an event, a reducer's value or a function that calls
+  the mutation (`return (text: string) => mutation.addTodo({ text })`); what its callers
+  read from them is selected by the hook's operation (see [Data flows](#data-flows-the-compiler-follows)).
 - Mutations resolve to the root field and reject with urql's `CombinedError`.
   Subscriptions follow the rules of hooks, return `undefined` until an event for the
   current variables arrives (never one from earlier variables), and throw errors
@@ -564,8 +567,6 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 - **Pagination**: no connection helpers or `fetchMore`; page by changing arguments.
 - **Refetching** a query on demand (beyond what urql's cache invalidation does).
 - **Optimistic updates** for mutations.
-- **Hooks called through a variable**: data a custom hook returns from its own query
-  only reaches call sites that name the hook (see [Data flows](#data-flows-the-compiler-follows)).
 
 ## Packages
 

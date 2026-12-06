@@ -6,3 +6,9 @@ export function bump() {
 
 // An object other modules can change the properties of.
 export const defaults = { n: 1 };
+
+// Changed by a function of this module that other modules call.
+export const limits = { n: 1 };
+export function bumpLimits() {
+  limits.n++;
+}

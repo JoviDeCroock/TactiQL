@@ -56,3 +56,66 @@ export function Shadowed(p: { n: number }) {
   }
   return q.todos({ limit: p.n }).length;
 }
+
+// Writes through `this`, callbacks, outer bindings and rest parameters, all before the
+// query starts: done by then, so the value sent is the one read.
+class Flag {
+  on = false;
+  n = 1;
+  toggle() {
+    this.on = !this.on;
+  }
+  bump() {
+    this.n++;
+  }
+}
+
+export function MethodBefore() {
+  const p = new Flag();
+  p.bump();
+  const q = startQuery();
+  return q.todos({ limit: p.n }).length;
+}
+
+export function ForEachBefore(items: { n: number }[]) {
+  items.forEach((item) => item.n++);
+  const q = startQuery();
+  return q.todos({ limit: items[0]!.n }).length;
+}
+
+function bumpRest(...xs: { n: number }[]) {
+  for (const x of xs) x.n++;
+}
+
+export function RestBefore(p: { n: number }) {
+  bumpRest(p);
+  const q = startQuery();
+  return q.todos({ limit: p.n }).length;
+}
+
+// A method that changes another property, and a callback that changes other objects.
+export function OtherMember(p: { n: number }) {
+  const flag = new Flag();
+  const q = startQuery();
+  flag.toggle();
+  [1, 2].forEach((n) => flag.n + n);
+  return q.todos({ limit: p.n }).length;
+}
+
+// A guard a method changes after the query starts: the field is fetched regardless.
+export function GuardByMethod() {
+  const flag = new Flag();
+  const q = startQuery();
+  flag.toggle();
+  return flag.on && q.todo({ id: '1' })?.text;
+}
+
+// Handlers that change other objects are defined, but not called on the way to the read.
+const settings = { n: 2 };
+export function Handler(p: { n: number }) {
+  const q = startQuery();
+  const onClick = () => {
+    settings.n++;
+  };
+  return [q.todos({ limit: p.n }).length, onClick, () => bumpRest(settings)];
+}
