@@ -113,6 +113,24 @@ const unknownOperation = (request: Request): ExecutionResult => ({
   errors: [{ message: `Unknown persisted operation ${request.documentId}` }] as never,
 });
 
+let gate: Promise<void> | undefined;
+let held = 0;
+
+/** Holds back every response until the returned function is called, like a slow network. */
+export function holdResponses(): () => void {
+  let release!: () => void;
+  gate = new Promise((resolve) => (release = resolve));
+  return () => {
+    gate = undefined;
+    release();
+  };
+}
+
+/** Responses that are ready but held back. */
+export function heldResponses(): number {
+  return held;
+}
+
 export const localFetch: typeof fetch = async (_input, init) => {
   const body: Request = JSON.parse(String(init?.body));
   requests.push(body);
@@ -120,6 +138,11 @@ export const localFetch: typeof fetch = async (_input, init) => {
   const result = source
     ? await graphql({ schema, source, rootValue, variableValues: body.variables })
     : unknownOperation(body);
+  if (gate) {
+    held++;
+    await gate;
+    held--;
+  }
   return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
 };
 

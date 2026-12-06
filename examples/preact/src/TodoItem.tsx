@@ -6,7 +6,12 @@ export function TodoItem({ todo, showAuthor, comments = 2 }: { todo: Todo; showA
   return (
     <li>
       <label>
-        <input type="checkbox" checked={done} onChange={() => mutation.toggleTodo({ id: todo.id })} />{' '}
+        <input
+          type="checkbox"
+          checked={done}
+          // Shown checked at once; the server's answer replaces it when it arrives.
+          onChange={() => mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: done ? 'OPEN' : 'DONE' } })}
+        />{' '}
         {done ? <s>{todo.text}</s> : todo.text}
       </label>
       {showAuthor && <em> by {todo.author.name}</em>}
