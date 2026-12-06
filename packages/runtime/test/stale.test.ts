@@ -24,7 +24,8 @@ function hooksReturning(operation: Partial<Operation> | undefined, data: unknown
   return {
     useClient: () => urql,
     useQuery: () => [{ data, operation: operation as Operation | undefined }],
-    useSubscription: () => [{}],
+    useState: (initial) => [initial(), () => {}],
+    useEffect: () => {},
   };
 }
 

@@ -1,4 +1,4 @@
-import { gql, type AnyVariables, type Client, type DocumentInput, type OperationContext } from '@urql/core';
+import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -64,6 +64,35 @@ export interface SubscriptionOptions {
   pause?: boolean;
   /** Keep this object stable between renders: a new one restarts the subscription. */
   context?: Partial<OperationContext>;
+}
+
+/** The options of `startQuery()`. */
+export interface QueryOptions {
+  /**
+   * How the query uses urql's cache: `cache-first` (the default), `cache-and-network`
+   * (show what is cached, then refresh it) or `network-only`.
+   */
+  requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
+}
+
+/** The options of `refetch()`. */
+export interface RefetchOptions {
+  /** `network-only` (the default), or `cache-and-network`. */
+  requestPolicy?: 'network-only' | 'cache-and-network';
+}
+
+/** What `startPages()` returns: the pages loaded so far, and how to load the next one. */
+export interface Pages<T> {
+  /** One entry per loaded page: what the first callback returned for it. */
+  readonly pages: readonly T[];
+  /** Whether the second callback gave a parameter for a page after the last one. */
+  readonly hasMore: boolean;
+  /** Whether a later page is being loaded. */
+  readonly loading: boolean;
+  /** Why the last `loadMore()` failed; calling `loadMore()` again retries. */
+  readonly error: CombinedError | undefined;
+  /** Loads the next page. Never rejects; does nothing while loading or when there is no next page. */
+  loadMore(): Promise<void>;
 }
 
 export function notCompiled(entry = 'startQuery'): never {
