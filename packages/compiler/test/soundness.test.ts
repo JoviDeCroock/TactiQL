@@ -192,6 +192,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(document('Current')).toContain('text @include(if: $show)');
   });
 
+  it('reads what functions passed to a generic function return', async () => {
+    expect((await run('factories.ts', 'Factory')).value).toBe('todo 2');
+    expect((await run('factories.ts', 'InlineFactory')).value).toBe('todo 3');
+    expect((await run('factories.ts', 'DeclaredFactory')).value).toBe('todo 2');
+    expect(errors('factoryErrors.ts')).toEqual(['10:10 NOGQL1001']);
+    expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
+    expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
+  });
+
   it('follows a binding declared again with var', async () => {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');

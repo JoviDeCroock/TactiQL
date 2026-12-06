@@ -682,7 +682,7 @@ export class ModuleAnalysis {
         callee.kind === k.PropertyAccessExpression || callee.kind === k.ElementAccessExpression
           ? (callee as Ast.PropertyAccessExpression).expression
           : undefined;
-      const siblings = [...own, ...args.filter((arg) => !same(arg, argument) && arg.kind !== k.SpreadElement && !this.isFunctionLiteral(arg))];
+      const siblings = [...own, ...args.filter((arg) => !same(arg, argument) && arg.kind !== k.SpreadElement)];
       return { node: call, index, name, siblings, receiver };
     };
     if (this.isCallLike(parent)) return fromCall(parent, node, undefined, []);
@@ -693,7 +693,7 @@ export class ModuleAnalysis {
       while (argument.parent && argument.parent.kind === k.ParenthesizedExpression) argument = argument.parent;
       if (name === undefined || !argument.parent || !this.isCallLike(argument.parent)) return undefined;
       const own = [...(this.objectProperties(literal) ?? [])].filter(([other]) => other !== name).map(([, value]) => value);
-      return fromCall(argument.parent, argument, name, own.filter((value) => !this.isFunctionLiteral(value)));
+      return fromCall(argument.parent, argument, name, own);
     }
     if (parent.kind !== k.JsxExpression) return undefined;
     const holder = parent.parent;
@@ -712,7 +712,7 @@ export class ModuleAnalysis {
     }
     const siblings = [...this.jsxAttributes(element)].filter(([other]) => other !== name).map(([, value]) => value);
     if (name !== 'children') siblings.push(...this.jsxChildren(element));
-    return { node: element, index: 0, name, siblings: siblings.filter((value) => !this.isFunctionLiteral(value)), receiver: undefined };
+    return { node: element, index: 0, name, siblings, receiver: undefined };
   }
 
   /** A call or JSX element whose callee is declared outside the project, or cannot be told. */
@@ -743,15 +743,24 @@ export class ModuleAnalysis {
   }
 
   private callbackOfUncached(fn: Ast.ArrowFunction | Ast.FunctionExpression): Callback | undefined {
-    const site = this.callbackSite(fn);
-    if (!site) return undefined;
+    const found = this.callbackSite(fn);
+    if (!found) return undefined;
+    this.prefetchTypes([...found.siblings, ...fn.parameters]);
+    // A function passed alongside (`make={() => todo}`) passes on what it returns.
+    const siblings = this.returnSources(found.siblings);
+    const site = { ...found, siblings: typeof siblings === 'string' ? [] : siblings };
     const inputs = [...(site.receiver ? [site.receiver] : []), ...site.siblings];
-    this.prefetchTypes([...inputs, ...fn.parameters]);
+    this.prefetchTypes(inputs);
     const carrying = (node: Ast.Node) => this.carriedAt(node).length > 0;
+    const unseen = () => (typeof siblings === 'string' && fn.parameters.some((parameter) => carrying(parameter)) ? { why: siblings } : undefined);
 
     if (this.isExternalCallLike(site.node)) {
       const sources = site.receiver && carrying(site.receiver) ? [site.receiver] : [];
-      if (fn.parameters.some((parameter) => !parameter.type)) sources.push(...site.siblings.filter(carrying));
+      if (fn.parameters.some((parameter) => !parameter.type)) {
+        const why = unseen();
+        if (why) return why;
+        sources.push(...site.siblings.filter(carrying));
+      }
       return sources.length ? { sources } : undefined;
     }
 
@@ -788,6 +797,8 @@ export class ModuleAnalysis {
         };
       }
     }
+    const why = unseen();
+    if (why) return why;
     const sources = inputs.filter(carrying);
     if (!sources.length) {
       return {
@@ -796,6 +807,40 @@ export class ModuleAnalysis {
       };
     }
     return { sources };
+  }
+
+  /**
+   * What values handed to a call can pass on: each value itself, and for a function,
+   * what it returns (`pick(fallback, () => todo)`). Why not, when a function whose code
+   * is out of sight may return schema data.
+   */
+  private returnSources(nodes: readonly Ast.Node[]): Ast.Node[] | string {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    for (const node of nodes) {
+      const inner = this.skipOuter(node);
+      if (inner.kind === k.ObjectLiteralExpression || inner.kind === k.ArrayLiteralExpression || inner.kind === k.SpreadElement) {
+        out.push(node);
+        continue;
+      }
+      const literal = this.isFunctionLiteral(inner);
+      const signatures = literal ? [] : this.callSignaturesOf(this.typeAt(node));
+      if (!literal && !signatures.length) {
+        out.push(node);
+        continue;
+      }
+      const fn = literal ? inner : this.functionFromExpression(node);
+      if (fn && fn.getSourceFile().fileName === this.file) {
+        out.push(...this.returnsOf(fn));
+        continue;
+      }
+      const returns = signatures.map((signature) => this.checker.getReturnTypeOfSignature(signature));
+      if (returns.some((type) => this.facts.carried(type).length || this.typeHolds(type))) {
+        return `"${this.text(node)}" is a function whose code the compiler cannot see, and what it returns is passed on here. ` +
+          'Pass a function written inline, or one declared in this module';
+      }
+    }
+    return out;
   }
 
   /** Call signatures of a function type, or of each function in a union (`ReactNode | ((item: T) => ReactNode)`). */
@@ -3184,12 +3229,9 @@ export class ModuleAnalysis {
     // arguments.
     const typenames = this.carriedAt(call);
     if (!typenames.length) return EMPTY;
-    const sources: (Ast.Node | undefined)[] = [receiver];
-    for (const arg of call.arguments) {
-      if (this.isFunctionLiteral(arg)) sources.push(...this.returnsOf(arg));
-      else sources.push(arg);
-    }
-    const targets = this.compatible(this.union(sources).targets, typenames);
+    const passed = this.returnSources(call.arguments);
+    if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
+    const targets = this.compatible(this.union([receiver, ...passed]).targets, typenames);
     if (!targets.length) return EMPTY;
     // `useMemo(() => todo, [])`: the value may be the one an earlier render computed.
     return { targets: RENDER_HOOKS.has(this.hookName(callee) ?? '') ? lateTargets(targets) : targets };
