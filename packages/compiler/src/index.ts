@@ -29,6 +29,6 @@ export type {
   VariableDef,
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
-export type { ModuleAnalysis, ReadProvenance } from './analyze.ts';
-export { why } from './why.ts';
-export type { WhyInclusion, WhyLanding, WhyResult } from './why.ts';
+export type { ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+export { why, whyLine } from './why.ts';
+export type { WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
