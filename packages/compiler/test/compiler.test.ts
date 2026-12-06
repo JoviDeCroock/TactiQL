@@ -1699,6 +1699,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
             __typename
             name
           }
+          comments_f42f3e5c: comments(first: 2) {
+            __typename
+          }
           done
           id
           text
@@ -1707,9 +1710,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
     `);
     expect(compiler.transform(file('callbacks/pickers.tsx'))!.diagnostics).toEqual([]);
-    // Editing a caller's callback changes the query of the module that calls it.
+    // Editing a caller's callback changes the query of the module that calls it, also
+    // through a component that passes the callback on.
     expect(compiler.dependentsOf(file('callbacks/pickers.tsx'))).toEqual([file('callbacks/Picker.tsx')]);
-    expect(compiler.transform(file('callbacks/Picker.tsx'))!.dependencies).toEqual([file('callbacks/pickers.tsx')]);
+    expect(compiler.dependentsOf(file('callbacks/panelUser.tsx'))).toEqual([file('callbacks/Panel.tsx'), file('callbacks/Picker.tsx')]);
+    expect(compiler.transform(file('callbacks/Picker.tsx'))!.dependencies).toEqual([file('callbacks/panelUser.tsx'), file('callbacks/pickers.tsx')]);
   });
 
   it('follows render props, callbacks handed to list methods and callbacks passed on through components', () => {
