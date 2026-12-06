@@ -1,5 +1,5 @@
 type Query {
-  todos(limit: Int, status: Status): [Todo!]!
+  todos(limit: Int, offset: Int, status: Status): [Todo!]!
   """Every todo, a page at a time: `first` after the cursor `after`."""
   todoPages(first: Int!, after: String): TodoConnection!
   search(text: String!): [SearchResult!]!

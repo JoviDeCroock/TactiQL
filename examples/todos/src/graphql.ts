@@ -28,7 +28,7 @@ export interface PageInfo {
 
 export interface Query {
   readonly __typename: 'Query';
-  todos(args?: { limit?: number | null; status?: Status | null }): readonly Todo[];
+  todos(args?: { limit?: number | null; offset?: number | null; status?: Status | null }): readonly Todo[];
   /** Every todo, a page at a time: `first` after the cursor `after`. */
   todoPages(args: { first: number; after?: string | null }): TodoConnection;
   search(args: { text: string }): readonly SearchResult[];

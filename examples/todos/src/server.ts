@@ -61,8 +61,10 @@ function todoAddedEvents(): AsyncIterableIterator<{ todoAdded: Todo }> {
 }
 
 const rootValue = {
-  todos: ({ limit, status }: { limit?: number; status?: string }) =>
-    todos.filter((todo) => !status || todo.status === status).slice(0, limit ?? undefined),
+  todos: ({ limit, offset, status }: { limit?: number; offset?: number; status?: string }) =>
+    todos
+      .filter((todo) => !status || todo.status === status)
+      .slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit),
   todoPages: ({ first, after }: { first: number; after?: string | null }) => {
     // The cursor is the id of the last todo of the page before.
     const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
