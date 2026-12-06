@@ -194,6 +194,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(operation!.variables).toEqual([]);
   });
 
+  it('does not turn a guard on a binding destructured from the query itself into a variable', () => {
+    const { operations, diagnostics, code } = compiler.transform(file('soundness/destructuredGuard.ts'))!;
+    expect(diagnostics).toEqual([]);
+    for (const operation of operations) {
+      expect(operation.document).not.toContain('@include');
+      expect(operation.variables.map((variable) => variable.name)).toEqual(['limit']);
+    }
+    expect(operations[0]!.document).toContain('text');
+    expect(operations[1]!.document).toContain('done');
+    // The start of the query must not read `first`, which it is about to declare.
+    expect(code).not.toMatch(/startQuery\([^)]*first/);
+  });
+
   it('guards a field read on every side of nested branches only by what they do not cover', () => {
     const { operations } = compiler.transform(file('soundness/nestedBranches.ts'))!;
     // The fixture's function names say which guard `text` needs: none, `outer`, `!outer`.

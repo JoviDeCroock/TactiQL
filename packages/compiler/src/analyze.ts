@@ -2523,7 +2523,11 @@ export class ModuleAnalysis {
         }
         if (meta.boundary && !within(declaration, meta.boundary)) return true;
         if (!meta.boundary && (declaration.kind === k.FunctionDeclaration || declaration.kind === k.ClassDeclaration)) return true;
-        return declaration.end <= meta.callStart;
+        // A destructured binding has its value once the whole declaration around its
+        // pattern has run: `const [first] = startQuery().todos()` ends after the call.
+        let settled = declaration;
+        while (settled.kind === k.BindingElement) settled = settled.parent.parent;
+        return settled.end <= meta.callStart;
       }
       case k.PropertyAccessExpression:
         return this.checkHoist((node as Ast.PropertyAccessExpression).expression, meta);
