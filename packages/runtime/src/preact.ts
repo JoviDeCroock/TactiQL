@@ -41,4 +41,15 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   useEffect,
   useLayoutEffect,
   isRendering: () => rendering,
+  // @urql/preact's Suspense mode cannot serve two components reading one request. While
+  // the request loads, its `useQuery` hands every component the same suspending source
+  // (kept in a module-wide map by request key), and that source keeps a single `resolve`
+  // for the promise it throws: each component that suspends replaces the previous
+  // one's, so only the last promise ever settles. Preact shows a boundary's fallback
+  // until every promise thrown under it settles; the first reader's never does. A reader
+  // that never commits also leaves its source in the map, where a later reader of the
+  // same request picks it up, even under another client, and refetch never reaches it.
+  // Without Suspense mode the hook does neither: `startQuery` suspends by itself, with
+  // one promise per request that every reader waiting for it shares.
+  suspense: false,
 });

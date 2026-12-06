@@ -47,6 +47,12 @@ export interface UrqlHooks {
   useLayoutEffect?(effect: () => () => void, deps: readonly unknown[]): void;
   /** Whether a component is rendering right now, for the development check in `refetch`. */
   isRendering?(): boolean;
+  /**
+   * Whether `useQuery` runs in urql's Suspense mode and suspends until its result is
+   * there (the default). When false it does not suspend, and `startQuery` suspends
+   * itself until the result of the request is in (`awaitResult`).
+   */
+  suspense?: boolean;
 }
 
 /**
@@ -95,23 +101,26 @@ export interface Bindings {
   startSubscription(): SubscriptionExecutor;
 }
 
-const SUSPENSE = { suspense: true };
 /** A request started because the hook had no result for the current variables. */
 interface Awaited {
   promise: Promise<void>;
   result: OperationResult | undefined;
 }
 
-/** One context per artifact and request policy: urql restarts a query whose context object changes. */
+/**
+ * One context per artifact, request policy and Suspense mode: urql restarts a query
+ * whose context object changes.
+ */
 const queryContexts = new WeakMap<OperationArtifact, Map<string, Partial<OperationContext>>>();
 
-function queryContext(artifact: OperationArtifact, requestPolicy?: QueryOptions['requestPolicy']): Partial<OperationContext> {
+function queryContext(artifact: OperationArtifact, requestPolicy?: QueryOptions['requestPolicy'], suspense = true): Partial<OperationContext> {
   let byPolicy = queryContexts.get(artifact);
   if (!byPolicy) queryContexts.set(artifact, (byPolicy = new Map()));
-  let context = byPolicy.get(requestPolicy ?? '');
+  const id = `${suspense} ${requestPolicy ?? ''}`;
+  let context = byPolicy.get(id);
   if (!context) {
-    context = withTypenames(artifact, requestPolicy ? { ...SUSPENSE, requestPolicy } : SUSPENSE)!;
-    byPolicy.set(requestPolicy ?? '', context);
+    context = withTypenames(artifact, requestPolicy ? { suspense, requestPolicy } : { suspense })!;
+    byPolicy.set(id, context);
   }
   return context;
 }
@@ -201,8 +210,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
 
   /**
    * The result for exactly this request, when the binding's own hook is still holding
-   * on to the result of earlier variables, or there is no hook. Suspends (throws a
-   * promise) until it is there.
+   * on to the result of earlier variables, has none yet (outside Suspense mode), or
+   * there is no hook. Suspends (throws a promise) until it is there; every call site
+   * waiting for one request shares it.
    */
   const awaitResult = (
     client: Client,
@@ -339,7 +349,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (!artifact) notCompiled();
       const client = hooks.useClient();
       const query = toDocument(artifact);
-      const context = queryContext(artifact, options?.requestPolicy);
+      const context = queryContext(artifact, options?.requestPolicy, hooks.suspense ?? true);
       const { key } = createRequest(query, variables);
       const [result] = hooks.useQuery({ query, variables, context });
       const [site] = hooks.useState<QuerySite>(() => ({ live: false, request: undefined, good: undefined }));
@@ -356,6 +366,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A binding can hand back the previous result while new variables load. Its shape
         // belongs to those earlier variables (an @include may have been off), so the reads
         // this render makes could be missing from it: wait for the right result instead.
+        // Outside Suspense mode the hook has no result at all until the request is in.
         const awaitedResult = awaitResult(client, query, variables, key, context);
         if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
         data = awaitedResult.data;

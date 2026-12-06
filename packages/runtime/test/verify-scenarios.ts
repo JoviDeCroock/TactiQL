@@ -101,9 +101,20 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     await until(() => expect(view.text()).toBe('t1'));
     view.unmount();
 
+    // Off, the guard lets through a render whose limit changed after the query started.
+    // The limit changes once: Preact renders the component again after it commits (urql's
+    // hook catching up with the result), which starts the query with the changed limit, and
+    // a limit that changed on every render would start a new query each time.
     setRuntimeGuard(false);
-    start(h(Changing, { settings: { limit: 2 }, change: (settings: { limit: number }) => void settings.limit++ }));
-    await until(() => expect(view.text()).toBe('t1,t2'));
+    let changed = false;
+    const changeOnce = (settings: { limit: number }) => {
+      if (!changed) settings.limit++;
+      changed = true;
+    };
+    start(h(Changing, { settings: { limit: 2 }, change: changeOnce }));
+    await until(() => expect(view.text()).toMatch(/^t1,t2(,t3)?$/));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view.text()).toMatch(/^t1,t2(,t3)?$/);
   });
 
   it('says that a condition changed when a field selected under it is missing', async () => {
