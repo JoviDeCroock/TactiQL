@@ -30,6 +30,13 @@ export interface NogqlConfig {
   scalars?: Record<string, string>;
   /** Persisted operations: `true` for the defaults. */
   persisted?: boolean | PersistedConfig;
+  /**
+   * How fragments with arguments are written. `inline` (the default) compiles them
+   * away into plain GraphQL. `native` also prints the fragment arguments RFC syntax
+   * and uses that document for the persisted manifest and operation id, for servers
+   * that support it; the client still sends the inline document.
+   */
+  fragmentArguments?: 'inline' | 'native';
 }
 
 export interface ResolvedConfig {
@@ -41,6 +48,7 @@ export interface ResolvedConfig {
   runtime: string;
   scalars: Record<string, string>;
   persisted: Required<PersistedConfig> | undefined;
+  fragmentArguments: 'inline' | 'native';
 }
 
 export function defineConfig(config: NogqlConfig): NogqlConfig {
@@ -63,6 +71,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
       manifest: abs(persisted.manifest ?? 'persisted-operations.json'),
       stripDocuments: persisted.stripDocuments ?? false,
     },
+    fragmentArguments: config.fragmentArguments ?? 'inline',
   };
 }
 

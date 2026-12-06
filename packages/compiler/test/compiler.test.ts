@@ -1,18 +1,26 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { Compiler, resolveConfig, type BackendName, type LinkedOperation } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
 
 describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) => {
   let compiler: Compiler;
+  let native: Compiler;
 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    native = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, fragmentArguments: 'native' }));
   });
-  afterAll(() => compiler.close());
+  afterAll(() => {
+    compiler.close();
+    native.close();
+  });
 
   const documents = (name: string) => {
     const result = compiler.transform(file(name))!;
@@ -205,8 +213,297 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       '7:10 NOGQL1001',
       '13:24 NOGQL1004',
-      '17:26 NOGQL1005',
+      '17:33 NOGQL1005',
     ]);
+    expect(diagnostics[2]!.message).toContain('Pass it in as a prop (a parameter of dynamicFragment)');
+  });
+
+  it('turns parameters of fragment functions into fragment arguments', () => {
+    expect(documents('ArgList.tsx')).toMatchInlineSnapshot(`
+      "query ArgListQuery($detailed: Boolean!) {
+        todos_c05b16f7: todos(limit: 5) {
+          __typename
+          id
+          ...ArgItem_todo_ae65e94f
+        }
+      }
+
+      fragment ArgItem_todo_ae65e94f on Todo {
+        __typename
+        author @include(if: $detailed) {
+          __typename
+          name
+        }
+        comments_6f3bf6b4: comments(first: 5) {
+          __typename
+          body
+        }
+        text
+      }
+
+      query ArgList_ArgRowsQuery {
+        todos {
+          __typename
+          done
+          id
+          ...ArgItem_todo_f358529a
+        }
+      }
+
+      fragment ArgItem_todo_f358529a on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        comments_6f3bf6b4: comments(first: 3) {
+          __typename
+          body
+        }
+        done
+        text
+      }
+
+      query ArgList_ArgPageQuery($first: Int = 2, $expanded: Boolean!, $count: Int, $has_count: Boolean!) {
+        todos_40b2a072: todos(limit: 10) {
+          __typename
+          id
+          ...ArgBoth_todo_4c4b6615
+          ...ArgProps_todo_9112f5af
+          ...ArgSection_todos_2021c6fe
+        }
+      }
+
+      fragment ArgBoth_todo_4c4b6615 on Todo {
+        __typename
+        comments_4b8075e8: comments(first: $count) @include(if: $has_count) {
+          __typename
+        }
+      }
+
+      fragment ArgItem_todo_7e27f486 on Todo {
+        __typename
+        author @include(if: $expanded) {
+          __typename
+          name
+        }
+        comments_6f3bf6b4: comments(first: $first) {
+          __typename
+          body
+        }
+        done
+        text
+      }
+
+      fragment ArgProps_todo_9112f5af on Todo {
+        __typename
+        author @include(if: $expanded) {
+          __typename
+          avatar_8958ccf1: avatar(size: 32)
+        }
+      }
+
+      fragment ArgSection_todos_2021c6fe on Todo {
+        __typename
+        id
+        ...ArgItem_todo_7e27f486
+      }
+
+      query ArgList_ArgSpreadQuery {
+        todo_58c353e4: todo(id: "1") {
+          __typename
+          ...ArgItem_todo_d8b16860
+        }
+      }
+
+      fragment ArgItem_todo_d8b16860 on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        comments_6f3bf6b4: comments(first: 4) {
+          __typename
+          body
+        }
+        done
+        text
+      }
+
+      query ArgList_ArgTwiceQuery {
+        todo_6eb47651: todo(id: "2") {
+          __typename
+          ...ArgItem_todo_12fc9c8c
+          ...ArgItem_todo_f358529a
+        }
+      }
+
+      fragment ArgItem_todo_12fc9c8c on Todo {
+        __typename
+        comments_6f3bf6b4: comments(first: 3) {
+          __typename
+          body
+        }
+        done
+        text
+      }
+
+      fragment ArgItem_todo_f358529a on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        comments_6f3bf6b4: comments(first: 3) {
+          __typename
+          body
+        }
+        done
+        text
+      }
+      "
+    `);
+    const { code } = compiler.transform(file('ArgList.tsx'))!;
+    expect(code).toContain('startQuery($nogql_ArgListQuery, { detailed: !!(props.detailed) })');
+    expect(code).toContain(
+      'startQuery($nogql_ArgList_ArgPageQuery, { first: props.first, expanded: !!(props.expanded), count: props.count, has_count: !!(props.count) })',
+    );
+    // The child module compiles against the unsubstituted arguments: the alias is the
+    // same whatever the callers pass.
+    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo.comments_6f3bf6b4.map(');
+    expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8']);
+  });
+
+  it('describes fragment arguments in the IR', () => {
+    const fragment = compiler.analyze(file('ArgItem.tsx'))!.fragments.get('ArgItem_todo')!;
+    expect(fragment.arguments.map((arg) => `${arg.name}: ${arg.use} ${arg.type} = ${arg.default?.kind === 'constant' ? arg.default.text : '-'}`)).toEqual([
+      'comments: value Int = 3',
+      'showAuthor: guard Boolean! = false',
+      'not_compact: not Boolean! = true',
+    ]);
+  });
+
+  it('reports fragment arguments that cannot be bound where they are passed', () => {
+    const { diagnostics } = compiler.transform(file('argErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '7:54 NOGQL1009',
+      '12:66 NOGQL1010',
+      '18:72 NOGQL2005',
+      '24:39 NOGQL1010',
+    ]);
+    const [missing, row, conflict, spread] = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(missing).toContain('ArgProps_todo needs "size" (Int!)');
+    expect(row).toContain('"todo.text.length" is not');
+    expect(conflict).toContain('at argErrors.tsx:18:34 with comments: 1, and here with comments: 2');
+    expect(spread).toContain('a spread attribute after it may override it');
+  });
+
+  it('prints fragment arguments natively for the persisted document when configured', () => {
+    const operations = native.transform(file('ArgList.tsx'))!.operations;
+    const page = operations.find((operation) => operation.name === 'ArgList_ArgPageQuery')!;
+    expect(page.persistedDocument).toMatchInlineSnapshot(`
+      "query ArgList_ArgPageQuery($first: Int = 2, $expanded: Boolean!, $count: Int, $has_count: Boolean!) {
+        todos_40b2a072: todos(limit: 10) {
+          __typename
+          id
+          ...ArgBoth_todo(limit: $count, has_limit: $has_count)
+          ...ArgProps_todo(size: 32, withAvatar: $expanded)
+          ...ArgSection_todos(first: $first, expanded: $expanded)
+        }
+      }
+
+      fragment ArgBoth_todo($limit: Int, $has_limit: Boolean! = false) on Todo {
+        __typename
+        comments_4b8075e8: comments(first: $limit) @include(if: $has_limit) {
+          __typename
+        }
+      }
+
+      fragment ArgItem_todo($comments: Int = 3, $showAuthor: Boolean! = false, $not_compact: Boolean! = true) on Todo {
+        __typename
+        author @include(if: $showAuthor) {
+          __typename
+          name
+        }
+        comments_6f3bf6b4: comments(first: $comments) {
+          __typename
+          body
+        }
+        done @include(if: $not_compact)
+        text
+      }
+
+      fragment ArgProps_todo($size: Int!, $withAvatar: Boolean! = false) on Todo {
+        __typename
+        author @include(if: $withAvatar) {
+          __typename
+          avatar_8958ccf1: avatar(size: $size)
+        }
+      }
+
+      fragment ArgSection_todos($first: Int = 2, $expanded: Boolean! = false) on Todo {
+        __typename
+        id
+        ...ArgItem_todo(comments: $first, showAuthor: $expanded)
+      }
+      "
+    `);
+    // The client keeps the inline document; the id is that of the persisted one.
+    const inline = compiler.transform(file('ArgList.tsx'))!.operations;
+    expect(operations.map((operation) => operation.document)).toEqual(inline.map((operation) => operation.document));
+    expect(page.id).toBe(createHash('sha256').update(page.persistedDocument).digest('hex'));
+    expect(page.persistedDocument).not.toBe(page.document);
+    const rows = operations.find((operation) => operation.name === 'ArgList_ArgRowsQuery')!;
+    expect(rows.persistedDocument).toContain('...ArgItem_todo(showAuthor: true)');
+    const spread = operations.find((operation) => operation.name === 'ArgList_ArgSpreadQuery')!;
+    expect(spread.persistedDocument).toContain('...ArgItem_todo(comments: 4, showAuthor: true, not_compact: true)');
+    // GraphQL rejects one fragment spread twice with different arguments: guards widen.
+    const twice = operations.find((operation) => operation.name === 'ArgList_ArgTwiceQuery')!;
+    expect(twice.diagnostics).toEqual([]);
+    expect(twice.persistedDocument).toContain('    ...ArgItem_todo(showAuthor: true)\n  }');
+    expect(native.check().manifest[page.id]).toBe(page.persistedDocument);
+    // Documents without fragment arguments are the same either way.
+    expect(native.transform(file('TodoList.tsx'))!.operations[0]!.persistedDocument).toBe(
+      compiler.transform(file('TodoList.tsx'))!.operations[0]!.document,
+    );
+  });
+
+  it('executes inline and native documents to the same data', () => {
+    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+    const todos = [1, 2, 3].map((n) => ({
+      id: String(n),
+      text: `todo ${n}`,
+      done: n % 2 === 0,
+      author: { id: `u${n}`, name: `user ${n}`, avatar: ({ size }: { size: number }) => `avatar-${size}`, todos: [] },
+      comments: ({ first }: { first?: number | null }) =>
+        Array.from({ length: first ?? 5 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}` })),
+    }));
+    const rootValue = { todos: ({ limit }: { limit?: number }) => todos.slice(0, limit ?? undefined) };
+
+    const page = native.transform(file('ArgList.tsx'))!.operations.find((operation) => operation.name === 'ArgList_ArgPageQuery')!;
+    const run = (operation: LinkedOperation, props: Record<string, unknown>) => {
+      // The variables as compiled code computes them from the component's props.
+      const variableValues = Object.fromEntries(
+        operation.variables.map((variable) => [variable.name, new Function('props', `return ${variable.expr}`)(props)]),
+      );
+      const results = [
+        parse(operation.document),
+        parse(operation.persistedDocument, { experimentalFragmentArguments: true }),
+      ].map((document) => executeSync({ schema, document, rootValue, variableValues }));
+      for (const result of results) expect(result.errors).toBeUndefined();
+      expect(JSON.parse(JSON.stringify(results[1]!.data))).toEqual(JSON.parse(JSON.stringify(results[0]!.data)));
+      return JSON.parse(JSON.stringify(results[0]!.data)).todos_40b2a072[0];
+    };
+
+    const expanded = run(page, { expanded: true, count: 2, first: 1 });
+    expect(expanded.author).toEqual({ __typename: 'User', name: 'user 1', avatar_8958ccf1: 'avatar-32' });
+    expect(expanded.comments_6f3bf6b4).toHaveLength(1);
+    expect(expanded.comments_4b8075e8).toHaveLength(2);
+
+    const collapsed = run(page, { expanded: false, count: 0 });
+    expect(collapsed.author).toBeUndefined();
+    expect(collapsed.comments_6f3bf6b4).toHaveLength(2); // ArgSection's default
+    expect(collapsed.comments_4b8075e8).toBeUndefined();
   });
 
   it('picks up edited files', () => {
@@ -219,9 +516,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
+      'ArgListQuery',
+      'ArgList_ArgPageQuery',
+      'ArgList_ArgRowsQuery',
+      'ArgList_ArgSpreadQuery',
+      'ArgList_ArgTwiceQuery',
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'argErrors_ConflictQuery',
+      'argErrors_MissingSizeQuery',
+      'argErrors_RowSizeQuery',
+      'argErrors_SpreadAfterQuery',
       'basic_ComponentQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',

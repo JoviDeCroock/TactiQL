@@ -44,7 +44,10 @@ export interface FieldNode {
   args: readonly Argument[];
   set: SelectionSet | undefined;
   cond: Condition;
-  /** Name of the operation variable driving `@include`, assigned when finalizing. */
+  /**
+   * Name of the variable driving `@include`, assigned when finalizing: an operation
+   * variable in an operation, a guard argument in a fragment.
+   */
   include?: string | undefined;
 }
 
@@ -54,6 +57,82 @@ export interface SpreadNode {
   file: string;
   cond: Condition;
   include?: string | undefined;
+  /** What the caller passes for the parameters of the function that owns the fragment. */
+  passed: PassedValues;
+  /** Range of the (first) place the fragment is spread from, in the root's file. */
+  start: number;
+  end: number;
+  /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
+  bindings?: readonly Argument[] | undefined;
+}
+
+/**
+ * A fragment argument: a parameter slot of the function owning the fragment that is
+ * not schema data, supplied by whoever calls the function.
+ */
+export interface ArgSlot {
+  /** Parameter index. */
+  readonly index: number;
+  /** Property path inside the parameter; empty when the parameter itself is the value. */
+  readonly path: readonly string[];
+}
+
+export const slotKey = (slot: ArgSlot): string => [slot.index, ...slot.path].join('.');
+
+/**
+ * How a fragment uses a slot: its value inside field arguments, or as an `@include`
+ * guard. A positive guard (`guard`) and a negative one (`not`) are separate arguments
+ * because only `@include` is ever printed.
+ */
+export type ArgUse = 'value' | 'guard' | 'not';
+
+export interface FragmentArgument {
+  readonly name: string;
+  readonly slot: ArgSlot;
+  readonly use: ArgUse;
+  /** Printed GraphQL input type; `Boolean!` for guards. */
+  readonly type: string;
+  /** GraphQL default, from a literal default in the function's destructuring. */
+  readonly default: ArgValue | undefined;
+}
+
+/** A JavaScript value known at compile time. */
+export type JsLiteral = null | boolean | number | string | readonly JsLiteral[] | { readonly [key: string]: JsLiteral };
+
+/** The default a slot gets in the function's destructuring, as far as it matters. */
+export type SlotDefault =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'literal'; readonly value: JsLiteral }
+  | { readonly kind: 'dynamic'; readonly text: string };
+
+/**
+ * What a caller passes for one parameter slot, classified in the caller's own root: a
+ * literal, an expression the operation can hoist into a variable, one of the calling
+ * fragment's own slots (passed through), or something not known when the query starts.
+ * `timely` is false when the call runs in a nested function (an event handler, say),
+ * where a guard evaluated as the query starts may not hold any more.
+ */
+export type PassedValue =
+  | { readonly kind: 'literal'; readonly value: JsLiteral }
+  | { readonly kind: 'hoist'; readonly expr: string; readonly hint: string | undefined; readonly timely: boolean }
+  | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly default: SlotDefault; readonly timely: boolean }
+  | {
+      readonly kind: 'unknown';
+      readonly reason: 'late' | 'local' | 'spread' | 'opaque';
+      readonly text: string;
+      readonly start: number;
+      readonly end: number;
+    };
+
+export interface PassedValues {
+  /** By positional index (`"1"`) or by property of a positional argument (`"0.comments"`). */
+  readonly values: ReadonlyMap<string, PassedValue>;
+  /** Positional arguments written as object literals (JSX props always are). */
+  readonly literal: ReadonlySet<number>;
+  /** Of those, the ones with a spread (`{...rest}`): properties not listed are unknown. */
+  readonly open: ReadonlySet<number>;
+  /** Positional arguments from this index on are unknown (`f(...args)`, callbacks). */
+  readonly restFrom: number | undefined;
 }
 
 export interface VariableDef {
@@ -62,6 +141,8 @@ export interface VariableDef {
   type: string;
   /** JavaScript source text evaluated where the query starts. */
   expr: string;
+  /** Printed GraphQL default value, used when the expression evaluates to `undefined`. */
+  default?: string | undefined;
 }
 
 export interface OperationIR {
@@ -84,6 +165,8 @@ export interface FragmentIR {
   on: string;
   file: string;
   set: SelectionSet;
+  /** Arguments the fragment's own reads use; linking adds those passed through to children. */
+  arguments: FragmentArgument[];
   start: number;
   end: number;
 }

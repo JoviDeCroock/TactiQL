@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { parse, validate } from 'graphql';
+import { basename, dirname } from 'node:path';
 import MagicString, { type SourceMap } from 'magic-string';
 import { ModuleAnalysis, type AnalysisHost, type Entry, type FnNode } from './analyze.ts';
 import { loadBackend, type Backend, type Sync } from './backend.ts';
@@ -9,8 +8,8 @@ import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
-import { walkSelectionSets, type FragmentIR, type OperationIR, type SelectionSet, type VariableDef } from './ir.ts';
-import { printFragment, printOperation } from './print.ts';
+import type { OperationIR, VariableDef } from './ir.ts';
+import { Linker } from './link.ts';
 import { SchemaModel } from './schema.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
@@ -19,9 +18,17 @@ export interface LinkedOperation {
   kind: 'query';
   /** Module containing the `startQuery()` call. */
   file: string;
-  /** The full GraphQL document: the operation followed by the fragments it uses. */
+  /**
+   * The GraphQL document the client sends: the operation followed by the fragments it
+   * uses, with fragment arguments compiled away.
+   */
   document: string;
-  /** SHA-256 of the document; the persisted operation id. */
+  /**
+   * The document the persisted manifest stores: `document`, or with
+   * `fragmentArguments: 'native'` the same operation in fragment arguments syntax.
+   */
+  persistedDocument: string;
+  /** SHA-256 of the persisted document; the persisted operation id. */
   id: string;
   variables: readonly VariableDef[];
   /** Other modules whose fragments are part of this document. */
@@ -53,6 +60,15 @@ export interface UpdateOptions {
   overlay?: Readonly<Record<string, string>>;
 }
 
+/** A problem at a spread site shows up for every operation that includes it: report it once. */
+function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+  const seen = new Set<string>();
+  return diagnostics.filter((diagnostic) => {
+    const id = `${diagnostic.code}:${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`;
+    return seen.has(id) ? false : (seen.add(id), true);
+  });
+}
+
 /** Generates the schema module for a config; returns whether the file changed. */
 export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): boolean {
   const code = generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars });
@@ -76,6 +92,7 @@ export class Compiler implements AnalysisHost {
   private program!: Sync.Program;
   private analyses = new Map<string, ModuleAnalysis | null>();
   private links = new Map<OperationIR, LinkedOperation>();
+  private linker!: Linker;
   private overlay = new Map<string, string>();
 
   private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
@@ -112,6 +129,14 @@ export class Compiler implements AnalysisHost {
     this.facts = new TypeFacts(this.backend, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
+    this.linker = new Linker({
+      schema: this.schema.schema,
+      fragmentOf: (spread) => this.analyze(spread.file)?.fragments.get(spread.name),
+      position: (file, offset) => {
+        const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
+        return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
+      },
+    });
   }
 
   /** Brings the compiler up to date with file changes. Invalidates all analyses. */
@@ -179,58 +204,25 @@ export class Compiler implements AnalysisHost {
     if (cached) return cached;
 
     const owner = this.analysisOf(operation.file)!;
-    const diagnostics: Diagnostic[] = [];
-    const error = (code: string, message: string) =>
-      diagnostics.push(owner.diagnostic('error', code, operation.start, operation.end, message));
+    const result = this.linker.link(operation, this.config.fragmentArguments);
+    const diagnostics = result.problems.map((problem) => {
+      const at = problem.at;
+      const analysis = at ? this.analysisOf(at.file) : undefined;
+      return analysis && at
+        ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message)
+        : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message);
+    });
 
-    const fragments = new Map<string, FragmentIR>();
-    const visit = (set: SelectionSet, stack: readonly string[]) => {
-      walkSelectionSets(set, (inner) => {
-        for (const spread of inner.spreads.values()) {
-          if (stack.includes(spread.name)) {
-            error(codes.fragmentCycle,
-              `Fragments cannot be recursive, but ${[...stack, spread.name].join(' → ')} spreads itself. Recursive components need a query per level.`);
-            continue;
-          }
-          const fragment = this.analyze(spread.file)?.fragments.get(spread.name);
-          if (!fragment) {
-            error(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
-            continue;
-          }
-          const existing = fragments.get(spread.name);
-          if (existing && existing !== fragment) {
-            error(codes.duplicateName,
-              `Two different fragments are named "${spread.name}" (${existing.file} and ${fragment.file}). Rename one of the functions or modules.`);
-            continue;
-          }
-          fragments.set(spread.name, fragment);
-          visit(fragment.set, [...stack, spread.name]);
-        }
-      });
-    };
-    visit(operation.set, []);
-
-    const sorted = [...fragments.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
-    const document = [printOperation(operation), ...sorted.map(printFragment)].join('\n\n') + '\n';
-
-    if (!diagnostics.length) {
-      try {
-        for (const problem of validate(this.schema.schema, parse(document))) {
-          error(codes.invalidDocument, `The query built for ${operation.name} is not valid: ${problem.message}`);
-        }
-      } catch (cause) {
-        error(codes.invalidDocument, `The query built for ${operation.name} could not be parsed: ${(cause as Error).message}`);
-      }
-    }
-
+    const persistedDocument = result.native ?? result.document;
     const linked: LinkedOperation = {
       name: operation.name,
       kind: operation.operation,
       file: operation.file,
-      document,
-      id: createHash('sha256').update(document).digest('hex'),
-      variables: operation.variables,
-      dependencies: [...new Set(sorted.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
+      document: result.document,
+      persistedDocument,
+      id: createHash('sha256').update(persistedDocument).digest('hex'),
+      variables: result.variables,
+      dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -251,7 +243,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = [...analysis.diagnostics, ...operations.flatMap((operation) => operation.diagnostics)];
+    const diagnostics = unique([...analysis.diagnostics, ...operations.flatMap((operation) => operation.diagnostics)]);
     const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
     if (!operations.length && !analysis.edits.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
@@ -268,8 +260,8 @@ export class Compiler implements AnalysisHost {
       const artifact: Record<string, string> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.document;
       declarations += `const ${local} = ${JSON.stringify(artifact)};`;
-      const variables = operation.variables.length
-        ? `, { ${operation.variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`
+      const variables = linked.variables.length
+        ? `, { ${linked.variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`
         : '';
       output.overwrite(operation.argsStart, operation.end, `(${local}${variables})`);
     });
@@ -322,7 +314,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const manifest: Record<string, string> = {};
-    for (const operation of operations) manifest[operation.id] = operation.document;
-    return { diagnostics, operations, manifest };
+    for (const operation of operations) manifest[operation.id] = operation.persistedDocument;
+    return { diagnostics: unique(diagnostics), operations, manifest };
   }
 }
