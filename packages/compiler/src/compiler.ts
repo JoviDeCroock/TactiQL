@@ -17,7 +17,7 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
-import type { ResolvedConfig } from './config.ts';
+import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
@@ -156,6 +156,35 @@ export class Compiler implements AnalysisHost {
     this.api = new backend.sync.API({ cwd: config.root });
     this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
     this.bind();
+    this.checkRuntime();
+  }
+
+  /**
+   * The generated module imports the runtime's functions and option types from the
+   * configured `runtime`: a module that lacks one of them is a config error, not a type
+   * error (TS2305) to find in the generated file.
+   */
+  private checkRuntime(): void {
+    const k = this.backend.ast.SyntaxKind;
+    const generated = this.program.getSourceFile(this.config.output)!;
+    const missing = new Set<string>();
+    for (const statement of generated.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      // One that is not installed (yet) is the type checker's TS2307, which says so plainly.
+      const module = this.checker.getSymbolAtLocation(declaration.moduleSpecifier);
+      if (!module) continue;
+      const exported = new Set(this.checker.getExportsOfModule(module).map((symbol) => symbol.name));
+      const bindings = declaration.importClause?.namedBindings;
+      if (!bindings || bindings.kind !== k.NamedImports) continue;
+      for (const element of (bindings as Ast.NamedImports).elements) {
+        const name = (element.propertyName ?? element.name).text;
+        if (!exported.has(name)) missing.add(name);
+      }
+    }
+    if (missing.size) {
+      throw new Error(`nogql: the runtime "${this.config.runtime}" does not export ${[...missing].join(', ')}, which the generated module imports. ${runtimeHelp()}`);
+    }
   }
 
   static async create(config: ResolvedConfig): Promise<Compiler> {

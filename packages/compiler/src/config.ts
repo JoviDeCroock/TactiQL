@@ -58,6 +58,21 @@ export interface ResolvedConfig {
   keyFields: readonly string[];
 }
 
+/**
+ * The entries of `@nogql/runtime` the generated schema module can import from (they
+ * export `startQuery` and the rest), with what each is for.
+ */
+export const RUNTIME_ENTRIES: Readonly<Record<string, string>> = {
+  '@nogql/runtime/react': 'React; the default',
+  '@nogql/runtime/preact': 'Preact',
+};
+
+/** What to tell someone whose `runtime` setting does not provide what the generated module imports. */
+export function runtimeHelp(): string {
+  const entries = Object.entries(RUNTIME_ENTRIES).map(([entry, use]) => `"${entry}" (${use})`).join(', ');
+  return `Set "runtime" to ${entries}, or to a module of your own that exports the same functions and types.`;
+}
+
 export function defineConfig(config: NogqlConfig): NogqlConfig {
   return config;
 }
@@ -72,13 +87,19 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
   if (schema.includes(output) || !/\.[cm]?tsx?$/.test(output)) {
     throw new Error(`nogql: "output" must be a TypeScript file of its own, but is ${output}. It is where the generated schema module is written.`);
   }
+  const runtime = config.runtime ?? '@nogql/runtime/react';
+  // `@nogql/runtime` itself (or a misspelt entry) has no startQuery(): the generated module
+  // would import names that do not exist, and only the type checker would say so.
+  if ((runtime === '@nogql/runtime' || runtime.startsWith('@nogql/runtime/')) && !RUNTIME_ENTRIES[runtime]) {
+    throw new Error(`nogql: "runtime" is "${runtime}", which does not export startQuery() and the other functions the generated module imports. ${runtimeHelp()}`);
+  }
   return {
     root,
     schema,
     output,
     tsconfig: abs(config.tsconfig ?? 'tsconfig.json'),
     backend: config.backend,
-    runtime: config.runtime ?? '@nogql/runtime/react',
+    runtime,
     scalars: config.scalars ?? {},
     persisted: persisted && {
       manifest: abs(persisted.manifest ?? 'persisted-operations.json'),
