@@ -1704,15 +1704,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "query useTodosQuery($limit: Int) {
         todos_10fafee0: todos(limit: $limit) {
           __typename
-          author {
-            __typename
-            name
-          }
           comments {
             __typename
           }
-          done
-          text
           ...TodoItem_todo
         }
       }
@@ -1870,6 +1864,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     }
   });
 
+  it('leaves a hook document unchanged when a new caller reads what a fragment spread in it selects, in both fragment modes', () => {
+    const later = file('hooks/later.tsx');
+    const original = readFileSync(later, 'utf8');
+    const hook = file('hooks/fragmentHook.ts');
+    // Reads the fragment `readTodo` already selects (whatever the syntax), then reads it does not.
+    const covered = ['.text', "['text']", '.author?.name', '.comments({ first: 2 })[0]?.body'];
+    const added = ['.done', '.comments({ first: 3 })[0]?.body', '.author?.id'];
+    for (const instance of [compiler, native]) {
+      const [before] = instance.transform(hook)!.operations;
+      expect(before!.document).toContain('...fragmentHook_readTodo_todo');
+      try {
+        for (const read of [...covered, ...added]) {
+          instance.update({ overlay: { [later]: `import { useFragmentTodo } from './fragmentHook';\nexport function Later() {\n  return useFragmentTodo()${read};\n}\n` } });
+          const { operations, diagnostics } = instance.transform(hook)!;
+          expect(diagnostics).toEqual([]);
+          const [after] = operations;
+          expect(after!.fragments.map((fragment) => fragment.name)).toContain('later_Later_useFragmentTodo');
+          const same = after!.document === before!.document && after!.persistedDocument === before!.persistedDocument && after!.id === before!.id;
+          expect([read, same]).toEqual([read, covered.includes(read)]);
+        }
+      } finally {
+        instance.update({ overlay: { [later]: original } });
+      }
+    }
+  });
+
   it('does not trace values kept across renders, and says how to keep a selection instead', () => {
     const { diagnostics } = compiler.transform(file('state.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
@@ -1963,6 +1983,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'directive_viewerNameQuery',
       'errors_lateVariableQuery',
       'executorErrors_addAndCount_addTodoMutation',
+      'fragmentHook_useFragmentTodoQuery',
       'mutations_clear_clearCompletedMutation',
       'mutations_onSubmit_addTodoMutation',
       'mutations_rename_updateTodoMutation',
@@ -2007,7 +2028,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'whyDestructured_DestructuredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([88, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([89, 5, 4]);
   });
 });
 
