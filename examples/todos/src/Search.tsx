@@ -1,7 +1,8 @@
 import { startQuery } from './graphql';
 
 export function Search({ text }: { text: string }) {
-  const query = startQuery();
+  // The results stay on screen while the next search loads.
+  const query = startQuery({ keepPrevious: true });
   const results = query.search({ text });
 
   return (

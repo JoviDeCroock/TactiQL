@@ -5,7 +5,7 @@ import { TodoItem } from './TodoItem';
 export function AllTodos() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 2, after }),
-    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
   );
   return (
     <section>

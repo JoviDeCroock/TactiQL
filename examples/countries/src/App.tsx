@@ -1,4 +1,4 @@
-import { Suspense, useDeferredValue, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { CountryDetails } from './CountryDetails';
 import { CountryRow } from './CountryRow';
 import { startQuery } from './graphql';
@@ -30,9 +30,6 @@ export function App() {
   const [continent, setContinent] = useState('EU');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<string>();
-  // The list stays on screen while the next continent or search loads.
-  const deferredContinent = useDeferredValue(continent);
-  const deferredSearch = useDeferredValue(search);
   return (
     <main>
       <h1>Countries</h1>
@@ -42,7 +39,7 @@ export function App() {
       <input placeholder="Search by name" value={search} onChange={(event) => setSearch(event.target.value)} />
       <div style={{ display: 'flex', gap: '2rem' }}>
         <Suspense fallback={<p>Loading…</p>}>
-          <Countries continent={deferredContinent} search={deferredSearch} onSelect={setSelected} />
+          <Countries continent={continent} search={search} onSelect={setSelected} />
         </Suspense>
         {selected && (
           <Suspense fallback={<p>Loading {selected}…</p>}>
