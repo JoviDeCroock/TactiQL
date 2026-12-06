@@ -1040,6 +1040,44 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(sent.map((variables) => Object.keys(variables as object))).toEqual([['text', 'done'], ['text', 'done', 'first'], ['authorId']]);
   });
 
+  it('composes nested queries, executor calls and field reads inside-out', () => {
+    expect(body('executors/nested.ts')).toMatchInlineSnapshot(`
+      "
+      export async function twice(text: string) {
+        const mutation = startMutation();
+        return mutation($nogql_nested_twice_addTodoMutation, "addTodo", { text: (await mutation($nogql_nested_twice_addTodoMutation2, "addTodo", { text: text })).text });
+      }
+
+      export function fromQuery() {
+        const mutation = startMutation();
+        return mutation($nogql_nested_fromQuery_addTodoMutation, "addTodo", { text: startQuery($nogql_nested_fromQueryQuery).todos_e398fa63[0]?.text ?? '' });
+      }
+
+      export function Feed() {
+        const subscription = startSubscription();
+        return subscription($nogql_nested_Feed_todoAddedSubscription, "todoAdded", { authorId: startQuery($nogql_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
+      }
+      "
+    `);
+  });
+
+  it('reports rewrites that would overlap instead of throwing', () => {
+    const analysis = compiler.analyze(file('executors/nested.ts'))!;
+    expect(compiler.analyze(file('executors/nested.ts'))).toBe(analysis);
+    const rewrites = analysis.rewrites;
+    analysis.rewrites = (queryArguments) => {
+      const edits = rewrites.call(analysis, queryArguments);
+      return [...edits, { start: edits[0]!.start + 1, end: edits[0]!.end + 1, text: 'x' }];
+    };
+    try {
+      const result = compiler.transform(file('executors/nested.ts'))!;
+      expect(result.code).toBeUndefined();
+      expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1033']);
+    } finally {
+      analysis.rewrites = rewrites;
+    }
+  });
+
   it('inserts the operation after a directive that has no semicolon', () => {
     const { code } = compiler.transform(file('transforms/directive.ts'))!;
     const lines = code!.split('\n');

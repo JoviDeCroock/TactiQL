@@ -39,4 +39,5 @@ export const codes = {
   executorKey: 'NOGQL1030',
   reducerNotTraceable: 'NOGQL1031',
   executorSpread: 'NOGQL1032',
+  overlappingRewrite: 'NOGQL1033',
 } as const;

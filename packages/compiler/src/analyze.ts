@@ -197,6 +197,13 @@ function dedupeTargets(targets: readonly Target[]): readonly Target[] {
   return targets.filter((target) => (seen.has(target.set) ? false : (seen.add(target.set), true)));
 }
 
+/** The edits not inside another one; those inside are already part of its text. */
+function outermost(edits: readonly Edit[]): Edit[] {
+  const inside = (edit: Edit, outer: Edit) =>
+    outer !== edit && outer.start <= edit.start && edit.end <= outer.end && outer.end - outer.start > edit.end - edit.start;
+  return edits.filter((edit) => !edits.some((outer) => inside(edit, outer)));
+}
+
 /** Module name used to prefix operation and fragment names, Relay style. */
 export function moduleNameOf(file: string): string {
   let name = basename(file).replace(/\.[cm]?[jt]sx?$/, '');
@@ -209,7 +216,7 @@ export class ModuleAnalysis {
   readonly moduleName: string;
   readonly operations: OperationIR[] = [];
   readonly fragments = new Map<string, FragmentIR>();
-  /** Rewrites of field-with-arguments calls into reads of their response key. */
+  /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
   readonly edits: Edit[] = [];
   readonly diagnostics: Diagnostic[] = [];
 
@@ -869,10 +876,10 @@ export class ModuleAnalysis {
     }
   }
 
-  /** Applies this module's field-call rewrites that fall inside a range to its source text. */
+  /** Applies the rewrites that fall inside a range to the source text of that range. */
   private textWithEdits(start: number, end: number, edits: readonly Edit[]): string {
     let text = this.sourceFile.text.slice(start, end);
-    const inside = edits.filter((edit) => edit.start >= start && edit.end <= end).sort((a, b) => b.start - a.start);
+    const inside = outermost(edits.filter((edit) => edit.start >= start && edit.end <= end)).sort((a, b) => b.start - a.start);
     for (const edit of inside) text = text.slice(0, edit.start - start) + edit.text + text.slice(edit.end - start);
     return text;
   }
@@ -2279,14 +2286,27 @@ export class ModuleAnalysis {
 
     for (const operation of this.operations) this.finalize(operation);
     for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
-    const aliases = [...this.aliasEdits.values()];
+    this.edits.push(...this.aliasEdits.values());
+    return this;
+  }
+
+  /**
+   * Every rewrite of the module, composed inside-out: an edit that contains others
+   * carries their rewritten text, so queries, executor calls and field reads nest in
+   * any order. `queryArguments` gives the new argument list of a `startQuery()` call,
+   * which is known once the operation is linked.
+   */
+  rewrites(queryArguments: (operation: OperationIR) => string): Edit[] {
+    const edits: Edit[] = [...this.edits];
+    for (const operation of this.operations) {
+      if (operation.operation === 'query') edits.push({ start: operation.argsStart, end: operation.end, text: queryArguments(operation) });
+    }
+    // Inner calls first, so that an outer call's text includes theirs.
     const executors = this.operations
       .filter((operation) => operation.operation !== 'query')
-      .flatMap((operation) => this.executorEdits(operation, aliases));
-    // Rewrites inside a rewritten executor call are already part of its new text.
-    const covered = (edit: Edit) => executors.some((outer) => edit.start >= outer.start && edit.end <= outer.end);
-    this.edits.push(...aliases.filter((edit) => !covered(edit)), ...executors);
-    return this;
+      .sort((a, b) => a.end - a.start - (b.end - b.start));
+    for (const operation of executors) edits.push(...this.executorEdits(operation, edits));
+    return outermost(edits);
   }
 
   /**
