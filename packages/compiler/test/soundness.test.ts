@@ -132,4 +132,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '!!(p.opts) && !!(p.opts.size > 0) ? p.opts?.size : 0',
     ]);
   });
+
+  it('does not hoist values that are changed after the operation starts', async () => {
+    expect(errors('writeErrors.ts')).toEqual([
+      '8:27 NOGQL1004',
+      '14:27 NOGQL1004',
+      '20:27 NOGQL1004',
+      '26:27 NOGQL1004',
+      '32:39 NOGQL1009',
+      '36:128 NOGQL1009',
+      // The required argument then has no value: reported as an invalid document too.
+      '30:23 NOGQL2003',
+      '36:18 NOGQL2003',
+    ]);
+    const [incremented, , , imported] = compile('writeErrors.ts').diagnostics;
+    expect(incremented!.message).toContain('"p.limit" is changed at line 7 after that');
+    expect(imported!.message).toContain('"count" is a `let` its module can change at any time');
+    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
+    // The guard widens: the field is fetched whatever `show` was when the query started.
+    expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
+    expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
+  });
 });

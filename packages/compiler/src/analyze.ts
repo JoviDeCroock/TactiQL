@@ -384,7 +384,7 @@ export class ModuleAnalysis {
   private holding = new Map<number, boolean>();
   private setIds = new Map<SelectionSet, number>();
   private selectedExpected = new Set<string>();
-  private assignments = new Map<string, Set<string>>();
+  private assignments = new Map<string, { found: Set<string>; sites: Map<string, (Ast.Node | undefined)[]> }>();
   private provenance = new Map<string, ReadProvenance>();
   /** Names this module assigns to anywhere; bindings with other names are never written. */
   private writtenNames: Set<string> | undefined;
@@ -1288,7 +1288,8 @@ export class ModuleAnalysis {
     const cacheKey = `${keyOf(expression)}@${operation.name}`;
     let result = this.hoistable.get(cacheKey);
     if (result === undefined) {
-      result = this.checkHoist(expression, this.operationMeta.get(operation)!);
+      const meta = this.operationMeta.get(operation)!;
+      result = this.checkHoist(expression, meta) && !this.writtenAfter(expression, meta);
       this.hoistable.set(cacheKey, result);
     }
     return result;
@@ -1318,7 +1319,10 @@ export class ModuleAnalysis {
       case k.Identifier: {
         const declaration = this.declarationOf(node);
         if (!declaration) return true; // a global
-        if (declaration.getSourceFile().fileName !== this.file) return true;
+        if (declaration.getSourceFile().fileName !== this.file) {
+          // An imported `let` can be changed by its module at any time.
+          return declaration.kind !== k.VariableDeclaration || this.isConstName((declaration as Ast.VariableDeclaration).name);
+        }
         // A binding that is assigned again may not hold, where the query starts, what
         // the code reads later.
         const name = (declaration as Ast.VariableDeclaration).name;
@@ -1620,26 +1624,49 @@ export class ModuleAnalysis {
    * through the alias. Compared by name, so shadowing can only add to it.
    */
   private writesIn(container: Ast.Node): Set<string> {
+    return this.writeSitesIn(container).found;
+  }
+
+  /**
+   * `writesIn`, plus where each reference is written: by the exact reference written
+   * (`p.limit` for `p.limit++`, `p.items` for `p.items[0] = x`), the write, or
+   * undefined where an alias may write it anywhere.
+   */
+  private writeSitesIn(container: Ast.Node): { found: Set<string>; sites: Map<string, (Ast.Node | undefined)[]> } {
     const key = keyOf(container);
     const known = this.assignments.get(key);
     if (known) return known;
     const k = this.kind;
     const found = new Set<string>();
+    const sites = new Map<string, (Ast.Node | undefined)[]>();
+    const site = (text: string, at: Ast.Node | undefined) => {
+      const list = sites.get(text);
+      if (list) list.push(at);
+      else sites.set(text, [at]);
+    };
     const aliases: Ast.Node[] = [];
     const isReference = (node: Ast.Node) => node.kind === k.Identifier || node.kind === k.PropertyAccessExpression;
-    const target = (node: Ast.Node) => {
+    const target = (node: Ast.Node, at: Ast.Node | undefined) => {
       node = this.skipOuter(node);
       if (isReference(node) || node.kind === k.ElementAccessExpression) {
         let chain: Ast.Node = node;
+        let exact = false;
         for (;;) {
-          if (isReference(chain)) found.add(this.referenceText(chain));
+          if (isReference(chain)) {
+            found.add(this.referenceText(chain));
+            if (!exact) site(this.referenceText(chain), at);
+            exact = true;
+          }
           if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
           chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
         }
       } else {
         // Destructuring assignment: every name in the pattern may be written.
         const names = (inner: Ast.Node) => {
-          if (inner.kind === k.Identifier) found.add((inner as Ast.Identifier).text);
+          if (inner.kind === k.Identifier) {
+            found.add((inner as Ast.Identifier).text);
+            site((inner as Ast.Identifier).text, at);
+          }
           inner.forEachChild(names);
         };
         names(node);
@@ -1654,14 +1681,18 @@ export class ModuleAnalysis {
         const binary = node as Ast.BinaryExpression;
         const operator = binary.operatorToken.kind;
         if (operator >= k.FirstAssignment && operator <= k.LastAssignment) {
-          target(binary.left);
+          target(binary.left, node);
           if (operator === k.EqualsToken) alias(binary.right);
         }
       } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
         const unary = node as Ast.PrefixUnaryExpression;
-        if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand);
+        if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand, node);
       } else if (node.kind === k.DeleteExpression) {
-        target((node as Ast.DeleteExpression).expression);
+        target((node as Ast.DeleteExpression).expression, node);
+      } else if (node.kind === k.ForOfStatement || node.kind === k.ForInStatement) {
+        // `for (p.n of list)` assigns on every iteration.
+        const initializer = (node as Ast.ForOfStatement).initializer;
+        if (initializer.kind !== k.VariableDeclarationList) target(initializer, node);
       } else if (node.kind === k.VariableDeclaration) {
         const declaration = node as Ast.VariableDeclaration;
         if (declaration.name.kind === k.Identifier) alias(declaration.initializer);
@@ -1671,8 +1702,56 @@ export class ModuleAnalysis {
     visit(container);
     // An alias of a primitive is a copy; only objects can be changed through one.
     this.prefetchTypes(aliases);
-    for (const node of aliases) if (this.mayBeObject(this.typeAt(node))) target(node);
-    this.assignments.set(key, found);
+    for (const node of aliases) if (this.mayBeObject(this.typeAt(node))) target(node, undefined);
+    const result = { found, sites };
+    this.assignments.set(key, result);
+    return result;
+  }
+
+  /**
+   * A reference in a hoisted expression whose value may differ, where the code reads
+   * it, from what it holds where the operation starts: it (or an object it is read
+   * from, or a property of it) is written after that point, in a function that may run
+   * later, or through an alias. Writes earlier in the same function are done by then.
+   */
+  private writtenAfter(expression: Ast.Node, meta: OperationMeta): { reference: Ast.Node; write: Ast.Node | undefined } | undefined {
+    const k = this.kind;
+    let found: { reference: Ast.Node; write: Ast.Node | undefined } | undefined;
+    const functionOf = (node: Ast.Node) => {
+      for (let parent = node.parent; parent; parent = parent.parent) if (this.isFunctionBoundary(parent)) return parent;
+      return undefined;
+    };
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        const declaration = this.declarationOf(node);
+        if (!declaration || declaration.getSourceFile().fileName !== this.file) return;
+        let scope: Ast.Node = declaration;
+        while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
+        const { sites } = this.writeSitesIn(scope.parent ?? scope);
+        let chain: Ast.Node = node;
+        while (chain.parent?.kind === k.PropertyAccessExpression && same((chain.parent as Ast.PropertyAccessExpression).expression, chain)) {
+          chain = chain.parent;
+        }
+        const text = this.referenceText(chain);
+        for (const [written, writes] of sites) {
+          if (!(written === text || text.startsWith(`${written}.`) || written.startsWith(`${text}.`))) continue;
+          for (const write of writes) {
+            const owner = write && functionOf(write);
+            const late = !write || write.pos >= meta.callStart || (owner ? !same(owner, meta.boundary) : !!meta.boundary);
+            if (late) {
+              found = { reference: chain, write };
+              return;
+            }
+          }
+        }
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
     return found;
   }
 
@@ -2428,12 +2507,21 @@ export class ModuleAnalysis {
       return undefined;
     }
     if (!this.canHoist(expression, root)) {
-      if (root.operation !== 'query') this.notKnownWhenSent(expression, root);
+      const written = this.writtenAfter(expression, this.operationMeta.get(root)!);
+      const imported = this.importedLet(expression);
+      const change = imported
+        ? ` "${imported}" is a \`let\` its module can change at any time. Export it as a const, or read it into a const before the query starts.`
+        : written &&
+        ` "${this.text(written.reference)}" is changed ${written.write ? `at line ${this.lineOf(written.write)}` : 'through another name'} ` +
+        `after that, so the value would be stale where it is read. Compute the final value first, or pass it in as it should be sent.`;
+      if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change);
       else {
         const reassigned = this.reassignedBinding(expression);
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
-          (reassigned ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).` : '.'));
+          (reassigned
+            ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).`
+            : change ? `.${change}` : '.'));
       }
       return undefined;
     }
@@ -2459,12 +2547,12 @@ export class ModuleAnalysis {
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
-  private notKnownWhenSent(expression: Ast.Node, operation: OperationIR): void {
+  private notKnownWhenSent(expression: Ast.Node, operation: OperationIR, change?: string): void {
     const field = this.operationMeta.get(operation)!.executor!.field.name;
     this.report('error', codes.notKnownWhenSent, expression,
       `"${this.text(expression)}" must be known when the ${operation.operation} is sent, because fields read from the result of ` +
-      `${field}() are part of the same request. Use values declared before the ${field}() call, without calling functions. ` +
-      'If the value comes from the result itself, read the field in a follow-up query.');
+      `${field}() are part of the same request. Use values declared before the ${field}() call, without calling functions.` +
+      (change ?? ' If the value comes from the result itself, read the field in a follow-up query.'));
   }
 
   /** Prints a JavaScript expression as a GraphQL value, hoisting whatever is not a literal. */
@@ -3509,6 +3597,28 @@ export class ModuleAnalysis {
     const list = node.parent;
     const { NodeFlags } = this.host.backend.ast;
     return !!list && list.kind === k.VariableDeclarationList && !!(list.flags & (NodeFlags.Const | NodeFlags.Using));
+  }
+
+  /** An imported binding declared with `let` or `var`, which its own module may change. */
+  private importedLet(expression: Ast.Node): string | undefined {
+    const k = this.kind;
+    let found: string | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        const declaration = this.declarationOf(node);
+        if (declaration && declaration.getSourceFile().fileName !== this.file && declaration.kind === k.VariableDeclaration &&
+            !this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+          found = this.text(node);
+        }
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
   }
 
   /** The first binding in an expression that is assigned after it is declared, if any. */
