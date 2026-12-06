@@ -5,25 +5,25 @@ import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as 
 
 export interface ability {
   readonly __typename: 'ability';
-  abilitychanges(args?: { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }): readonly abilitychange[];
-  abilitychanges_aggregate(args?: { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }): abilitychange_aggregate;
-  abilityeffecttexts(args?: { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }): readonly abilityeffecttext[];
-  abilityeffecttexts_aggregate(args?: { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }): abilityeffecttext_aggregate;
-  abilityflavortexts(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): readonly abilityflavortext[];
-  abilityflavortexts_aggregate(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): abilityflavortext_aggregate;
-  abilitynames(args?: { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }): readonly abilityname[];
-  abilitynames_aggregate(args?: { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }): abilityname_aggregate;
+  readonly abilitychanges: $Field<readonly abilitychange[], { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }>;
+  readonly abilitychanges_aggregate: $Field<abilitychange_aggregate, { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }>;
+  readonly abilityeffecttexts: $Field<readonly abilityeffecttext[], { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }>;
+  readonly abilityeffecttexts_aggregate: $Field<abilityeffecttext_aggregate, { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }>;
+  readonly abilityflavortexts: $Field<readonly abilityflavortext[], { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly abilityflavortexts_aggregate: $Field<abilityflavortext_aggregate, { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly abilitynames: $Field<readonly abilityname[], { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }>;
+  readonly abilitynames_aggregate: $Field<abilityname_aggregate, { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }>;
   readonly generation: generation | null;
   readonly generation_id: number | null;
   readonly id: number;
   readonly is_main_series: boolean;
   readonly name: string;
-  pokemonabilities(args?: { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }): readonly pokemonability[];
-  pokemonabilities_aggregate(args?: { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }): pokemonability_aggregate;
-  pokemonabilitypasts(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): readonly pokemonabilitypast[];
-  pokemonabilitypasts_aggregate(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): pokemonabilitypast_aggregate;
-  pokemonformconditions(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): readonly pokemonformcondition[];
-  pokemonformconditions_aggregate(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): pokemonformcondition_aggregate;
+  readonly pokemonabilities: $Field<readonly pokemonability[], { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }>;
+  readonly pokemonabilities_aggregate: $Field<pokemonability_aggregate, { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }>;
+  readonly pokemonabilitypasts: $Field<readonly pokemonabilitypast[], { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemonabilitypasts_aggregate: $Field<pokemonabilitypast_aggregate, { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemonformconditions: $Field<readonly pokemonformcondition[], { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformconditions_aggregate: $Field<pokemonformcondition_aggregate, { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
 }
 
 export interface ability_aggregate {
@@ -62,7 +62,7 @@ export interface ability_aggregate_bool_exp_count {
 export interface ability_aggregate_fields {
   readonly __typename: 'ability_aggregate_fields';
   readonly avg: ability_avg_fields | null;
-  count(args?: { columns?: readonly ability_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly ability_select_column[] | null; distinct?: boolean | null }>;
   readonly max: ability_max_fields | null;
   readonly min: ability_min_fields | null;
   readonly stddev: ability_stddev_fields | null;
@@ -252,8 +252,8 @@ export interface abilitychange {
   readonly __typename: 'abilitychange';
   readonly ability: ability | null;
   readonly ability_id: number | null;
-  abilitychangeeffecttexts(args?: { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }): readonly abilitychangeeffecttext[];
-  abilitychangeeffecttexts_aggregate(args?: { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }): abilitychangeeffecttext_aggregate;
+  readonly abilitychangeeffecttexts: $Field<readonly abilitychangeeffecttext[], { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }>;
+  readonly abilitychangeeffecttexts_aggregate: $Field<abilitychangeeffecttext_aggregate, { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }>;
   readonly id: number;
   readonly version_group_id: number | null;
   readonly versiongroup: versiongroup | null;
@@ -279,7 +279,7 @@ export interface abilitychange_aggregate_bool_exp_count {
 export interface abilitychange_aggregate_fields {
   readonly __typename: 'abilitychange_aggregate_fields';
   readonly avg: abilitychange_avg_fields | null;
-  count(args?: { columns?: readonly abilitychange_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly abilitychange_select_column[] | null; distinct?: boolean | null }>;
   readonly max: abilitychange_max_fields | null;
   readonly min: abilitychange_min_fields | null;
   readonly stddev: abilitychange_stddev_fields | null;
@@ -489,7 +489,7 @@ export interface abilitychangeeffecttext_aggregate_bool_exp_count {
 export interface abilitychangeeffecttext_aggregate_fields {
   readonly __typename: 'abilitychangeeffecttext_aggregate_fields';
   readonly avg: abilitychangeeffecttext_avg_fields | null;
-  count(args?: { columns?: readonly abilitychangeeffecttext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly abilitychangeeffecttext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: abilitychangeeffecttext_max_fields | null;
   readonly min: abilitychangeeffecttext_min_fields | null;
   readonly stddev: abilitychangeeffecttext_stddev_fields | null;
@@ -703,7 +703,7 @@ export interface abilityeffecttext_aggregate_bool_exp_count {
 export interface abilityeffecttext_aggregate_fields {
   readonly __typename: 'abilityeffecttext_aggregate_fields';
   readonly avg: abilityeffecttext_avg_fields | null;
-  count(args?: { columns?: readonly abilityeffecttext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly abilityeffecttext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: abilityeffecttext_max_fields | null;
   readonly min: abilityeffecttext_min_fields | null;
   readonly stddev: abilityeffecttext_stddev_fields | null;
@@ -924,7 +924,7 @@ export interface abilityflavortext_aggregate_bool_exp_count {
 export interface abilityflavortext_aggregate_fields {
   readonly __typename: 'abilityflavortext_aggregate_fields';
   readonly avg: abilityflavortext_avg_fields | null;
-  count(args?: { columns?: readonly abilityflavortext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly abilityflavortext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: abilityflavortext_max_fields | null;
   readonly min: abilityflavortext_min_fields | null;
   readonly stddev: abilityflavortext_stddev_fields | null;
@@ -1161,7 +1161,7 @@ export interface abilityname_aggregate_bool_exp_count {
 export interface abilityname_aggregate_fields {
   readonly __typename: 'abilityname_aggregate_fields';
   readonly avg: abilityname_avg_fields | null;
-  count(args?: { columns?: readonly abilityname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly abilityname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: abilityname_max_fields | null;
   readonly min: abilityname_min_fields | null;
   readonly stddev: abilityname_stddev_fields | null;
@@ -1348,8 +1348,8 @@ export interface berry {
   readonly __typename: 'berry';
   readonly berry_firmness_id: number | null;
   readonly berryfirmness: berryfirmness | null;
-  berryflavormaps(args?: { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }): readonly berryflavormap[];
-  berryflavormaps_aggregate(args?: { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }): berryflavormap_aggregate;
+  readonly berryflavormaps: $Field<readonly berryflavormap[], { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }>;
+  readonly berryflavormaps_aggregate: $Field<berryflavormap_aggregate, { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }>;
   readonly growth_time: number | null;
   readonly id: number;
   readonly item: item | null;
@@ -1384,7 +1384,7 @@ export interface berry_aggregate_bool_exp_count {
 export interface berry_aggregate_fields {
   readonly __typename: 'berry_aggregate_fields';
   readonly avg: berry_avg_fields | null;
-  count(args?: { columns?: readonly berry_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly berry_select_column[] | null; distinct?: boolean | null }>;
   readonly max: berry_max_fields | null;
   readonly min: berry_min_fields | null;
   readonly stddev: berry_stddev_fields | null;
@@ -1728,10 +1728,10 @@ export interface berry_variance_order_by {
 
 export interface berryfirmness {
   readonly __typename: 'berryfirmness';
-  berries(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): readonly berry[];
-  berries_aggregate(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): berry_aggregate;
-  berryfirmnessnames(args?: { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }): readonly berryfirmnessname[];
-  berryfirmnessnames_aggregate(args?: { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }): berryfirmnessname_aggregate;
+  readonly berries: $Field<readonly berry[], { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
+  readonly berries_aggregate: $Field<berry_aggregate, { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
+  readonly berryfirmnessnames: $Field<readonly berryfirmnessname[], { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }>;
+  readonly berryfirmnessnames_aggregate: $Field<berryfirmnessname_aggregate, { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }>;
   readonly id: number;
   readonly name: string;
 }
@@ -1745,7 +1745,7 @@ export interface berryfirmness_aggregate {
 export interface berryfirmness_aggregate_fields {
   readonly __typename: 'berryfirmness_aggregate_fields';
   readonly avg: berryfirmness_avg_fields | null;
-  count(args?: { columns?: readonly berryfirmness_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly berryfirmness_select_column[] | null; distinct?: boolean | null }>;
   readonly max: berryfirmness_max_fields | null;
   readonly min: berryfirmness_min_fields | null;
   readonly stddev: berryfirmness_stddev_fields | null;
@@ -1860,7 +1860,7 @@ export interface berryfirmnessname_aggregate_bool_exp_count {
 export interface berryfirmnessname_aggregate_fields {
   readonly __typename: 'berryfirmnessname_aggregate_fields';
   readonly avg: berryfirmnessname_avg_fields | null;
-  count(args?: { columns?: readonly berryfirmnessname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly berryfirmnessname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: berryfirmnessname_max_fields | null;
   readonly min: berryfirmnessname_min_fields | null;
   readonly stddev: berryfirmnessname_stddev_fields | null;
@@ -2045,18 +2045,18 @@ export interface berryfirmnessname_variance_order_by {
 
 export interface berryflavor {
   readonly __typename: 'berryflavor';
-  NaturesByLikesFlavorId(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): readonly nature[];
-  NaturesByLikesFlavorId_aggregate(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): nature_aggregate;
-  berryflavormaps(args?: { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }): readonly berryflavormap[];
-  berryflavormaps_aggregate(args?: { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }): berryflavormap_aggregate;
-  berryflavornames(args?: { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }): readonly berryflavorname[];
-  berryflavornames_aggregate(args?: { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }): berryflavorname_aggregate;
+  readonly NaturesByLikesFlavorId: $Field<readonly nature[], { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly NaturesByLikesFlavorId_aggregate: $Field<nature_aggregate, { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly berryflavormaps: $Field<readonly berryflavormap[], { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }>;
+  readonly berryflavormaps_aggregate: $Field<berryflavormap_aggregate, { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }>;
+  readonly berryflavornames: $Field<readonly berryflavorname[], { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }>;
+  readonly berryflavornames_aggregate: $Field<berryflavorname_aggregate, { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }>;
   readonly contest_type_id: number | null;
   readonly contesttype: contesttype | null;
   readonly id: number;
   readonly name: string;
-  natures(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): readonly nature[];
-  natures_aggregate(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): nature_aggregate;
+  readonly natures: $Field<readonly nature[], { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly natures_aggregate: $Field<nature_aggregate, { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
 }
 
 export interface berryflavor_aggregate {
@@ -2079,7 +2079,7 @@ export interface berryflavor_aggregate_bool_exp_count {
 export interface berryflavor_aggregate_fields {
   readonly __typename: 'berryflavor_aggregate_fields';
   readonly avg: berryflavor_avg_fields | null;
-  count(args?: { columns?: readonly berryflavor_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly berryflavor_select_column[] | null; distinct?: boolean | null }>;
   readonly max: berryflavor_max_fields | null;
   readonly min: berryflavor_min_fields | null;
   readonly stddev: berryflavor_stddev_fields | null;
@@ -2280,7 +2280,7 @@ export interface berryflavormap_aggregate_bool_exp_count {
 export interface berryflavormap_aggregate_fields {
   readonly __typename: 'berryflavormap_aggregate_fields';
   readonly avg: berryflavormap_avg_fields | null;
-  count(args?: { columns?: readonly berryflavormap_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly berryflavormap_select_column[] | null; distinct?: boolean | null }>;
   readonly max: berryflavormap_max_fields | null;
   readonly min: berryflavormap_min_fields | null;
   readonly stddev: berryflavormap_stddev_fields | null;
@@ -2509,7 +2509,7 @@ export interface berryflavorname_aggregate_bool_exp_count {
 export interface berryflavorname_aggregate_fields {
   readonly __typename: 'berryflavorname_aggregate_fields';
   readonly avg: berryflavorname_avg_fields | null;
-  count(args?: { columns?: readonly berryflavorname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly berryflavorname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: berryflavorname_max_fields | null;
   readonly min: berryflavorname_min_fields | null;
   readonly stddev: berryflavorname_stddev_fields | null;
@@ -2706,8 +2706,8 @@ export interface Boolean_comparison_exp {
 
 export interface characteristic {
   readonly __typename: 'characteristic';
-  characteristicdescriptions(args?: { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }): readonly characteristicdescription[];
-  characteristicdescriptions_aggregate(args?: { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }): characteristicdescription_aggregate;
+  readonly characteristicdescriptions: $Field<readonly characteristicdescription[], { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }>;
+  readonly characteristicdescriptions_aggregate: $Field<characteristicdescription_aggregate, { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }>;
   readonly gene_mod_5: number;
   readonly id: number;
   readonly stat: stat | null;
@@ -2734,7 +2734,7 @@ export interface characteristic_aggregate_bool_exp_count {
 export interface characteristic_aggregate_fields {
   readonly __typename: 'characteristic_aggregate_fields';
   readonly avg: characteristic_avg_fields | null;
-  count(args?: { columns?: readonly characteristic_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly characteristic_select_column[] | null; distinct?: boolean | null }>;
   readonly max: characteristic_max_fields | null;
   readonly min: characteristic_min_fields | null;
   readonly stddev: characteristic_stddev_fields | null;
@@ -2942,7 +2942,7 @@ export interface characteristicdescription_aggregate_bool_exp_count {
 export interface characteristicdescription_aggregate_fields {
   readonly __typename: 'characteristicdescription_aggregate_fields';
   readonly avg: characteristicdescription_avg_fields | null;
-  count(args?: { columns?: readonly characteristicdescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly characteristicdescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: characteristicdescription_max_fields | null;
   readonly min: characteristicdescription_min_fields | null;
   readonly stddev: characteristicdescription_stddev_fields | null;
@@ -3154,7 +3154,7 @@ export interface contestcombo_aggregate_bool_exp_count {
 export interface contestcombo_aggregate_fields {
   readonly __typename: 'contestcombo_aggregate_fields';
   readonly avg: contestcombo_avg_fields | null;
-  count(args?: { columns?: readonly contestcombo_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly contestcombo_select_column[] | null; distinct?: boolean | null }>;
   readonly max: contestcombo_max_fields | null;
   readonly min: contestcombo_min_fields | null;
   readonly stddev: contestcombo_stddev_fields | null;
@@ -3334,14 +3334,14 @@ export interface contestcombo_variance_order_by {
 export interface contesteffect {
   readonly __typename: 'contesteffect';
   readonly appeal: number;
-  contesteffecteffecttexts(args?: { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }): readonly contesteffecteffecttext[];
-  contesteffecteffecttexts_aggregate(args?: { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }): contesteffecteffecttext_aggregate;
-  contesteffectflavortexts(args?: { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }): readonly contesteffectflavortext[];
-  contesteffectflavortexts_aggregate(args?: { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }): contesteffectflavortext_aggregate;
+  readonly contesteffecteffecttexts: $Field<readonly contesteffecteffecttext[], { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }>;
+  readonly contesteffecteffecttexts_aggregate: $Field<contesteffecteffecttext_aggregate, { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }>;
+  readonly contesteffectflavortexts: $Field<readonly contesteffectflavortext[], { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }>;
+  readonly contesteffectflavortexts_aggregate: $Field<contesteffectflavortext_aggregate, { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }>;
   readonly id: number;
   readonly jam: number;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
 }
 
 export interface contesteffect_aggregate {
@@ -3353,7 +3353,7 @@ export interface contesteffect_aggregate {
 export interface contesteffect_aggregate_fields {
   readonly __typename: 'contesteffect_aggregate_fields';
   readonly avg: contesteffect_avg_fields | null;
-  count(args?: { columns?: readonly contesteffect_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly contesteffect_select_column[] | null; distinct?: boolean | null }>;
   readonly max: contesteffect_max_fields | null;
   readonly min: contesteffect_min_fields | null;
   readonly stddev: contesteffect_stddev_fields | null;
@@ -3491,7 +3491,7 @@ export interface contesteffecteffecttext_aggregate_bool_exp_count {
 export interface contesteffecteffecttext_aggregate_fields {
   readonly __typename: 'contesteffecteffecttext_aggregate_fields';
   readonly avg: contesteffecteffecttext_avg_fields | null;
-  count(args?: { columns?: readonly contesteffecteffecttext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly contesteffecteffecttext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: contesteffecteffecttext_max_fields | null;
   readonly min: contesteffecteffecttext_min_fields | null;
   readonly stddev: contesteffecteffecttext_stddev_fields | null;
@@ -3704,7 +3704,7 @@ export interface contesteffectflavortext_aggregate_bool_exp_count {
 export interface contesteffectflavortext_aggregate_fields {
   readonly __typename: 'contesteffectflavortext_aggregate_fields';
   readonly avg: contesteffectflavortext_avg_fields | null;
-  count(args?: { columns?: readonly contesteffectflavortext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly contesteffectflavortext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: contesteffectflavortext_max_fields | null;
   readonly min: contesteffectflavortext_min_fields | null;
   readonly stddev: contesteffectflavortext_stddev_fields | null;
@@ -3890,13 +3890,13 @@ export interface contesteffectflavortext_variance_order_by {
 export interface contesttype {
   readonly __typename: 'contesttype';
   readonly berryflavor: berryflavor | null;
-  berryflavors(args?: { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }): readonly berryflavor[];
-  berryflavors_aggregate(args?: { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }): berryflavor_aggregate;
-  contesttypenames(args?: { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }): readonly contesttypename[];
-  contesttypenames_aggregate(args?: { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }): contesttypename_aggregate;
+  readonly berryflavors: $Field<readonly berryflavor[], { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }>;
+  readonly berryflavors_aggregate: $Field<berryflavor_aggregate, { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }>;
+  readonly contesttypenames: $Field<readonly contesttypename[], { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }>;
+  readonly contesttypenames_aggregate: $Field<contesttypename_aggregate, { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }>;
   readonly id: number;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -3909,7 +3909,7 @@ export interface contesttype_aggregate {
 export interface contesttype_aggregate_fields {
   readonly __typename: 'contesttype_aggregate_fields';
   readonly avg: contesttype_avg_fields | null;
-  count(args?: { columns?: readonly contesttype_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly contesttype_select_column[] | null; distinct?: boolean | null }>;
   readonly max: contesttype_max_fields | null;
   readonly min: contesttype_min_fields | null;
   readonly stddev: contesttype_stddev_fields | null;
@@ -4031,7 +4031,7 @@ export interface contesttypename_aggregate_bool_exp_count {
 export interface contesttypename_aggregate_fields {
   readonly __typename: 'contesttypename_aggregate_fields';
   readonly avg: contesttypename_avg_fields | null;
-  count(args?: { columns?: readonly contesttypename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly contesttypename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: contesttypename_max_fields | null;
   readonly min: contesttypename_min_fields | null;
   readonly stddev: contesttypename_stddev_fields | null;
@@ -4228,11 +4228,11 @@ export interface contesttypename_variance_order_by {
 
 export interface currency {
   readonly __typename: 'currency';
-  currencynames(args?: { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }): readonly currencyname[];
-  currencynames_aggregate(args?: { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }): currencyname_aggregate;
+  readonly currencynames: $Field<readonly currencyname[], { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }>;
+  readonly currencynames_aggregate: $Field<currencyname_aggregate, { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }>;
   readonly id: number;
-  itemprices(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): readonly itemprice[];
-  itemprices_aggregate(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): itemprice_aggregate;
+  readonly itemprices: $Field<readonly itemprice[], { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
+  readonly itemprices_aggregate: $Field<itemprice_aggregate, { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -4245,7 +4245,7 @@ export interface currency_aggregate {
 export interface currency_aggregate_fields {
   readonly __typename: 'currency_aggregate_fields';
   readonly avg: currency_avg_fields | null;
-  count(args?: { columns?: readonly currency_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly currency_select_column[] | null; distinct?: boolean | null }>;
   readonly max: currency_max_fields | null;
   readonly min: currency_min_fields | null;
   readonly stddev: currency_stddev_fields | null;
@@ -4360,7 +4360,7 @@ export interface currencyname_aggregate_bool_exp_count {
 export interface currencyname_aggregate_fields {
   readonly __typename: 'currencyname_aggregate_fields';
   readonly avg: currencyname_avg_fields | null;
-  count(args?: { columns?: readonly currencyname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly currencyname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: currencyname_max_fields | null;
   readonly min: currencyname_min_fields | null;
   readonly stddev: currencyname_stddev_fields | null;
@@ -4547,12 +4547,12 @@ export type cursor_ordering = 'ASC' | 'DESC';
 
 export interface egggroup {
   readonly __typename: 'egggroup';
-  egggroupnames(args?: { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }): readonly egggroupname[];
-  egggroupnames_aggregate(args?: { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }): egggroupname_aggregate;
+  readonly egggroupnames: $Field<readonly egggroupname[], { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }>;
+  readonly egggroupnames_aggregate: $Field<egggroupname_aggregate, { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }>;
   readonly id: number;
   readonly name: string;
-  pokemonegggroups(args?: { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }): readonly pokemonegggroup[];
-  pokemonegggroups_aggregate(args?: { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }): pokemonegggroup_aggregate;
+  readonly pokemonegggroups: $Field<readonly pokemonegggroup[], { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }>;
+  readonly pokemonegggroups_aggregate: $Field<pokemonegggroup_aggregate, { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }>;
 }
 
 export interface egggroup_aggregate {
@@ -4564,7 +4564,7 @@ export interface egggroup_aggregate {
 export interface egggroup_aggregate_fields {
   readonly __typename: 'egggroup_aggregate_fields';
   readonly avg: egggroup_avg_fields | null;
-  count(args?: { columns?: readonly egggroup_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly egggroup_select_column[] | null; distinct?: boolean | null }>;
   readonly max: egggroup_max_fields | null;
   readonly min: egggroup_min_fields | null;
   readonly stddev: egggroup_stddev_fields | null;
@@ -4679,7 +4679,7 @@ export interface egggroupname_aggregate_bool_exp_count {
 export interface egggroupname_aggregate_fields {
   readonly __typename: 'egggroupname_aggregate_fields';
   readonly avg: egggroupname_avg_fields | null;
-  count(args?: { columns?: readonly egggroupname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly egggroupname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: egggroupname_max_fields | null;
   readonly min: egggroupname_min_fields | null;
   readonly stddev: egggroupname_stddev_fields | null;
@@ -4865,8 +4865,8 @@ export interface egggroupname_variance_order_by {
 export interface encounter {
   readonly __typename: 'encounter';
   readonly encounter_slot_id: number | null;
-  encounterconditionvaluemaps(args?: { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }): readonly encounterconditionvaluemap[];
-  encounterconditionvaluemaps_aggregate(args?: { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }): encounterconditionvaluemap_aggregate;
+  readonly encounterconditionvaluemaps: $Field<readonly encounterconditionvaluemap[], { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }>;
+  readonly encounterconditionvaluemaps_aggregate: $Field<encounterconditionvaluemap_aggregate, { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }>;
   readonly encounterslot: encounterslot | null;
   readonly id: number;
   readonly location_area_id: number | null;
@@ -4899,7 +4899,7 @@ export interface encounter_aggregate_bool_exp_count {
 export interface encounter_aggregate_fields {
   readonly __typename: 'encounter_aggregate_fields';
   readonly avg: encounter_avg_fields | null;
-  count(args?: { columns?: readonly encounter_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encounter_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encounter_max_fields | null;
   readonly min: encounter_min_fields | null;
   readonly stddev: encounter_stddev_fields | null;
@@ -5173,10 +5173,10 @@ export interface encounter_variance_order_by {
 
 export interface encountercondition {
   readonly __typename: 'encountercondition';
-  encounterconditionnames(args?: { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }): readonly encounterconditionname[];
-  encounterconditionnames_aggregate(args?: { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }): encounterconditionname_aggregate;
-  encounterconditionvalues(args?: { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }): readonly encounterconditionvalue[];
-  encounterconditionvalues_aggregate(args?: { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }): encounterconditionvalue_aggregate;
+  readonly encounterconditionnames: $Field<readonly encounterconditionname[], { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }>;
+  readonly encounterconditionnames_aggregate: $Field<encounterconditionname_aggregate, { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }>;
+  readonly encounterconditionvalues: $Field<readonly encounterconditionvalue[], { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }>;
+  readonly encounterconditionvalues_aggregate: $Field<encounterconditionvalue_aggregate, { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }>;
   readonly id: number;
   readonly name: string;
 }
@@ -5190,7 +5190,7 @@ export interface encountercondition_aggregate {
 export interface encountercondition_aggregate_fields {
   readonly __typename: 'encountercondition_aggregate_fields';
   readonly avg: encountercondition_avg_fields | null;
-  count(args?: { columns?: readonly encountercondition_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encountercondition_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encountercondition_max_fields | null;
   readonly min: encountercondition_min_fields | null;
   readonly stddev: encountercondition_stddev_fields | null;
@@ -5305,7 +5305,7 @@ export interface encounterconditionname_aggregate_bool_exp_count {
 export interface encounterconditionname_aggregate_fields {
   readonly __typename: 'encounterconditionname_aggregate_fields';
   readonly avg: encounterconditionname_avg_fields | null;
-  count(args?: { columns?: readonly encounterconditionname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encounterconditionname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encounterconditionname_max_fields | null;
   readonly min: encounterconditionname_min_fields | null;
   readonly stddev: encounterconditionname_stddev_fields | null;
@@ -5492,10 +5492,10 @@ export interface encounterconditionvalue {
   readonly __typename: 'encounterconditionvalue';
   readonly encounter_condition_id: number | null;
   readonly encountercondition: encountercondition | null;
-  encounterconditionvaluemaps(args?: { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }): readonly encounterconditionvaluemap[];
-  encounterconditionvaluemaps_aggregate(args?: { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }): encounterconditionvaluemap_aggregate;
-  encounterconditionvaluenames(args?: { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }): readonly encounterconditionvaluename[];
-  encounterconditionvaluenames_aggregate(args?: { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }): encounterconditionvaluename_aggregate;
+  readonly encounterconditionvaluemaps: $Field<readonly encounterconditionvaluemap[], { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }>;
+  readonly encounterconditionvaluemaps_aggregate: $Field<encounterconditionvaluemap_aggregate, { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }>;
+  readonly encounterconditionvaluenames: $Field<readonly encounterconditionvaluename[], { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }>;
+  readonly encounterconditionvaluenames_aggregate: $Field<encounterconditionvaluename_aggregate, { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }>;
   readonly id: number;
   readonly is_default: boolean;
   readonly name: string;
@@ -5537,7 +5537,7 @@ export interface encounterconditionvalue_aggregate_bool_exp_count {
 export interface encounterconditionvalue_aggregate_fields {
   readonly __typename: 'encounterconditionvalue_aggregate_fields';
   readonly avg: encounterconditionvalue_avg_fields | null;
-  count(args?: { columns?: readonly encounterconditionvalue_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encounterconditionvalue_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encounterconditionvalue_max_fields | null;
   readonly min: encounterconditionvalue_min_fields | null;
   readonly stddev: encounterconditionvalue_stddev_fields | null;
@@ -5737,7 +5737,7 @@ export interface encounterconditionvaluemap_aggregate_bool_exp_count {
 export interface encounterconditionvaluemap_aggregate_fields {
   readonly __typename: 'encounterconditionvaluemap_aggregate_fields';
   readonly avg: encounterconditionvaluemap_avg_fields | null;
-  count(args?: { columns?: readonly encounterconditionvaluemap_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encounterconditionvaluemap_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encounterconditionvaluemap_max_fields | null;
   readonly min: encounterconditionvaluemap_min_fields | null;
   readonly stddev: encounterconditionvaluemap_stddev_fields | null;
@@ -5944,7 +5944,7 @@ export interface encounterconditionvaluename_aggregate_bool_exp_count {
 export interface encounterconditionvaluename_aggregate_fields {
   readonly __typename: 'encounterconditionvaluename_aggregate_fields';
   readonly avg: encounterconditionvaluename_avg_fields | null;
-  count(args?: { columns?: readonly encounterconditionvaluename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encounterconditionvaluename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encounterconditionvaluename_max_fields | null;
   readonly min: encounterconditionvaluename_min_fields | null;
   readonly stddev: encounterconditionvaluename_stddev_fields | null;
@@ -6129,13 +6129,13 @@ export interface encounterconditionvaluename_variance_order_by {
 
 export interface encountermethod {
   readonly __typename: 'encountermethod';
-  encountermethodnames(args?: { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }): readonly encountermethodname[];
-  encountermethodnames_aggregate(args?: { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }): encountermethodname_aggregate;
-  encounterslots(args?: { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }): readonly encounterslot[];
-  encounterslots_aggregate(args?: { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }): encounterslot_aggregate;
+  readonly encountermethodnames: $Field<readonly encountermethodname[], { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }>;
+  readonly encountermethodnames_aggregate: $Field<encountermethodname_aggregate, { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }>;
+  readonly encounterslots: $Field<readonly encounterslot[], { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }>;
+  readonly encounterslots_aggregate: $Field<encounterslot_aggregate, { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }>;
   readonly id: number;
-  locationareaencounterrates(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): readonly locationareaencounterrate[];
-  locationareaencounterrates_aggregate(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): locationareaencounterrate_aggregate;
+  readonly locationareaencounterrates: $Field<readonly locationareaencounterrate[], { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
+  readonly locationareaencounterrates_aggregate: $Field<locationareaencounterrate_aggregate, { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
   readonly name: string;
   readonly order: number | null;
 }
@@ -6149,7 +6149,7 @@ export interface encountermethod_aggregate {
 export interface encountermethod_aggregate_fields {
   readonly __typename: 'encountermethod_aggregate_fields';
   readonly avg: encountermethod_avg_fields | null;
-  count(args?: { columns?: readonly encountermethod_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encountermethod_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encountermethod_max_fields | null;
   readonly min: encountermethod_min_fields | null;
   readonly stddev: encountermethod_stddev_fields | null;
@@ -6279,7 +6279,7 @@ export interface encountermethodname_aggregate_bool_exp_count {
 export interface encountermethodname_aggregate_fields {
   readonly __typename: 'encountermethodname_aggregate_fields';
   readonly avg: encountermethodname_avg_fields | null;
-  count(args?: { columns?: readonly encountermethodname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encountermethodname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encountermethodname_max_fields | null;
   readonly min: encountermethodname_min_fields | null;
   readonly stddev: encountermethodname_stddev_fields | null;
@@ -6466,8 +6466,8 @@ export interface encounterslot {
   readonly __typename: 'encounterslot';
   readonly encounter_method_id: number | null;
   readonly encountermethod: encountermethod | null;
-  encounters(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): readonly encounter[];
-  encounters_aggregate(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): encounter_aggregate;
+  readonly encounters: $Field<readonly encounter[], { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
+  readonly encounters_aggregate: $Field<encounter_aggregate, { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
   readonly id: number;
   readonly rarity: number;
   readonly slot: number | null;
@@ -6495,7 +6495,7 @@ export interface encounterslot_aggregate_bool_exp_count {
 export interface encounterslot_aggregate_fields {
   readonly __typename: 'encounterslot_aggregate_fields';
   readonly avg: encounterslot_avg_fields | null;
-  count(args?: { columns?: readonly encounterslot_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly encounterslot_select_column[] | null; distinct?: boolean | null }>;
   readonly max: encounterslot_max_fields | null;
   readonly min: encounterslot_min_fields | null;
   readonly stddev: encounterslot_stddev_fields | null;
@@ -6724,8 +6724,8 @@ export interface evolutionchain {
   readonly baby_trigger_item_id: number | null;
   readonly id: number;
   readonly item: item | null;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
 }
 
 export interface evolutionchain_aggregate {
@@ -6748,7 +6748,7 @@ export interface evolutionchain_aggregate_bool_exp_count {
 export interface evolutionchain_aggregate_fields {
   readonly __typename: 'evolutionchain_aggregate_fields';
   readonly avg: evolutionchain_avg_fields | null;
-  count(args?: { columns?: readonly evolutionchain_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly evolutionchain_select_column[] | null; distinct?: boolean | null }>;
   readonly max: evolutionchain_max_fields | null;
   readonly min: evolutionchain_min_fields | null;
   readonly stddev: evolutionchain_stddev_fields | null;
@@ -6906,12 +6906,12 @@ export interface evolutionchain_variance_order_by {
 
 export interface evolutiontrigger {
   readonly __typename: 'evolutiontrigger';
-  evolutiontriggernames(args?: { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }): readonly evolutiontriggername[];
-  evolutiontriggernames_aggregate(args?: { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }): evolutiontriggername_aggregate;
+  readonly evolutiontriggernames: $Field<readonly evolutiontriggername[], { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }>;
+  readonly evolutiontriggernames_aggregate: $Field<evolutiontriggername_aggregate, { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }>;
   readonly id: number;
   readonly name: string;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
 }
 
 export interface evolutiontrigger_aggregate {
@@ -6923,7 +6923,7 @@ export interface evolutiontrigger_aggregate {
 export interface evolutiontrigger_aggregate_fields {
   readonly __typename: 'evolutiontrigger_aggregate_fields';
   readonly avg: evolutiontrigger_avg_fields | null;
-  count(args?: { columns?: readonly evolutiontrigger_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly evolutiontrigger_select_column[] | null; distinct?: boolean | null }>;
   readonly max: evolutiontrigger_max_fields | null;
   readonly min: evolutiontrigger_min_fields | null;
   readonly stddev: evolutiontrigger_stddev_fields | null;
@@ -7038,7 +7038,7 @@ export interface evolutiontriggername_aggregate_bool_exp_count {
 export interface evolutiontriggername_aggregate_fields {
   readonly __typename: 'evolutiontriggername_aggregate_fields';
   readonly avg: evolutiontriggername_avg_fields | null;
-  count(args?: { columns?: readonly evolutiontriggername_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly evolutiontriggername_select_column[] | null; distinct?: boolean | null }>;
   readonly max: evolutiontriggername_max_fields | null;
   readonly min: evolutiontriggername_min_fields | null;
   readonly stddev: evolutiontriggername_stddev_fields | null;
@@ -7224,10 +7224,10 @@ export interface evolutiontriggername_variance_order_by {
 export interface evolutionvariable {
   readonly __typename: 'evolutionvariable';
   readonly data_type: string;
-  evolutionvariabledescriptions(args?: { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }): readonly evolutionvariabledescription[];
-  evolutionvariabledescriptions_aggregate(args?: { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }): evolutionvariabledescription_aggregate;
-  evolutionvariablenames(args?: { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }): readonly evolutionvariablename[];
-  evolutionvariablenames_aggregate(args?: { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }): evolutionvariablename_aggregate;
+  readonly evolutionvariabledescriptions: $Field<readonly evolutionvariabledescription[], { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }>;
+  readonly evolutionvariabledescriptions_aggregate: $Field<evolutionvariabledescription_aggregate, { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }>;
+  readonly evolutionvariablenames: $Field<readonly evolutionvariablename[], { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }>;
+  readonly evolutionvariablenames_aggregate: $Field<evolutionvariablename_aggregate, { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }>;
   readonly id: number;
   readonly name: string;
   readonly source: string;
@@ -7256,7 +7256,7 @@ export interface evolutionvariable_aggregate_bool_exp_count {
 export interface evolutionvariable_aggregate_fields {
   readonly __typename: 'evolutionvariable_aggregate_fields';
   readonly avg: evolutionvariable_avg_fields | null;
-  count(args?: { columns?: readonly evolutionvariable_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly evolutionvariable_select_column[] | null; distinct?: boolean | null }>;
   readonly max: evolutionvariable_max_fields | null;
   readonly min: evolutionvariable_min_fields | null;
   readonly stddev: evolutionvariable_stddev_fields | null;
@@ -7469,7 +7469,7 @@ export interface evolutionvariabledescription_aggregate_bool_exp_count {
 export interface evolutionvariabledescription_aggregate_fields {
   readonly __typename: 'evolutionvariabledescription_aggregate_fields';
   readonly avg: evolutionvariabledescription_avg_fields | null;
-  count(args?: { columns?: readonly evolutionvariabledescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly evolutionvariabledescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: evolutionvariabledescription_max_fields | null;
   readonly min: evolutionvariabledescription_min_fields | null;
   readonly stddev: evolutionvariabledescription_stddev_fields | null;
@@ -7682,7 +7682,7 @@ export interface evolutionvariablename_aggregate_bool_exp_count {
 export interface evolutionvariablename_aggregate_fields {
   readonly __typename: 'evolutionvariablename_aggregate_fields';
   readonly avg: evolutionvariablename_avg_fields | null;
-  count(args?: { columns?: readonly evolutionvariablename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly evolutionvariablename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: evolutionvariablename_max_fields | null;
   readonly min: evolutionvariablename_min_fields | null;
   readonly stddev: evolutionvariablename_stddev_fields | null;
@@ -7894,7 +7894,7 @@ export interface experience_aggregate_bool_exp_count {
 export interface experience_aggregate_fields {
   readonly __typename: 'experience_aggregate_fields';
   readonly avg: experience_avg_fields | null;
-  count(args?: { columns?: readonly experience_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly experience_select_column[] | null; distinct?: boolean | null }>;
   readonly max: experience_max_fields | null;
   readonly min: experience_min_fields | null;
   readonly stddev: experience_stddev_fields | null;
@@ -8107,8 +8107,8 @@ export interface gender {
   readonly __typename: 'gender';
   readonly id: number;
   readonly name: string;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
 }
 
 export interface gender_aggregate {
@@ -8120,7 +8120,7 @@ export interface gender_aggregate {
 export interface gender_aggregate_fields {
   readonly __typename: 'gender_aggregate_fields';
   readonly avg: gender_avg_fields | null;
-  count(args?: { columns?: readonly gender_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly gender_select_column[] | null; distinct?: boolean | null }>;
   readonly max: gender_max_fields | null;
   readonly min: gender_min_fields | null;
   readonly stddev: gender_stddev_fields | null;
@@ -8204,38 +8204,38 @@ export interface gender_variance_fields {
 
 export interface generation {
   readonly __typename: 'generation';
-  abilities(args?: { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }): readonly ability[];
-  abilities_aggregate(args?: { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }): ability_aggregate;
-  generationnames(args?: { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }): readonly generationname[];
-  generationnames_aggregate(args?: { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }): generationname_aggregate;
+  readonly abilities: $Field<readonly ability[], { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }>;
+  readonly abilities_aggregate: $Field<ability_aggregate, { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }>;
+  readonly generationnames: $Field<readonly generationname[], { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }>;
+  readonly generationnames_aggregate: $Field<generationname_aggregate, { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }>;
   readonly id: number;
-  itemgameindices(args?: { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }): readonly itemgameindex[];
-  itemgameindices_aggregate(args?: { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }): itemgameindex_aggregate;
-  locationgameindices(args?: { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }): readonly locationgameindex[];
-  locationgameindices_aggregate(args?: { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }): locationgameindex_aggregate;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
+  readonly itemgameindices: $Field<readonly itemgameindex[], { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }>;
+  readonly itemgameindices_aggregate: $Field<itemgameindex_aggregate, { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }>;
+  readonly locationgameindices: $Field<readonly locationgameindex[], { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }>;
+  readonly locationgameindices_aggregate: $Field<locationgameindex_aggregate, { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }>;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
   readonly name: string;
-  pokemonabilitypasts(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): readonly pokemonabilitypast[];
-  pokemonabilitypasts_aggregate(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): pokemonabilitypast_aggregate;
-  pokemonformgenerations(args?: { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }): readonly pokemonformgeneration[];
-  pokemonformgenerations_aggregate(args?: { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }): pokemonformgeneration_aggregate;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
-  pokemonstatpasts(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): readonly pokemonstatpast[];
-  pokemonstatpasts_aggregate(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): pokemonstatpast_aggregate;
-  pokemontypepasts(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): readonly pokemontypepast[];
-  pokemontypepasts_aggregate(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): pokemontypepast_aggregate;
+  readonly pokemonabilitypasts: $Field<readonly pokemonabilitypast[], { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemonabilitypasts_aggregate: $Field<pokemonabilitypast_aggregate, { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemonformgenerations: $Field<readonly pokemonformgeneration[], { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }>;
+  readonly pokemonformgenerations_aggregate: $Field<pokemonformgeneration_aggregate, { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }>;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonstatpasts: $Field<readonly pokemonstatpast[], { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemonstatpasts_aggregate: $Field<pokemonstatpast_aggregate, { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemontypepasts: $Field<readonly pokemontypepast[], { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
+  readonly pokemontypepasts_aggregate: $Field<pokemontypepast_aggregate, { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
   readonly region: region | null;
   readonly region_id: number | null;
-  typeefficacypasts(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): readonly typeefficacypast[];
-  typeefficacypasts_aggregate(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): typeefficacypast_aggregate;
-  typegameindices(args?: { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }): readonly typegameindex[];
-  typegameindices_aggregate(args?: { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }): typegameindex_aggregate;
-  types(args?: { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }): readonly type[];
-  types_aggregate(args?: { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }): type_aggregate;
-  versiongroups(args?: { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }): readonly versiongroup[];
-  versiongroups_aggregate(args?: { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }): versiongroup_aggregate;
+  readonly typeefficacypasts: $Field<readonly typeefficacypast[], { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly typeefficacypasts_aggregate: $Field<typeefficacypast_aggregate, { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly typegameindices: $Field<readonly typegameindex[], { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }>;
+  readonly typegameindices_aggregate: $Field<typegameindex_aggregate, { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }>;
+  readonly types: $Field<readonly type[], { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }>;
+  readonly types_aggregate: $Field<type_aggregate, { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }>;
+  readonly versiongroups: $Field<readonly versiongroup[], { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }>;
+  readonly versiongroups_aggregate: $Field<versiongroup_aggregate, { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }>;
 }
 
 export interface generation_aggregate {
@@ -8258,7 +8258,7 @@ export interface generation_aggregate_bool_exp_count {
 export interface generation_aggregate_fields {
   readonly __typename: 'generation_aggregate_fields';
   readonly avg: generation_avg_fields | null;
-  count(args?: { columns?: readonly generation_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly generation_select_column[] | null; distinct?: boolean | null }>;
   readonly max: generation_max_fields | null;
   readonly min: generation_min_fields | null;
   readonly stddev: generation_stddev_fields | null;
@@ -8489,7 +8489,7 @@ export interface generationname_aggregate_bool_exp_count {
 export interface generationname_aggregate_fields {
   readonly __typename: 'generationname_aggregate_fields';
   readonly avg: generationname_avg_fields | null;
-  count(args?: { columns?: readonly generationname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly generationname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: generationname_max_fields | null;
   readonly min: generationname_min_fields | null;
   readonly stddev: generationname_stddev_fields | null;
@@ -8674,17 +8674,17 @@ export interface generationname_variance_order_by {
 
 export interface growthrate {
   readonly __typename: 'growthrate';
-  experiences(args?: { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }): readonly experience[];
-  experiences_aggregate(args?: { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }): experience_aggregate;
+  readonly experiences: $Field<readonly experience[], { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }>;
+  readonly experiences_aggregate: $Field<experience_aggregate, { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }>;
   readonly formula: string;
-  growthratedescriptions(args?: { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }): readonly growthratedescription[];
-  growthratedescriptions_aggregate(args?: { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }): growthratedescription_aggregate;
+  readonly growthratedescriptions: $Field<readonly growthratedescription[], { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }>;
+  readonly growthratedescriptions_aggregate: $Field<growthratedescription_aggregate, { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }>;
   readonly id: number;
-  machines(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): readonly machine[];
-  machines_aggregate(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): machine_aggregate;
+  readonly machines: $Field<readonly machine[], { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
+  readonly machines_aggregate: $Field<machine_aggregate, { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
   readonly name: string;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
 }
 
 export interface growthrate_aggregate {
@@ -8696,7 +8696,7 @@ export interface growthrate_aggregate {
 export interface growthrate_aggregate_fields {
   readonly __typename: 'growthrate_aggregate_fields';
   readonly avg: growthrate_avg_fields | null;
-  count(args?: { columns?: readonly growthrate_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly growthrate_select_column[] | null; distinct?: boolean | null }>;
   readonly max: growthrate_max_fields | null;
   readonly min: growthrate_min_fields | null;
   readonly stddev: growthrate_stddev_fields | null;
@@ -8821,7 +8821,7 @@ export interface growthratedescription_aggregate_bool_exp_count {
 export interface growthratedescription_aggregate_fields {
   readonly __typename: 'growthratedescription_aggregate_fields';
   readonly avg: growthratedescription_avg_fields | null;
-  count(args?: { columns?: readonly growthratedescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly growthratedescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: growthratedescription_max_fields | null;
   readonly min: growthratedescription_min_fields | null;
   readonly stddev: growthratedescription_stddev_fields | null;
@@ -9018,41 +9018,41 @@ export interface Int_comparison_exp {
 
 export interface item {
   readonly __typename: 'item';
-  PokemonevolutionsByHeldItemId(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  PokemonevolutionsByHeldItemId_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  berries(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): readonly berry[];
-  berries_aggregate(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): berry_aggregate;
-  evolutionchains(args?: { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }): readonly evolutionchain[];
-  evolutionchains_aggregate(args?: { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }): evolutionchain_aggregate;
+  readonly PokemonevolutionsByHeldItemId: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly PokemonevolutionsByHeldItemId_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly berries: $Field<readonly berry[], { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
+  readonly berries_aggregate: $Field<berry_aggregate, { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
+  readonly evolutionchains: $Field<readonly evolutionchain[], { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }>;
+  readonly evolutionchains_aggregate: $Field<evolutionchain_aggregate, { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }>;
   readonly fling_power: number | null;
   readonly id: number;
   readonly item_category_id: number | null;
   readonly item_fling_effect_id: number | null;
-  itemattributemaps(args?: { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }): readonly itemattributemap[];
-  itemattributemaps_aggregate(args?: { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }): itemattributemap_aggregate;
+  readonly itemattributemaps: $Field<readonly itemattributemap[], { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }>;
+  readonly itemattributemaps_aggregate: $Field<itemattributemap_aggregate, { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }>;
   readonly itemcategory: itemcategory | null;
-  itemeffecttexts(args?: { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }): readonly itemeffecttext[];
-  itemeffecttexts_aggregate(args?: { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }): itemeffecttext_aggregate;
-  itemflavortexts(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): readonly itemflavortext[];
-  itemflavortexts_aggregate(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): itemflavortext_aggregate;
+  readonly itemeffecttexts: $Field<readonly itemeffecttext[], { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }>;
+  readonly itemeffecttexts_aggregate: $Field<itemeffecttext_aggregate, { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }>;
+  readonly itemflavortexts: $Field<readonly itemflavortext[], { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
+  readonly itemflavortexts_aggregate: $Field<itemflavortext_aggregate, { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
   readonly itemflingeffect: itemflingeffect | null;
-  itemgameindices(args?: { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }): readonly itemgameindex[];
-  itemgameindices_aggregate(args?: { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }): itemgameindex_aggregate;
-  itemnames(args?: { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }): readonly itemname[];
-  itemnames_aggregate(args?: { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }): itemname_aggregate;
-  itemprices(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): readonly itemprice[];
-  itemprices_aggregate(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): itemprice_aggregate;
-  itemsprites(args?: { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }): readonly itemsprites[];
-  itemsprites_aggregate(args?: { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }): itemsprites_aggregate;
-  machines(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): readonly machine[];
-  machines_aggregate(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): machine_aggregate;
+  readonly itemgameindices: $Field<readonly itemgameindex[], { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }>;
+  readonly itemgameindices_aggregate: $Field<itemgameindex_aggregate, { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }>;
+  readonly itemnames: $Field<readonly itemname[], { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }>;
+  readonly itemnames_aggregate: $Field<itemname_aggregate, { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }>;
+  readonly itemprices: $Field<readonly itemprice[], { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
+  readonly itemprices_aggregate: $Field<itemprice_aggregate, { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
+  readonly itemsprites: $Field<readonly itemsprites[], { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }>;
+  readonly itemsprites_aggregate: $Field<itemsprites_aggregate, { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }>;
+  readonly machines: $Field<readonly machine[], { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
+  readonly machines_aggregate: $Field<machine_aggregate, { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
   readonly name: string;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  pokemonformconditions(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): readonly pokemonformcondition[];
-  pokemonformconditions_aggregate(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): pokemonformcondition_aggregate;
-  pokemonitems(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): readonly pokemonitem[];
-  pokemonitems_aggregate(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): pokemonitem_aggregate;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonformconditions: $Field<readonly pokemonformcondition[], { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformconditions_aggregate: $Field<pokemonformcondition_aggregate, { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonitems: $Field<readonly pokemonitem[], { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
+  readonly pokemonitems_aggregate: $Field<pokemonitem_aggregate, { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
 }
 
 export interface item_aggregate {
@@ -9075,7 +9075,7 @@ export interface item_aggregate_bool_exp_count {
 export interface item_aggregate_fields {
   readonly __typename: 'item_aggregate_fields';
   readonly avg: item_avg_fields | null;
-  count(args?: { columns?: readonly item_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly item_select_column[] | null; distinct?: boolean | null }>;
   readonly max: item_max_fields | null;
   readonly min: item_min_fields | null;
   readonly stddev: item_stddev_fields | null;
@@ -9325,12 +9325,12 @@ export interface item_variance_order_by {
 export interface itemattribute {
   readonly __typename: 'itemattribute';
   readonly id: number;
-  itemattributedescriptions(args?: { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }): readonly itemattributedescription[];
-  itemattributedescriptions_aggregate(args?: { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }): itemattributedescription_aggregate;
-  itemattributemaps(args?: { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }): readonly itemattributemap[];
-  itemattributemaps_aggregate(args?: { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }): itemattributemap_aggregate;
-  itemattributenames(args?: { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }): readonly itemattributename[];
-  itemattributenames_aggregate(args?: { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }): itemattributename_aggregate;
+  readonly itemattributedescriptions: $Field<readonly itemattributedescription[], { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }>;
+  readonly itemattributedescriptions_aggregate: $Field<itemattributedescription_aggregate, { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }>;
+  readonly itemattributemaps: $Field<readonly itemattributemap[], { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }>;
+  readonly itemattributemaps_aggregate: $Field<itemattributemap_aggregate, { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }>;
+  readonly itemattributenames: $Field<readonly itemattributename[], { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }>;
+  readonly itemattributenames_aggregate: $Field<itemattributename_aggregate, { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -9343,7 +9343,7 @@ export interface itemattribute_aggregate {
 export interface itemattribute_aggregate_fields {
   readonly __typename: 'itemattribute_aggregate_fields';
   readonly avg: itemattribute_avg_fields | null;
-  count(args?: { columns?: readonly itemattribute_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemattribute_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemattribute_max_fields | null;
   readonly min: itemattribute_min_fields | null;
   readonly stddev: itemattribute_stddev_fields | null;
@@ -9461,7 +9461,7 @@ export interface itemattributedescription_aggregate_bool_exp_count {
 export interface itemattributedescription_aggregate_fields {
   readonly __typename: 'itemattributedescription_aggregate_fields';
   readonly avg: itemattributedescription_avg_fields | null;
-  count(args?: { columns?: readonly itemattributedescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemattributedescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemattributedescription_max_fields | null;
   readonly min: itemattributedescription_min_fields | null;
   readonly stddev: itemattributedescription_stddev_fields | null;
@@ -9673,7 +9673,7 @@ export interface itemattributemap_aggregate_bool_exp_count {
 export interface itemattributemap_aggregate_fields {
   readonly __typename: 'itemattributemap_aggregate_fields';
   readonly avg: itemattributemap_avg_fields | null;
-  count(args?: { columns?: readonly itemattributemap_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemattributemap_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemattributemap_max_fields | null;
   readonly min: itemattributemap_min_fields | null;
   readonly stddev: itemattributemap_stddev_fields | null;
@@ -9880,7 +9880,7 @@ export interface itemattributename_aggregate_bool_exp_count {
 export interface itemattributename_aggregate_fields {
   readonly __typename: 'itemattributename_aggregate_fields';
   readonly avg: itemattributename_avg_fields | null;
-  count(args?: { columns?: readonly itemattributename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemattributename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemattributename_max_fields | null;
   readonly min: itemattributename_min_fields | null;
   readonly stddev: itemattributename_stddev_fields | null;
@@ -10067,11 +10067,11 @@ export interface itemcategory {
   readonly __typename: 'itemcategory';
   readonly id: number;
   readonly item_pocket_id: number | null;
-  itemcategorynames(args?: { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }): readonly itemcategoryname[];
-  itemcategorynames_aggregate(args?: { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }): itemcategoryname_aggregate;
+  readonly itemcategorynames: $Field<readonly itemcategoryname[], { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }>;
+  readonly itemcategorynames_aggregate: $Field<itemcategoryname_aggregate, { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }>;
   readonly itempocket: itempocket | null;
-  items(args?: { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }): readonly item[];
-  items_aggregate(args?: { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }): item_aggregate;
+  readonly items: $Field<readonly item[], { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }>;
+  readonly items_aggregate: $Field<item_aggregate, { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -10095,7 +10095,7 @@ export interface itemcategory_aggregate_bool_exp_count {
 export interface itemcategory_aggregate_fields {
   readonly __typename: 'itemcategory_aggregate_fields';
   readonly avg: itemcategory_avg_fields | null;
-  count(args?: { columns?: readonly itemcategory_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemcategory_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemcategory_max_fields | null;
   readonly min: itemcategory_min_fields | null;
   readonly stddev: itemcategory_stddev_fields | null;
@@ -10290,7 +10290,7 @@ export interface itemcategoryname_aggregate_bool_exp_count {
 export interface itemcategoryname_aggregate_fields {
   readonly __typename: 'itemcategoryname_aggregate_fields';
   readonly avg: itemcategoryname_avg_fields | null;
-  count(args?: { columns?: readonly itemcategoryname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemcategoryname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemcategoryname_max_fields | null;
   readonly min: itemcategoryname_min_fields | null;
   readonly stddev: itemcategoryname_stddev_fields | null;
@@ -10504,7 +10504,7 @@ export interface itemeffecttext_aggregate_bool_exp_count {
 export interface itemeffecttext_aggregate_fields {
   readonly __typename: 'itemeffecttext_aggregate_fields';
   readonly avg: itemeffecttext_avg_fields | null;
-  count(args?: { columns?: readonly itemeffecttext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemeffecttext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemeffecttext_max_fields | null;
   readonly min: itemeffecttext_min_fields | null;
   readonly stddev: itemeffecttext_stddev_fields | null;
@@ -10725,7 +10725,7 @@ export interface itemflavortext_aggregate_bool_exp_count {
 export interface itemflavortext_aggregate_fields {
   readonly __typename: 'itemflavortext_aggregate_fields';
   readonly avg: itemflavortext_avg_fields | null;
-  count(args?: { columns?: readonly itemflavortext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemflavortext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemflavortext_max_fields | null;
   readonly min: itemflavortext_min_fields | null;
   readonly stddev: itemflavortext_stddev_fields | null;
@@ -10935,10 +10935,10 @@ export interface itemflavortext_variance_order_by {
 export interface itemflingeffect {
   readonly __typename: 'itemflingeffect';
   readonly id: number;
-  itemflingeffecteffecttexts(args?: { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }): readonly itemflingeffecteffecttext[];
-  itemflingeffecteffecttexts_aggregate(args?: { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }): itemflingeffecteffecttext_aggregate;
-  items(args?: { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }): readonly item[];
-  items_aggregate(args?: { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }): item_aggregate;
+  readonly itemflingeffecteffecttexts: $Field<readonly itemflingeffecteffecttext[], { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }>;
+  readonly itemflingeffecteffecttexts_aggregate: $Field<itemflingeffecteffecttext_aggregate, { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }>;
+  readonly items: $Field<readonly item[], { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }>;
+  readonly items_aggregate: $Field<item_aggregate, { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -10951,7 +10951,7 @@ export interface itemflingeffect_aggregate {
 export interface itemflingeffect_aggregate_fields {
   readonly __typename: 'itemflingeffect_aggregate_fields';
   readonly avg: itemflingeffect_avg_fields | null;
-  count(args?: { columns?: readonly itemflingeffect_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemflingeffect_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemflingeffect_max_fields | null;
   readonly min: itemflingeffect_min_fields | null;
   readonly stddev: itemflingeffect_stddev_fields | null;
@@ -11066,7 +11066,7 @@ export interface itemflingeffecteffecttext_aggregate_bool_exp_count {
 export interface itemflingeffecteffecttext_aggregate_fields {
   readonly __typename: 'itemflingeffecteffecttext_aggregate_fields';
   readonly avg: itemflingeffecteffecttext_avg_fields | null;
-  count(args?: { columns?: readonly itemflingeffecteffecttext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemflingeffecteffecttext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemflingeffecteffecttext_max_fields | null;
   readonly min: itemflingeffecteffecttext_min_fields | null;
   readonly stddev: itemflingeffecteffecttext_stddev_fields | null;
@@ -11279,7 +11279,7 @@ export interface itemgameindex_aggregate_bool_exp_count {
 export interface itemgameindex_aggregate_fields {
   readonly __typename: 'itemgameindex_aggregate_fields';
   readonly avg: itemgameindex_avg_fields | null;
-  count(args?: { columns?: readonly itemgameindex_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemgameindex_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemgameindex_max_fields | null;
   readonly min: itemgameindex_min_fields | null;
   readonly stddev: itemgameindex_stddev_fields | null;
@@ -11508,7 +11508,7 @@ export interface itemname_aggregate_bool_exp_count {
 export interface itemname_aggregate_fields {
   readonly __typename: 'itemname_aggregate_fields';
   readonly avg: itemname_avg_fields | null;
-  count(args?: { columns?: readonly itemname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemname_max_fields | null;
   readonly min: itemname_min_fields | null;
   readonly stddev: itemname_stddev_fields | null;
@@ -11694,10 +11694,10 @@ export interface itemname_variance_order_by {
 export interface itempocket {
   readonly __typename: 'itempocket';
   readonly id: number;
-  itemcategories(args?: { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }): readonly itemcategory[];
-  itemcategories_aggregate(args?: { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }): itemcategory_aggregate;
-  itempocketnames(args?: { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }): readonly itempocketname[];
-  itempocketnames_aggregate(args?: { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }): itempocketname_aggregate;
+  readonly itemcategories: $Field<readonly itemcategory[], { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }>;
+  readonly itemcategories_aggregate: $Field<itemcategory_aggregate, { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }>;
+  readonly itempocketnames: $Field<readonly itempocketname[], { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }>;
+  readonly itempocketnames_aggregate: $Field<itempocketname_aggregate, { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -11710,7 +11710,7 @@ export interface itempocket_aggregate {
 export interface itempocket_aggregate_fields {
   readonly __typename: 'itempocket_aggregate_fields';
   readonly avg: itempocket_avg_fields | null;
-  count(args?: { columns?: readonly itempocket_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itempocket_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itempocket_max_fields | null;
   readonly min: itempocket_min_fields | null;
   readonly stddev: itempocket_stddev_fields | null;
@@ -11825,7 +11825,7 @@ export interface itempocketname_aggregate_bool_exp_count {
 export interface itempocketname_aggregate_fields {
   readonly __typename: 'itempocketname_aggregate_fields';
   readonly avg: itempocketname_avg_fields | null;
-  count(args?: { columns?: readonly itempocketname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itempocketname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itempocketname_max_fields | null;
   readonly min: itempocketname_min_fields | null;
   readonly stddev: itempocketname_stddev_fields | null;
@@ -12041,7 +12041,7 @@ export interface itemprice_aggregate_bool_exp_count {
 export interface itemprice_aggregate_fields {
   readonly __typename: 'itemprice_aggregate_fields';
   readonly avg: itemprice_avg_fields | null;
-  count(args?: { columns?: readonly itemprice_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemprice_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemprice_max_fields | null;
   readonly min: itemprice_min_fields | null;
   readonly stddev: itemprice_stddev_fields | null;
@@ -12305,7 +12305,7 @@ export interface itemsprites {
   readonly id: number;
   readonly item: item | null;
   readonly item_id: number | null;
-  sprites(args?: { path?: string | null }): unknown;
+  readonly sprites: $Field<unknown, { path?: string | null }>;
 }
 
 export interface itemsprites_aggregate {
@@ -12328,7 +12328,7 @@ export interface itemsprites_aggregate_bool_exp_count {
 export interface itemsprites_aggregate_fields {
   readonly __typename: 'itemsprites_aggregate_fields';
   readonly avg: itemsprites_avg_fields | null;
-  count(args?: { columns?: readonly itemsprites_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly itemsprites_select_column[] | null; distinct?: boolean | null }>;
   readonly max: itemsprites_max_fields | null;
   readonly min: itemsprites_min_fields | null;
   readonly stddev: itemsprites_stddev_fields | null;
@@ -12509,142 +12509,142 @@ export interface jsonb_comparison_exp {
 
 export interface language {
   readonly __typename: 'language';
-  LanguagenamesByLocalLanguageId(args?: { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }): readonly languagename[];
-  LanguagenamesByLocalLanguageId_aggregate(args?: { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }): languagename_aggregate;
-  abilitychangeeffecttexts(args?: { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }): readonly abilitychangeeffecttext[];
-  abilitychangeeffecttexts_aggregate(args?: { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }): abilitychangeeffecttext_aggregate;
-  abilityeffecttexts(args?: { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }): readonly abilityeffecttext[];
-  abilityeffecttexts_aggregate(args?: { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }): abilityeffecttext_aggregate;
-  abilityflavortexts(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): readonly abilityflavortext[];
-  abilityflavortexts_aggregate(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): abilityflavortext_aggregate;
-  abilitynames(args?: { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }): readonly abilityname[];
-  abilitynames_aggregate(args?: { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }): abilityname_aggregate;
-  berryfirmnessnames(args?: { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }): readonly berryfirmnessname[];
-  berryfirmnessnames_aggregate(args?: { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }): berryfirmnessname_aggregate;
-  berryflavornames(args?: { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }): readonly berryflavorname[];
-  berryflavornames_aggregate(args?: { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }): berryflavorname_aggregate;
-  characteristicdescriptions(args?: { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }): readonly characteristicdescription[];
-  characteristicdescriptions_aggregate(args?: { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }): characteristicdescription_aggregate;
-  contesteffecteffecttexts(args?: { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }): readonly contesteffecteffecttext[];
-  contesteffecteffecttexts_aggregate(args?: { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }): contesteffecteffecttext_aggregate;
-  contesteffectflavortexts(args?: { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }): readonly contesteffectflavortext[];
-  contesteffectflavortexts_aggregate(args?: { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }): contesteffectflavortext_aggregate;
-  contesttypenames(args?: { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }): readonly contesttypename[];
-  contesttypenames_aggregate(args?: { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }): contesttypename_aggregate;
-  currencynames(args?: { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }): readonly currencyname[];
-  currencynames_aggregate(args?: { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }): currencyname_aggregate;
-  egggroupnames(args?: { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }): readonly egggroupname[];
-  egggroupnames_aggregate(args?: { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }): egggroupname_aggregate;
-  encounterconditionnames(args?: { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }): readonly encounterconditionname[];
-  encounterconditionnames_aggregate(args?: { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }): encounterconditionname_aggregate;
-  encounterconditionvaluenames(args?: { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }): readonly encounterconditionvaluename[];
-  encounterconditionvaluenames_aggregate(args?: { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }): encounterconditionvaluename_aggregate;
-  encountermethodnames(args?: { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }): readonly encountermethodname[];
-  encountermethodnames_aggregate(args?: { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }): encountermethodname_aggregate;
-  evolutiontriggernames(args?: { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }): readonly evolutiontriggername[];
-  evolutiontriggernames_aggregate(args?: { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }): evolutiontriggername_aggregate;
-  evolutionvariabledescriptions(args?: { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }): readonly evolutionvariabledescription[];
-  evolutionvariabledescriptions_aggregate(args?: { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }): evolutionvariabledescription_aggregate;
-  evolutionvariablenames(args?: { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }): readonly evolutionvariablename[];
-  evolutionvariablenames_aggregate(args?: { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }): evolutionvariablename_aggregate;
-  generationnames(args?: { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }): readonly generationname[];
-  generationnames_aggregate(args?: { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }): generationname_aggregate;
-  growthratedescriptions(args?: { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }): readonly growthratedescription[];
-  growthratedescriptions_aggregate(args?: { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }): growthratedescription_aggregate;
+  readonly LanguagenamesByLocalLanguageId: $Field<readonly languagename[], { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }>;
+  readonly LanguagenamesByLocalLanguageId_aggregate: $Field<languagename_aggregate, { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }>;
+  readonly abilitychangeeffecttexts: $Field<readonly abilitychangeeffecttext[], { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }>;
+  readonly abilitychangeeffecttexts_aggregate: $Field<abilitychangeeffecttext_aggregate, { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }>;
+  readonly abilityeffecttexts: $Field<readonly abilityeffecttext[], { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }>;
+  readonly abilityeffecttexts_aggregate: $Field<abilityeffecttext_aggregate, { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }>;
+  readonly abilityflavortexts: $Field<readonly abilityflavortext[], { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly abilityflavortexts_aggregate: $Field<abilityflavortext_aggregate, { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly abilitynames: $Field<readonly abilityname[], { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }>;
+  readonly abilitynames_aggregate: $Field<abilityname_aggregate, { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }>;
+  readonly berryfirmnessnames: $Field<readonly berryfirmnessname[], { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }>;
+  readonly berryfirmnessnames_aggregate: $Field<berryfirmnessname_aggregate, { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }>;
+  readonly berryflavornames: $Field<readonly berryflavorname[], { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }>;
+  readonly berryflavornames_aggregate: $Field<berryflavorname_aggregate, { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }>;
+  readonly characteristicdescriptions: $Field<readonly characteristicdescription[], { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }>;
+  readonly characteristicdescriptions_aggregate: $Field<characteristicdescription_aggregate, { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }>;
+  readonly contesteffecteffecttexts: $Field<readonly contesteffecteffecttext[], { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }>;
+  readonly contesteffecteffecttexts_aggregate: $Field<contesteffecteffecttext_aggregate, { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }>;
+  readonly contesteffectflavortexts: $Field<readonly contesteffectflavortext[], { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }>;
+  readonly contesteffectflavortexts_aggregate: $Field<contesteffectflavortext_aggregate, { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }>;
+  readonly contesttypenames: $Field<readonly contesttypename[], { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }>;
+  readonly contesttypenames_aggregate: $Field<contesttypename_aggregate, { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }>;
+  readonly currencynames: $Field<readonly currencyname[], { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }>;
+  readonly currencynames_aggregate: $Field<currencyname_aggregate, { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }>;
+  readonly egggroupnames: $Field<readonly egggroupname[], { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }>;
+  readonly egggroupnames_aggregate: $Field<egggroupname_aggregate, { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }>;
+  readonly encounterconditionnames: $Field<readonly encounterconditionname[], { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }>;
+  readonly encounterconditionnames_aggregate: $Field<encounterconditionname_aggregate, { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }>;
+  readonly encounterconditionvaluenames: $Field<readonly encounterconditionvaluename[], { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }>;
+  readonly encounterconditionvaluenames_aggregate: $Field<encounterconditionvaluename_aggregate, { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }>;
+  readonly encountermethodnames: $Field<readonly encountermethodname[], { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }>;
+  readonly encountermethodnames_aggregate: $Field<encountermethodname_aggregate, { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }>;
+  readonly evolutiontriggernames: $Field<readonly evolutiontriggername[], { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }>;
+  readonly evolutiontriggernames_aggregate: $Field<evolutiontriggername_aggregate, { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }>;
+  readonly evolutionvariabledescriptions: $Field<readonly evolutionvariabledescription[], { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }>;
+  readonly evolutionvariabledescriptions_aggregate: $Field<evolutionvariabledescription_aggregate, { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }>;
+  readonly evolutionvariablenames: $Field<readonly evolutionvariablename[], { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }>;
+  readonly evolutionvariablenames_aggregate: $Field<evolutionvariablename_aggregate, { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }>;
+  readonly generationnames: $Field<readonly generationname[], { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }>;
+  readonly generationnames_aggregate: $Field<generationname_aggregate, { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }>;
+  readonly growthratedescriptions: $Field<readonly growthratedescription[], { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }>;
+  readonly growthratedescriptions_aggregate: $Field<growthratedescription_aggregate, { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }>;
   readonly id: number;
   readonly iso3166: string;
   readonly iso639: string;
-  itemattributedescriptions(args?: { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }): readonly itemattributedescription[];
-  itemattributedescriptions_aggregate(args?: { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }): itemattributedescription_aggregate;
-  itemattributenames(args?: { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }): readonly itemattributename[];
-  itemattributenames_aggregate(args?: { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }): itemattributename_aggregate;
-  itemcategorynames(args?: { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }): readonly itemcategoryname[];
-  itemcategorynames_aggregate(args?: { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }): itemcategoryname_aggregate;
-  itemeffecttexts(args?: { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }): readonly itemeffecttext[];
-  itemeffecttexts_aggregate(args?: { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }): itemeffecttext_aggregate;
-  itemflavortexts(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): readonly itemflavortext[];
-  itemflavortexts_aggregate(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): itemflavortext_aggregate;
-  itemflingeffecteffecttexts(args?: { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }): readonly itemflingeffecteffecttext[];
-  itemflingeffecteffecttexts_aggregate(args?: { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }): itemflingeffecteffecttext_aggregate;
-  itemnames(args?: { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }): readonly itemname[];
-  itemnames_aggregate(args?: { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }): itemname_aggregate;
-  itempocketnames(args?: { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }): readonly itempocketname[];
-  itempocketnames_aggregate(args?: { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }): itempocketname_aggregate;
-  languagenames(args?: { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }): readonly languagename[];
-  languagenames_aggregate(args?: { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }): languagename_aggregate;
-  locationareanames(args?: { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }): readonly locationareaname[];
-  locationareanames_aggregate(args?: { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }): locationareaname_aggregate;
-  locationnames(args?: { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }): readonly locationname[];
-  locationnames_aggregate(args?: { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }): locationname_aggregate;
-  moveattributedescriptions(args?: { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }): readonly moveattributedescription[];
-  moveattributedescriptions_aggregate(args?: { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }): moveattributedescription_aggregate;
-  moveattributenames(args?: { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }): readonly moveattributename[];
-  moveattributenames_aggregate(args?: { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }): moveattributename_aggregate;
-  movebattlestylenames(args?: { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }): readonly movebattlestylename[];
-  movebattlestylenames_aggregate(args?: { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }): movebattlestylename_aggregate;
-  movedamageclassdescriptions(args?: { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }): readonly movedamageclassdescription[];
-  movedamageclassdescriptions_aggregate(args?: { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }): movedamageclassdescription_aggregate;
-  movedamageclassnames(args?: { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }): readonly movedamageclassname[];
-  movedamageclassnames_aggregate(args?: { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }): movedamageclassname_aggregate;
-  moveeffectchangeeffecttexts(args?: { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }): readonly moveeffectchangeeffecttext[];
-  moveeffectchangeeffecttexts_aggregate(args?: { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }): moveeffectchangeeffecttext_aggregate;
-  moveeffecteffecttexts(args?: { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }): readonly moveeffecteffecttext[];
-  moveeffecteffecttexts_aggregate(args?: { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }): moveeffecteffecttext_aggregate;
-  moveflavortexts(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): readonly moveflavortext[];
-  moveflavortexts_aggregate(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): moveflavortext_aggregate;
-  movelearnmethoddescriptions(args?: { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }): readonly movelearnmethoddescription[];
-  movelearnmethoddescriptions_aggregate(args?: { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }): movelearnmethoddescription_aggregate;
-  movelearnmethodnames(args?: { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }): readonly movelearnmethodname[];
-  movelearnmethodnames_aggregate(args?: { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }): movelearnmethodname_aggregate;
-  movemetaailmentnames(args?: { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }): readonly movemetaailmentname[];
-  movemetaailmentnames_aggregate(args?: { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }): movemetaailmentname_aggregate;
-  movemetacategorydescriptions(args?: { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }): readonly movemetacategorydescription[];
-  movemetacategorydescriptions_aggregate(args?: { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }): movemetacategorydescription_aggregate;
-  movenames(args?: { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }): readonly movename[];
-  movenames_aggregate(args?: { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }): movename_aggregate;
-  movetargetdescriptions(args?: { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }): readonly movetargetdescription[];
-  movetargetdescriptions_aggregate(args?: { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }): movetargetdescription_aggregate;
-  movetargetnames(args?: { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }): readonly movetargetname[];
-  movetargetnames_aggregate(args?: { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }): movetargetname_aggregate;
+  readonly itemattributedescriptions: $Field<readonly itemattributedescription[], { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }>;
+  readonly itemattributedescriptions_aggregate: $Field<itemattributedescription_aggregate, { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }>;
+  readonly itemattributenames: $Field<readonly itemattributename[], { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }>;
+  readonly itemattributenames_aggregate: $Field<itemattributename_aggregate, { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }>;
+  readonly itemcategorynames: $Field<readonly itemcategoryname[], { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }>;
+  readonly itemcategorynames_aggregate: $Field<itemcategoryname_aggregate, { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }>;
+  readonly itemeffecttexts: $Field<readonly itemeffecttext[], { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }>;
+  readonly itemeffecttexts_aggregate: $Field<itemeffecttext_aggregate, { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }>;
+  readonly itemflavortexts: $Field<readonly itemflavortext[], { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
+  readonly itemflavortexts_aggregate: $Field<itemflavortext_aggregate, { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
+  readonly itemflingeffecteffecttexts: $Field<readonly itemflingeffecteffecttext[], { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }>;
+  readonly itemflingeffecteffecttexts_aggregate: $Field<itemflingeffecteffecttext_aggregate, { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }>;
+  readonly itemnames: $Field<readonly itemname[], { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }>;
+  readonly itemnames_aggregate: $Field<itemname_aggregate, { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }>;
+  readonly itempocketnames: $Field<readonly itempocketname[], { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }>;
+  readonly itempocketnames_aggregate: $Field<itempocketname_aggregate, { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }>;
+  readonly languagenames: $Field<readonly languagename[], { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }>;
+  readonly languagenames_aggregate: $Field<languagename_aggregate, { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }>;
+  readonly locationareanames: $Field<readonly locationareaname[], { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }>;
+  readonly locationareanames_aggregate: $Field<locationareaname_aggregate, { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }>;
+  readonly locationnames: $Field<readonly locationname[], { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }>;
+  readonly locationnames_aggregate: $Field<locationname_aggregate, { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }>;
+  readonly moveattributedescriptions: $Field<readonly moveattributedescription[], { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }>;
+  readonly moveattributedescriptions_aggregate: $Field<moveattributedescription_aggregate, { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }>;
+  readonly moveattributenames: $Field<readonly moveattributename[], { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }>;
+  readonly moveattributenames_aggregate: $Field<moveattributename_aggregate, { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }>;
+  readonly movebattlestylenames: $Field<readonly movebattlestylename[], { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }>;
+  readonly movebattlestylenames_aggregate: $Field<movebattlestylename_aggregate, { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }>;
+  readonly movedamageclassdescriptions: $Field<readonly movedamageclassdescription[], { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }>;
+  readonly movedamageclassdescriptions_aggregate: $Field<movedamageclassdescription_aggregate, { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }>;
+  readonly movedamageclassnames: $Field<readonly movedamageclassname[], { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }>;
+  readonly movedamageclassnames_aggregate: $Field<movedamageclassname_aggregate, { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }>;
+  readonly moveeffectchangeeffecttexts: $Field<readonly moveeffectchangeeffecttext[], { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }>;
+  readonly moveeffectchangeeffecttexts_aggregate: $Field<moveeffectchangeeffecttext_aggregate, { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }>;
+  readonly moveeffecteffecttexts: $Field<readonly moveeffecteffecttext[], { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }>;
+  readonly moveeffecteffecttexts_aggregate: $Field<moveeffecteffecttext_aggregate, { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }>;
+  readonly moveflavortexts: $Field<readonly moveflavortext[], { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
+  readonly moveflavortexts_aggregate: $Field<moveflavortext_aggregate, { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
+  readonly movelearnmethoddescriptions: $Field<readonly movelearnmethoddescription[], { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }>;
+  readonly movelearnmethoddescriptions_aggregate: $Field<movelearnmethoddescription_aggregate, { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }>;
+  readonly movelearnmethodnames: $Field<readonly movelearnmethodname[], { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }>;
+  readonly movelearnmethodnames_aggregate: $Field<movelearnmethodname_aggregate, { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }>;
+  readonly movemetaailmentnames: $Field<readonly movemetaailmentname[], { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }>;
+  readonly movemetaailmentnames_aggregate: $Field<movemetaailmentname_aggregate, { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }>;
+  readonly movemetacategorydescriptions: $Field<readonly movemetacategorydescription[], { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }>;
+  readonly movemetacategorydescriptions_aggregate: $Field<movemetacategorydescription_aggregate, { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }>;
+  readonly movenames: $Field<readonly movename[], { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }>;
+  readonly movenames_aggregate: $Field<movename_aggregate, { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }>;
+  readonly movetargetdescriptions: $Field<readonly movetargetdescription[], { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }>;
+  readonly movetargetdescriptions_aggregate: $Field<movetargetdescription_aggregate, { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }>;
+  readonly movetargetnames: $Field<readonly movetargetname[], { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }>;
+  readonly movetargetnames_aggregate: $Field<movetargetname_aggregate, { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }>;
   readonly name: string;
-  naturenames(args?: { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }): readonly naturename[];
-  naturenames_aggregate(args?: { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }): naturename_aggregate;
+  readonly naturenames: $Field<readonly naturename[], { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }>;
+  readonly naturenames_aggregate: $Field<naturename_aggregate, { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }>;
   readonly official: boolean;
   readonly order: number | null;
-  palparkareanames(args?: { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }): readonly palparkareaname[];
-  palparkareanames_aggregate(args?: { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }): palparkareaname_aggregate;
-  pokeathlonstatnames(args?: { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }): readonly pokeathlonstatname[];
-  pokeathlonstatnames_aggregate(args?: { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }): pokeathlonstatname_aggregate;
-  pokedexdescriptions(args?: { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }): readonly pokedexdescription[];
-  pokedexdescriptions_aggregate(args?: { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }): pokedexdescription_aggregate;
-  pokedexnames(args?: { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }): readonly pokedexname[];
-  pokedexnames_aggregate(args?: { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }): pokedexname_aggregate;
-  pokemoncolornames(args?: { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }): readonly pokemoncolorname[];
-  pokemoncolornames_aggregate(args?: { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }): pokemoncolorname_aggregate;
-  pokemonformflavortexts(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): readonly pokemonformflavortext[];
-  pokemonformflavortexts_aggregate(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): pokemonformflavortext_aggregate;
-  pokemonformnames(args?: { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }): readonly pokemonformname[];
-  pokemonformnames_aggregate(args?: { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }): pokemonformname_aggregate;
-  pokemonhabitatnames(args?: { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }): readonly pokemonhabitatname[];
-  pokemonhabitatnames_aggregate(args?: { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }): pokemonhabitatname_aggregate;
-  pokemonshapenames(args?: { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }): readonly pokemonshapename[];
-  pokemonshapenames_aggregate(args?: { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }): pokemonshapename_aggregate;
-  pokemonspeciesdescriptions(args?: { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }): readonly pokemonspeciesdescription[];
-  pokemonspeciesdescriptions_aggregate(args?: { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }): pokemonspeciesdescription_aggregate;
-  pokemonspeciesflavortexts(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): readonly pokemonspeciesflavortext[];
-  pokemonspeciesflavortexts_aggregate(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): pokemonspeciesflavortext_aggregate;
-  pokemonspeciesnames(args?: { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }): readonly pokemonspeciesname[];
-  pokemonspeciesnames_aggregate(args?: { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }): pokemonspeciesname_aggregate;
-  regionnames(args?: { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }): readonly regionname[];
-  regionnames_aggregate(args?: { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }): regionname_aggregate;
-  statnames(args?: { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }): readonly statname[];
-  statnames_aggregate(args?: { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }): statname_aggregate;
-  supercontesteffectflavortexts(args?: { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }): readonly supercontesteffectflavortext[];
-  supercontesteffectflavortexts_aggregate(args?: { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }): supercontesteffectflavortext_aggregate;
-  typenames(args?: { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }): readonly typename[];
-  typenames_aggregate(args?: { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }): typename_aggregate;
-  versionnames(args?: { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }): readonly versionname[];
-  versionnames_aggregate(args?: { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }): versionname_aggregate;
+  readonly palparkareanames: $Field<readonly palparkareaname[], { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }>;
+  readonly palparkareanames_aggregate: $Field<palparkareaname_aggregate, { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }>;
+  readonly pokeathlonstatnames: $Field<readonly pokeathlonstatname[], { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }>;
+  readonly pokeathlonstatnames_aggregate: $Field<pokeathlonstatname_aggregate, { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }>;
+  readonly pokedexdescriptions: $Field<readonly pokedexdescription[], { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }>;
+  readonly pokedexdescriptions_aggregate: $Field<pokedexdescription_aggregate, { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }>;
+  readonly pokedexnames: $Field<readonly pokedexname[], { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }>;
+  readonly pokedexnames_aggregate: $Field<pokedexname_aggregate, { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }>;
+  readonly pokemoncolornames: $Field<readonly pokemoncolorname[], { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }>;
+  readonly pokemoncolornames_aggregate: $Field<pokemoncolorname_aggregate, { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }>;
+  readonly pokemonformflavortexts: $Field<readonly pokemonformflavortext[], { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemonformflavortexts_aggregate: $Field<pokemonformflavortext_aggregate, { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemonformnames: $Field<readonly pokemonformname[], { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }>;
+  readonly pokemonformnames_aggregate: $Field<pokemonformname_aggregate, { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }>;
+  readonly pokemonhabitatnames: $Field<readonly pokemonhabitatname[], { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }>;
+  readonly pokemonhabitatnames_aggregate: $Field<pokemonhabitatname_aggregate, { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }>;
+  readonly pokemonshapenames: $Field<readonly pokemonshapename[], { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }>;
+  readonly pokemonshapenames_aggregate: $Field<pokemonshapename_aggregate, { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }>;
+  readonly pokemonspeciesdescriptions: $Field<readonly pokemonspeciesdescription[], { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }>;
+  readonly pokemonspeciesdescriptions_aggregate: $Field<pokemonspeciesdescription_aggregate, { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }>;
+  readonly pokemonspeciesflavortexts: $Field<readonly pokemonspeciesflavortext[], { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
+  readonly pokemonspeciesflavortexts_aggregate: $Field<pokemonspeciesflavortext_aggregate, { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
+  readonly pokemonspeciesnames: $Field<readonly pokemonspeciesname[], { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }>;
+  readonly pokemonspeciesnames_aggregate: $Field<pokemonspeciesname_aggregate, { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }>;
+  readonly regionnames: $Field<readonly regionname[], { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }>;
+  readonly regionnames_aggregate: $Field<regionname_aggregate, { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }>;
+  readonly statnames: $Field<readonly statname[], { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }>;
+  readonly statnames_aggregate: $Field<statname_aggregate, { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }>;
+  readonly supercontesteffectflavortexts: $Field<readonly supercontesteffectflavortext[], { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }>;
+  readonly supercontesteffectflavortexts_aggregate: $Field<supercontesteffectflavortext_aggregate, { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }>;
+  readonly typenames: $Field<readonly typename[], { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }>;
+  readonly typenames_aggregate: $Field<typename_aggregate, { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }>;
+  readonly versionnames: $Field<readonly versionname[], { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }>;
+  readonly versionnames_aggregate: $Field<versionname_aggregate, { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }>;
 }
 
 export interface language_aggregate {
@@ -12656,7 +12656,7 @@ export interface language_aggregate {
 export interface language_aggregate_fields {
   readonly __typename: 'language_aggregate_fields';
   readonly avg: language_avg_fields | null;
-  count(args?: { columns?: readonly language_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly language_select_column[] | null; distinct?: boolean | null }>;
   readonly max: language_max_fields | null;
   readonly min: language_min_fields | null;
   readonly stddev: language_stddev_fields | null;
@@ -12982,7 +12982,7 @@ export interface languagename_aggregate_bool_exp_count {
 export interface languagename_aggregate_fields {
   readonly __typename: 'languagename_aggregate_fields';
   readonly avg: languagename_avg_fields | null;
-  count(args?: { columns?: readonly languagename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly languagename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: languagename_max_fields | null;
   readonly min: languagename_min_fields | null;
   readonly stddev: languagename_stddev_fields | null;
@@ -13168,15 +13168,15 @@ export interface languagename_variance_order_by {
 export interface location {
   readonly __typename: 'location';
   readonly id: number;
-  locationareas(args?: { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }): readonly locationarea[];
-  locationareas_aggregate(args?: { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }): locationarea_aggregate;
-  locationgameindices(args?: { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }): readonly locationgameindex[];
-  locationgameindices_aggregate(args?: { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }): locationgameindex_aggregate;
-  locationnames(args?: { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }): readonly locationname[];
-  locationnames_aggregate(args?: { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }): locationname_aggregate;
+  readonly locationareas: $Field<readonly locationarea[], { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }>;
+  readonly locationareas_aggregate: $Field<locationarea_aggregate, { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }>;
+  readonly locationgameindices: $Field<readonly locationgameindex[], { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }>;
+  readonly locationgameindices_aggregate: $Field<locationgameindex_aggregate, { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }>;
+  readonly locationnames: $Field<readonly locationname[], { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }>;
+  readonly locationnames_aggregate: $Field<locationname_aggregate, { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }>;
   readonly name: string;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
   readonly region: region | null;
   readonly region_id: number | null;
 }
@@ -13201,7 +13201,7 @@ export interface location_aggregate_bool_exp_count {
 export interface location_aggregate_fields {
   readonly __typename: 'location_aggregate_fields';
   readonly avg: location_avg_fields | null;
-  count(args?: { columns?: readonly location_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly location_select_column[] | null; distinct?: boolean | null }>;
   readonly max: location_max_fields | null;
   readonly min: location_min_fields | null;
   readonly stddev: location_stddev_fields | null;
@@ -13374,16 +13374,16 @@ export interface location_variance_order_by {
 
 export interface locationarea {
   readonly __typename: 'locationarea';
-  encounters(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): readonly encounter[];
-  encounters_aggregate(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): encounter_aggregate;
+  readonly encounters: $Field<readonly encounter[], { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
+  readonly encounters_aggregate: $Field<encounter_aggregate, { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
   readonly game_index: number;
   readonly id: number;
   readonly location: location | null;
   readonly location_id: number | null;
-  locationareaencounterrates(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): readonly locationareaencounterrate[];
-  locationareaencounterrates_aggregate(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): locationareaencounterrate_aggregate;
-  locationareanames(args?: { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }): readonly locationareaname[];
-  locationareanames_aggregate(args?: { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }): locationareaname_aggregate;
+  readonly locationareaencounterrates: $Field<readonly locationareaencounterrate[], { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
+  readonly locationareaencounterrates_aggregate: $Field<locationareaencounterrate_aggregate, { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
+  readonly locationareanames: $Field<readonly locationareaname[], { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }>;
+  readonly locationareanames_aggregate: $Field<locationareaname_aggregate, { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -13407,7 +13407,7 @@ export interface locationarea_aggregate_bool_exp_count {
 export interface locationarea_aggregate_fields {
   readonly __typename: 'locationarea_aggregate_fields';
   readonly avg: locationarea_avg_fields | null;
-  count(args?: { columns?: readonly locationarea_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly locationarea_select_column[] | null; distinct?: boolean | null }>;
   readonly max: locationarea_max_fields | null;
   readonly min: locationarea_min_fields | null;
   readonly stddev: locationarea_stddev_fields | null;
@@ -13629,7 +13629,7 @@ export interface locationareaencounterrate_aggregate_bool_exp_count {
 export interface locationareaencounterrate_aggregate_fields {
   readonly __typename: 'locationareaencounterrate_aggregate_fields';
   readonly avg: locationareaencounterrate_avg_fields | null;
-  count(args?: { columns?: readonly locationareaencounterrate_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly locationareaencounterrate_select_column[] | null; distinct?: boolean | null }>;
   readonly max: locationareaencounterrate_max_fields | null;
   readonly min: locationareaencounterrate_min_fields | null;
   readonly stddev: locationareaencounterrate_stddev_fields | null;
@@ -13882,7 +13882,7 @@ export interface locationareaname_aggregate_bool_exp_count {
 export interface locationareaname_aggregate_fields {
   readonly __typename: 'locationareaname_aggregate_fields';
   readonly avg: locationareaname_avg_fields | null;
-  count(args?: { columns?: readonly locationareaname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly locationareaname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: locationareaname_max_fields | null;
   readonly min: locationareaname_min_fields | null;
   readonly stddev: locationareaname_stddev_fields | null;
@@ -14095,7 +14095,7 @@ export interface locationgameindex_aggregate_bool_exp_count {
 export interface locationgameindex_aggregate_fields {
   readonly __typename: 'locationgameindex_aggregate_fields';
   readonly avg: locationgameindex_avg_fields | null;
-  count(args?: { columns?: readonly locationgameindex_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly locationgameindex_select_column[] | null; distinct?: boolean | null }>;
   readonly max: locationgameindex_max_fields | null;
   readonly min: locationgameindex_min_fields | null;
   readonly stddev: locationgameindex_stddev_fields | null;
@@ -14324,7 +14324,7 @@ export interface locationname_aggregate_bool_exp_count {
 export interface locationname_aggregate_fields {
   readonly __typename: 'locationname_aggregate_fields';
   readonly avg: locationname_avg_fields | null;
-  count(args?: { columns?: readonly locationname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly locationname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: locationname_max_fields | null;
   readonly min: locationname_min_fields | null;
   readonly stddev: locationname_stddev_fields | null;
@@ -14541,7 +14541,7 @@ export interface machine_aggregate_bool_exp_count {
 export interface machine_aggregate_fields {
   readonly __typename: 'machine_aggregate_fields';
   readonly avg: machine_avg_fields | null;
-  count(args?: { columns?: readonly machine_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly machine_select_column[] | null; distinct?: boolean | null }>;
   readonly max: machine_max_fields | null;
   readonly min: machine_min_fields | null;
   readonly stddev: machine_stddev_fields | null;
@@ -14790,57 +14790,57 @@ export interface machine_variance_order_by {
 
 export interface move {
   readonly __typename: 'move';
-  ContestcombosBySecondMoveId(args?: { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }): readonly contestcombo[];
-  ContestcombosBySecondMoveId_aggregate(args?: { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }): contestcombo_aggregate;
-  SupercontestcombosBySecondMoveId(args?: { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }): readonly supercontestcombo[];
-  SupercontestcombosBySecondMoveId_aggregate(args?: { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }): supercontestcombo_aggregate;
+  readonly ContestcombosBySecondMoveId: $Field<readonly contestcombo[], { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }>;
+  readonly ContestcombosBySecondMoveId_aggregate: $Field<contestcombo_aggregate, { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }>;
+  readonly SupercontestcombosBySecondMoveId: $Field<readonly supercontestcombo[], { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }>;
+  readonly SupercontestcombosBySecondMoveId_aggregate: $Field<supercontestcombo_aggregate, { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }>;
   readonly accuracy: number | null;
   readonly contest_effect_id: number | null;
   readonly contest_type_id: number | null;
-  contestcombos(args?: { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }): readonly contestcombo[];
-  contestcombos_aggregate(args?: { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }): contestcombo_aggregate;
+  readonly contestcombos: $Field<readonly contestcombo[], { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }>;
+  readonly contestcombos_aggregate: $Field<contestcombo_aggregate, { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }>;
   readonly contesteffect: contesteffect | null;
   readonly contesttype: contesttype | null;
   readonly generation: generation | null;
   readonly generation_id: number | null;
   readonly id: number;
-  machines(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): readonly machine[];
-  machines_aggregate(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): machine_aggregate;
+  readonly machines: $Field<readonly machine[], { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
+  readonly machines_aggregate: $Field<machine_aggregate, { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
   readonly move_damage_class_id: number | null;
   readonly move_effect_chance: number | null;
   readonly move_effect_id: number | null;
   readonly move_target_id: number | null;
-  moveattributemaps(args?: { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }): readonly moveattributemap[];
-  moveattributemaps_aggregate(args?: { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }): moveattributemap_aggregate;
-  movechanges(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): readonly movechange[];
-  movechanges_aggregate(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): movechange_aggregate;
+  readonly moveattributemaps: $Field<readonly moveattributemap[], { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }>;
+  readonly moveattributemaps_aggregate: $Field<moveattributemap_aggregate, { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }>;
+  readonly movechanges: $Field<readonly movechange[], { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly movechanges_aggregate: $Field<movechange_aggregate, { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
   readonly movedamageclass: movedamageclass | null;
   readonly moveeffect: moveeffect | null;
-  moveflavortexts(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): readonly moveflavortext[];
-  moveflavortexts_aggregate(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): moveflavortext_aggregate;
-  movemeta(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): readonly movemeta[];
-  movemeta_aggregate(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): movemeta_aggregate;
-  movemetastatchanges(args?: { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }): readonly movemetastatchange[];
-  movemetastatchanges_aggregate(args?: { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }): movemetastatchange_aggregate;
+  readonly moveflavortexts: $Field<readonly moveflavortext[], { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
+  readonly moveflavortexts_aggregate: $Field<moveflavortext_aggregate, { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
+  readonly movemeta: $Field<readonly movemeta[], { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemeta_aggregate: $Field<movemeta_aggregate, { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemetastatchanges: $Field<readonly movemetastatchange[], { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }>;
+  readonly movemetastatchanges_aggregate: $Field<movemetastatchange_aggregate, { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }>;
   readonly movemetum: movemeta | null;
-  movenames(args?: { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }): readonly movename[];
-  movenames_aggregate(args?: { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }): movename_aggregate;
+  readonly movenames: $Field<readonly movename[], { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }>;
+  readonly movenames_aggregate: $Field<movename_aggregate, { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }>;
   readonly movetarget: movetarget | null;
   readonly name: string;
-  pokemonevolutionsByKnownMoveId(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutionsByKnownMoveId_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  pokemonevolutionsByUsedMoveId(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutionsByUsedMoveId_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  pokemonformconditions(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): readonly pokemonformcondition[];
-  pokemonformconditions_aggregate(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): pokemonformcondition_aggregate;
-  pokemonmoves(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): readonly pokemonmove[];
-  pokemonmoves_aggregate(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): pokemonmove_aggregate;
+  readonly pokemonevolutionsByKnownMoveId: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutionsByKnownMoveId_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutionsByUsedMoveId: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutionsByUsedMoveId_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonformconditions: $Field<readonly pokemonformcondition[], { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformconditions_aggregate: $Field<pokemonformcondition_aggregate, { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonmoves: $Field<readonly pokemonmove[], { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly pokemonmoves_aggregate: $Field<pokemonmove_aggregate, { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
   readonly power: number | null;
   readonly pp: number | null;
   readonly priority: number | null;
   readonly super_contest_effect_id: number | null;
-  supercontestcombos(args?: { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }): readonly supercontestcombo[];
-  supercontestcombos_aggregate(args?: { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }): supercontestcombo_aggregate;
+  readonly supercontestcombos: $Field<readonly supercontestcombo[], { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }>;
+  readonly supercontestcombos_aggregate: $Field<supercontestcombo_aggregate, { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }>;
   readonly supercontesteffect: supercontesteffect | null;
   readonly type: type | null;
   readonly type_id: number | null;
@@ -14866,7 +14866,7 @@ export interface move_aggregate_bool_exp_count {
 export interface move_aggregate_fields {
   readonly __typename: 'move_aggregate_fields';
   readonly avg: move_avg_fields | null;
-  count(args?: { columns?: readonly move_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly move_select_column[] | null; distinct?: boolean | null }>;
   readonly max: move_max_fields | null;
   readonly min: move_min_fields | null;
   readonly stddev: move_stddev_fields | null;
@@ -15353,12 +15353,12 @@ export interface move_variance_order_by {
 export interface moveattribute {
   readonly __typename: 'moveattribute';
   readonly id: number;
-  moveattributedescriptions(args?: { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }): readonly moveattributedescription[];
-  moveattributedescriptions_aggregate(args?: { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }): moveattributedescription_aggregate;
-  moveattributemaps(args?: { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }): readonly moveattributemap[];
-  moveattributemaps_aggregate(args?: { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }): moveattributemap_aggregate;
-  moveattributenames(args?: { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }): readonly moveattributename[];
-  moveattributenames_aggregate(args?: { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }): moveattributename_aggregate;
+  readonly moveattributedescriptions: $Field<readonly moveattributedescription[], { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }>;
+  readonly moveattributedescriptions_aggregate: $Field<moveattributedescription_aggregate, { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }>;
+  readonly moveattributemaps: $Field<readonly moveattributemap[], { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }>;
+  readonly moveattributemaps_aggregate: $Field<moveattributemap_aggregate, { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }>;
+  readonly moveattributenames: $Field<readonly moveattributename[], { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }>;
+  readonly moveattributenames_aggregate: $Field<moveattributename_aggregate, { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -15371,7 +15371,7 @@ export interface moveattribute_aggregate {
 export interface moveattribute_aggregate_fields {
   readonly __typename: 'moveattribute_aggregate_fields';
   readonly avg: moveattribute_avg_fields | null;
-  count(args?: { columns?: readonly moveattribute_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveattribute_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveattribute_max_fields | null;
   readonly min: moveattribute_min_fields | null;
   readonly stddev: moveattribute_stddev_fields | null;
@@ -15489,7 +15489,7 @@ export interface moveattributedescription_aggregate_bool_exp_count {
 export interface moveattributedescription_aggregate_fields {
   readonly __typename: 'moveattributedescription_aggregate_fields';
   readonly avg: moveattributedescription_avg_fields | null;
-  count(args?: { columns?: readonly moveattributedescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveattributedescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveattributedescription_max_fields | null;
   readonly min: moveattributedescription_min_fields | null;
   readonly stddev: moveattributedescription_stddev_fields | null;
@@ -15701,7 +15701,7 @@ export interface moveattributemap_aggregate_bool_exp_count {
 export interface moveattributemap_aggregate_fields {
   readonly __typename: 'moveattributemap_aggregate_fields';
   readonly avg: moveattributemap_avg_fields | null;
-  count(args?: { columns?: readonly moveattributemap_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveattributemap_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveattributemap_max_fields | null;
   readonly min: moveattributemap_min_fields | null;
   readonly stddev: moveattributemap_stddev_fields | null;
@@ -15908,7 +15908,7 @@ export interface moveattributename_aggregate_bool_exp_count {
 export interface moveattributename_aggregate_fields {
   readonly __typename: 'moveattributename_aggregate_fields';
   readonly avg: moveattributename_avg_fields | null;
-  count(args?: { columns?: readonly moveattributename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveattributename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveattributename_max_fields | null;
   readonly min: moveattributename_min_fields | null;
   readonly stddev: moveattributename_stddev_fields | null;
@@ -16094,11 +16094,11 @@ export interface moveattributename_variance_order_by {
 export interface movebattlestyle {
   readonly __typename: 'movebattlestyle';
   readonly id: number;
-  movebattlestylenames(args?: { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }): readonly movebattlestylename[];
-  movebattlestylenames_aggregate(args?: { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }): movebattlestylename_aggregate;
+  readonly movebattlestylenames: $Field<readonly movebattlestylename[], { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }>;
+  readonly movebattlestylenames_aggregate: $Field<movebattlestylename_aggregate, { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }>;
   readonly name: string;
-  naturebattlestylepreferences(args?: { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }): readonly naturebattlestylepreference[];
-  naturebattlestylepreferences_aggregate(args?: { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }): naturebattlestylepreference_aggregate;
+  readonly naturebattlestylepreferences: $Field<readonly naturebattlestylepreference[], { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }>;
+  readonly naturebattlestylepreferences_aggregate: $Field<naturebattlestylepreference_aggregate, { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }>;
 }
 
 export interface movebattlestyle_aggregate {
@@ -16110,7 +16110,7 @@ export interface movebattlestyle_aggregate {
 export interface movebattlestyle_aggregate_fields {
   readonly __typename: 'movebattlestyle_aggregate_fields';
   readonly avg: movebattlestyle_avg_fields | null;
-  count(args?: { columns?: readonly movebattlestyle_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movebattlestyle_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movebattlestyle_max_fields | null;
   readonly min: movebattlestyle_min_fields | null;
   readonly stddev: movebattlestyle_stddev_fields | null;
@@ -16225,7 +16225,7 @@ export interface movebattlestylename_aggregate_bool_exp_count {
 export interface movebattlestylename_aggregate_fields {
   readonly __typename: 'movebattlestylename_aggregate_fields';
   readonly avg: movebattlestylename_avg_fields | null;
-  count(args?: { columns?: readonly movebattlestylename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movebattlestylename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movebattlestylename_max_fields | null;
   readonly min: movebattlestylename_min_fields | null;
   readonly stddev: movebattlestylename_stddev_fields | null;
@@ -16445,7 +16445,7 @@ export interface movechange_aggregate_bool_exp_count {
 export interface movechange_aggregate_fields {
   readonly __typename: 'movechange_aggregate_fields';
   readonly avg: movechange_avg_fields | null;
-  count(args?: { columns?: readonly movechange_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movechange_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movechange_max_fields | null;
   readonly min: movechange_min_fields | null;
   readonly stddev: movechange_stddev_fields | null;
@@ -16761,17 +16761,17 @@ export interface movechange_variance_order_by {
 export interface movedamageclass {
   readonly __typename: 'movedamageclass';
   readonly id: number;
-  movedamageclassdescriptions(args?: { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }): readonly movedamageclassdescription[];
-  movedamageclassdescriptions_aggregate(args?: { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }): movedamageclassdescription_aggregate;
-  movedamageclassnames(args?: { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }): readonly movedamageclassname[];
-  movedamageclassnames_aggregate(args?: { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }): movedamageclassname_aggregate;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
+  readonly movedamageclassdescriptions: $Field<readonly movedamageclassdescription[], { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }>;
+  readonly movedamageclassdescriptions_aggregate: $Field<movedamageclassdescription_aggregate, { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }>;
+  readonly movedamageclassnames: $Field<readonly movedamageclassname[], { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }>;
+  readonly movedamageclassnames_aggregate: $Field<movedamageclassname_aggregate, { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }>;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
   readonly name: string;
-  stats(args?: { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }): readonly stat[];
-  stats_aggregate(args?: { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }): stat_aggregate;
-  types(args?: { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }): readonly type[];
-  types_aggregate(args?: { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }): type_aggregate;
+  readonly stats: $Field<readonly stat[], { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }>;
+  readonly stats_aggregate: $Field<stat_aggregate, { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }>;
+  readonly types: $Field<readonly type[], { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }>;
+  readonly types_aggregate: $Field<type_aggregate, { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }>;
 }
 
 export interface movedamageclass_aggregate {
@@ -16783,7 +16783,7 @@ export interface movedamageclass_aggregate {
 export interface movedamageclass_aggregate_fields {
   readonly __typename: 'movedamageclass_aggregate_fields';
   readonly avg: movedamageclass_avg_fields | null;
-  count(args?: { columns?: readonly movedamageclass_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movedamageclass_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movedamageclass_max_fields | null;
   readonly min: movedamageclass_min_fields | null;
   readonly stddev: movedamageclass_stddev_fields | null;
@@ -16907,7 +16907,7 @@ export interface movedamageclassdescription_aggregate_bool_exp_count {
 export interface movedamageclassdescription_aggregate_fields {
   readonly __typename: 'movedamageclassdescription_aggregate_fields';
   readonly avg: movedamageclassdescription_avg_fields | null;
-  count(args?: { columns?: readonly movedamageclassdescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movedamageclassdescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movedamageclassdescription_max_fields | null;
   readonly min: movedamageclassdescription_min_fields | null;
   readonly stddev: movedamageclassdescription_stddev_fields | null;
@@ -17120,7 +17120,7 @@ export interface movedamageclassname_aggregate_bool_exp_count {
 export interface movedamageclassname_aggregate_fields {
   readonly __typename: 'movedamageclassname_aggregate_fields';
   readonly avg: movedamageclassname_avg_fields | null;
-  count(args?: { columns?: readonly movedamageclassname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movedamageclassname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movedamageclassname_max_fields | null;
   readonly min: movedamageclassname_min_fields | null;
   readonly stddev: movedamageclassname_stddev_fields | null;
@@ -17306,14 +17306,14 @@ export interface movedamageclassname_variance_order_by {
 export interface moveeffect {
   readonly __typename: 'moveeffect';
   readonly id: number;
-  movechanges(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): readonly movechange[];
-  movechanges_aggregate(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): movechange_aggregate;
-  moveeffectchanges(args?: { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }): readonly moveeffectchange[];
-  moveeffectchanges_aggregate(args?: { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }): moveeffectchange_aggregate;
-  moveeffecteffecttexts(args?: { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }): readonly moveeffecteffecttext[];
-  moveeffecteffecttexts_aggregate(args?: { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }): moveeffecteffecttext_aggregate;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
+  readonly movechanges: $Field<readonly movechange[], { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly movechanges_aggregate: $Field<movechange_aggregate, { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly moveeffectchanges: $Field<readonly moveeffectchange[], { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }>;
+  readonly moveeffectchanges_aggregate: $Field<moveeffectchange_aggregate, { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }>;
+  readonly moveeffecteffecttexts: $Field<readonly moveeffecteffecttext[], { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }>;
+  readonly moveeffecteffecttexts_aggregate: $Field<moveeffecteffecttext_aggregate, { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }>;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
 }
 
 export interface moveeffect_aggregate {
@@ -17325,7 +17325,7 @@ export interface moveeffect_aggregate {
 export interface moveeffect_aggregate_fields {
   readonly __typename: 'moveeffect_aggregate_fields';
   readonly avg: moveeffect_avg_fields | null;
-  count(args?: { columns?: readonly moveeffect_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveeffect_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveeffect_max_fields | null;
   readonly min: moveeffect_min_fields | null;
   readonly stddev: moveeffect_stddev_fields | null;
@@ -17417,8 +17417,8 @@ export interface moveeffectchange {
   readonly id: number;
   readonly move_effect_id: number | null;
   readonly moveeffect: moveeffect | null;
-  moveeffectchangeeffecttexts(args?: { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }): readonly moveeffectchangeeffecttext[];
-  moveeffectchangeeffecttexts_aggregate(args?: { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }): moveeffectchangeeffecttext_aggregate;
+  readonly moveeffectchangeeffecttexts: $Field<readonly moveeffectchangeeffecttext[], { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }>;
+  readonly moveeffectchangeeffecttexts_aggregate: $Field<moveeffectchangeeffecttext_aggregate, { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }>;
   readonly version_group_id: number | null;
   readonly versiongroup: versiongroup | null;
 }
@@ -17443,7 +17443,7 @@ export interface moveeffectchange_aggregate_bool_exp_count {
 export interface moveeffectchange_aggregate_fields {
   readonly __typename: 'moveeffectchange_aggregate_fields';
   readonly avg: moveeffectchange_avg_fields | null;
-  count(args?: { columns?: readonly moveeffectchange_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveeffectchange_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveeffectchange_max_fields | null;
   readonly min: moveeffectchange_min_fields | null;
   readonly stddev: moveeffectchange_stddev_fields | null;
@@ -17653,7 +17653,7 @@ export interface moveeffectchangeeffecttext_aggregate_bool_exp_count {
 export interface moveeffectchangeeffecttext_aggregate_fields {
   readonly __typename: 'moveeffectchangeeffecttext_aggregate_fields';
   readonly avg: moveeffectchangeeffecttext_avg_fields | null;
-  count(args?: { columns?: readonly moveeffectchangeeffecttext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveeffectchangeeffecttext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveeffectchangeeffecttext_max_fields | null;
   readonly min: moveeffectchangeeffecttext_min_fields | null;
   readonly stddev: moveeffectchangeeffecttext_stddev_fields | null;
@@ -17867,7 +17867,7 @@ export interface moveeffecteffecttext_aggregate_bool_exp_count {
 export interface moveeffecteffecttext_aggregate_fields {
   readonly __typename: 'moveeffecteffecttext_aggregate_fields';
   readonly avg: moveeffecteffecttext_avg_fields | null;
-  count(args?: { columns?: readonly moveeffecteffecttext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveeffecteffecttext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveeffecteffecttext_max_fields | null;
   readonly min: moveeffecteffecttext_min_fields | null;
   readonly stddev: moveeffecteffecttext_stddev_fields | null;
@@ -18088,7 +18088,7 @@ export interface moveflavortext_aggregate_bool_exp_count {
 export interface moveflavortext_aggregate_fields {
   readonly __typename: 'moveflavortext_aggregate_fields';
   readonly avg: moveflavortext_avg_fields | null;
-  count(args?: { columns?: readonly moveflavortext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly moveflavortext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: moveflavortext_max_fields | null;
   readonly min: moveflavortext_min_fields | null;
   readonly stddev: moveflavortext_stddev_fields | null;
@@ -18298,15 +18298,15 @@ export interface moveflavortext_variance_order_by {
 export interface movelearnmethod {
   readonly __typename: 'movelearnmethod';
   readonly id: number;
-  movelearnmethoddescriptions(args?: { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }): readonly movelearnmethoddescription[];
-  movelearnmethoddescriptions_aggregate(args?: { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }): movelearnmethoddescription_aggregate;
-  movelearnmethodnames(args?: { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }): readonly movelearnmethodname[];
-  movelearnmethodnames_aggregate(args?: { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }): movelearnmethodname_aggregate;
+  readonly movelearnmethoddescriptions: $Field<readonly movelearnmethoddescription[], { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }>;
+  readonly movelearnmethoddescriptions_aggregate: $Field<movelearnmethoddescription_aggregate, { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }>;
+  readonly movelearnmethodnames: $Field<readonly movelearnmethodname[], { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }>;
+  readonly movelearnmethodnames_aggregate: $Field<movelearnmethodname_aggregate, { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }>;
   readonly name: string;
-  pokemonmoves(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): readonly pokemonmove[];
-  pokemonmoves_aggregate(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): pokemonmove_aggregate;
-  versiongroupmovelearnmethods(args?: { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }): readonly versiongroupmovelearnmethod[];
-  versiongroupmovelearnmethods_aggregate(args?: { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }): versiongroupmovelearnmethod_aggregate;
+  readonly pokemonmoves: $Field<readonly pokemonmove[], { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly pokemonmoves_aggregate: $Field<pokemonmove_aggregate, { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly versiongroupmovelearnmethods: $Field<readonly versiongroupmovelearnmethod[], { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }>;
+  readonly versiongroupmovelearnmethods_aggregate: $Field<versiongroupmovelearnmethod_aggregate, { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }>;
 }
 
 export interface movelearnmethod_aggregate {
@@ -18318,7 +18318,7 @@ export interface movelearnmethod_aggregate {
 export interface movelearnmethod_aggregate_fields {
   readonly __typename: 'movelearnmethod_aggregate_fields';
   readonly avg: movelearnmethod_avg_fields | null;
-  count(args?: { columns?: readonly movelearnmethod_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movelearnmethod_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movelearnmethod_max_fields | null;
   readonly min: movelearnmethod_min_fields | null;
   readonly stddev: movelearnmethod_stddev_fields | null;
@@ -18439,7 +18439,7 @@ export interface movelearnmethoddescription_aggregate_bool_exp_count {
 export interface movelearnmethoddescription_aggregate_fields {
   readonly __typename: 'movelearnmethoddescription_aggregate_fields';
   readonly avg: movelearnmethoddescription_avg_fields | null;
-  count(args?: { columns?: readonly movelearnmethoddescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movelearnmethoddescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movelearnmethoddescription_max_fields | null;
   readonly min: movelearnmethoddescription_min_fields | null;
   readonly stddev: movelearnmethoddescription_stddev_fields | null;
@@ -18652,7 +18652,7 @@ export interface movelearnmethodname_aggregate_bool_exp_count {
 export interface movelearnmethodname_aggregate_fields {
   readonly __typename: 'movelearnmethodname_aggregate_fields';
   readonly avg: movelearnmethodname_avg_fields | null;
-  count(args?: { columns?: readonly movelearnmethodname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movelearnmethodname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movelearnmethodname_max_fields | null;
   readonly min: movelearnmethodname_min_fields | null;
   readonly stddev: movelearnmethodname_stddev_fields | null;
@@ -18876,7 +18876,7 @@ export interface movemeta_aggregate_bool_exp_count {
 export interface movemeta_aggregate_fields {
   readonly __typename: 'movemeta_aggregate_fields';
   readonly avg: movemeta_avg_fields | null;
-  count(args?: { columns?: readonly movemeta_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movemeta_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movemeta_max_fields | null;
   readonly min: movemeta_min_fields | null;
   readonly stddev: movemeta_stddev_fields | null;
@@ -19300,10 +19300,10 @@ export interface movemeta_variance_order_by {
 export interface movemetaailment {
   readonly __typename: 'movemetaailment';
   readonly id: number;
-  movemeta(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): readonly movemeta[];
-  movemeta_aggregate(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): movemeta_aggregate;
-  movemetaailmentnames(args?: { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }): readonly movemetaailmentname[];
-  movemetaailmentnames_aggregate(args?: { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }): movemetaailmentname_aggregate;
+  readonly movemeta: $Field<readonly movemeta[], { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemeta_aggregate: $Field<movemeta_aggregate, { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemetaailmentnames: $Field<readonly movemetaailmentname[], { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }>;
+  readonly movemetaailmentnames_aggregate: $Field<movemetaailmentname_aggregate, { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -19316,7 +19316,7 @@ export interface movemetaailment_aggregate {
 export interface movemetaailment_aggregate_fields {
   readonly __typename: 'movemetaailment_aggregate_fields';
   readonly avg: movemetaailment_avg_fields | null;
-  count(args?: { columns?: readonly movemetaailment_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movemetaailment_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movemetaailment_max_fields | null;
   readonly min: movemetaailment_min_fields | null;
   readonly stddev: movemetaailment_stddev_fields | null;
@@ -19431,7 +19431,7 @@ export interface movemetaailmentname_aggregate_bool_exp_count {
 export interface movemetaailmentname_aggregate_fields {
   readonly __typename: 'movemetaailmentname_aggregate_fields';
   readonly avg: movemetaailmentname_avg_fields | null;
-  count(args?: { columns?: readonly movemetaailmentname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movemetaailmentname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movemetaailmentname_max_fields | null;
   readonly min: movemetaailmentname_min_fields | null;
   readonly stddev: movemetaailmentname_stddev_fields | null;
@@ -19617,10 +19617,10 @@ export interface movemetaailmentname_variance_order_by {
 export interface movemetacategory {
   readonly __typename: 'movemetacategory';
   readonly id: number;
-  movemeta(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): readonly movemeta[];
-  movemeta_aggregate(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): movemeta_aggregate;
-  movemetacategorydescriptions(args?: { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }): readonly movemetacategorydescription[];
-  movemetacategorydescriptions_aggregate(args?: { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }): movemetacategorydescription_aggregate;
+  readonly movemeta: $Field<readonly movemeta[], { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemeta_aggregate: $Field<movemeta_aggregate, { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemetacategorydescriptions: $Field<readonly movemetacategorydescription[], { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }>;
+  readonly movemetacategorydescriptions_aggregate: $Field<movemetacategorydescription_aggregate, { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -19633,7 +19633,7 @@ export interface movemetacategory_aggregate {
 export interface movemetacategory_aggregate_fields {
   readonly __typename: 'movemetacategory_aggregate_fields';
   readonly avg: movemetacategory_avg_fields | null;
-  count(args?: { columns?: readonly movemetacategory_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movemetacategory_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movemetacategory_max_fields | null;
   readonly min: movemetacategory_min_fields | null;
   readonly stddev: movemetacategory_stddev_fields | null;
@@ -19748,7 +19748,7 @@ export interface movemetacategorydescription_aggregate_bool_exp_count {
 export interface movemetacategorydescription_aggregate_fields {
   readonly __typename: 'movemetacategorydescription_aggregate_fields';
   readonly avg: movemetacategorydescription_avg_fields | null;
-  count(args?: { columns?: readonly movemetacategorydescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movemetacategorydescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movemetacategorydescription_max_fields | null;
   readonly min: movemetacategorydescription_min_fields | null;
   readonly stddev: movemetacategorydescription_stddev_fields | null;
@@ -19961,7 +19961,7 @@ export interface movemetastatchange_aggregate_bool_exp_count {
 export interface movemetastatchange_aggregate_fields {
   readonly __typename: 'movemetastatchange_aggregate_fields';
   readonly avg: movemetastatchange_avg_fields | null;
-  count(args?: { columns?: readonly movemetastatchange_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movemetastatchange_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movemetastatchange_max_fields | null;
   readonly min: movemetastatchange_min_fields | null;
   readonly stddev: movemetastatchange_stddev_fields | null;
@@ -20190,7 +20190,7 @@ export interface movename_aggregate_bool_exp_count {
 export interface movename_aggregate_fields {
   readonly __typename: 'movename_aggregate_fields';
   readonly avg: movename_avg_fields | null;
-  count(args?: { columns?: readonly movename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movename_max_fields | null;
   readonly min: movename_min_fields | null;
   readonly stddev: movename_stddev_fields | null;
@@ -20376,12 +20376,12 @@ export interface movename_variance_order_by {
 export interface movetarget {
   readonly __typename: 'movetarget';
   readonly id: number;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
-  movetargetdescriptions(args?: { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }): readonly movetargetdescription[];
-  movetargetdescriptions_aggregate(args?: { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }): movetargetdescription_aggregate;
-  movetargetnames(args?: { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }): readonly movetargetname[];
-  movetargetnames_aggregate(args?: { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }): movetargetname_aggregate;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly movetargetdescriptions: $Field<readonly movetargetdescription[], { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }>;
+  readonly movetargetdescriptions_aggregate: $Field<movetargetdescription_aggregate, { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }>;
+  readonly movetargetnames: $Field<readonly movetargetname[], { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }>;
+  readonly movetargetnames_aggregate: $Field<movetargetname_aggregate, { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }>;
   readonly name: string;
 }
 
@@ -20394,7 +20394,7 @@ export interface movetarget_aggregate {
 export interface movetarget_aggregate_fields {
   readonly __typename: 'movetarget_aggregate_fields';
   readonly avg: movetarget_avg_fields | null;
-  count(args?: { columns?: readonly movetarget_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movetarget_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movetarget_max_fields | null;
   readonly min: movetarget_min_fields | null;
   readonly stddev: movetarget_stddev_fields | null;
@@ -20512,7 +20512,7 @@ export interface movetargetdescription_aggregate_bool_exp_count {
 export interface movetargetdescription_aggregate_fields {
   readonly __typename: 'movetargetdescription_aggregate_fields';
   readonly avg: movetargetdescription_avg_fields | null;
-  count(args?: { columns?: readonly movetargetdescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movetargetdescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movetargetdescription_max_fields | null;
   readonly min: movetargetdescription_min_fields | null;
   readonly stddev: movetargetdescription_stddev_fields | null;
@@ -20725,7 +20725,7 @@ export interface movetargetname_aggregate_bool_exp_count {
 export interface movetargetname_aggregate_fields {
   readonly __typename: 'movetargetname_aggregate_fields';
   readonly avg: movetargetname_avg_fields | null;
-  count(args?: { columns?: readonly movetargetname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly movetargetname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: movetargetname_max_fields | null;
   readonly min: movetargetname_min_fields | null;
   readonly stddev: movetargetname_stddev_fields | null;
@@ -20920,12 +20920,12 @@ export interface nature {
   readonly increased_stat_id: number | null;
   readonly likes_flavor_id: number | null;
   readonly name: string;
-  naturebattlestylepreferences(args?: { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }): readonly naturebattlestylepreference[];
-  naturebattlestylepreferences_aggregate(args?: { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }): naturebattlestylepreference_aggregate;
-  naturenames(args?: { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }): readonly naturename[];
-  naturenames_aggregate(args?: { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }): naturename_aggregate;
-  naturepokeathlonstats(args?: { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }): readonly naturepokeathlonstat[];
-  naturepokeathlonstats_aggregate(args?: { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }): naturepokeathlonstat_aggregate;
+  readonly naturebattlestylepreferences: $Field<readonly naturebattlestylepreference[], { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }>;
+  readonly naturebattlestylepreferences_aggregate: $Field<naturebattlestylepreference_aggregate, { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }>;
+  readonly naturenames: $Field<readonly naturename[], { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }>;
+  readonly naturenames_aggregate: $Field<naturename_aggregate, { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }>;
+  readonly naturepokeathlonstats: $Field<readonly naturepokeathlonstat[], { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }>;
+  readonly naturepokeathlonstats_aggregate: $Field<naturepokeathlonstat_aggregate, { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }>;
   readonly stat: stat | null;
 }
 
@@ -20949,7 +20949,7 @@ export interface nature_aggregate_bool_exp_count {
 export interface nature_aggregate_fields {
   readonly __typename: 'nature_aggregate_fields';
   readonly avg: nature_avg_fields | null;
-  count(args?: { columns?: readonly nature_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly nature_select_column[] | null; distinct?: boolean | null }>;
   readonly max: nature_max_fields | null;
   readonly min: nature_min_fields | null;
   readonly stddev: nature_stddev_fields | null;
@@ -21242,7 +21242,7 @@ export interface naturebattlestylepreference_aggregate_bool_exp_count {
 export interface naturebattlestylepreference_aggregate_fields {
   readonly __typename: 'naturebattlestylepreference_aggregate_fields';
   readonly avg: naturebattlestylepreference_avg_fields | null;
-  count(args?: { columns?: readonly naturebattlestylepreference_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly naturebattlestylepreference_select_column[] | null; distinct?: boolean | null }>;
   readonly max: naturebattlestylepreference_max_fields | null;
   readonly min: naturebattlestylepreference_min_fields | null;
   readonly stddev: naturebattlestylepreference_stddev_fields | null;
@@ -21493,7 +21493,7 @@ export interface naturename_aggregate_bool_exp_count {
 export interface naturename_aggregate_fields {
   readonly __typename: 'naturename_aggregate_fields';
   readonly avg: naturename_avg_fields | null;
-  count(args?: { columns?: readonly naturename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly naturename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: naturename_max_fields | null;
   readonly min: naturename_min_fields | null;
   readonly stddev: naturename_stddev_fields | null;
@@ -21706,7 +21706,7 @@ export interface naturepokeathlonstat_aggregate_bool_exp_count {
 export interface naturepokeathlonstat_aggregate_fields {
   readonly __typename: 'naturepokeathlonstat_aggregate_fields';
   readonly avg: naturepokeathlonstat_avg_fields | null;
-  count(args?: { columns?: readonly naturepokeathlonstat_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly naturepokeathlonstat_select_column[] | null; distinct?: boolean | null }>;
   readonly max: naturepokeathlonstat_max_fields | null;
   readonly min: naturepokeathlonstat_min_fields | null;
   readonly stddev: naturepokeathlonstat_stddev_fields | null;
@@ -21938,7 +21938,7 @@ export interface palpark_aggregate_bool_exp_count {
 export interface palpark_aggregate_fields {
   readonly __typename: 'palpark_aggregate_fields';
   readonly avg: palpark_avg_fields | null;
-  count(args?: { columns?: readonly palpark_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly palpark_select_column[] | null; distinct?: boolean | null }>;
   readonly max: palpark_max_fields | null;
   readonly min: palpark_min_fields | null;
   readonly stddev: palpark_stddev_fields | null;
@@ -22163,10 +22163,10 @@ export interface palparkarea {
   readonly __typename: 'palparkarea';
   readonly id: number;
   readonly name: string;
-  palparkareanames(args?: { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }): readonly palparkareaname[];
-  palparkareanames_aggregate(args?: { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }): palparkareaname_aggregate;
-  palparks(args?: { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }): readonly palpark[];
-  palparks_aggregate(args?: { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }): palpark_aggregate;
+  readonly palparkareanames: $Field<readonly palparkareaname[], { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }>;
+  readonly palparkareanames_aggregate: $Field<palparkareaname_aggregate, { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }>;
+  readonly palparks: $Field<readonly palpark[], { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }>;
+  readonly palparks_aggregate: $Field<palpark_aggregate, { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }>;
 }
 
 export interface palparkarea_aggregate {
@@ -22178,7 +22178,7 @@ export interface palparkarea_aggregate {
 export interface palparkarea_aggregate_fields {
   readonly __typename: 'palparkarea_aggregate_fields';
   readonly avg: palparkarea_avg_fields | null;
-  count(args?: { columns?: readonly palparkarea_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly palparkarea_select_column[] | null; distinct?: boolean | null }>;
   readonly max: palparkarea_max_fields | null;
   readonly min: palparkarea_min_fields | null;
   readonly stddev: palparkarea_stddev_fields | null;
@@ -22293,7 +22293,7 @@ export interface palparkareaname_aggregate_bool_exp_count {
 export interface palparkareaname_aggregate_fields {
   readonly __typename: 'palparkareaname_aggregate_fields';
   readonly avg: palparkareaname_avg_fields | null;
-  count(args?: { columns?: readonly palparkareaname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly palparkareaname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: palparkareaname_max_fields | null;
   readonly min: palparkareaname_min_fields | null;
   readonly stddev: palparkareaname_stddev_fields | null;
@@ -22480,10 +22480,10 @@ export interface pokeathlonstat {
   readonly __typename: 'pokeathlonstat';
   readonly id: number;
   readonly name: string;
-  naturepokeathlonstats(args?: { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }): readonly naturepokeathlonstat[];
-  naturepokeathlonstats_aggregate(args?: { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }): naturepokeathlonstat_aggregate;
-  pokeathlonstatnames(args?: { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }): readonly pokeathlonstatname[];
-  pokeathlonstatnames_aggregate(args?: { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }): pokeathlonstatname_aggregate;
+  readonly naturepokeathlonstats: $Field<readonly naturepokeathlonstat[], { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }>;
+  readonly naturepokeathlonstats_aggregate: $Field<naturepokeathlonstat_aggregate, { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }>;
+  readonly pokeathlonstatnames: $Field<readonly pokeathlonstatname[], { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }>;
+  readonly pokeathlonstatnames_aggregate: $Field<pokeathlonstatname_aggregate, { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }>;
 }
 
 export interface pokeathlonstat_aggregate {
@@ -22495,7 +22495,7 @@ export interface pokeathlonstat_aggregate {
 export interface pokeathlonstat_aggregate_fields {
   readonly __typename: 'pokeathlonstat_aggregate_fields';
   readonly avg: pokeathlonstat_avg_fields | null;
-  count(args?: { columns?: readonly pokeathlonstat_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokeathlonstat_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokeathlonstat_max_fields | null;
   readonly min: pokeathlonstat_min_fields | null;
   readonly stddev: pokeathlonstat_stddev_fields | null;
@@ -22610,7 +22610,7 @@ export interface pokeathlonstatname_aggregate_bool_exp_count {
 export interface pokeathlonstatname_aggregate_fields {
   readonly __typename: 'pokeathlonstatname_aggregate_fields';
   readonly avg: pokeathlonstatname_avg_fields | null;
-  count(args?: { columns?: readonly pokeathlonstatname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokeathlonstatname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokeathlonstatname_max_fields | null;
   readonly min: pokeathlonstatname_min_fields | null;
   readonly stddev: pokeathlonstatname_stddev_fields | null;
@@ -22798,14 +22798,14 @@ export interface pokedex {
   readonly id: number;
   readonly is_main_series: boolean;
   readonly name: string;
-  pokedexdescriptions(args?: { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }): readonly pokedexdescription[];
-  pokedexdescriptions_aggregate(args?: { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }): pokedexdescription_aggregate;
-  pokedexnames(args?: { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }): readonly pokedexname[];
-  pokedexnames_aggregate(args?: { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }): pokedexname_aggregate;
-  pokedexversiongroups(args?: { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }): readonly pokedexversiongroup[];
-  pokedexversiongroups_aggregate(args?: { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }): pokedexversiongroup_aggregate;
-  pokemondexnumbers(args?: { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }): readonly pokemondexnumber[];
-  pokemondexnumbers_aggregate(args?: { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }): pokemondexnumber_aggregate;
+  readonly pokedexdescriptions: $Field<readonly pokedexdescription[], { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }>;
+  readonly pokedexdescriptions_aggregate: $Field<pokedexdescription_aggregate, { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }>;
+  readonly pokedexnames: $Field<readonly pokedexname[], { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }>;
+  readonly pokedexnames_aggregate: $Field<pokedexname_aggregate, { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }>;
+  readonly pokedexversiongroups: $Field<readonly pokedexversiongroup[], { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }>;
+  readonly pokedexversiongroups_aggregate: $Field<pokedexversiongroup_aggregate, { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }>;
+  readonly pokemondexnumbers: $Field<readonly pokemondexnumber[], { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }>;
+  readonly pokemondexnumbers_aggregate: $Field<pokemondexnumber_aggregate, { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }>;
   readonly region: region | null;
   readonly region_id: number | null;
 }
@@ -22846,7 +22846,7 @@ export interface pokedex_aggregate_bool_exp_count {
 export interface pokedex_aggregate_fields {
   readonly __typename: 'pokedex_aggregate_fields';
   readonly avg: pokedex_avg_fields | null;
-  count(args?: { columns?: readonly pokedex_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokedex_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokedex_max_fields | null;
   readonly min: pokedex_min_fields | null;
   readonly stddev: pokedex_stddev_fields | null;
@@ -23053,7 +23053,7 @@ export interface pokedexdescription_aggregate_bool_exp_count {
 export interface pokedexdescription_aggregate_fields {
   readonly __typename: 'pokedexdescription_aggregate_fields';
   readonly avg: pokedexdescription_avg_fields | null;
-  count(args?: { columns?: readonly pokedexdescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokedexdescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokedexdescription_max_fields | null;
   readonly min: pokedexdescription_min_fields | null;
   readonly stddev: pokedexdescription_stddev_fields | null;
@@ -23266,7 +23266,7 @@ export interface pokedexname_aggregate_bool_exp_count {
 export interface pokedexname_aggregate_fields {
   readonly __typename: 'pokedexname_aggregate_fields';
   readonly avg: pokedexname_avg_fields | null;
-  count(args?: { columns?: readonly pokedexname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokedexname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokedexname_max_fields | null;
   readonly min: pokedexname_min_fields | null;
   readonly stddev: pokedexname_stddev_fields | null;
@@ -23478,7 +23478,7 @@ export interface pokedexversiongroup_aggregate_bool_exp_count {
 export interface pokedexversiongroup_aggregate_fields {
   readonly __typename: 'pokedexversiongroup_aggregate_fields';
   readonly avg: pokedexversiongroup_avg_fields | null;
-  count(args?: { columns?: readonly pokedexversiongroup_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokedexversiongroup_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokedexversiongroup_max_fields | null;
   readonly min: pokedexversiongroup_min_fields | null;
   readonly stddev: pokedexversiongroup_stddev_fields | null;
@@ -23658,39 +23658,39 @@ export interface pokedexversiongroup_variance_order_by {
 export interface pokemon {
   readonly __typename: 'pokemon';
   readonly base_experience: number | null;
-  encounters(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): readonly encounter[];
-  encounters_aggregate(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): encounter_aggregate;
+  readonly encounters: $Field<readonly encounter[], { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
+  readonly encounters_aggregate: $Field<encounter_aggregate, { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
   readonly height: number | null;
   readonly id: number;
   readonly is_default: boolean;
   readonly name: string;
   readonly order: number | null;
   readonly pokemon_species_id: number | null;
-  pokemonabilities(args?: { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }): readonly pokemonability[];
-  pokemonabilities_aggregate(args?: { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }): pokemonability_aggregate;
-  pokemonabilitypasts(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): readonly pokemonabilitypast[];
-  pokemonabilitypasts_aggregate(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): pokemonabilitypast_aggregate;
-  pokemoncries(args?: { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }): readonly pokemoncries[];
-  pokemoncries_aggregate(args?: { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }): pokemoncries_aggregate;
-  pokemonforms(args?: { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }): readonly pokemonform[];
-  pokemonforms_aggregate(args?: { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }): pokemonform_aggregate;
-  pokemongameindices(args?: { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }): readonly pokemongameindex[];
-  pokemongameindices_aggregate(args?: { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }): pokemongameindex_aggregate;
-  pokemonitems(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): readonly pokemonitem[];
-  pokemonitems_aggregate(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): pokemonitem_aggregate;
-  pokemonmoves(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): readonly pokemonmove[];
-  pokemonmoves_aggregate(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): pokemonmove_aggregate;
+  readonly pokemonabilities: $Field<readonly pokemonability[], { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }>;
+  readonly pokemonabilities_aggregate: $Field<pokemonability_aggregate, { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }>;
+  readonly pokemonabilitypasts: $Field<readonly pokemonabilitypast[], { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemonabilitypasts_aggregate: $Field<pokemonabilitypast_aggregate, { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemoncries: $Field<readonly pokemoncries[], { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }>;
+  readonly pokemoncries_aggregate: $Field<pokemoncries_aggregate, { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }>;
+  readonly pokemonforms: $Field<readonly pokemonform[], { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }>;
+  readonly pokemonforms_aggregate: $Field<pokemonform_aggregate, { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }>;
+  readonly pokemongameindices: $Field<readonly pokemongameindex[], { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }>;
+  readonly pokemongameindices_aggregate: $Field<pokemongameindex_aggregate, { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }>;
+  readonly pokemonitems: $Field<readonly pokemonitem[], { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
+  readonly pokemonitems_aggregate: $Field<pokemonitem_aggregate, { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
+  readonly pokemonmoves: $Field<readonly pokemonmove[], { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly pokemonmoves_aggregate: $Field<pokemonmove_aggregate, { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
   readonly pokemonspecy: pokemonspecies | null;
-  pokemonsprites(args?: { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }): readonly pokemonsprites[];
-  pokemonsprites_aggregate(args?: { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }): pokemonsprites_aggregate;
-  pokemonstatpasts(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): readonly pokemonstatpast[];
-  pokemonstatpasts_aggregate(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): pokemonstatpast_aggregate;
-  pokemonstats(args?: { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }): readonly pokemonstat[];
-  pokemonstats_aggregate(args?: { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }): pokemonstat_aggregate;
-  pokemontypepasts(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): readonly pokemontypepast[];
-  pokemontypepasts_aggregate(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): pokemontypepast_aggregate;
-  pokemontypes(args?: { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }): readonly pokemontype[];
-  pokemontypes_aggregate(args?: { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }): pokemontype_aggregate;
+  readonly pokemonsprites: $Field<readonly pokemonsprites[], { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }>;
+  readonly pokemonsprites_aggregate: $Field<pokemonsprites_aggregate, { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }>;
+  readonly pokemonstatpasts: $Field<readonly pokemonstatpast[], { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemonstatpasts_aggregate: $Field<pokemonstatpast_aggregate, { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemonstats: $Field<readonly pokemonstat[], { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }>;
+  readonly pokemonstats_aggregate: $Field<pokemonstat_aggregate, { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }>;
+  readonly pokemontypepasts: $Field<readonly pokemontypepast[], { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
+  readonly pokemontypepasts_aggregate: $Field<pokemontypepast_aggregate, { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
+  readonly pokemontypes: $Field<readonly pokemontype[], { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }>;
+  readonly pokemontypes_aggregate: $Field<pokemontype_aggregate, { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }>;
   readonly weight: number | null;
 }
 
@@ -23730,7 +23730,7 @@ export interface pokemon_aggregate_bool_exp_count {
 export interface pokemon_aggregate_fields {
   readonly __typename: 'pokemon_aggregate_fields';
   readonly avg: pokemon_avg_fields | null;
-  count(args?: { columns?: readonly pokemon_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemon_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemon_max_fields | null;
   readonly min: pokemon_min_fields | null;
   readonly stddev: pokemon_stddev_fields | null;
@@ -24069,7 +24069,7 @@ export interface pokemonability_aggregate_bool_exp_count {
 export interface pokemonability_aggregate_fields {
   readonly __typename: 'pokemonability_aggregate_fields';
   readonly avg: pokemonability_avg_fields | null;
-  count(args?: { columns?: readonly pokemonability_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonability_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonability_max_fields | null;
   readonly min: pokemonability_min_fields | null;
   readonly stddev: pokemonability_stddev_fields | null;
@@ -24323,7 +24323,7 @@ export interface pokemonabilitypast_aggregate_bool_exp_count {
 export interface pokemonabilitypast_aggregate_fields {
   readonly __typename: 'pokemonabilitypast_aggregate_fields';
   readonly avg: pokemonabilitypast_avg_fields | null;
-  count(args?: { columns?: readonly pokemonabilitypast_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonabilitypast_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonabilitypast_max_fields | null;
   readonly min: pokemonabilitypast_min_fields | null;
   readonly stddev: pokemonabilitypast_stddev_fields | null;
@@ -24556,10 +24556,10 @@ export interface pokemoncolor {
   readonly __typename: 'pokemoncolor';
   readonly id: number;
   readonly name: string;
-  pokemoncolornames(args?: { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }): readonly pokemoncolorname[];
-  pokemoncolornames_aggregate(args?: { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }): pokemoncolorname_aggregate;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
+  readonly pokemoncolornames: $Field<readonly pokemoncolorname[], { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }>;
+  readonly pokemoncolornames_aggregate: $Field<pokemoncolorname_aggregate, { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }>;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
 }
 
 export interface pokemoncolor_aggregate {
@@ -24571,7 +24571,7 @@ export interface pokemoncolor_aggregate {
 export interface pokemoncolor_aggregate_fields {
   readonly __typename: 'pokemoncolor_aggregate_fields';
   readonly avg: pokemoncolor_avg_fields | null;
-  count(args?: { columns?: readonly pokemoncolor_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemoncolor_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemoncolor_max_fields | null;
   readonly min: pokemoncolor_min_fields | null;
   readonly stddev: pokemoncolor_stddev_fields | null;
@@ -24686,7 +24686,7 @@ export interface pokemoncolorname_aggregate_bool_exp_count {
 export interface pokemoncolorname_aggregate_fields {
   readonly __typename: 'pokemoncolorname_aggregate_fields';
   readonly avg: pokemoncolorname_avg_fields | null;
-  count(args?: { columns?: readonly pokemoncolorname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemoncolorname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemoncolorname_max_fields | null;
   readonly min: pokemoncolorname_min_fields | null;
   readonly stddev: pokemoncolorname_stddev_fields | null;
@@ -24871,7 +24871,7 @@ export interface pokemoncolorname_variance_order_by {
 
 export interface pokemoncries {
   readonly __typename: 'pokemoncries';
-  cries(args?: { path?: string | null }): unknown;
+  readonly cries: $Field<unknown, { path?: string | null }>;
   readonly id: number;
   readonly pokemon: pokemon | null;
   readonly pokemon_id: number | null;
@@ -24897,7 +24897,7 @@ export interface pokemoncries_aggregate_bool_exp_count {
 export interface pokemoncries_aggregate_fields {
   readonly __typename: 'pokemoncries_aggregate_fields';
   readonly avg: pokemoncries_avg_fields | null;
-  count(args?: { columns?: readonly pokemoncries_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemoncries_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemoncries_max_fields | null;
   readonly min: pokemoncries_min_fields | null;
   readonly stddev: pokemoncries_stddev_fields | null;
@@ -25082,7 +25082,7 @@ export interface pokemondexnumber_aggregate_bool_exp_count {
 export interface pokemondexnumber_aggregate_fields {
   readonly __typename: 'pokemondexnumber_aggregate_fields';
   readonly avg: pokemondexnumber_avg_fields | null;
-  count(args?: { columns?: readonly pokemondexnumber_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemondexnumber_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemondexnumber_max_fields | null;
   readonly min: pokemondexnumber_min_fields | null;
   readonly stddev: pokemondexnumber_stddev_fields | null;
@@ -25310,7 +25310,7 @@ export interface pokemonegggroup_aggregate_bool_exp_count {
 export interface pokemonegggroup_aggregate_fields {
   readonly __typename: 'pokemonegggroup_aggregate_fields';
   readonly avg: pokemonegggroup_avg_fields | null;
-  count(args?: { columns?: readonly pokemonegggroup_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonegggroup_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonegggroup_max_fields | null;
   readonly min: pokemonegggroup_min_fields | null;
   readonly stddev: pokemonegggroup_stddev_fields | null;
@@ -25651,7 +25651,7 @@ export interface pokemonevolution_aggregate_bool_exp_var_samp {
 export interface pokemonevolution_aggregate_fields {
   readonly __typename: 'pokemonevolution_aggregate_fields';
   readonly avg: pokemonevolution_avg_fields | null;
-  count(args?: { columns?: readonly pokemonevolution_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonevolution_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonevolution_max_fields | null;
   readonly min: pokemonevolution_min_fields | null;
   readonly stddev: pokemonevolution_stddev_fields | null;
@@ -26428,10 +26428,10 @@ export interface pokemonevolution_variance_order_by {
 
 export interface pokemonform {
   readonly __typename: 'pokemonform';
-  PokemonevolutionsByRequiredPokemonFormId(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  PokemonevolutionsByRequiredPokemonFormId_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  PokemonformconditionsByPokemonFormId(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): readonly pokemonformcondition[];
-  PokemonformconditionsByPokemonFormId_aggregate(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): pokemonformcondition_aggregate;
+  readonly PokemonevolutionsByRequiredPokemonFormId: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly PokemonevolutionsByRequiredPokemonFormId_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly PokemonformconditionsByPokemonFormId: $Field<readonly pokemonformcondition[], { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly PokemonformconditionsByPokemonFormId_aggregate: $Field<pokemonformcondition_aggregate, { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
   readonly form_name: string;
   readonly form_order: number | null;
   readonly id: number;
@@ -26442,20 +26442,20 @@ export interface pokemonform {
   readonly order: number | null;
   readonly pokemon: pokemon | null;
   readonly pokemon_id: number | null;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  pokemonformconditions(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): readonly pokemonformcondition[];
-  pokemonformconditions_aggregate(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): pokemonformcondition_aggregate;
-  pokemonformflavortexts(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): readonly pokemonformflavortext[];
-  pokemonformflavortexts_aggregate(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): pokemonformflavortext_aggregate;
-  pokemonformgenerations(args?: { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }): readonly pokemonformgeneration[];
-  pokemonformgenerations_aggregate(args?: { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }): pokemonformgeneration_aggregate;
-  pokemonformnames(args?: { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }): readonly pokemonformname[];
-  pokemonformnames_aggregate(args?: { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }): pokemonformname_aggregate;
-  pokemonformsprites(args?: { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }): readonly pokemonformsprites[];
-  pokemonformsprites_aggregate(args?: { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }): pokemonformsprites_aggregate;
-  pokemonformtypes(args?: { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }): readonly pokemonformtype[];
-  pokemonformtypes_aggregate(args?: { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }): pokemonformtype_aggregate;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonformconditions: $Field<readonly pokemonformcondition[], { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformconditions_aggregate: $Field<pokemonformcondition_aggregate, { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformflavortexts: $Field<readonly pokemonformflavortext[], { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemonformflavortexts_aggregate: $Field<pokemonformflavortext_aggregate, { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemonformgenerations: $Field<readonly pokemonformgeneration[], { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }>;
+  readonly pokemonformgenerations_aggregate: $Field<pokemonformgeneration_aggregate, { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }>;
+  readonly pokemonformnames: $Field<readonly pokemonformname[], { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }>;
+  readonly pokemonformnames_aggregate: $Field<pokemonformname_aggregate, { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }>;
+  readonly pokemonformsprites: $Field<readonly pokemonformsprites[], { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }>;
+  readonly pokemonformsprites_aggregate: $Field<pokemonformsprites_aggregate, { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }>;
+  readonly pokemonformtypes: $Field<readonly pokemonformtype[], { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }>;
+  readonly pokemonformtypes_aggregate: $Field<pokemonformtype_aggregate, { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }>;
   readonly version_group_id: number | null;
   readonly versiongroup: versiongroup | null;
 }
@@ -26496,7 +26496,7 @@ export interface pokemonform_aggregate_bool_exp_count {
 export interface pokemonform_aggregate_fields {
   readonly __typename: 'pokemonform_aggregate_fields';
   readonly avg: pokemonform_avg_fields | null;
-  count(args?: { columns?: readonly pokemonform_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonform_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonform_max_fields | null;
   readonly min: pokemonform_min_fields | null;
   readonly stddev: pokemonform_stddev_fields | null;
@@ -26803,7 +26803,7 @@ export interface pokemonformcondition_aggregate_bool_exp_count {
 export interface pokemonformcondition_aggregate_fields {
   readonly __typename: 'pokemonformcondition_aggregate_fields';
   readonly avg: pokemonformcondition_avg_fields | null;
-  count(args?: { columns?: readonly pokemonformcondition_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonformcondition_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonformcondition_max_fields | null;
   readonly min: pokemonformcondition_min_fields | null;
   readonly stddev: pokemonformcondition_stddev_fields | null;
@@ -27108,7 +27108,7 @@ export interface pokemonformflavortext_aggregate_bool_exp_count {
 export interface pokemonformflavortext_aggregate_fields {
   readonly __typename: 'pokemonformflavortext_aggregate_fields';
   readonly avg: pokemonformflavortext_avg_fields | null;
-  count(args?: { columns?: readonly pokemonformflavortext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonformflavortext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonformflavortext_max_fields | null;
   readonly min: pokemonformflavortext_min_fields | null;
   readonly stddev: pokemonformflavortext_stddev_fields | null;
@@ -27345,7 +27345,7 @@ export interface pokemonformgeneration_aggregate_bool_exp_count {
 export interface pokemonformgeneration_aggregate_fields {
   readonly __typename: 'pokemonformgeneration_aggregate_fields';
   readonly avg: pokemonformgeneration_avg_fields | null;
-  count(args?: { columns?: readonly pokemonformgeneration_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonformgeneration_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonformgeneration_max_fields | null;
   readonly min: pokemonformgeneration_min_fields | null;
   readonly stddev: pokemonformgeneration_stddev_fields | null;
@@ -27575,7 +27575,7 @@ export interface pokemonformname_aggregate_bool_exp_count {
 export interface pokemonformname_aggregate_fields {
   readonly __typename: 'pokemonformname_aggregate_fields';
   readonly avg: pokemonformname_avg_fields | null;
-  count(args?: { columns?: readonly pokemonformname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonformname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonformname_max_fields | null;
   readonly min: pokemonformname_min_fields | null;
   readonly stddev: pokemonformname_stddev_fields | null;
@@ -27769,7 +27769,7 @@ export interface pokemonformsprites {
   readonly id: number;
   readonly pokemon_form_id: number | null;
   readonly pokemonform: pokemonform | null;
-  sprites(args?: { path?: string | null }): unknown;
+  readonly sprites: $Field<unknown, { path?: string | null }>;
 }
 
 export interface pokemonformsprites_aggregate {
@@ -27792,7 +27792,7 @@ export interface pokemonformsprites_aggregate_bool_exp_count {
 export interface pokemonformsprites_aggregate_fields {
   readonly __typename: 'pokemonformsprites_aggregate_fields';
   readonly avg: pokemonformsprites_avg_fields | null;
-  count(args?: { columns?: readonly pokemonformsprites_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonformsprites_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonformsprites_max_fields | null;
   readonly min: pokemonformsprites_min_fields | null;
   readonly stddev: pokemonformsprites_stddev_fields | null;
@@ -27951,8 +27951,8 @@ export interface pokemonformtrigger {
   readonly __typename: 'pokemonformtrigger';
   readonly id: number;
   readonly name: string;
-  pokemonformconditions(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): readonly pokemonformcondition[];
-  pokemonformconditions_aggregate(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): pokemonformcondition_aggregate;
+  readonly pokemonformconditions: $Field<readonly pokemonformcondition[], { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformconditions_aggregate: $Field<pokemonformcondition_aggregate, { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
 }
 
 export interface pokemonformtrigger_aggregate {
@@ -27964,7 +27964,7 @@ export interface pokemonformtrigger_aggregate {
 export interface pokemonformtrigger_aggregate_fields {
   readonly __typename: 'pokemonformtrigger_aggregate_fields';
   readonly avg: pokemonformtrigger_avg_fields | null;
-  count(args?: { columns?: readonly pokemonformtrigger_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonformtrigger_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonformtrigger_max_fields | null;
   readonly min: pokemonformtrigger_min_fields | null;
   readonly stddev: pokemonformtrigger_stddev_fields | null;
@@ -28076,7 +28076,7 @@ export interface pokemonformtype_aggregate_bool_exp_count {
 export interface pokemonformtype_aggregate_fields {
   readonly __typename: 'pokemonformtype_aggregate_fields';
   readonly avg: pokemonformtype_avg_fields | null;
-  count(args?: { columns?: readonly pokemonformtype_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonformtype_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonformtype_max_fields | null;
   readonly min: pokemonformtype_min_fields | null;
   readonly stddev: pokemonformtype_stddev_fields | null;
@@ -28305,7 +28305,7 @@ export interface pokemongameindex_aggregate_bool_exp_count {
 export interface pokemongameindex_aggregate_fields {
   readonly __typename: 'pokemongameindex_aggregate_fields';
   readonly avg: pokemongameindex_avg_fields | null;
-  count(args?: { columns?: readonly pokemongameindex_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemongameindex_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemongameindex_max_fields | null;
   readonly min: pokemongameindex_min_fields | null;
   readonly stddev: pokemongameindex_stddev_fields | null;
@@ -28508,10 +28508,10 @@ export interface pokemonhabitat {
   readonly __typename: 'pokemonhabitat';
   readonly id: number;
   readonly name: string;
-  pokemonhabitatnames(args?: { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }): readonly pokemonhabitatname[];
-  pokemonhabitatnames_aggregate(args?: { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }): pokemonhabitatname_aggregate;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
+  readonly pokemonhabitatnames: $Field<readonly pokemonhabitatname[], { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }>;
+  readonly pokemonhabitatnames_aggregate: $Field<pokemonhabitatname_aggregate, { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }>;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
 }
 
 export interface pokemonhabitat_aggregate {
@@ -28523,7 +28523,7 @@ export interface pokemonhabitat_aggregate {
 export interface pokemonhabitat_aggregate_fields {
   readonly __typename: 'pokemonhabitat_aggregate_fields';
   readonly avg: pokemonhabitat_avg_fields | null;
-  count(args?: { columns?: readonly pokemonhabitat_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonhabitat_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonhabitat_max_fields | null;
   readonly min: pokemonhabitat_min_fields | null;
   readonly stddev: pokemonhabitat_stddev_fields | null;
@@ -28638,7 +28638,7 @@ export interface pokemonhabitatname_aggregate_bool_exp_count {
 export interface pokemonhabitatname_aggregate_fields {
   readonly __typename: 'pokemonhabitatname_aggregate_fields';
   readonly avg: pokemonhabitatname_avg_fields | null;
-  count(args?: { columns?: readonly pokemonhabitatname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonhabitatname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonhabitatname_max_fields | null;
   readonly min: pokemonhabitatname_min_fields | null;
   readonly stddev: pokemonhabitatname_stddev_fields | null;
@@ -28853,7 +28853,7 @@ export interface pokemonitem_aggregate_bool_exp_count {
 export interface pokemonitem_aggregate_fields {
   readonly __typename: 'pokemonitem_aggregate_fields';
   readonly avg: pokemonitem_avg_fields | null;
-  count(args?: { columns?: readonly pokemonitem_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonitem_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonitem_max_fields | null;
   readonly min: pokemonitem_min_fields | null;
   readonly stddev: pokemonitem_stddev_fields | null;
@@ -29112,7 +29112,7 @@ export interface pokemonmove_aggregate_bool_exp_count {
 export interface pokemonmove_aggregate_fields {
   readonly __typename: 'pokemonmove_aggregate_fields';
   readonly avg: pokemonmove_avg_fields | null;
-  count(args?: { columns?: readonly pokemonmove_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonmove_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonmove_max_fields | null;
   readonly min: pokemonmove_min_fields | null;
   readonly stddev: pokemonmove_stddev_fields | null;
@@ -29407,10 +29407,10 @@ export interface pokemonshape {
   readonly __typename: 'pokemonshape';
   readonly id: number;
   readonly name: string;
-  pokemonshapenames(args?: { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }): readonly pokemonshapename[];
-  pokemonshapenames_aggregate(args?: { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }): pokemonshapename_aggregate;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
+  readonly pokemonshapenames: $Field<readonly pokemonshapename[], { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }>;
+  readonly pokemonshapenames_aggregate: $Field<pokemonshapename_aggregate, { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }>;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
 }
 
 export interface pokemonshape_aggregate {
@@ -29422,7 +29422,7 @@ export interface pokemonshape_aggregate {
 export interface pokemonshape_aggregate_fields {
   readonly __typename: 'pokemonshape_aggregate_fields';
   readonly avg: pokemonshape_avg_fields | null;
-  count(args?: { columns?: readonly pokemonshape_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonshape_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonshape_max_fields | null;
   readonly min: pokemonshape_min_fields | null;
   readonly stddev: pokemonshape_stddev_fields | null;
@@ -29538,7 +29538,7 @@ export interface pokemonshapename_aggregate_bool_exp_count {
 export interface pokemonshapename_aggregate_fields {
   readonly __typename: 'pokemonshapename_aggregate_fields';
   readonly avg: pokemonshapename_avg_fields | null;
-  count(args?: { columns?: readonly pokemonshapename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonshapename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonshapename_max_fields | null;
   readonly min: pokemonshapename_min_fields | null;
   readonly stddev: pokemonshapename_stddev_fields | null;
@@ -29729,10 +29729,10 @@ export interface pokemonshapename_variance_order_by {
 
 export interface pokemonspecies {
   readonly __typename: 'pokemonspecies';
-  PokemonevolutionsByPartySpeciesId(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  PokemonevolutionsByPartySpeciesId_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  PokemonevolutionsByTradeSpeciesId(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  PokemonevolutionsByTradeSpeciesId_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
+  readonly PokemonevolutionsByPartySpeciesId: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly PokemonevolutionsByPartySpeciesId_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly PokemonevolutionsByTradeSpeciesId: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly PokemonevolutionsByTradeSpeciesId_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
   readonly base_happiness: number | null;
   readonly capture_rate: number | null;
   readonly evolution_chain_id: number | null;
@@ -29752,30 +29752,30 @@ export interface pokemonspecies {
   readonly is_mythical: boolean;
   readonly name: string;
   readonly order: number | null;
-  palparks(args?: { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }): readonly palpark[];
-  palparks_aggregate(args?: { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }): palpark_aggregate;
+  readonly palparks: $Field<readonly palpark[], { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }>;
+  readonly palparks_aggregate: $Field<palpark_aggregate, { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }>;
   readonly pokemon_color_id: number | null;
   readonly pokemon_habitat_id: number | null;
   readonly pokemon_shape_id: number | null;
   readonly pokemoncolor: pokemoncolor | null;
-  pokemondexnumbers(args?: { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }): readonly pokemondexnumber[];
-  pokemondexnumbers_aggregate(args?: { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }): pokemondexnumber_aggregate;
-  pokemonegggroups(args?: { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }): readonly pokemonegggroup[];
-  pokemonegggroups_aggregate(args?: { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }): pokemonegggroup_aggregate;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
+  readonly pokemondexnumbers: $Field<readonly pokemondexnumber[], { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }>;
+  readonly pokemondexnumbers_aggregate: $Field<pokemondexnumber_aggregate, { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }>;
+  readonly pokemonegggroups: $Field<readonly pokemonegggroup[], { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }>;
+  readonly pokemonegggroups_aggregate: $Field<pokemonegggroup_aggregate, { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }>;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
   readonly pokemonhabitat: pokemonhabitat | null;
-  pokemons(args?: { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }): readonly pokemon[];
-  pokemons_aggregate(args?: { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }): pokemon_aggregate;
+  readonly pokemons: $Field<readonly pokemon[], { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }>;
+  readonly pokemons_aggregate: $Field<pokemon_aggregate, { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }>;
   readonly pokemonshape: pokemonshape | null;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
-  pokemonspeciesdescriptions(args?: { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }): readonly pokemonspeciesdescription[];
-  pokemonspeciesdescriptions_aggregate(args?: { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }): pokemonspeciesdescription_aggregate;
-  pokemonspeciesflavortexts(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): readonly pokemonspeciesflavortext[];
-  pokemonspeciesflavortexts_aggregate(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): pokemonspeciesflavortext_aggregate;
-  pokemonspeciesnames(args?: { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }): readonly pokemonspeciesname[];
-  pokemonspeciesnames_aggregate(args?: { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }): pokemonspeciesname_aggregate;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspeciesdescriptions: $Field<readonly pokemonspeciesdescription[], { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }>;
+  readonly pokemonspeciesdescriptions_aggregate: $Field<pokemonspeciesdescription_aggregate, { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }>;
+  readonly pokemonspeciesflavortexts: $Field<readonly pokemonspeciesflavortext[], { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
+  readonly pokemonspeciesflavortexts_aggregate: $Field<pokemonspeciesflavortext_aggregate, { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
+  readonly pokemonspeciesnames: $Field<readonly pokemonspeciesname[], { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }>;
+  readonly pokemonspeciesnames_aggregate: $Field<pokemonspeciesname_aggregate, { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }>;
   readonly pokemonspecy: pokemonspecies | null;
 }
 
@@ -29815,7 +29815,7 @@ export interface pokemonspecies_aggregate_bool_exp_count {
 export interface pokemonspecies_aggregate_fields {
   readonly __typename: 'pokemonspecies_aggregate_fields';
   readonly avg: pokemonspecies_avg_fields | null;
-  count(args?: { columns?: readonly pokemonspecies_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonspecies_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonspecies_max_fields | null;
   readonly min: pokemonspecies_min_fields | null;
   readonly stddev: pokemonspecies_stddev_fields | null;
@@ -30305,7 +30305,7 @@ export interface pokemonspeciesdescription_aggregate_bool_exp_count {
 export interface pokemonspeciesdescription_aggregate_fields {
   readonly __typename: 'pokemonspeciesdescription_aggregate_fields';
   readonly avg: pokemonspeciesdescription_avg_fields | null;
-  count(args?: { columns?: readonly pokemonspeciesdescription_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonspeciesdescription_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonspeciesdescription_max_fields | null;
   readonly min: pokemonspeciesdescription_min_fields | null;
   readonly stddev: pokemonspeciesdescription_stddev_fields | null;
@@ -30520,7 +30520,7 @@ export interface pokemonspeciesflavortext_aggregate_bool_exp_count {
 export interface pokemonspeciesflavortext_aggregate_fields {
   readonly __typename: 'pokemonspeciesflavortext_aggregate_fields';
   readonly avg: pokemonspeciesflavortext_avg_fields | null;
-  count(args?: { columns?: readonly pokemonspeciesflavortext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonspeciesflavortext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonspeciesflavortext_max_fields | null;
   readonly min: pokemonspeciesflavortext_min_fields | null;
   readonly stddev: pokemonspeciesflavortext_stddev_fields | null;
@@ -30758,7 +30758,7 @@ export interface pokemonspeciesname_aggregate_bool_exp_count {
 export interface pokemonspeciesname_aggregate_fields {
   readonly __typename: 'pokemonspeciesname_aggregate_fields';
   readonly avg: pokemonspeciesname_avg_fields | null;
-  count(args?: { columns?: readonly pokemonspeciesname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonspeciesname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonspeciesname_max_fields | null;
   readonly min: pokemonspeciesname_min_fields | null;
   readonly stddev: pokemonspeciesname_stddev_fields | null;
@@ -30952,7 +30952,7 @@ export interface pokemonsprites {
   readonly id: number;
   readonly pokemon: pokemon | null;
   readonly pokemon_id: number | null;
-  sprites(args?: { path?: string | null }): unknown;
+  readonly sprites: $Field<unknown, { path?: string | null }>;
 }
 
 export interface pokemonsprites_aggregate {
@@ -30975,7 +30975,7 @@ export interface pokemonsprites_aggregate_bool_exp_count {
 export interface pokemonsprites_aggregate_fields {
   readonly __typename: 'pokemonsprites_aggregate_fields';
   readonly avg: pokemonsprites_avg_fields | null;
-  count(args?: { columns?: readonly pokemonsprites_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonsprites_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonsprites_max_fields | null;
   readonly min: pokemonsprites_min_fields | null;
   readonly stddev: pokemonsprites_stddev_fields | null;
@@ -31161,7 +31161,7 @@ export interface pokemonstat_aggregate_bool_exp_count {
 export interface pokemonstat_aggregate_fields {
   readonly __typename: 'pokemonstat_aggregate_fields';
   readonly avg: pokemonstat_avg_fields | null;
-  count(args?: { columns?: readonly pokemonstat_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonstat_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonstat_max_fields | null;
   readonly min: pokemonstat_min_fields | null;
   readonly stddev: pokemonstat_stddev_fields | null;
@@ -31415,7 +31415,7 @@ export interface pokemonstatpast_aggregate_bool_exp_count {
 export interface pokemonstatpast_aggregate_fields {
   readonly __typename: 'pokemonstatpast_aggregate_fields';
   readonly avg: pokemonstatpast_avg_fields | null;
-  count(args?: { columns?: readonly pokemonstatpast_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemonstatpast_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemonstatpast_max_fields | null;
   readonly min: pokemonstatpast_min_fields | null;
   readonly stddev: pokemonstatpast_stddev_fields | null;
@@ -31690,7 +31690,7 @@ export interface pokemontype_aggregate_bool_exp_count {
 export interface pokemontype_aggregate_fields {
   readonly __typename: 'pokemontype_aggregate_fields';
   readonly avg: pokemontype_avg_fields | null;
-  count(args?: { columns?: readonly pokemontype_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemontype_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemontype_max_fields | null;
   readonly min: pokemontype_min_fields | null;
   readonly stddev: pokemontype_stddev_fields | null;
@@ -31921,7 +31921,7 @@ export interface pokemontypepast_aggregate_bool_exp_count {
 export interface pokemontypepast_aggregate_fields {
   readonly __typename: 'pokemontypepast_aggregate_fields';
   readonly avg: pokemontypepast_avg_fields | null;
-  count(args?: { columns?: readonly pokemontypepast_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly pokemontypepast_select_column[] | null; distinct?: boolean | null }>;
   readonly max: pokemontypepast_max_fields | null;
   readonly min: pokemontypepast_min_fields | null;
   readonly stddev: pokemontypepast_stddev_fields | null;
@@ -32146,352 +32146,352 @@ export interface pokemontypepast_variance_order_by {
 
 export interface query_root {
   readonly __typename: 'query_root';
-  ability(args?: { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }): readonly ability[];
-  ability_aggregate(args?: { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }): ability_aggregate;
-  abilitychange(args?: { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }): readonly abilitychange[];
-  abilitychange_aggregate(args?: { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }): abilitychange_aggregate;
-  abilitychangeeffecttext(args?: { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }): readonly abilitychangeeffecttext[];
-  abilitychangeeffecttext_aggregate(args?: { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }): abilitychangeeffecttext_aggregate;
-  abilityeffecttext(args?: { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }): readonly abilityeffecttext[];
-  abilityeffecttext_aggregate(args?: { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }): abilityeffecttext_aggregate;
-  abilityflavortext(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): readonly abilityflavortext[];
-  abilityflavortext_aggregate(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): abilityflavortext_aggregate;
-  abilityname(args?: { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }): readonly abilityname[];
-  abilityname_aggregate(args?: { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }): abilityname_aggregate;
-  berry(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): readonly berry[];
-  berry_aggregate(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): berry_aggregate;
-  berryfirmness(args?: { distinct_on?: readonly berryfirmness_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmness_order_by[] | null; where?: berryfirmness_bool_exp | null }): readonly berryfirmness[];
-  berryfirmness_aggregate(args?: { distinct_on?: readonly berryfirmness_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmness_order_by[] | null; where?: berryfirmness_bool_exp | null }): berryfirmness_aggregate;
-  berryfirmnessname(args?: { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }): readonly berryfirmnessname[];
-  berryfirmnessname_aggregate(args?: { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }): berryfirmnessname_aggregate;
-  berryflavor(args?: { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }): readonly berryflavor[];
-  berryflavor_aggregate(args?: { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }): berryflavor_aggregate;
-  berryflavormap(args?: { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }): readonly berryflavormap[];
-  berryflavormap_aggregate(args?: { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }): berryflavormap_aggregate;
-  berryflavorname(args?: { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }): readonly berryflavorname[];
-  berryflavorname_aggregate(args?: { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }): berryflavorname_aggregate;
-  characteristic(args?: { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }): readonly characteristic[];
-  characteristic_aggregate(args?: { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }): characteristic_aggregate;
-  characteristicdescription(args?: { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }): readonly characteristicdescription[];
-  characteristicdescription_aggregate(args?: { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }): characteristicdescription_aggregate;
-  contestcombo(args?: { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }): readonly contestcombo[];
-  contestcombo_aggregate(args?: { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }): contestcombo_aggregate;
-  contesteffect(args?: { distinct_on?: readonly contesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffect_order_by[] | null; where?: contesteffect_bool_exp | null }): readonly contesteffect[];
-  contesteffect_aggregate(args?: { distinct_on?: readonly contesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffect_order_by[] | null; where?: contesteffect_bool_exp | null }): contesteffect_aggregate;
-  contesteffecteffecttext(args?: { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }): readonly contesteffecteffecttext[];
-  contesteffecteffecttext_aggregate(args?: { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }): contesteffecteffecttext_aggregate;
-  contesteffectflavortext(args?: { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }): readonly contesteffectflavortext[];
-  contesteffectflavortext_aggregate(args?: { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }): contesteffectflavortext_aggregate;
-  contesttype(args?: { distinct_on?: readonly contesttype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttype_order_by[] | null; where?: contesttype_bool_exp | null }): readonly contesttype[];
-  contesttype_aggregate(args?: { distinct_on?: readonly contesttype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttype_order_by[] | null; where?: contesttype_bool_exp | null }): contesttype_aggregate;
-  contesttypename(args?: { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }): readonly contesttypename[];
-  contesttypename_aggregate(args?: { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }): contesttypename_aggregate;
-  currency(args?: { distinct_on?: readonly currency_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currency_order_by[] | null; where?: currency_bool_exp | null }): readonly currency[];
-  currency_aggregate(args?: { distinct_on?: readonly currency_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currency_order_by[] | null; where?: currency_bool_exp | null }): currency_aggregate;
-  currencyname(args?: { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }): readonly currencyname[];
-  currencyname_aggregate(args?: { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }): currencyname_aggregate;
-  egggroup(args?: { distinct_on?: readonly egggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroup_order_by[] | null; where?: egggroup_bool_exp | null }): readonly egggroup[];
-  egggroup_aggregate(args?: { distinct_on?: readonly egggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroup_order_by[] | null; where?: egggroup_bool_exp | null }): egggroup_aggregate;
-  egggroupname(args?: { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }): readonly egggroupname[];
-  egggroupname_aggregate(args?: { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }): egggroupname_aggregate;
-  encounter(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): readonly encounter[];
-  encounter_aggregate(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): encounter_aggregate;
-  encountercondition(args?: { distinct_on?: readonly encountercondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountercondition_order_by[] | null; where?: encountercondition_bool_exp | null }): readonly encountercondition[];
-  encountercondition_aggregate(args?: { distinct_on?: readonly encountercondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountercondition_order_by[] | null; where?: encountercondition_bool_exp | null }): encountercondition_aggregate;
-  encounterconditionname(args?: { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }): readonly encounterconditionname[];
-  encounterconditionname_aggregate(args?: { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }): encounterconditionname_aggregate;
-  encounterconditionvalue(args?: { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }): readonly encounterconditionvalue[];
-  encounterconditionvalue_aggregate(args?: { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }): encounterconditionvalue_aggregate;
-  encounterconditionvaluemap(args?: { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }): readonly encounterconditionvaluemap[];
-  encounterconditionvaluemap_aggregate(args?: { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }): encounterconditionvaluemap_aggregate;
-  encounterconditionvaluename(args?: { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }): readonly encounterconditionvaluename[];
-  encounterconditionvaluename_aggregate(args?: { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }): encounterconditionvaluename_aggregate;
-  encountermethod(args?: { distinct_on?: readonly encountermethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethod_order_by[] | null; where?: encountermethod_bool_exp | null }): readonly encountermethod[];
-  encountermethod_aggregate(args?: { distinct_on?: readonly encountermethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethod_order_by[] | null; where?: encountermethod_bool_exp | null }): encountermethod_aggregate;
-  encountermethodname(args?: { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }): readonly encountermethodname[];
-  encountermethodname_aggregate(args?: { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }): encountermethodname_aggregate;
-  encounterslot(args?: { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }): readonly encounterslot[];
-  encounterslot_aggregate(args?: { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }): encounterslot_aggregate;
-  evolutionchain(args?: { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }): readonly evolutionchain[];
-  evolutionchain_aggregate(args?: { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }): evolutionchain_aggregate;
-  evolutiontrigger(args?: { distinct_on?: readonly evolutiontrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontrigger_order_by[] | null; where?: evolutiontrigger_bool_exp | null }): readonly evolutiontrigger[];
-  evolutiontrigger_aggregate(args?: { distinct_on?: readonly evolutiontrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontrigger_order_by[] | null; where?: evolutiontrigger_bool_exp | null }): evolutiontrigger_aggregate;
-  evolutiontriggername(args?: { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }): readonly evolutiontriggername[];
-  evolutiontriggername_aggregate(args?: { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }): evolutiontriggername_aggregate;
-  evolutionvariable(args?: { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }): readonly evolutionvariable[];
-  evolutionvariable_aggregate(args?: { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }): evolutionvariable_aggregate;
-  evolutionvariabledescription(args?: { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }): readonly evolutionvariabledescription[];
-  evolutionvariabledescription_aggregate(args?: { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }): evolutionvariabledescription_aggregate;
-  evolutionvariablename(args?: { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }): readonly evolutionvariablename[];
-  evolutionvariablename_aggregate(args?: { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }): evolutionvariablename_aggregate;
-  experience(args?: { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }): readonly experience[];
-  experience_aggregate(args?: { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }): experience_aggregate;
-  gender(args?: { distinct_on?: readonly gender_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly gender_order_by[] | null; where?: gender_bool_exp | null }): readonly gender[];
-  gender_aggregate(args?: { distinct_on?: readonly gender_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly gender_order_by[] | null; where?: gender_bool_exp | null }): gender_aggregate;
-  generation(args?: { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }): readonly generation[];
-  generation_aggregate(args?: { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }): generation_aggregate;
-  generationname(args?: { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }): readonly generationname[];
-  generationname_aggregate(args?: { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }): generationname_aggregate;
-  growthrate(args?: { distinct_on?: readonly growthrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthrate_order_by[] | null; where?: growthrate_bool_exp | null }): readonly growthrate[];
-  growthrate_aggregate(args?: { distinct_on?: readonly growthrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthrate_order_by[] | null; where?: growthrate_bool_exp | null }): growthrate_aggregate;
-  growthratedescription(args?: { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }): readonly growthratedescription[];
-  growthratedescription_aggregate(args?: { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }): growthratedescription_aggregate;
-  item(args?: { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }): readonly item[];
-  item_aggregate(args?: { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }): item_aggregate;
-  itemattribute(args?: { distinct_on?: readonly itemattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattribute_order_by[] | null; where?: itemattribute_bool_exp | null }): readonly itemattribute[];
-  itemattribute_aggregate(args?: { distinct_on?: readonly itemattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattribute_order_by[] | null; where?: itemattribute_bool_exp | null }): itemattribute_aggregate;
-  itemattributedescription(args?: { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }): readonly itemattributedescription[];
-  itemattributedescription_aggregate(args?: { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }): itemattributedescription_aggregate;
-  itemattributemap(args?: { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }): readonly itemattributemap[];
-  itemattributemap_aggregate(args?: { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }): itemattributemap_aggregate;
-  itemattributename(args?: { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }): readonly itemattributename[];
-  itemattributename_aggregate(args?: { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }): itemattributename_aggregate;
-  itemcategory(args?: { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }): readonly itemcategory[];
-  itemcategory_aggregate(args?: { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }): itemcategory_aggregate;
-  itemcategoryname(args?: { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }): readonly itemcategoryname[];
-  itemcategoryname_aggregate(args?: { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }): itemcategoryname_aggregate;
-  itemeffecttext(args?: { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }): readonly itemeffecttext[];
-  itemeffecttext_aggregate(args?: { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }): itemeffecttext_aggregate;
-  itemflavortext(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): readonly itemflavortext[];
-  itemflavortext_aggregate(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): itemflavortext_aggregate;
-  itemflingeffect(args?: { distinct_on?: readonly itemflingeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffect_order_by[] | null; where?: itemflingeffect_bool_exp | null }): readonly itemflingeffect[];
-  itemflingeffect_aggregate(args?: { distinct_on?: readonly itemflingeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffect_order_by[] | null; where?: itemflingeffect_bool_exp | null }): itemflingeffect_aggregate;
-  itemflingeffecteffecttext(args?: { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }): readonly itemflingeffecteffecttext[];
-  itemflingeffecteffecttext_aggregate(args?: { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }): itemflingeffecteffecttext_aggregate;
-  itemgameindex(args?: { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }): readonly itemgameindex[];
-  itemgameindex_aggregate(args?: { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }): itemgameindex_aggregate;
-  itemname(args?: { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }): readonly itemname[];
-  itemname_aggregate(args?: { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }): itemname_aggregate;
-  itempocket(args?: { distinct_on?: readonly itempocket_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocket_order_by[] | null; where?: itempocket_bool_exp | null }): readonly itempocket[];
-  itempocket_aggregate(args?: { distinct_on?: readonly itempocket_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocket_order_by[] | null; where?: itempocket_bool_exp | null }): itempocket_aggregate;
-  itempocketname(args?: { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }): readonly itempocketname[];
-  itempocketname_aggregate(args?: { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }): itempocketname_aggregate;
-  itemprice(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): readonly itemprice[];
-  itemprice_aggregate(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): itemprice_aggregate;
+  readonly ability: $Field<readonly ability[], { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }>;
+  readonly ability_aggregate: $Field<ability_aggregate, { distinct_on?: readonly ability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly ability_order_by[] | null; where?: ability_bool_exp | null }>;
+  readonly abilitychange: $Field<readonly abilitychange[], { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }>;
+  readonly abilitychange_aggregate: $Field<abilitychange_aggregate, { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }>;
+  readonly abilitychangeeffecttext: $Field<readonly abilitychangeeffecttext[], { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }>;
+  readonly abilitychangeeffecttext_aggregate: $Field<abilitychangeeffecttext_aggregate, { distinct_on?: readonly abilitychangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychangeeffecttext_order_by[] | null; where?: abilitychangeeffecttext_bool_exp | null }>;
+  readonly abilityeffecttext: $Field<readonly abilityeffecttext[], { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }>;
+  readonly abilityeffecttext_aggregate: $Field<abilityeffecttext_aggregate, { distinct_on?: readonly abilityeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityeffecttext_order_by[] | null; where?: abilityeffecttext_bool_exp | null }>;
+  readonly abilityflavortext: $Field<readonly abilityflavortext[], { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly abilityflavortext_aggregate: $Field<abilityflavortext_aggregate, { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly abilityname: $Field<readonly abilityname[], { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }>;
+  readonly abilityname_aggregate: $Field<abilityname_aggregate, { distinct_on?: readonly abilityname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityname_order_by[] | null; where?: abilityname_bool_exp | null }>;
+  readonly berry: $Field<readonly berry[], { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
+  readonly berry_aggregate: $Field<berry_aggregate, { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
+  readonly berryfirmness: $Field<readonly berryfirmness[], { distinct_on?: readonly berryfirmness_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmness_order_by[] | null; where?: berryfirmness_bool_exp | null }>;
+  readonly berryfirmness_aggregate: $Field<berryfirmness_aggregate, { distinct_on?: readonly berryfirmness_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmness_order_by[] | null; where?: berryfirmness_bool_exp | null }>;
+  readonly berryfirmnessname: $Field<readonly berryfirmnessname[], { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }>;
+  readonly berryfirmnessname_aggregate: $Field<berryfirmnessname_aggregate, { distinct_on?: readonly berryfirmnessname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryfirmnessname_order_by[] | null; where?: berryfirmnessname_bool_exp | null }>;
+  readonly berryflavor: $Field<readonly berryflavor[], { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }>;
+  readonly berryflavor_aggregate: $Field<berryflavor_aggregate, { distinct_on?: readonly berryflavor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavor_order_by[] | null; where?: berryflavor_bool_exp | null }>;
+  readonly berryflavormap: $Field<readonly berryflavormap[], { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }>;
+  readonly berryflavormap_aggregate: $Field<berryflavormap_aggregate, { distinct_on?: readonly berryflavormap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavormap_order_by[] | null; where?: berryflavormap_bool_exp | null }>;
+  readonly berryflavorname: $Field<readonly berryflavorname[], { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }>;
+  readonly berryflavorname_aggregate: $Field<berryflavorname_aggregate, { distinct_on?: readonly berryflavorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berryflavorname_order_by[] | null; where?: berryflavorname_bool_exp | null }>;
+  readonly characteristic: $Field<readonly characteristic[], { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }>;
+  readonly characteristic_aggregate: $Field<characteristic_aggregate, { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }>;
+  readonly characteristicdescription: $Field<readonly characteristicdescription[], { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }>;
+  readonly characteristicdescription_aggregate: $Field<characteristicdescription_aggregate, { distinct_on?: readonly characteristicdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristicdescription_order_by[] | null; where?: characteristicdescription_bool_exp | null }>;
+  readonly contestcombo: $Field<readonly contestcombo[], { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }>;
+  readonly contestcombo_aggregate: $Field<contestcombo_aggregate, { distinct_on?: readonly contestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contestcombo_order_by[] | null; where?: contestcombo_bool_exp | null }>;
+  readonly contesteffect: $Field<readonly contesteffect[], { distinct_on?: readonly contesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffect_order_by[] | null; where?: contesteffect_bool_exp | null }>;
+  readonly contesteffect_aggregate: $Field<contesteffect_aggregate, { distinct_on?: readonly contesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffect_order_by[] | null; where?: contesteffect_bool_exp | null }>;
+  readonly contesteffecteffecttext: $Field<readonly contesteffecteffecttext[], { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }>;
+  readonly contesteffecteffecttext_aggregate: $Field<contesteffecteffecttext_aggregate, { distinct_on?: readonly contesteffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffecteffecttext_order_by[] | null; where?: contesteffecteffecttext_bool_exp | null }>;
+  readonly contesteffectflavortext: $Field<readonly contesteffectflavortext[], { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }>;
+  readonly contesteffectflavortext_aggregate: $Field<contesteffectflavortext_aggregate, { distinct_on?: readonly contesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesteffectflavortext_order_by[] | null; where?: contesteffectflavortext_bool_exp | null }>;
+  readonly contesttype: $Field<readonly contesttype[], { distinct_on?: readonly contesttype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttype_order_by[] | null; where?: contesttype_bool_exp | null }>;
+  readonly contesttype_aggregate: $Field<contesttype_aggregate, { distinct_on?: readonly contesttype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttype_order_by[] | null; where?: contesttype_bool_exp | null }>;
+  readonly contesttypename: $Field<readonly contesttypename[], { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }>;
+  readonly contesttypename_aggregate: $Field<contesttypename_aggregate, { distinct_on?: readonly contesttypename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly contesttypename_order_by[] | null; where?: contesttypename_bool_exp | null }>;
+  readonly currency: $Field<readonly currency[], { distinct_on?: readonly currency_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currency_order_by[] | null; where?: currency_bool_exp | null }>;
+  readonly currency_aggregate: $Field<currency_aggregate, { distinct_on?: readonly currency_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currency_order_by[] | null; where?: currency_bool_exp | null }>;
+  readonly currencyname: $Field<readonly currencyname[], { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }>;
+  readonly currencyname_aggregate: $Field<currencyname_aggregate, { distinct_on?: readonly currencyname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly currencyname_order_by[] | null; where?: currencyname_bool_exp | null }>;
+  readonly egggroup: $Field<readonly egggroup[], { distinct_on?: readonly egggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroup_order_by[] | null; where?: egggroup_bool_exp | null }>;
+  readonly egggroup_aggregate: $Field<egggroup_aggregate, { distinct_on?: readonly egggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroup_order_by[] | null; where?: egggroup_bool_exp | null }>;
+  readonly egggroupname: $Field<readonly egggroupname[], { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }>;
+  readonly egggroupname_aggregate: $Field<egggroupname_aggregate, { distinct_on?: readonly egggroupname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly egggroupname_order_by[] | null; where?: egggroupname_bool_exp | null }>;
+  readonly encounter: $Field<readonly encounter[], { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
+  readonly encounter_aggregate: $Field<encounter_aggregate, { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
+  readonly encountercondition: $Field<readonly encountercondition[], { distinct_on?: readonly encountercondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountercondition_order_by[] | null; where?: encountercondition_bool_exp | null }>;
+  readonly encountercondition_aggregate: $Field<encountercondition_aggregate, { distinct_on?: readonly encountercondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountercondition_order_by[] | null; where?: encountercondition_bool_exp | null }>;
+  readonly encounterconditionname: $Field<readonly encounterconditionname[], { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }>;
+  readonly encounterconditionname_aggregate: $Field<encounterconditionname_aggregate, { distinct_on?: readonly encounterconditionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionname_order_by[] | null; where?: encounterconditionname_bool_exp | null }>;
+  readonly encounterconditionvalue: $Field<readonly encounterconditionvalue[], { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }>;
+  readonly encounterconditionvalue_aggregate: $Field<encounterconditionvalue_aggregate, { distinct_on?: readonly encounterconditionvalue_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvalue_order_by[] | null; where?: encounterconditionvalue_bool_exp | null }>;
+  readonly encounterconditionvaluemap: $Field<readonly encounterconditionvaluemap[], { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }>;
+  readonly encounterconditionvaluemap_aggregate: $Field<encounterconditionvaluemap_aggregate, { distinct_on?: readonly encounterconditionvaluemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluemap_order_by[] | null; where?: encounterconditionvaluemap_bool_exp | null }>;
+  readonly encounterconditionvaluename: $Field<readonly encounterconditionvaluename[], { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }>;
+  readonly encounterconditionvaluename_aggregate: $Field<encounterconditionvaluename_aggregate, { distinct_on?: readonly encounterconditionvaluename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterconditionvaluename_order_by[] | null; where?: encounterconditionvaluename_bool_exp | null }>;
+  readonly encountermethod: $Field<readonly encountermethod[], { distinct_on?: readonly encountermethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethod_order_by[] | null; where?: encountermethod_bool_exp | null }>;
+  readonly encountermethod_aggregate: $Field<encountermethod_aggregate, { distinct_on?: readonly encountermethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethod_order_by[] | null; where?: encountermethod_bool_exp | null }>;
+  readonly encountermethodname: $Field<readonly encountermethodname[], { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }>;
+  readonly encountermethodname_aggregate: $Field<encountermethodname_aggregate, { distinct_on?: readonly encountermethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encountermethodname_order_by[] | null; where?: encountermethodname_bool_exp | null }>;
+  readonly encounterslot: $Field<readonly encounterslot[], { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }>;
+  readonly encounterslot_aggregate: $Field<encounterslot_aggregate, { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }>;
+  readonly evolutionchain: $Field<readonly evolutionchain[], { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }>;
+  readonly evolutionchain_aggregate: $Field<evolutionchain_aggregate, { distinct_on?: readonly evolutionchain_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionchain_order_by[] | null; where?: evolutionchain_bool_exp | null }>;
+  readonly evolutiontrigger: $Field<readonly evolutiontrigger[], { distinct_on?: readonly evolutiontrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontrigger_order_by[] | null; where?: evolutiontrigger_bool_exp | null }>;
+  readonly evolutiontrigger_aggregate: $Field<evolutiontrigger_aggregate, { distinct_on?: readonly evolutiontrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontrigger_order_by[] | null; where?: evolutiontrigger_bool_exp | null }>;
+  readonly evolutiontriggername: $Field<readonly evolutiontriggername[], { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }>;
+  readonly evolutiontriggername_aggregate: $Field<evolutiontriggername_aggregate, { distinct_on?: readonly evolutiontriggername_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutiontriggername_order_by[] | null; where?: evolutiontriggername_bool_exp | null }>;
+  readonly evolutionvariable: $Field<readonly evolutionvariable[], { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }>;
+  readonly evolutionvariable_aggregate: $Field<evolutionvariable_aggregate, { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }>;
+  readonly evolutionvariabledescription: $Field<readonly evolutionvariabledescription[], { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }>;
+  readonly evolutionvariabledescription_aggregate: $Field<evolutionvariabledescription_aggregate, { distinct_on?: readonly evolutionvariabledescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariabledescription_order_by[] | null; where?: evolutionvariabledescription_bool_exp | null }>;
+  readonly evolutionvariablename: $Field<readonly evolutionvariablename[], { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }>;
+  readonly evolutionvariablename_aggregate: $Field<evolutionvariablename_aggregate, { distinct_on?: readonly evolutionvariablename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariablename_order_by[] | null; where?: evolutionvariablename_bool_exp | null }>;
+  readonly experience: $Field<readonly experience[], { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }>;
+  readonly experience_aggregate: $Field<experience_aggregate, { distinct_on?: readonly experience_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly experience_order_by[] | null; where?: experience_bool_exp | null }>;
+  readonly gender: $Field<readonly gender[], { distinct_on?: readonly gender_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly gender_order_by[] | null; where?: gender_bool_exp | null }>;
+  readonly gender_aggregate: $Field<gender_aggregate, { distinct_on?: readonly gender_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly gender_order_by[] | null; where?: gender_bool_exp | null }>;
+  readonly generation: $Field<readonly generation[], { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }>;
+  readonly generation_aggregate: $Field<generation_aggregate, { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }>;
+  readonly generationname: $Field<readonly generationname[], { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }>;
+  readonly generationname_aggregate: $Field<generationname_aggregate, { distinct_on?: readonly generationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generationname_order_by[] | null; where?: generationname_bool_exp | null }>;
+  readonly growthrate: $Field<readonly growthrate[], { distinct_on?: readonly growthrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthrate_order_by[] | null; where?: growthrate_bool_exp | null }>;
+  readonly growthrate_aggregate: $Field<growthrate_aggregate, { distinct_on?: readonly growthrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthrate_order_by[] | null; where?: growthrate_bool_exp | null }>;
+  readonly growthratedescription: $Field<readonly growthratedescription[], { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }>;
+  readonly growthratedescription_aggregate: $Field<growthratedescription_aggregate, { distinct_on?: readonly growthratedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly growthratedescription_order_by[] | null; where?: growthratedescription_bool_exp | null }>;
+  readonly item: $Field<readonly item[], { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }>;
+  readonly item_aggregate: $Field<item_aggregate, { distinct_on?: readonly item_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly item_order_by[] | null; where?: item_bool_exp | null }>;
+  readonly itemattribute: $Field<readonly itemattribute[], { distinct_on?: readonly itemattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattribute_order_by[] | null; where?: itemattribute_bool_exp | null }>;
+  readonly itemattribute_aggregate: $Field<itemattribute_aggregate, { distinct_on?: readonly itemattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattribute_order_by[] | null; where?: itemattribute_bool_exp | null }>;
+  readonly itemattributedescription: $Field<readonly itemattributedescription[], { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }>;
+  readonly itemattributedescription_aggregate: $Field<itemattributedescription_aggregate, { distinct_on?: readonly itemattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributedescription_order_by[] | null; where?: itemattributedescription_bool_exp | null }>;
+  readonly itemattributemap: $Field<readonly itemattributemap[], { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }>;
+  readonly itemattributemap_aggregate: $Field<itemattributemap_aggregate, { distinct_on?: readonly itemattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributemap_order_by[] | null; where?: itemattributemap_bool_exp | null }>;
+  readonly itemattributename: $Field<readonly itemattributename[], { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }>;
+  readonly itemattributename_aggregate: $Field<itemattributename_aggregate, { distinct_on?: readonly itemattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemattributename_order_by[] | null; where?: itemattributename_bool_exp | null }>;
+  readonly itemcategory: $Field<readonly itemcategory[], { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }>;
+  readonly itemcategory_aggregate: $Field<itemcategory_aggregate, { distinct_on?: readonly itemcategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategory_order_by[] | null; where?: itemcategory_bool_exp | null }>;
+  readonly itemcategoryname: $Field<readonly itemcategoryname[], { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }>;
+  readonly itemcategoryname_aggregate: $Field<itemcategoryname_aggregate, { distinct_on?: readonly itemcategoryname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemcategoryname_order_by[] | null; where?: itemcategoryname_bool_exp | null }>;
+  readonly itemeffecttext: $Field<readonly itemeffecttext[], { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }>;
+  readonly itemeffecttext_aggregate: $Field<itemeffecttext_aggregate, { distinct_on?: readonly itemeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemeffecttext_order_by[] | null; where?: itemeffecttext_bool_exp | null }>;
+  readonly itemflavortext: $Field<readonly itemflavortext[], { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
+  readonly itemflavortext_aggregate: $Field<itemflavortext_aggregate, { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
+  readonly itemflingeffect: $Field<readonly itemflingeffect[], { distinct_on?: readonly itemflingeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffect_order_by[] | null; where?: itemflingeffect_bool_exp | null }>;
+  readonly itemflingeffect_aggregate: $Field<itemflingeffect_aggregate, { distinct_on?: readonly itemflingeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffect_order_by[] | null; where?: itemflingeffect_bool_exp | null }>;
+  readonly itemflingeffecteffecttext: $Field<readonly itemflingeffecteffecttext[], { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }>;
+  readonly itemflingeffecteffecttext_aggregate: $Field<itemflingeffecteffecttext_aggregate, { distinct_on?: readonly itemflingeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflingeffecteffecttext_order_by[] | null; where?: itemflingeffecteffecttext_bool_exp | null }>;
+  readonly itemgameindex: $Field<readonly itemgameindex[], { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }>;
+  readonly itemgameindex_aggregate: $Field<itemgameindex_aggregate, { distinct_on?: readonly itemgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemgameindex_order_by[] | null; where?: itemgameindex_bool_exp | null }>;
+  readonly itemname: $Field<readonly itemname[], { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }>;
+  readonly itemname_aggregate: $Field<itemname_aggregate, { distinct_on?: readonly itemname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemname_order_by[] | null; where?: itemname_bool_exp | null }>;
+  readonly itempocket: $Field<readonly itempocket[], { distinct_on?: readonly itempocket_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocket_order_by[] | null; where?: itempocket_bool_exp | null }>;
+  readonly itempocket_aggregate: $Field<itempocket_aggregate, { distinct_on?: readonly itempocket_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocket_order_by[] | null; where?: itempocket_bool_exp | null }>;
+  readonly itempocketname: $Field<readonly itempocketname[], { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }>;
+  readonly itempocketname_aggregate: $Field<itempocketname_aggregate, { distinct_on?: readonly itempocketname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itempocketname_order_by[] | null; where?: itempocketname_bool_exp | null }>;
+  readonly itemprice: $Field<readonly itemprice[], { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
+  readonly itemprice_aggregate: $Field<itemprice_aggregate, { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
   itemprice_by_pk(args: { id: number }): itemprice | null;
-  itemsprites(args?: { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }): readonly itemsprites[];
-  itemsprites_aggregate(args?: { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }): itemsprites_aggregate;
-  language(args?: { distinct_on?: readonly language_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly language_order_by[] | null; where?: language_bool_exp | null }): readonly language[];
-  language_aggregate(args?: { distinct_on?: readonly language_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly language_order_by[] | null; where?: language_bool_exp | null }): language_aggregate;
-  languagename(args?: { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }): readonly languagename[];
-  languagename_aggregate(args?: { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }): languagename_aggregate;
-  location(args?: { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }): readonly location[];
-  location_aggregate(args?: { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }): location_aggregate;
-  locationarea(args?: { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }): readonly locationarea[];
-  locationarea_aggregate(args?: { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }): locationarea_aggregate;
-  locationareaencounterrate(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): readonly locationareaencounterrate[];
-  locationareaencounterrate_aggregate(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): locationareaencounterrate_aggregate;
-  locationareaname(args?: { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }): readonly locationareaname[];
-  locationareaname_aggregate(args?: { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }): locationareaname_aggregate;
-  locationgameindex(args?: { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }): readonly locationgameindex[];
-  locationgameindex_aggregate(args?: { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }): locationgameindex_aggregate;
-  locationname(args?: { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }): readonly locationname[];
-  locationname_aggregate(args?: { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }): locationname_aggregate;
-  machine(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): readonly machine[];
-  machine_aggregate(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): machine_aggregate;
-  move(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  move_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
-  moveattribute(args?: { distinct_on?: readonly moveattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattribute_order_by[] | null; where?: moveattribute_bool_exp | null }): readonly moveattribute[];
-  moveattribute_aggregate(args?: { distinct_on?: readonly moveattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattribute_order_by[] | null; where?: moveattribute_bool_exp | null }): moveattribute_aggregate;
-  moveattributedescription(args?: { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }): readonly moveattributedescription[];
-  moveattributedescription_aggregate(args?: { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }): moveattributedescription_aggregate;
-  moveattributemap(args?: { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }): readonly moveattributemap[];
-  moveattributemap_aggregate(args?: { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }): moveattributemap_aggregate;
-  moveattributename(args?: { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }): readonly moveattributename[];
-  moveattributename_aggregate(args?: { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }): moveattributename_aggregate;
-  movebattlestyle(args?: { distinct_on?: readonly movebattlestyle_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestyle_order_by[] | null; where?: movebattlestyle_bool_exp | null }): readonly movebattlestyle[];
-  movebattlestyle_aggregate(args?: { distinct_on?: readonly movebattlestyle_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestyle_order_by[] | null; where?: movebattlestyle_bool_exp | null }): movebattlestyle_aggregate;
-  movebattlestylename(args?: { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }): readonly movebattlestylename[];
-  movebattlestylename_aggregate(args?: { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }): movebattlestylename_aggregate;
-  movechange(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): readonly movechange[];
-  movechange_aggregate(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): movechange_aggregate;
-  movedamageclass(args?: { distinct_on?: readonly movedamageclass_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclass_order_by[] | null; where?: movedamageclass_bool_exp | null }): readonly movedamageclass[];
-  movedamageclass_aggregate(args?: { distinct_on?: readonly movedamageclass_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclass_order_by[] | null; where?: movedamageclass_bool_exp | null }): movedamageclass_aggregate;
-  movedamageclassdescription(args?: { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }): readonly movedamageclassdescription[];
-  movedamageclassdescription_aggregate(args?: { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }): movedamageclassdescription_aggregate;
-  movedamageclassname(args?: { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }): readonly movedamageclassname[];
-  movedamageclassname_aggregate(args?: { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }): movedamageclassname_aggregate;
-  moveeffect(args?: { distinct_on?: readonly moveeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffect_order_by[] | null; where?: moveeffect_bool_exp | null }): readonly moveeffect[];
-  moveeffect_aggregate(args?: { distinct_on?: readonly moveeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffect_order_by[] | null; where?: moveeffect_bool_exp | null }): moveeffect_aggregate;
-  moveeffectchange(args?: { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }): readonly moveeffectchange[];
-  moveeffectchange_aggregate(args?: { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }): moveeffectchange_aggregate;
-  moveeffectchangeeffecttext(args?: { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }): readonly moveeffectchangeeffecttext[];
-  moveeffectchangeeffecttext_aggregate(args?: { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }): moveeffectchangeeffecttext_aggregate;
-  moveeffecteffecttext(args?: { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }): readonly moveeffecteffecttext[];
-  moveeffecteffecttext_aggregate(args?: { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }): moveeffecteffecttext_aggregate;
-  moveflavortext(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): readonly moveflavortext[];
-  moveflavortext_aggregate(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): moveflavortext_aggregate;
-  movelearnmethod(args?: { distinct_on?: readonly movelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethod_order_by[] | null; where?: movelearnmethod_bool_exp | null }): readonly movelearnmethod[];
-  movelearnmethod_aggregate(args?: { distinct_on?: readonly movelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethod_order_by[] | null; where?: movelearnmethod_bool_exp | null }): movelearnmethod_aggregate;
-  movelearnmethoddescription(args?: { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }): readonly movelearnmethoddescription[];
-  movelearnmethoddescription_aggregate(args?: { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }): movelearnmethoddescription_aggregate;
-  movelearnmethodname(args?: { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }): readonly movelearnmethodname[];
-  movelearnmethodname_aggregate(args?: { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }): movelearnmethodname_aggregate;
-  movemeta(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): readonly movemeta[];
-  movemeta_aggregate(args?: { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }): movemeta_aggregate;
-  movemetaailment(args?: { distinct_on?: readonly movemetaailment_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailment_order_by[] | null; where?: movemetaailment_bool_exp | null }): readonly movemetaailment[];
-  movemetaailment_aggregate(args?: { distinct_on?: readonly movemetaailment_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailment_order_by[] | null; where?: movemetaailment_bool_exp | null }): movemetaailment_aggregate;
-  movemetaailmentname(args?: { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }): readonly movemetaailmentname[];
-  movemetaailmentname_aggregate(args?: { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }): movemetaailmentname_aggregate;
-  movemetacategory(args?: { distinct_on?: readonly movemetacategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategory_order_by[] | null; where?: movemetacategory_bool_exp | null }): readonly movemetacategory[];
-  movemetacategory_aggregate(args?: { distinct_on?: readonly movemetacategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategory_order_by[] | null; where?: movemetacategory_bool_exp | null }): movemetacategory_aggregate;
-  movemetacategorydescription(args?: { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }): readonly movemetacategorydescription[];
-  movemetacategorydescription_aggregate(args?: { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }): movemetacategorydescription_aggregate;
-  movemetastatchange(args?: { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }): readonly movemetastatchange[];
-  movemetastatchange_aggregate(args?: { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }): movemetastatchange_aggregate;
-  movename(args?: { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }): readonly movename[];
-  movename_aggregate(args?: { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }): movename_aggregate;
-  movetarget(args?: { distinct_on?: readonly movetarget_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetarget_order_by[] | null; where?: movetarget_bool_exp | null }): readonly movetarget[];
-  movetarget_aggregate(args?: { distinct_on?: readonly movetarget_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetarget_order_by[] | null; where?: movetarget_bool_exp | null }): movetarget_aggregate;
-  movetargetdescription(args?: { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }): readonly movetargetdescription[];
-  movetargetdescription_aggregate(args?: { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }): movetargetdescription_aggregate;
-  movetargetname(args?: { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }): readonly movetargetname[];
-  movetargetname_aggregate(args?: { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }): movetargetname_aggregate;
-  nature(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): readonly nature[];
-  nature_aggregate(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): nature_aggregate;
-  naturebattlestylepreference(args?: { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }): readonly naturebattlestylepreference[];
-  naturebattlestylepreference_aggregate(args?: { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }): naturebattlestylepreference_aggregate;
-  naturename(args?: { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }): readonly naturename[];
-  naturename_aggregate(args?: { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }): naturename_aggregate;
-  naturepokeathlonstat(args?: { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }): readonly naturepokeathlonstat[];
-  naturepokeathlonstat_aggregate(args?: { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }): naturepokeathlonstat_aggregate;
-  palpark(args?: { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }): readonly palpark[];
-  palpark_aggregate(args?: { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }): palpark_aggregate;
-  palparkarea(args?: { distinct_on?: readonly palparkarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkarea_order_by[] | null; where?: palparkarea_bool_exp | null }): readonly palparkarea[];
-  palparkarea_aggregate(args?: { distinct_on?: readonly palparkarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkarea_order_by[] | null; where?: palparkarea_bool_exp | null }): palparkarea_aggregate;
-  palparkareaname(args?: { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }): readonly palparkareaname[];
-  palparkareaname_aggregate(args?: { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }): palparkareaname_aggregate;
-  pokeathlonstat(args?: { distinct_on?: readonly pokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstat_order_by[] | null; where?: pokeathlonstat_bool_exp | null }): readonly pokeathlonstat[];
-  pokeathlonstat_aggregate(args?: { distinct_on?: readonly pokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstat_order_by[] | null; where?: pokeathlonstat_bool_exp | null }): pokeathlonstat_aggregate;
-  pokeathlonstatname(args?: { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }): readonly pokeathlonstatname[];
-  pokeathlonstatname_aggregate(args?: { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }): pokeathlonstatname_aggregate;
-  pokedex(args?: { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }): readonly pokedex[];
-  pokedex_aggregate(args?: { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }): pokedex_aggregate;
-  pokedexdescription(args?: { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }): readonly pokedexdescription[];
-  pokedexdescription_aggregate(args?: { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }): pokedexdescription_aggregate;
-  pokedexname(args?: { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }): readonly pokedexname[];
-  pokedexname_aggregate(args?: { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }): pokedexname_aggregate;
-  pokedexversiongroup(args?: { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }): readonly pokedexversiongroup[];
-  pokedexversiongroup_aggregate(args?: { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }): pokedexversiongroup_aggregate;
-  pokemon(args?: { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }): readonly pokemon[];
-  pokemon_aggregate(args?: { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }): pokemon_aggregate;
-  pokemonability(args?: { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }): readonly pokemonability[];
-  pokemonability_aggregate(args?: { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }): pokemonability_aggregate;
-  pokemonabilitypast(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): readonly pokemonabilitypast[];
-  pokemonabilitypast_aggregate(args?: { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }): pokemonabilitypast_aggregate;
-  pokemoncolor(args?: { distinct_on?: readonly pokemoncolor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolor_order_by[] | null; where?: pokemoncolor_bool_exp | null }): readonly pokemoncolor[];
-  pokemoncolor_aggregate(args?: { distinct_on?: readonly pokemoncolor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolor_order_by[] | null; where?: pokemoncolor_bool_exp | null }): pokemoncolor_aggregate;
-  pokemoncolorname(args?: { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }): readonly pokemoncolorname[];
-  pokemoncolorname_aggregate(args?: { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }): pokemoncolorname_aggregate;
-  pokemoncries(args?: { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }): readonly pokemoncries[];
-  pokemoncries_aggregate(args?: { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }): pokemoncries_aggregate;
-  pokemondexnumber(args?: { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }): readonly pokemondexnumber[];
-  pokemondexnumber_aggregate(args?: { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }): pokemondexnumber_aggregate;
-  pokemonegggroup(args?: { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }): readonly pokemonegggroup[];
-  pokemonegggroup_aggregate(args?: { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }): pokemonegggroup_aggregate;
-  pokemonevolution(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolution_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  pokemonform(args?: { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }): readonly pokemonform[];
-  pokemonform_aggregate(args?: { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }): pokemonform_aggregate;
-  pokemonformcondition(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): readonly pokemonformcondition[];
-  pokemonformcondition_aggregate(args?: { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }): pokemonformcondition_aggregate;
-  pokemonformflavortext(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): readonly pokemonformflavortext[];
-  pokemonformflavortext_aggregate(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): pokemonformflavortext_aggregate;
-  pokemonformgeneration(args?: { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }): readonly pokemonformgeneration[];
-  pokemonformgeneration_aggregate(args?: { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }): pokemonformgeneration_aggregate;
-  pokemonformname(args?: { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }): readonly pokemonformname[];
-  pokemonformname_aggregate(args?: { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }): pokemonformname_aggregate;
-  pokemonformsprites(args?: { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }): readonly pokemonformsprites[];
-  pokemonformsprites_aggregate(args?: { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }): pokemonformsprites_aggregate;
-  pokemonformtrigger(args?: { distinct_on?: readonly pokemonformtrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtrigger_order_by[] | null; where?: pokemonformtrigger_bool_exp | null }): readonly pokemonformtrigger[];
-  pokemonformtrigger_aggregate(args?: { distinct_on?: readonly pokemonformtrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtrigger_order_by[] | null; where?: pokemonformtrigger_bool_exp | null }): pokemonformtrigger_aggregate;
-  pokemonformtype(args?: { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }): readonly pokemonformtype[];
-  pokemonformtype_aggregate(args?: { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }): pokemonformtype_aggregate;
-  pokemongameindex(args?: { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }): readonly pokemongameindex[];
-  pokemongameindex_aggregate(args?: { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }): pokemongameindex_aggregate;
-  pokemonhabitat(args?: { distinct_on?: readonly pokemonhabitat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitat_order_by[] | null; where?: pokemonhabitat_bool_exp | null }): readonly pokemonhabitat[];
-  pokemonhabitat_aggregate(args?: { distinct_on?: readonly pokemonhabitat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitat_order_by[] | null; where?: pokemonhabitat_bool_exp | null }): pokemonhabitat_aggregate;
-  pokemonhabitatname(args?: { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }): readonly pokemonhabitatname[];
-  pokemonhabitatname_aggregate(args?: { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }): pokemonhabitatname_aggregate;
-  pokemonitem(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): readonly pokemonitem[];
-  pokemonitem_aggregate(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): pokemonitem_aggregate;
-  pokemonmove(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): readonly pokemonmove[];
-  pokemonmove_aggregate(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): pokemonmove_aggregate;
-  pokemonshape(args?: { distinct_on?: readonly pokemonshape_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshape_order_by[] | null; where?: pokemonshape_bool_exp | null }): readonly pokemonshape[];
-  pokemonshape_aggregate(args?: { distinct_on?: readonly pokemonshape_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshape_order_by[] | null; where?: pokemonshape_bool_exp | null }): pokemonshape_aggregate;
-  pokemonshapename(args?: { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }): readonly pokemonshapename[];
-  pokemonshapename_aggregate(args?: { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }): pokemonshapename_aggregate;
-  pokemonspecies(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): readonly pokemonspecies[];
-  pokemonspecies_aggregate(args?: { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }): pokemonspecies_aggregate;
-  pokemonspeciesdescription(args?: { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }): readonly pokemonspeciesdescription[];
-  pokemonspeciesdescription_aggregate(args?: { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }): pokemonspeciesdescription_aggregate;
-  pokemonspeciesflavortext(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): readonly pokemonspeciesflavortext[];
-  pokemonspeciesflavortext_aggregate(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): pokemonspeciesflavortext_aggregate;
-  pokemonspeciesname(args?: { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }): readonly pokemonspeciesname[];
-  pokemonspeciesname_aggregate(args?: { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }): pokemonspeciesname_aggregate;
-  pokemonsprites(args?: { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }): readonly pokemonsprites[];
-  pokemonsprites_aggregate(args?: { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }): pokemonsprites_aggregate;
-  pokemonstat(args?: { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }): readonly pokemonstat[];
-  pokemonstat_aggregate(args?: { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }): pokemonstat_aggregate;
-  pokemonstatpast(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): readonly pokemonstatpast[];
-  pokemonstatpast_aggregate(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): pokemonstatpast_aggregate;
-  pokemontype(args?: { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }): readonly pokemontype[];
-  pokemontype_aggregate(args?: { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }): pokemontype_aggregate;
-  pokemontypepast(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): readonly pokemontypepast[];
-  pokemontypepast_aggregate(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): pokemontypepast_aggregate;
-  region(args?: { distinct_on?: readonly region_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly region_order_by[] | null; where?: region_bool_exp | null }): readonly region[];
-  region_aggregate(args?: { distinct_on?: readonly region_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly region_order_by[] | null; where?: region_bool_exp | null }): region_aggregate;
-  regionname(args?: { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }): readonly regionname[];
-  regionname_aggregate(args?: { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }): regionname_aggregate;
-  stat(args?: { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }): readonly stat[];
-  stat_aggregate(args?: { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }): stat_aggregate;
-  statname(args?: { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }): readonly statname[];
-  statname_aggregate(args?: { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }): statname_aggregate;
-  supercontestcombo(args?: { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }): readonly supercontestcombo[];
-  supercontestcombo_aggregate(args?: { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }): supercontestcombo_aggregate;
-  supercontesteffect(args?: { distinct_on?: readonly supercontesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffect_order_by[] | null; where?: supercontesteffect_bool_exp | null }): readonly supercontesteffect[];
-  supercontesteffect_aggregate(args?: { distinct_on?: readonly supercontesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffect_order_by[] | null; where?: supercontesteffect_bool_exp | null }): supercontesteffect_aggregate;
-  supercontesteffectflavortext(args?: { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }): readonly supercontesteffectflavortext[];
-  supercontesteffectflavortext_aggregate(args?: { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }): supercontesteffectflavortext_aggregate;
-  type(args?: { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }): readonly type[];
-  type_aggregate(args?: { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }): type_aggregate;
-  typeefficacy(args?: { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }): readonly typeefficacy[];
-  typeefficacy_aggregate(args?: { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }): typeefficacy_aggregate;
-  typeefficacypast(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): readonly typeefficacypast[];
-  typeefficacypast_aggregate(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): typeefficacypast_aggregate;
-  typegameindex(args?: { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }): readonly typegameindex[];
-  typegameindex_aggregate(args?: { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }): typegameindex_aggregate;
-  typename(args?: { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }): readonly typename[];
-  typename_aggregate(args?: { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }): typename_aggregate;
-  version(args?: { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }): readonly version[];
-  version_aggregate(args?: { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }): version_aggregate;
-  versiongroup(args?: { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }): readonly versiongroup[];
-  versiongroup_aggregate(args?: { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }): versiongroup_aggregate;
-  versiongroupmovelearnmethod(args?: { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }): readonly versiongroupmovelearnmethod[];
-  versiongroupmovelearnmethod_aggregate(args?: { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }): versiongroupmovelearnmethod_aggregate;
-  versiongroupregion(args?: { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }): readonly versiongroupregion[];
-  versiongroupregion_aggregate(args?: { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }): versiongroupregion_aggregate;
-  versionname(args?: { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }): readonly versionname[];
-  versionname_aggregate(args?: { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }): versionname_aggregate;
+  readonly itemsprites: $Field<readonly itemsprites[], { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }>;
+  readonly itemsprites_aggregate: $Field<itemsprites_aggregate, { distinct_on?: readonly itemsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemsprites_order_by[] | null; where?: itemsprites_bool_exp | null }>;
+  readonly language: $Field<readonly language[], { distinct_on?: readonly language_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly language_order_by[] | null; where?: language_bool_exp | null }>;
+  readonly language_aggregate: $Field<language_aggregate, { distinct_on?: readonly language_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly language_order_by[] | null; where?: language_bool_exp | null }>;
+  readonly languagename: $Field<readonly languagename[], { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }>;
+  readonly languagename_aggregate: $Field<languagename_aggregate, { distinct_on?: readonly languagename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly languagename_order_by[] | null; where?: languagename_bool_exp | null }>;
+  readonly location: $Field<readonly location[], { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }>;
+  readonly location_aggregate: $Field<location_aggregate, { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }>;
+  readonly locationarea: $Field<readonly locationarea[], { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }>;
+  readonly locationarea_aggregate: $Field<locationarea_aggregate, { distinct_on?: readonly locationarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationarea_order_by[] | null; where?: locationarea_bool_exp | null }>;
+  readonly locationareaencounterrate: $Field<readonly locationareaencounterrate[], { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
+  readonly locationareaencounterrate_aggregate: $Field<locationareaencounterrate_aggregate, { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
+  readonly locationareaname: $Field<readonly locationareaname[], { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }>;
+  readonly locationareaname_aggregate: $Field<locationareaname_aggregate, { distinct_on?: readonly locationareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaname_order_by[] | null; where?: locationareaname_bool_exp | null }>;
+  readonly locationgameindex: $Field<readonly locationgameindex[], { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }>;
+  readonly locationgameindex_aggregate: $Field<locationgameindex_aggregate, { distinct_on?: readonly locationgameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationgameindex_order_by[] | null; where?: locationgameindex_bool_exp | null }>;
+  readonly locationname: $Field<readonly locationname[], { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }>;
+  readonly locationname_aggregate: $Field<locationname_aggregate, { distinct_on?: readonly locationname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationname_order_by[] | null; where?: locationname_bool_exp | null }>;
+  readonly machine: $Field<readonly machine[], { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
+  readonly machine_aggregate: $Field<machine_aggregate, { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
+  readonly move: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly move_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moveattribute: $Field<readonly moveattribute[], { distinct_on?: readonly moveattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattribute_order_by[] | null; where?: moveattribute_bool_exp | null }>;
+  readonly moveattribute_aggregate: $Field<moveattribute_aggregate, { distinct_on?: readonly moveattribute_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattribute_order_by[] | null; where?: moveattribute_bool_exp | null }>;
+  readonly moveattributedescription: $Field<readonly moveattributedescription[], { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }>;
+  readonly moveattributedescription_aggregate: $Field<moveattributedescription_aggregate, { distinct_on?: readonly moveattributedescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributedescription_order_by[] | null; where?: moveattributedescription_bool_exp | null }>;
+  readonly moveattributemap: $Field<readonly moveattributemap[], { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }>;
+  readonly moveattributemap_aggregate: $Field<moveattributemap_aggregate, { distinct_on?: readonly moveattributemap_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributemap_order_by[] | null; where?: moveattributemap_bool_exp | null }>;
+  readonly moveattributename: $Field<readonly moveattributename[], { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }>;
+  readonly moveattributename_aggregate: $Field<moveattributename_aggregate, { distinct_on?: readonly moveattributename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveattributename_order_by[] | null; where?: moveattributename_bool_exp | null }>;
+  readonly movebattlestyle: $Field<readonly movebattlestyle[], { distinct_on?: readonly movebattlestyle_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestyle_order_by[] | null; where?: movebattlestyle_bool_exp | null }>;
+  readonly movebattlestyle_aggregate: $Field<movebattlestyle_aggregate, { distinct_on?: readonly movebattlestyle_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestyle_order_by[] | null; where?: movebattlestyle_bool_exp | null }>;
+  readonly movebattlestylename: $Field<readonly movebattlestylename[], { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }>;
+  readonly movebattlestylename_aggregate: $Field<movebattlestylename_aggregate, { distinct_on?: readonly movebattlestylename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movebattlestylename_order_by[] | null; where?: movebattlestylename_bool_exp | null }>;
+  readonly movechange: $Field<readonly movechange[], { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly movechange_aggregate: $Field<movechange_aggregate, { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly movedamageclass: $Field<readonly movedamageclass[], { distinct_on?: readonly movedamageclass_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclass_order_by[] | null; where?: movedamageclass_bool_exp | null }>;
+  readonly movedamageclass_aggregate: $Field<movedamageclass_aggregate, { distinct_on?: readonly movedamageclass_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclass_order_by[] | null; where?: movedamageclass_bool_exp | null }>;
+  readonly movedamageclassdescription: $Field<readonly movedamageclassdescription[], { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }>;
+  readonly movedamageclassdescription_aggregate: $Field<movedamageclassdescription_aggregate, { distinct_on?: readonly movedamageclassdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassdescription_order_by[] | null; where?: movedamageclassdescription_bool_exp | null }>;
+  readonly movedamageclassname: $Field<readonly movedamageclassname[], { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }>;
+  readonly movedamageclassname_aggregate: $Field<movedamageclassname_aggregate, { distinct_on?: readonly movedamageclassname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movedamageclassname_order_by[] | null; where?: movedamageclassname_bool_exp | null }>;
+  readonly moveeffect: $Field<readonly moveeffect[], { distinct_on?: readonly moveeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffect_order_by[] | null; where?: moveeffect_bool_exp | null }>;
+  readonly moveeffect_aggregate: $Field<moveeffect_aggregate, { distinct_on?: readonly moveeffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffect_order_by[] | null; where?: moveeffect_bool_exp | null }>;
+  readonly moveeffectchange: $Field<readonly moveeffectchange[], { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }>;
+  readonly moveeffectchange_aggregate: $Field<moveeffectchange_aggregate, { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }>;
+  readonly moveeffectchangeeffecttext: $Field<readonly moveeffectchangeeffecttext[], { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }>;
+  readonly moveeffectchangeeffecttext_aggregate: $Field<moveeffectchangeeffecttext_aggregate, { distinct_on?: readonly moveeffectchangeeffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchangeeffecttext_order_by[] | null; where?: moveeffectchangeeffecttext_bool_exp | null }>;
+  readonly moveeffecteffecttext: $Field<readonly moveeffecteffecttext[], { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }>;
+  readonly moveeffecteffecttext_aggregate: $Field<moveeffecteffecttext_aggregate, { distinct_on?: readonly moveeffecteffecttext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffecteffecttext_order_by[] | null; where?: moveeffecteffecttext_bool_exp | null }>;
+  readonly moveflavortext: $Field<readonly moveflavortext[], { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
+  readonly moveflavortext_aggregate: $Field<moveflavortext_aggregate, { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
+  readonly movelearnmethod: $Field<readonly movelearnmethod[], { distinct_on?: readonly movelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethod_order_by[] | null; where?: movelearnmethod_bool_exp | null }>;
+  readonly movelearnmethod_aggregate: $Field<movelearnmethod_aggregate, { distinct_on?: readonly movelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethod_order_by[] | null; where?: movelearnmethod_bool_exp | null }>;
+  readonly movelearnmethoddescription: $Field<readonly movelearnmethoddescription[], { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }>;
+  readonly movelearnmethoddescription_aggregate: $Field<movelearnmethoddescription_aggregate, { distinct_on?: readonly movelearnmethoddescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethoddescription_order_by[] | null; where?: movelearnmethoddescription_bool_exp | null }>;
+  readonly movelearnmethodname: $Field<readonly movelearnmethodname[], { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }>;
+  readonly movelearnmethodname_aggregate: $Field<movelearnmethodname_aggregate, { distinct_on?: readonly movelearnmethodname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movelearnmethodname_order_by[] | null; where?: movelearnmethodname_bool_exp | null }>;
+  readonly movemeta: $Field<readonly movemeta[], { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemeta_aggregate: $Field<movemeta_aggregate, { distinct_on?: readonly movemeta_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemeta_order_by[] | null; where?: movemeta_bool_exp | null }>;
+  readonly movemetaailment: $Field<readonly movemetaailment[], { distinct_on?: readonly movemetaailment_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailment_order_by[] | null; where?: movemetaailment_bool_exp | null }>;
+  readonly movemetaailment_aggregate: $Field<movemetaailment_aggregate, { distinct_on?: readonly movemetaailment_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailment_order_by[] | null; where?: movemetaailment_bool_exp | null }>;
+  readonly movemetaailmentname: $Field<readonly movemetaailmentname[], { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }>;
+  readonly movemetaailmentname_aggregate: $Field<movemetaailmentname_aggregate, { distinct_on?: readonly movemetaailmentname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetaailmentname_order_by[] | null; where?: movemetaailmentname_bool_exp | null }>;
+  readonly movemetacategory: $Field<readonly movemetacategory[], { distinct_on?: readonly movemetacategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategory_order_by[] | null; where?: movemetacategory_bool_exp | null }>;
+  readonly movemetacategory_aggregate: $Field<movemetacategory_aggregate, { distinct_on?: readonly movemetacategory_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategory_order_by[] | null; where?: movemetacategory_bool_exp | null }>;
+  readonly movemetacategorydescription: $Field<readonly movemetacategorydescription[], { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }>;
+  readonly movemetacategorydescription_aggregate: $Field<movemetacategorydescription_aggregate, { distinct_on?: readonly movemetacategorydescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetacategorydescription_order_by[] | null; where?: movemetacategorydescription_bool_exp | null }>;
+  readonly movemetastatchange: $Field<readonly movemetastatchange[], { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }>;
+  readonly movemetastatchange_aggregate: $Field<movemetastatchange_aggregate, { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }>;
+  readonly movename: $Field<readonly movename[], { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }>;
+  readonly movename_aggregate: $Field<movename_aggregate, { distinct_on?: readonly movename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movename_order_by[] | null; where?: movename_bool_exp | null }>;
+  readonly movetarget: $Field<readonly movetarget[], { distinct_on?: readonly movetarget_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetarget_order_by[] | null; where?: movetarget_bool_exp | null }>;
+  readonly movetarget_aggregate: $Field<movetarget_aggregate, { distinct_on?: readonly movetarget_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetarget_order_by[] | null; where?: movetarget_bool_exp | null }>;
+  readonly movetargetdescription: $Field<readonly movetargetdescription[], { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }>;
+  readonly movetargetdescription_aggregate: $Field<movetargetdescription_aggregate, { distinct_on?: readonly movetargetdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetdescription_order_by[] | null; where?: movetargetdescription_bool_exp | null }>;
+  readonly movetargetname: $Field<readonly movetargetname[], { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }>;
+  readonly movetargetname_aggregate: $Field<movetargetname_aggregate, { distinct_on?: readonly movetargetname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movetargetname_order_by[] | null; where?: movetargetname_bool_exp | null }>;
+  readonly nature: $Field<readonly nature[], { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly nature_aggregate: $Field<nature_aggregate, { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly naturebattlestylepreference: $Field<readonly naturebattlestylepreference[], { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }>;
+  readonly naturebattlestylepreference_aggregate: $Field<naturebattlestylepreference_aggregate, { distinct_on?: readonly naturebattlestylepreference_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturebattlestylepreference_order_by[] | null; where?: naturebattlestylepreference_bool_exp | null }>;
+  readonly naturename: $Field<readonly naturename[], { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }>;
+  readonly naturename_aggregate: $Field<naturename_aggregate, { distinct_on?: readonly naturename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturename_order_by[] | null; where?: naturename_bool_exp | null }>;
+  readonly naturepokeathlonstat: $Field<readonly naturepokeathlonstat[], { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }>;
+  readonly naturepokeathlonstat_aggregate: $Field<naturepokeathlonstat_aggregate, { distinct_on?: readonly naturepokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly naturepokeathlonstat_order_by[] | null; where?: naturepokeathlonstat_bool_exp | null }>;
+  readonly palpark: $Field<readonly palpark[], { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }>;
+  readonly palpark_aggregate: $Field<palpark_aggregate, { distinct_on?: readonly palpark_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palpark_order_by[] | null; where?: palpark_bool_exp | null }>;
+  readonly palparkarea: $Field<readonly palparkarea[], { distinct_on?: readonly palparkarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkarea_order_by[] | null; where?: palparkarea_bool_exp | null }>;
+  readonly palparkarea_aggregate: $Field<palparkarea_aggregate, { distinct_on?: readonly palparkarea_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkarea_order_by[] | null; where?: palparkarea_bool_exp | null }>;
+  readonly palparkareaname: $Field<readonly palparkareaname[], { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }>;
+  readonly palparkareaname_aggregate: $Field<palparkareaname_aggregate, { distinct_on?: readonly palparkareaname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly palparkareaname_order_by[] | null; where?: palparkareaname_bool_exp | null }>;
+  readonly pokeathlonstat: $Field<readonly pokeathlonstat[], { distinct_on?: readonly pokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstat_order_by[] | null; where?: pokeathlonstat_bool_exp | null }>;
+  readonly pokeathlonstat_aggregate: $Field<pokeathlonstat_aggregate, { distinct_on?: readonly pokeathlonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstat_order_by[] | null; where?: pokeathlonstat_bool_exp | null }>;
+  readonly pokeathlonstatname: $Field<readonly pokeathlonstatname[], { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }>;
+  readonly pokeathlonstatname_aggregate: $Field<pokeathlonstatname_aggregate, { distinct_on?: readonly pokeathlonstatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokeathlonstatname_order_by[] | null; where?: pokeathlonstatname_bool_exp | null }>;
+  readonly pokedex: $Field<readonly pokedex[], { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }>;
+  readonly pokedex_aggregate: $Field<pokedex_aggregate, { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }>;
+  readonly pokedexdescription: $Field<readonly pokedexdescription[], { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }>;
+  readonly pokedexdescription_aggregate: $Field<pokedexdescription_aggregate, { distinct_on?: readonly pokedexdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexdescription_order_by[] | null; where?: pokedexdescription_bool_exp | null }>;
+  readonly pokedexname: $Field<readonly pokedexname[], { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }>;
+  readonly pokedexname_aggregate: $Field<pokedexname_aggregate, { distinct_on?: readonly pokedexname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexname_order_by[] | null; where?: pokedexname_bool_exp | null }>;
+  readonly pokedexversiongroup: $Field<readonly pokedexversiongroup[], { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }>;
+  readonly pokedexversiongroup_aggregate: $Field<pokedexversiongroup_aggregate, { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }>;
+  readonly pokemon: $Field<readonly pokemon[], { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }>;
+  readonly pokemon_aggregate: $Field<pokemon_aggregate, { distinct_on?: readonly pokemon_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemon_order_by[] | null; where?: pokemon_bool_exp | null }>;
+  readonly pokemonability: $Field<readonly pokemonability[], { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }>;
+  readonly pokemonability_aggregate: $Field<pokemonability_aggregate, { distinct_on?: readonly pokemonability_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonability_order_by[] | null; where?: pokemonability_bool_exp | null }>;
+  readonly pokemonabilitypast: $Field<readonly pokemonabilitypast[], { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemonabilitypast_aggregate: $Field<pokemonabilitypast_aggregate, { distinct_on?: readonly pokemonabilitypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonabilitypast_order_by[] | null; where?: pokemonabilitypast_bool_exp | null }>;
+  readonly pokemoncolor: $Field<readonly pokemoncolor[], { distinct_on?: readonly pokemoncolor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolor_order_by[] | null; where?: pokemoncolor_bool_exp | null }>;
+  readonly pokemoncolor_aggregate: $Field<pokemoncolor_aggregate, { distinct_on?: readonly pokemoncolor_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolor_order_by[] | null; where?: pokemoncolor_bool_exp | null }>;
+  readonly pokemoncolorname: $Field<readonly pokemoncolorname[], { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }>;
+  readonly pokemoncolorname_aggregate: $Field<pokemoncolorname_aggregate, { distinct_on?: readonly pokemoncolorname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncolorname_order_by[] | null; where?: pokemoncolorname_bool_exp | null }>;
+  readonly pokemoncries: $Field<readonly pokemoncries[], { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }>;
+  readonly pokemoncries_aggregate: $Field<pokemoncries_aggregate, { distinct_on?: readonly pokemoncries_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemoncries_order_by[] | null; where?: pokemoncries_bool_exp | null }>;
+  readonly pokemondexnumber: $Field<readonly pokemondexnumber[], { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }>;
+  readonly pokemondexnumber_aggregate: $Field<pokemondexnumber_aggregate, { distinct_on?: readonly pokemondexnumber_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemondexnumber_order_by[] | null; where?: pokemondexnumber_bool_exp | null }>;
+  readonly pokemonegggroup: $Field<readonly pokemonegggroup[], { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }>;
+  readonly pokemonegggroup_aggregate: $Field<pokemonegggroup_aggregate, { distinct_on?: readonly pokemonegggroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonegggroup_order_by[] | null; where?: pokemonegggroup_bool_exp | null }>;
+  readonly pokemonevolution: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolution_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonform: $Field<readonly pokemonform[], { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }>;
+  readonly pokemonform_aggregate: $Field<pokemonform_aggregate, { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }>;
+  readonly pokemonformcondition: $Field<readonly pokemonformcondition[], { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformcondition_aggregate: $Field<pokemonformcondition_aggregate, { distinct_on?: readonly pokemonformcondition_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformcondition_order_by[] | null; where?: pokemonformcondition_bool_exp | null }>;
+  readonly pokemonformflavortext: $Field<readonly pokemonformflavortext[], { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemonformflavortext_aggregate: $Field<pokemonformflavortext_aggregate, { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemonformgeneration: $Field<readonly pokemonformgeneration[], { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }>;
+  readonly pokemonformgeneration_aggregate: $Field<pokemonformgeneration_aggregate, { distinct_on?: readonly pokemonformgeneration_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformgeneration_order_by[] | null; where?: pokemonformgeneration_bool_exp | null }>;
+  readonly pokemonformname: $Field<readonly pokemonformname[], { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }>;
+  readonly pokemonformname_aggregate: $Field<pokemonformname_aggregate, { distinct_on?: readonly pokemonformname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformname_order_by[] | null; where?: pokemonformname_bool_exp | null }>;
+  readonly pokemonformsprites: $Field<readonly pokemonformsprites[], { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }>;
+  readonly pokemonformsprites_aggregate: $Field<pokemonformsprites_aggregate, { distinct_on?: readonly pokemonformsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformsprites_order_by[] | null; where?: pokemonformsprites_bool_exp | null }>;
+  readonly pokemonformtrigger: $Field<readonly pokemonformtrigger[], { distinct_on?: readonly pokemonformtrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtrigger_order_by[] | null; where?: pokemonformtrigger_bool_exp | null }>;
+  readonly pokemonformtrigger_aggregate: $Field<pokemonformtrigger_aggregate, { distinct_on?: readonly pokemonformtrigger_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtrigger_order_by[] | null; where?: pokemonformtrigger_bool_exp | null }>;
+  readonly pokemonformtype: $Field<readonly pokemonformtype[], { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }>;
+  readonly pokemonformtype_aggregate: $Field<pokemonformtype_aggregate, { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }>;
+  readonly pokemongameindex: $Field<readonly pokemongameindex[], { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }>;
+  readonly pokemongameindex_aggregate: $Field<pokemongameindex_aggregate, { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }>;
+  readonly pokemonhabitat: $Field<readonly pokemonhabitat[], { distinct_on?: readonly pokemonhabitat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitat_order_by[] | null; where?: pokemonhabitat_bool_exp | null }>;
+  readonly pokemonhabitat_aggregate: $Field<pokemonhabitat_aggregate, { distinct_on?: readonly pokemonhabitat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitat_order_by[] | null; where?: pokemonhabitat_bool_exp | null }>;
+  readonly pokemonhabitatname: $Field<readonly pokemonhabitatname[], { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }>;
+  readonly pokemonhabitatname_aggregate: $Field<pokemonhabitatname_aggregate, { distinct_on?: readonly pokemonhabitatname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonhabitatname_order_by[] | null; where?: pokemonhabitatname_bool_exp | null }>;
+  readonly pokemonitem: $Field<readonly pokemonitem[], { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
+  readonly pokemonitem_aggregate: $Field<pokemonitem_aggregate, { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
+  readonly pokemonmove: $Field<readonly pokemonmove[], { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly pokemonmove_aggregate: $Field<pokemonmove_aggregate, { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly pokemonshape: $Field<readonly pokemonshape[], { distinct_on?: readonly pokemonshape_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshape_order_by[] | null; where?: pokemonshape_bool_exp | null }>;
+  readonly pokemonshape_aggregate: $Field<pokemonshape_aggregate, { distinct_on?: readonly pokemonshape_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshape_order_by[] | null; where?: pokemonshape_bool_exp | null }>;
+  readonly pokemonshapename: $Field<readonly pokemonshapename[], { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }>;
+  readonly pokemonshapename_aggregate: $Field<pokemonshapename_aggregate, { distinct_on?: readonly pokemonshapename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonshapename_order_by[] | null; where?: pokemonshapename_bool_exp | null }>;
+  readonly pokemonspecies: $Field<readonly pokemonspecies[], { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspecies_aggregate: $Field<pokemonspecies_aggregate, { distinct_on?: readonly pokemonspecies_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspecies_order_by[] | null; where?: pokemonspecies_bool_exp | null }>;
+  readonly pokemonspeciesdescription: $Field<readonly pokemonspeciesdescription[], { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }>;
+  readonly pokemonspeciesdescription_aggregate: $Field<pokemonspeciesdescription_aggregate, { distinct_on?: readonly pokemonspeciesdescription_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesdescription_order_by[] | null; where?: pokemonspeciesdescription_bool_exp | null }>;
+  readonly pokemonspeciesflavortext: $Field<readonly pokemonspeciesflavortext[], { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
+  readonly pokemonspeciesflavortext_aggregate: $Field<pokemonspeciesflavortext_aggregate, { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
+  readonly pokemonspeciesname: $Field<readonly pokemonspeciesname[], { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }>;
+  readonly pokemonspeciesname_aggregate: $Field<pokemonspeciesname_aggregate, { distinct_on?: readonly pokemonspeciesname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesname_order_by[] | null; where?: pokemonspeciesname_bool_exp | null }>;
+  readonly pokemonsprites: $Field<readonly pokemonsprites[], { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }>;
+  readonly pokemonsprites_aggregate: $Field<pokemonsprites_aggregate, { distinct_on?: readonly pokemonsprites_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonsprites_order_by[] | null; where?: pokemonsprites_bool_exp | null }>;
+  readonly pokemonstat: $Field<readonly pokemonstat[], { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }>;
+  readonly pokemonstat_aggregate: $Field<pokemonstat_aggregate, { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }>;
+  readonly pokemonstatpast: $Field<readonly pokemonstatpast[], { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemonstatpast_aggregate: $Field<pokemonstatpast_aggregate, { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemontype: $Field<readonly pokemontype[], { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }>;
+  readonly pokemontype_aggregate: $Field<pokemontype_aggregate, { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }>;
+  readonly pokemontypepast: $Field<readonly pokemontypepast[], { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
+  readonly pokemontypepast_aggregate: $Field<pokemontypepast_aggregate, { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
+  readonly region: $Field<readonly region[], { distinct_on?: readonly region_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly region_order_by[] | null; where?: region_bool_exp | null }>;
+  readonly region_aggregate: $Field<region_aggregate, { distinct_on?: readonly region_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly region_order_by[] | null; where?: region_bool_exp | null }>;
+  readonly regionname: $Field<readonly regionname[], { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }>;
+  readonly regionname_aggregate: $Field<regionname_aggregate, { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }>;
+  readonly stat: $Field<readonly stat[], { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }>;
+  readonly stat_aggregate: $Field<stat_aggregate, { distinct_on?: readonly stat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly stat_order_by[] | null; where?: stat_bool_exp | null }>;
+  readonly statname: $Field<readonly statname[], { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }>;
+  readonly statname_aggregate: $Field<statname_aggregate, { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }>;
+  readonly supercontestcombo: $Field<readonly supercontestcombo[], { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }>;
+  readonly supercontestcombo_aggregate: $Field<supercontestcombo_aggregate, { distinct_on?: readonly supercontestcombo_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontestcombo_order_by[] | null; where?: supercontestcombo_bool_exp | null }>;
+  readonly supercontesteffect: $Field<readonly supercontesteffect[], { distinct_on?: readonly supercontesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffect_order_by[] | null; where?: supercontesteffect_bool_exp | null }>;
+  readonly supercontesteffect_aggregate: $Field<supercontesteffect_aggregate, { distinct_on?: readonly supercontesteffect_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffect_order_by[] | null; where?: supercontesteffect_bool_exp | null }>;
+  readonly supercontesteffectflavortext: $Field<readonly supercontesteffectflavortext[], { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }>;
+  readonly supercontesteffectflavortext_aggregate: $Field<supercontesteffectflavortext_aggregate, { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }>;
+  readonly type: $Field<readonly type[], { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }>;
+  readonly type_aggregate: $Field<type_aggregate, { distinct_on?: readonly type_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly type_order_by[] | null; where?: type_bool_exp | null }>;
+  readonly typeefficacy: $Field<readonly typeefficacy[], { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }>;
+  readonly typeefficacy_aggregate: $Field<typeefficacy_aggregate, { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }>;
+  readonly typeefficacypast: $Field<readonly typeefficacypast[], { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly typeefficacypast_aggregate: $Field<typeefficacypast_aggregate, { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly typegameindex: $Field<readonly typegameindex[], { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }>;
+  readonly typegameindex_aggregate: $Field<typegameindex_aggregate, { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }>;
+  readonly typename: $Field<readonly typename[], { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }>;
+  readonly typename_aggregate: $Field<typename_aggregate, { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }>;
+  readonly version: $Field<readonly version[], { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }>;
+  readonly version_aggregate: $Field<version_aggregate, { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }>;
+  readonly versiongroup: $Field<readonly versiongroup[], { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }>;
+  readonly versiongroup_aggregate: $Field<versiongroup_aggregate, { distinct_on?: readonly versiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroup_order_by[] | null; where?: versiongroup_bool_exp | null }>;
+  readonly versiongroupmovelearnmethod: $Field<readonly versiongroupmovelearnmethod[], { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }>;
+  readonly versiongroupmovelearnmethod_aggregate: $Field<versiongroupmovelearnmethod_aggregate, { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }>;
+  readonly versiongroupregion: $Field<readonly versiongroupregion[], { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }>;
+  readonly versiongroupregion_aggregate: $Field<versiongroupregion_aggregate, { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }>;
+  readonly versionname: $Field<readonly versionname[], { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }>;
+  readonly versionname_aggregate: $Field<versionname_aggregate, { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }>;
 }
 
 export interface region {
   readonly __typename: 'region';
   readonly generation: generation | null;
-  generations(args?: { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }): readonly generation[];
-  generations_aggregate(args?: { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }): generation_aggregate;
+  readonly generations: $Field<readonly generation[], { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }>;
+  readonly generations_aggregate: $Field<generation_aggregate, { distinct_on?: readonly generation_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly generation_order_by[] | null; where?: generation_bool_exp | null }>;
   readonly id: number;
-  locations(args?: { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }): readonly location[];
-  locations_aggregate(args?: { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }): location_aggregate;
+  readonly locations: $Field<readonly location[], { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }>;
+  readonly locations_aggregate: $Field<location_aggregate, { distinct_on?: readonly location_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly location_order_by[] | null; where?: location_bool_exp | null }>;
   readonly name: string;
-  pokedexes(args?: { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }): readonly pokedex[];
-  pokedexes_aggregate(args?: { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }): pokedex_aggregate;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  regionnames(args?: { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }): readonly regionname[];
-  regionnames_aggregate(args?: { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }): regionname_aggregate;
-  versiongroupregions(args?: { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }): readonly versiongroupregion[];
-  versiongroupregions_aggregate(args?: { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }): versiongroupregion_aggregate;
+  readonly pokedexes: $Field<readonly pokedex[], { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }>;
+  readonly pokedexes_aggregate: $Field<pokedex_aggregate, { distinct_on?: readonly pokedex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedex_order_by[] | null; where?: pokedex_bool_exp | null }>;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly regionnames: $Field<readonly regionname[], { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }>;
+  readonly regionnames_aggregate: $Field<regionname_aggregate, { distinct_on?: readonly regionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly regionname_order_by[] | null; where?: regionname_bool_exp | null }>;
+  readonly versiongroupregions: $Field<readonly versiongroupregion[], { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }>;
+  readonly versiongroupregions_aggregate: $Field<versiongroupregion_aggregate, { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }>;
 }
 
 export interface region_aggregate {
@@ -32503,7 +32503,7 @@ export interface region_aggregate {
 export interface region_aggregate_fields {
   readonly __typename: 'region_aggregate_fields';
   readonly avg: region_avg_fields | null;
-  count(args?: { columns?: readonly region_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly region_select_column[] | null; distinct?: boolean | null }>;
   readonly max: region_max_fields | null;
   readonly min: region_min_fields | null;
   readonly stddev: region_stddev_fields | null;
@@ -32632,7 +32632,7 @@ export interface regionname_aggregate_bool_exp_count {
 export interface regionname_aggregate_fields {
   readonly __typename: 'regionname_aggregate_fields';
   readonly avg: regionname_avg_fields | null;
-  count(args?: { columns?: readonly regionname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly regionname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: regionname_max_fields | null;
   readonly min: regionname_min_fields | null;
   readonly stddev: regionname_stddev_fields | null;
@@ -32829,26 +32829,26 @@ export interface smallint_comparison_exp {
 
 export interface stat {
   readonly __typename: 'stat';
-  NaturesByIncreasedStatId(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): readonly nature[];
-  NaturesByIncreasedStatId_aggregate(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): nature_aggregate;
-  characteristics(args?: { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }): readonly characteristic[];
-  characteristics_aggregate(args?: { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }): characteristic_aggregate;
+  readonly NaturesByIncreasedStatId: $Field<readonly nature[], { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly NaturesByIncreasedStatId_aggregate: $Field<nature_aggregate, { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly characteristics: $Field<readonly characteristic[], { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }>;
+  readonly characteristics_aggregate: $Field<characteristic_aggregate, { distinct_on?: readonly characteristic_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly characteristic_order_by[] | null; where?: characteristic_bool_exp | null }>;
   readonly game_index: number;
   readonly id: number;
   readonly is_battle_only: boolean;
   readonly move_damage_class_id: number | null;
   readonly movedamageclass: movedamageclass | null;
-  movemetastatchanges(args?: { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }): readonly movemetastatchange[];
-  movemetastatchanges_aggregate(args?: { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }): movemetastatchange_aggregate;
+  readonly movemetastatchanges: $Field<readonly movemetastatchange[], { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }>;
+  readonly movemetastatchanges_aggregate: $Field<movemetastatchange_aggregate, { distinct_on?: readonly movemetastatchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movemetastatchange_order_by[] | null; where?: movemetastatchange_bool_exp | null }>;
   readonly name: string;
-  natures(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): readonly nature[];
-  natures_aggregate(args?: { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }): nature_aggregate;
-  pokemonstatpasts(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): readonly pokemonstatpast[];
-  pokemonstatpasts_aggregate(args?: { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }): pokemonstatpast_aggregate;
-  pokemonstats(args?: { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }): readonly pokemonstat[];
-  pokemonstats_aggregate(args?: { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }): pokemonstat_aggregate;
-  statnames(args?: { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }): readonly statname[];
-  statnames_aggregate(args?: { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }): statname_aggregate;
+  readonly natures: $Field<readonly nature[], { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly natures_aggregate: $Field<nature_aggregate, { distinct_on?: readonly nature_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly nature_order_by[] | null; where?: nature_bool_exp | null }>;
+  readonly pokemonstatpasts: $Field<readonly pokemonstatpast[], { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemonstatpasts_aggregate: $Field<pokemonstatpast_aggregate, { distinct_on?: readonly pokemonstatpast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstatpast_order_by[] | null; where?: pokemonstatpast_bool_exp | null }>;
+  readonly pokemonstats: $Field<readonly pokemonstat[], { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }>;
+  readonly pokemonstats_aggregate: $Field<pokemonstat_aggregate, { distinct_on?: readonly pokemonstat_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonstat_order_by[] | null; where?: pokemonstat_bool_exp | null }>;
+  readonly statnames: $Field<readonly statname[], { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }>;
+  readonly statnames_aggregate: $Field<statname_aggregate, { distinct_on?: readonly statname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly statname_order_by[] | null; where?: statname_bool_exp | null }>;
 }
 
 export interface stat_aggregate {
@@ -32887,7 +32887,7 @@ export interface stat_aggregate_bool_exp_count {
 export interface stat_aggregate_fields {
   readonly __typename: 'stat_aggregate_fields';
   readonly avg: stat_avg_fields | null;
-  count(args?: { columns?: readonly stat_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly stat_select_column[] | null; distinct?: boolean | null }>;
   readonly max: stat_max_fields | null;
   readonly min: stat_min_fields | null;
   readonly stddev: stat_stddev_fields | null;
@@ -33125,7 +33125,7 @@ export interface statname_aggregate_bool_exp_count {
 export interface statname_aggregate_fields {
   readonly __typename: 'statname_aggregate_fields';
   readonly avg: statname_avg_fields | null;
-  count(args?: { columns?: readonly statname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly statname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: statname_max_fields | null;
   readonly min: statname_min_fields | null;
   readonly stddev: statname_stddev_fields | null;
@@ -33332,8 +33332,8 @@ export interface String_comparison_exp {
 
 export interface subscription_root {
   readonly __typename: 'subscription_root';
-  itemprice(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): readonly itemprice[];
-  itemprice_aggregate(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): itemprice_aggregate;
+  readonly itemprice: $Field<readonly itemprice[], { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
+  readonly itemprice_aggregate: $Field<itemprice_aggregate, { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
   itemprice_by_pk(args: { id: number }): itemprice | null;
   itemprice_stream(args: { batch_size: number; cursor: readonly (itemprice_stream_cursor_input | null)[]; where?: itemprice_bool_exp | null }): readonly itemprice[];
 }
@@ -33367,7 +33367,7 @@ export interface supercontestcombo_aggregate_bool_exp_count {
 export interface supercontestcombo_aggregate_fields {
   readonly __typename: 'supercontestcombo_aggregate_fields';
   readonly avg: supercontestcombo_avg_fields | null;
-  count(args?: { columns?: readonly supercontestcombo_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly supercontestcombo_select_column[] | null; distinct?: boolean | null }>;
   readonly max: supercontestcombo_max_fields | null;
   readonly min: supercontestcombo_min_fields | null;
   readonly stddev: supercontestcombo_stddev_fields | null;
@@ -33548,10 +33548,10 @@ export interface supercontesteffect {
   readonly __typename: 'supercontesteffect';
   readonly appeal: number;
   readonly id: number;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
-  supercontesteffectflavortexts(args?: { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }): readonly supercontesteffectflavortext[];
-  supercontesteffectflavortexts_aggregate(args?: { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }): supercontesteffectflavortext_aggregate;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly supercontesteffectflavortexts: $Field<readonly supercontesteffectflavortext[], { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }>;
+  readonly supercontesteffectflavortexts_aggregate: $Field<supercontesteffectflavortext_aggregate, { distinct_on?: readonly supercontesteffectflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly supercontesteffectflavortext_order_by[] | null; where?: supercontesteffectflavortext_bool_exp | null }>;
 }
 
 export interface supercontesteffect_aggregate {
@@ -33563,7 +33563,7 @@ export interface supercontesteffect_aggregate {
 export interface supercontesteffect_aggregate_fields {
   readonly __typename: 'supercontesteffect_aggregate_fields';
   readonly avg: supercontesteffect_avg_fields | null;
-  count(args?: { columns?: readonly supercontesteffect_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly supercontesteffect_select_column[] | null; distinct?: boolean | null }>;
   readonly max: supercontesteffect_max_fields | null;
   readonly min: supercontesteffect_min_fields | null;
   readonly stddev: supercontesteffect_stddev_fields | null;
@@ -33686,7 +33686,7 @@ export interface supercontesteffectflavortext_aggregate_bool_exp_count {
 export interface supercontesteffectflavortext_aggregate_fields {
   readonly __typename: 'supercontesteffectflavortext_aggregate_fields';
   readonly avg: supercontesteffectflavortext_avg_fields | null;
-  count(args?: { columns?: readonly supercontesteffectflavortext_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly supercontesteffectflavortext_select_column[] | null; distinct?: boolean | null }>;
   readonly max: supercontesteffectflavortext_max_fields | null;
   readonly min: supercontesteffectflavortext_min_fields | null;
   readonly stddev: supercontesteffectflavortext_stddev_fields | null;
@@ -33871,40 +33871,40 @@ export interface supercontesteffectflavortext_variance_order_by {
 
 export interface type {
   readonly __typename: 'type';
-  PokemonevolutionsByPartyTypeId(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  PokemonevolutionsByPartyTypeId_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  TypeefficaciesByTargetTypeId(args?: { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }): readonly typeefficacy[];
-  TypeefficaciesByTargetTypeId_aggregate(args?: { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }): typeefficacy_aggregate;
-  TypeefficacypastsByTargetTypeId(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): readonly typeefficacypast[];
-  TypeefficacypastsByTargetTypeId_aggregate(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): typeefficacypast_aggregate;
-  berries(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): readonly berry[];
-  berries_aggregate(args?: { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }): berry_aggregate;
+  readonly PokemonevolutionsByPartyTypeId: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly PokemonevolutionsByPartyTypeId_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly TypeefficaciesByTargetTypeId: $Field<readonly typeefficacy[], { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }>;
+  readonly TypeefficaciesByTargetTypeId_aggregate: $Field<typeefficacy_aggregate, { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }>;
+  readonly TypeefficacypastsByTargetTypeId: $Field<readonly typeefficacypast[], { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly TypeefficacypastsByTargetTypeId_aggregate: $Field<typeefficacypast_aggregate, { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly berries: $Field<readonly berry[], { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
+  readonly berries_aggregate: $Field<berry_aggregate, { distinct_on?: readonly berry_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly berry_order_by[] | null; where?: berry_bool_exp | null }>;
   readonly generation: generation | null;
   readonly generation_id: number | null;
   readonly id: number;
   readonly move_damage_class_id: number | null;
-  movechanges(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): readonly movechange[];
-  movechanges_aggregate(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): movechange_aggregate;
+  readonly movechanges: $Field<readonly movechange[], { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly movechanges_aggregate: $Field<movechange_aggregate, { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
   readonly movedamageclass: movedamageclass | null;
-  moves(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): readonly move[];
-  moves_aggregate(args?: { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }): move_aggregate;
+  readonly moves: $Field<readonly move[], { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
+  readonly moves_aggregate: $Field<move_aggregate, { distinct_on?: readonly move_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly move_order_by[] | null; where?: move_bool_exp | null }>;
   readonly name: string;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  pokemonformtypes(args?: { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }): readonly pokemonformtype[];
-  pokemonformtypes_aggregate(args?: { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }): pokemonformtype_aggregate;
-  pokemontypepasts(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): readonly pokemontypepast[];
-  pokemontypepasts_aggregate(args?: { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }): pokemontypepast_aggregate;
-  pokemontypes(args?: { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }): readonly pokemontype[];
-  pokemontypes_aggregate(args?: { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }): pokemontype_aggregate;
-  typeefficacies(args?: { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }): readonly typeefficacy[];
-  typeefficacies_aggregate(args?: { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }): typeefficacy_aggregate;
-  typeefficacypasts(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): readonly typeefficacypast[];
-  typeefficacypasts_aggregate(args?: { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }): typeefficacypast_aggregate;
-  typegameindices(args?: { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }): readonly typegameindex[];
-  typegameindices_aggregate(args?: { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }): typegameindex_aggregate;
-  typenames(args?: { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }): readonly typename[];
-  typenames_aggregate(args?: { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }): typename_aggregate;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonformtypes: $Field<readonly pokemonformtype[], { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }>;
+  readonly pokemonformtypes_aggregate: $Field<pokemonformtype_aggregate, { distinct_on?: readonly pokemonformtype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformtype_order_by[] | null; where?: pokemonformtype_bool_exp | null }>;
+  readonly pokemontypepasts: $Field<readonly pokemontypepast[], { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
+  readonly pokemontypepasts_aggregate: $Field<pokemontypepast_aggregate, { distinct_on?: readonly pokemontypepast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontypepast_order_by[] | null; where?: pokemontypepast_bool_exp | null }>;
+  readonly pokemontypes: $Field<readonly pokemontype[], { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }>;
+  readonly pokemontypes_aggregate: $Field<pokemontype_aggregate, { distinct_on?: readonly pokemontype_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemontype_order_by[] | null; where?: pokemontype_bool_exp | null }>;
+  readonly typeefficacies: $Field<readonly typeefficacy[], { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }>;
+  readonly typeefficacies_aggregate: $Field<typeefficacy_aggregate, { distinct_on?: readonly typeefficacy_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacy_order_by[] | null; where?: typeefficacy_bool_exp | null }>;
+  readonly typeefficacypasts: $Field<readonly typeefficacypast[], { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly typeefficacypasts_aggregate: $Field<typeefficacypast_aggregate, { distinct_on?: readonly typeefficacypast_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typeefficacypast_order_by[] | null; where?: typeefficacypast_bool_exp | null }>;
+  readonly typegameindices: $Field<readonly typegameindex[], { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }>;
+  readonly typegameindices_aggregate: $Field<typegameindex_aggregate, { distinct_on?: readonly typegameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typegameindex_order_by[] | null; where?: typegameindex_bool_exp | null }>;
+  readonly typenames: $Field<readonly typename[], { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }>;
+  readonly typenames_aggregate: $Field<typename_aggregate, { distinct_on?: readonly typename_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly typename_order_by[] | null; where?: typename_bool_exp | null }>;
 }
 
 export interface type_aggregate {
@@ -33927,7 +33927,7 @@ export interface type_aggregate_bool_exp_count {
 export interface type_aggregate_fields {
   readonly __typename: 'type_aggregate_fields';
   readonly avg: type_avg_fields | null;
-  count(args?: { columns?: readonly type_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly type_select_column[] | null; distinct?: boolean | null }>;
   readonly max: type_max_fields | null;
   readonly min: type_min_fields | null;
   readonly stddev: type_stddev_fields | null;
@@ -34182,7 +34182,7 @@ export interface typeefficacy_aggregate_bool_exp_count {
 export interface typeefficacy_aggregate_fields {
   readonly __typename: 'typeefficacy_aggregate_fields';
   readonly avg: typeefficacy_avg_fields | null;
-  count(args?: { columns?: readonly typeefficacy_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly typeefficacy_select_column[] | null; distinct?: boolean | null }>;
   readonly max: typeefficacy_max_fields | null;
   readonly min: typeefficacy_min_fields | null;
   readonly stddev: typeefficacy_stddev_fields | null;
@@ -34413,7 +34413,7 @@ export interface typeefficacypast_aggregate_bool_exp_count {
 export interface typeefficacypast_aggregate_fields {
   readonly __typename: 'typeefficacypast_aggregate_fields';
   readonly avg: typeefficacypast_avg_fields | null;
-  count(args?: { columns?: readonly typeefficacypast_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly typeefficacypast_select_column[] | null; distinct?: boolean | null }>;
   readonly max: typeefficacypast_max_fields | null;
   readonly min: typeefficacypast_min_fields | null;
   readonly stddev: typeefficacypast_stddev_fields | null;
@@ -34666,7 +34666,7 @@ export interface typegameindex_aggregate_bool_exp_count {
 export interface typegameindex_aggregate_fields {
   readonly __typename: 'typegameindex_aggregate_fields';
   readonly avg: typegameindex_avg_fields | null;
-  count(args?: { columns?: readonly typegameindex_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly typegameindex_select_column[] | null; distinct?: boolean | null }>;
   readonly max: typegameindex_max_fields | null;
   readonly min: typegameindex_min_fields | null;
   readonly stddev: typegameindex_stddev_fields | null;
@@ -34895,7 +34895,7 @@ export interface typename_aggregate_bool_exp_count {
 export interface typename_aggregate_fields {
   readonly __typename: 'typename_aggregate_fields';
   readonly avg: typename_avg_fields | null;
-  count(args?: { columns?: readonly typename_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly typename_select_column[] | null; distinct?: boolean | null }>;
   readonly max: typename_max_fields | null;
   readonly min: typename_min_fields | null;
   readonly stddev: typename_stddev_fields | null;
@@ -35080,24 +35080,24 @@ export interface typename_variance_order_by {
 
 export interface version {
   readonly __typename: 'version';
-  encounters(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): readonly encounter[];
-  encounters_aggregate(args?: { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }): encounter_aggregate;
+  readonly encounters: $Field<readonly encounter[], { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
+  readonly encounters_aggregate: $Field<encounter_aggregate, { distinct_on?: readonly encounter_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounter_order_by[] | null; where?: encounter_bool_exp | null }>;
   readonly id: number;
-  locationareaencounterrates(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): readonly locationareaencounterrate[];
-  locationareaencounterrates_aggregate(args?: { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }): locationareaencounterrate_aggregate;
+  readonly locationareaencounterrates: $Field<readonly locationareaencounterrate[], { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
+  readonly locationareaencounterrates_aggregate: $Field<locationareaencounterrate_aggregate, { distinct_on?: readonly locationareaencounterrate_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly locationareaencounterrate_order_by[] | null; where?: locationareaencounterrate_bool_exp | null }>;
   readonly name: string;
-  pokemonformflavortexts(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): readonly pokemonformflavortext[];
-  pokemonformflavortexts_aggregate(args?: { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }): pokemonformflavortext_aggregate;
-  pokemongameindices(args?: { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }): readonly pokemongameindex[];
-  pokemongameindices_aggregate(args?: { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }): pokemongameindex_aggregate;
-  pokemonitems(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): readonly pokemonitem[];
-  pokemonitems_aggregate(args?: { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }): pokemonitem_aggregate;
-  pokemonspeciesflavortexts(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): readonly pokemonspeciesflavortext[];
-  pokemonspeciesflavortexts_aggregate(args?: { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }): pokemonspeciesflavortext_aggregate;
+  readonly pokemonformflavortexts: $Field<readonly pokemonformflavortext[], { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemonformflavortexts_aggregate: $Field<pokemonformflavortext_aggregate, { distinct_on?: readonly pokemonformflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonformflavortext_order_by[] | null; where?: pokemonformflavortext_bool_exp | null }>;
+  readonly pokemongameindices: $Field<readonly pokemongameindex[], { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }>;
+  readonly pokemongameindices_aggregate: $Field<pokemongameindex_aggregate, { distinct_on?: readonly pokemongameindex_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemongameindex_order_by[] | null; where?: pokemongameindex_bool_exp | null }>;
+  readonly pokemonitems: $Field<readonly pokemonitem[], { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
+  readonly pokemonitems_aggregate: $Field<pokemonitem_aggregate, { distinct_on?: readonly pokemonitem_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonitem_order_by[] | null; where?: pokemonitem_bool_exp | null }>;
+  readonly pokemonspeciesflavortexts: $Field<readonly pokemonspeciesflavortext[], { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
+  readonly pokemonspeciesflavortexts_aggregate: $Field<pokemonspeciesflavortext_aggregate, { distinct_on?: readonly pokemonspeciesflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonspeciesflavortext_order_by[] | null; where?: pokemonspeciesflavortext_bool_exp | null }>;
   readonly version_group_id: number | null;
   readonly versiongroup: versiongroup | null;
-  versionnames(args?: { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }): readonly versionname[];
-  versionnames_aggregate(args?: { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }): versionname_aggregate;
+  readonly versionnames: $Field<readonly versionname[], { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }>;
+  readonly versionnames_aggregate: $Field<versionname_aggregate, { distinct_on?: readonly versionname_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versionname_order_by[] | null; where?: versionname_bool_exp | null }>;
 }
 
 export interface version_aggregate {
@@ -35120,7 +35120,7 @@ export interface version_aggregate_bool_exp_count {
 export interface version_aggregate_fields {
   readonly __typename: 'version_aggregate_fields';
   readonly avg: version_avg_fields | null;
-  count(args?: { columns?: readonly version_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly version_select_column[] | null; distinct?: boolean | null }>;
   readonly max: version_max_fields | null;
   readonly min: version_min_fields | null;
   readonly stddev: version_stddev_fields | null;
@@ -35302,45 +35302,45 @@ export interface version_variance_order_by {
 
 export interface versiongroup {
   readonly __typename: 'versiongroup';
-  abilitychanges(args?: { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }): readonly abilitychange[];
-  abilitychanges_aggregate(args?: { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }): abilitychange_aggregate;
-  abilityflavortexts(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): readonly abilityflavortext[];
-  abilityflavortexts_aggregate(args?: { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }): abilityflavortext_aggregate;
-  encounterslots(args?: { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }): readonly encounterslot[];
-  encounterslots_aggregate(args?: { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }): encounterslot_aggregate;
-  evolutionvariables(args?: { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }): readonly evolutionvariable[];
-  evolutionvariables_aggregate(args?: { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }): evolutionvariable_aggregate;
+  readonly abilitychanges: $Field<readonly abilitychange[], { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }>;
+  readonly abilitychanges_aggregate: $Field<abilitychange_aggregate, { distinct_on?: readonly abilitychange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilitychange_order_by[] | null; where?: abilitychange_bool_exp | null }>;
+  readonly abilityflavortexts: $Field<readonly abilityflavortext[], { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly abilityflavortexts_aggregate: $Field<abilityflavortext_aggregate, { distinct_on?: readonly abilityflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly abilityflavortext_order_by[] | null; where?: abilityflavortext_bool_exp | null }>;
+  readonly encounterslots: $Field<readonly encounterslot[], { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }>;
+  readonly encounterslots_aggregate: $Field<encounterslot_aggregate, { distinct_on?: readonly encounterslot_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly encounterslot_order_by[] | null; where?: encounterslot_bool_exp | null }>;
+  readonly evolutionvariables: $Field<readonly evolutionvariable[], { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }>;
+  readonly evolutionvariables_aggregate: $Field<evolutionvariable_aggregate, { distinct_on?: readonly evolutionvariable_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly evolutionvariable_order_by[] | null; where?: evolutionvariable_bool_exp | null }>;
   readonly generation: generation | null;
   readonly generation_id: number | null;
   readonly id: number;
-  itemflavortexts(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): readonly itemflavortext[];
-  itemflavortexts_aggregate(args?: { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }): itemflavortext_aggregate;
-  itemprices(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): readonly itemprice[];
-  itemprices_aggregate(args?: { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }): itemprice_aggregate;
-  machines(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): readonly machine[];
-  machines_aggregate(args?: { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }): machine_aggregate;
-  movechanges(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): readonly movechange[];
-  movechanges_aggregate(args?: { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }): movechange_aggregate;
-  moveeffectchanges(args?: { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }): readonly moveeffectchange[];
-  moveeffectchanges_aggregate(args?: { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }): moveeffectchange_aggregate;
-  moveflavortexts(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): readonly moveflavortext[];
-  moveflavortexts_aggregate(args?: { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }): moveflavortext_aggregate;
+  readonly itemflavortexts: $Field<readonly itemflavortext[], { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
+  readonly itemflavortexts_aggregate: $Field<itemflavortext_aggregate, { distinct_on?: readonly itemflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemflavortext_order_by[] | null; where?: itemflavortext_bool_exp | null }>;
+  readonly itemprices: $Field<readonly itemprice[], { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
+  readonly itemprices_aggregate: $Field<itemprice_aggregate, { distinct_on?: readonly itemprice_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly itemprice_order_by[] | null; where?: itemprice_bool_exp | null }>;
+  readonly machines: $Field<readonly machine[], { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
+  readonly machines_aggregate: $Field<machine_aggregate, { distinct_on?: readonly machine_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly machine_order_by[] | null; where?: machine_bool_exp | null }>;
+  readonly movechanges: $Field<readonly movechange[], { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly movechanges_aggregate: $Field<movechange_aggregate, { distinct_on?: readonly movechange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly movechange_order_by[] | null; where?: movechange_bool_exp | null }>;
+  readonly moveeffectchanges: $Field<readonly moveeffectchange[], { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }>;
+  readonly moveeffectchanges_aggregate: $Field<moveeffectchange_aggregate, { distinct_on?: readonly moveeffectchange_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveeffectchange_order_by[] | null; where?: moveeffectchange_bool_exp | null }>;
+  readonly moveflavortexts: $Field<readonly moveflavortext[], { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
+  readonly moveflavortexts_aggregate: $Field<moveflavortext_aggregate, { distinct_on?: readonly moveflavortext_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly moveflavortext_order_by[] | null; where?: moveflavortext_bool_exp | null }>;
   readonly name: string;
   readonly order: number | null;
-  pokedexversiongroups(args?: { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }): readonly pokedexversiongroup[];
-  pokedexversiongroups_aggregate(args?: { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }): pokedexversiongroup_aggregate;
-  pokemonevolutions(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): readonly pokemonevolution[];
-  pokemonevolutions_aggregate(args?: { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }): pokemonevolution_aggregate;
-  pokemonforms(args?: { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }): readonly pokemonform[];
-  pokemonforms_aggregate(args?: { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }): pokemonform_aggregate;
-  pokemonmoves(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): readonly pokemonmove[];
-  pokemonmoves_aggregate(args?: { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }): pokemonmove_aggregate;
-  versiongroupmovelearnmethods(args?: { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }): readonly versiongroupmovelearnmethod[];
-  versiongroupmovelearnmethods_aggregate(args?: { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }): versiongroupmovelearnmethod_aggregate;
-  versiongroupregions(args?: { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }): readonly versiongroupregion[];
-  versiongroupregions_aggregate(args?: { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }): versiongroupregion_aggregate;
-  versions(args?: { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }): readonly version[];
-  versions_aggregate(args?: { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }): version_aggregate;
+  readonly pokedexversiongroups: $Field<readonly pokedexversiongroup[], { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }>;
+  readonly pokedexversiongroups_aggregate: $Field<pokedexversiongroup_aggregate, { distinct_on?: readonly pokedexversiongroup_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokedexversiongroup_order_by[] | null; where?: pokedexversiongroup_bool_exp | null }>;
+  readonly pokemonevolutions: $Field<readonly pokemonevolution[], { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonevolutions_aggregate: $Field<pokemonevolution_aggregate, { distinct_on?: readonly pokemonevolution_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonevolution_order_by[] | null; where?: pokemonevolution_bool_exp | null }>;
+  readonly pokemonforms: $Field<readonly pokemonform[], { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }>;
+  readonly pokemonforms_aggregate: $Field<pokemonform_aggregate, { distinct_on?: readonly pokemonform_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonform_order_by[] | null; where?: pokemonform_bool_exp | null }>;
+  readonly pokemonmoves: $Field<readonly pokemonmove[], { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly pokemonmoves_aggregate: $Field<pokemonmove_aggregate, { distinct_on?: readonly pokemonmove_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly pokemonmove_order_by[] | null; where?: pokemonmove_bool_exp | null }>;
+  readonly versiongroupmovelearnmethods: $Field<readonly versiongroupmovelearnmethod[], { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }>;
+  readonly versiongroupmovelearnmethods_aggregate: $Field<versiongroupmovelearnmethod_aggregate, { distinct_on?: readonly versiongroupmovelearnmethod_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupmovelearnmethod_order_by[] | null; where?: versiongroupmovelearnmethod_bool_exp | null }>;
+  readonly versiongroupregions: $Field<readonly versiongroupregion[], { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }>;
+  readonly versiongroupregions_aggregate: $Field<versiongroupregion_aggregate, { distinct_on?: readonly versiongroupregion_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly versiongroupregion_order_by[] | null; where?: versiongroupregion_bool_exp | null }>;
+  readonly versions: $Field<readonly version[], { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }>;
+  readonly versions_aggregate: $Field<version_aggregate, { distinct_on?: readonly version_select_column[] | null; limit?: number | null; offset?: number | null; order_by?: readonly version_order_by[] | null; where?: version_bool_exp | null }>;
 }
 
 export interface versiongroup_aggregate {
@@ -35363,7 +35363,7 @@ export interface versiongroup_aggregate_bool_exp_count {
 export interface versiongroup_aggregate_fields {
   readonly __typename: 'versiongroup_aggregate_fields';
   readonly avg: versiongroup_avg_fields | null;
-  count(args?: { columns?: readonly versiongroup_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly versiongroup_select_column[] | null; distinct?: boolean | null }>;
   readonly max: versiongroup_max_fields | null;
   readonly min: versiongroup_min_fields | null;
   readonly stddev: versiongroup_stddev_fields | null;
@@ -35624,7 +35624,7 @@ export interface versiongroupmovelearnmethod_aggregate_bool_exp_count {
 export interface versiongroupmovelearnmethod_aggregate_fields {
   readonly __typename: 'versiongroupmovelearnmethod_aggregate_fields';
   readonly avg: versiongroupmovelearnmethod_avg_fields | null;
-  count(args?: { columns?: readonly versiongroupmovelearnmethod_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly versiongroupmovelearnmethod_select_column[] | null; distinct?: boolean | null }>;
   readonly max: versiongroupmovelearnmethod_max_fields | null;
   readonly min: versiongroupmovelearnmethod_min_fields | null;
   readonly stddev: versiongroupmovelearnmethod_stddev_fields | null;
@@ -35830,7 +35830,7 @@ export interface versiongroupregion_aggregate_bool_exp_count {
 export interface versiongroupregion_aggregate_fields {
   readonly __typename: 'versiongroupregion_aggregate_fields';
   readonly avg: versiongroupregion_avg_fields | null;
-  count(args?: { columns?: readonly versiongroupregion_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly versiongroupregion_select_column[] | null; distinct?: boolean | null }>;
   readonly max: versiongroupregion_max_fields | null;
   readonly min: versiongroupregion_min_fields | null;
   readonly stddev: versiongroupregion_stddev_fields | null;
@@ -36037,7 +36037,7 @@ export interface versionname_aggregate_bool_exp_count {
 export interface versionname_aggregate_fields {
   readonly __typename: 'versionname_aggregate_fields';
   readonly avg: versionname_avg_fields | null;
-  count(args?: { columns?: readonly versionname_select_column[] | null; distinct?: boolean | null }): number;
+  readonly count: $Field<number, { columns?: readonly versionname_select_column[] | null; distinct?: boolean | null }>;
   readonly max: versionname_max_fields | null;
   readonly min: versionname_min_fields | null;
   readonly stddev: versionname_stddev_fields | null;
@@ -36219,6 +36219,9 @@ export interface versionname_variance_order_by {
   readonly language_id?: order_by | null;
   readonly version_id?: order_by | null;
 }
+
+/** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */
+type $Field<T, Args> = T & ((args?: Args) => T);
 
 /**
  * Starts a query. Read fields off the returned object like plain data: the nogql

@@ -7,17 +7,17 @@ import { recordingKey, type Recordings } from '../test/recorded.ts';
 import { ENDPOINT } from '../src/endpoint.ts';
 
 
-const page = { limit: 25, offset: 0, _ilike: '%%', pokemontypes: {} };
-const fireChar = { ...page, _ilike: '%char%', pokemontypes: { type: { name: { _eq: 'fire' } } } };
+const page = { offset: 0, pattern: '%%', ofType: {} };
+const fireChar = { ...page, pattern: '%char%', ofType: { type: { name: { _eq: 'fire' } } } };
 const requests: [operation: string, variables: Record<string, unknown>][] = [
   ['TypeFilterQuery', {}],
   ['usePokedexPagesQuery', page],
   ['usePokedexPagesQuery', { ...page, offset: 24 }],
-  ['usePokedexPagesQuery', { ...page, _ilike: '%char%' }],
+  ['usePokedexPagesQuery', { ...page, pattern: '%char%' }],
   ['usePokedexPagesQuery', fireChar],
-  ['PokemonDetailsQuery', { _eq: 4 }],
-  ['PokemonDetailsQuery', { _eq: 5 }],
-  ['TeamQuery', { _in: [4] }],
+  ['PokemonDetailsQuery', { id: 4 }],
+  ['PokemonDetailsQuery', { id: 5 }],
+  ['TeamQuery', { ids: [4] }],
 ];
 
 const printed = JSON.parse(execFileSync('pnpm', ['exec', 'nogql', 'print', '--json'], { encoding: 'utf8' })) as {

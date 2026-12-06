@@ -40,9 +40,9 @@
    ]
   }
  },
- "useCountriesQuery {\"eq\":\"EU\",\"regex\":\"\"}": {
+ "useCountriesQuery {\"continent\":\"EU\",\"namePattern\":\"\"}": {
   "data": {
-   "countries_b943fd59": [
+   "countries_65fe0597": [
     {
      "__typename": "Country",
      "code": "AD",
@@ -364,9 +364,9 @@
    ]
   }
  },
- "useCountriesQuery {\"eq\":\"EU\",\"regex\":\"^Bel\"}": {
+ "useCountriesQuery {\"continent\":\"EU\",\"namePattern\":\"^Bel\"}": {
   "data": {
-   "countries_b943fd59": [
+   "countries_65fe0597": [
     {
      "__typename": "Country",
      "code": "BE",
@@ -382,9 +382,9 @@
    ]
   }
  },
- "useCountriesQuery {\"eq\":\"OC\",\"regex\":\"\"}": {
+ "useCountriesQuery {\"continent\":\"OC\",\"namePattern\":\"\"}": {
   "data": {
-   "countries_b943fd59": [
+   "countries_65fe0597": [
     {
      "__typename": "Country",
      "code": "AS",

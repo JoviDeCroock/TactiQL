@@ -8,7 +8,7 @@ import { useCountries } from './useCountries';
 const namePattern = (search: string) => (search ? `^${search[0]!.toUpperCase()}${search.slice(1).replace(/[^\p{L} -]/gu, '')}` : '');
 
 function Continents({ selected, onPick }: { selected: string; onPick: (code: string) => void }) {
-  const continents = startQuery().continents();
+  const continents = startQuery().continents;
   return (
     <nav>
       {continents.map((continent) => (

@@ -8,7 +8,7 @@ export function TypeFilter({ selected, onPick }: { selected: string; onPick: (ty
       <option value="">Any type</option>
       {types.map((type) => (
         <option key={type.id} value={type.name}>
-          {type.name} ({type.pokemontypes_aggregate({ where: { pokemon: { is_default: { _eq: true } } } }).aggregate?.count()})
+          {type.name} ({type.pokemontypes_aggregate({ where: { pokemon: { is_default: { _eq: true } } } }).aggregate?.count})
         </option>
       ))}
     </select>

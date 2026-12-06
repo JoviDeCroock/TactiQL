@@ -8,6 +8,9 @@ export const PAGE = 24;
  * condition", so an empty type filter is `{}`, not `null`.
  */
 export function usePokedex(search: string, type: string) {
+  // Named, they are the query's variables: `$pattern`, `$ofType`.
+  const pattern = `%${search}%`;
+  const ofType = type ? { type: { name: { _eq: type } } } : {};
   return startPages(
     // One more than shown: a next page exists only when the extra one came back.
     (query, offset = 0) =>
@@ -17,8 +20,8 @@ export function usePokedex(search: string, type: string) {
         order_by: [{ id: 'asc' }],
         where: {
           is_default: { _eq: true },
-          name: { _ilike: `%${search}%` },
-          pokemontypes: type ? { type: { name: { _eq: type } } } : {},
+          name: { _ilike: pattern },
+          pokemontypes: ofType,
         },
       }),
     (page, offset) => (page.length > PAGE ? offset + PAGE : undefined),

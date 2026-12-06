@@ -63,10 +63,10 @@ it('browses continents, searches, and opens a country, against recorded response
   expect(result.requests).toEqual([
     // The first request failed (offline); Retry asked for it again, and only for it.
     'App_ContinentsQuery {}',
-    'useCountriesQuery {"eq":"EU","regex":""}',
+    'useCountriesQuery {"continent":"EU","namePattern":""}',
     'App_ContinentsQuery {}',
-    'useCountriesQuery {"eq":"EU","regex":"^Bel"}',
+    'useCountriesQuery {"continent":"EU","namePattern":"^Bel"}',
     'CountryDetailsQuery {"code":"BE"}',
-    'useCountriesQuery {"eq":"OC","regex":""}',
+    'useCountriesQuery {"continent":"OC","namePattern":""}',
   ]);
 });

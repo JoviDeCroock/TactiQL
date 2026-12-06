@@ -25,7 +25,7 @@ export interface Country {
   readonly emoji: string;
   readonly emojiU: string;
   readonly languages: readonly Language[];
-  name(args?: { lang?: string | null }): string;
+  readonly name: $Field<string, { lang?: string | null }>;
   readonly native: string;
   readonly phone: string;
   readonly phones: readonly string[];
@@ -56,11 +56,11 @@ export interface LanguageFilterInput {
 export interface Query {
   readonly __typename: 'Query';
   continent(args: { code: string }): Continent | null;
-  continents(args?: { filter?: ContinentFilterInput | null }): readonly Continent[];
-  countries(args?: { filter?: CountryFilterInput | null }): readonly Country[];
+  readonly continents: $Field<readonly Continent[], { filter?: ContinentFilterInput | null }>;
+  readonly countries: $Field<readonly Country[], { filter?: CountryFilterInput | null }>;
   country(args: { code: string }): Country | null;
   language(args: { code: string }): Language | null;
-  languages(args?: { filter?: LanguageFilterInput | null }): readonly Language[];
+  readonly languages: $Field<readonly Language[], { filter?: LanguageFilterInput | null }>;
 }
 
 export interface State {
@@ -84,6 +84,9 @@ export interface Subdivision {
   readonly emoji: string | null;
   readonly name: string;
 }
+
+/** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */
+type $Field<T, Args> = T & ((args?: Args) => T);
 
 /**
  * Starts a query. Read fields off the returned object like plain data: the nogql

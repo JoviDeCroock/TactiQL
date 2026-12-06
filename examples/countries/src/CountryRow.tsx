@@ -5,7 +5,7 @@ export function CountryRow({ country, onSelect }: { country: Country; onSelect: 
   return (
     <li>
       <button onClick={() => onSelect(country.code)}>
-        {country.emoji} {country.name()}
+        {country.emoji} {country.name}
       </button>
     </li>
   );

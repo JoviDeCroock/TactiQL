@@ -7,7 +7,7 @@ export function CountryDetails({ code }: { code: string }) {
   return (
     <section>
       <h2>
-        {country.emoji} {country.name()} <small>({country.native})</small>
+        {country.emoji} {country.name} <small>({country.native})</small>
       </h2>
       <dl>
         <dt>Capital</dt>
