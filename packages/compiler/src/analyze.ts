@@ -113,7 +113,9 @@ type Write =
   | { kind: 'value'; node: Ast.Node }
   | { kind: 'element'; source: Ast.Node }
   | { kind: 'member'; source: Ast.Node; name: string; at: Ast.Node }
-  | { kind: 'opaque'; node: Ast.Node };
+  | { kind: 'opaque'; node: Ast.Node }
+  /** Arithmetic, `++`, `for (key in ...)`: no schema data, but the binding changes. */
+  | { kind: 'other'; node: Ast.Node };
 
 interface OperationMeta {
   call: Ast.CallExpression;
@@ -893,6 +895,11 @@ export class ModuleAnalysis {
         const declaration = this.declarationOf(node);
         if (!declaration) return true; // a global
         if (declaration.getSourceFile().fileName !== this.file) return true;
+        // A binding that is assigned again may not hold, where the query starts, what
+        // the code reads later.
+        const name = (declaration as Ast.VariableDeclaration).name;
+        const binding = declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement || declaration.kind === k.Parameter;
+        if (binding && name && this.writesOf(name).length) return false;
         if (meta.boundary && !within(declaration, meta.boundary)) return true;
         if (!meta.boundary && (declaration.kind === k.FunctionDeclaration || declaration.kind === k.ClassDeclaration)) return true;
         return declaration.end <= meta.callStart;
@@ -1595,8 +1602,12 @@ export class ModuleAnalysis {
     }
     if (!this.canHoist(expression, root)) {
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root);
-      else this.report('error', codes.notHoistable, expression,
-        `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions.`);
+      else {
+        const reassigned = this.reassignedBinding(expression);
+        this.report('error', codes.notHoistable, expression,
+          `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
+          (reassigned ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).` : '.'));
+      }
       return undefined;
     }
     const hoisted = this.hoistedText(expression, root, true);
@@ -2180,6 +2191,7 @@ export class ModuleAnalysis {
   /** How the binding a declaration name introduces is written after it is declared. */
   private writesOf(name: Ast.Node): readonly Write[] {
     if (name.kind !== this.kind.Identifier || !this.assignedNames().has((name as Ast.Identifier).text)) return [];
+    if (this.isConstName(name)) return [];
     const key = keyOf(name);
     const known = this.writes.get(key);
     if (known) return known;
@@ -2193,6 +2205,46 @@ export class ModuleAnalysis {
     }
     this.writes.set(key, out);
     return out;
+  }
+
+  /** A name declared by `const` (or `using`), possibly inside a destructuring pattern. */
+  private isConstName(name: Ast.Node): boolean {
+    const k = this.kind;
+    let node = name.parent;
+    while (node && (node.kind === k.BindingElement || node.kind === k.ObjectBindingPattern || node.kind === k.ArrayBindingPattern)) node = node.parent;
+    if (!node || node.kind !== k.VariableDeclaration) return false;
+    const list = node.parent;
+    const { NodeFlags } = this.host.backend.ast;
+    return !!list && list.kind === k.VariableDeclarationList && !!(list.flags & (NodeFlags.Const | NodeFlags.Using));
+  }
+
+  /** The first binding in an expression that is assigned after it is declared, if any. */
+  private reassignedBinding(expression: Ast.Node): Ast.Identifier | undefined {
+    const k = this.kind;
+    let found: Ast.Identifier | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (node.kind === k.Identifier) {
+        const declaration = this.declarationOf(node);
+        const name = declaration && (declaration as Ast.VariableDeclaration).name;
+        if (
+          declaration &&
+          name &&
+          declaration.getSourceFile().fileName === this.file &&
+          (declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement || declaration.kind === k.Parameter) &&
+          this.writesOf(name).length
+        ) {
+          found = node as Ast.Identifier;
+        }
+        return;
+      }
+      // Only the object of `a.b` is a binding; `b` is a property name.
+      if (node.kind === k.PropertyAccessExpression) return visit((node as Ast.PropertyAccessExpression).expression);
+      if (this.isFunctionBoundary(node)) return;
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
   }
 
   /** Adds what a reference to a binding writes to it, if it is written there at all. */
@@ -2221,9 +2273,23 @@ export class ModuleAnalysis {
         operator === k.AmpersandAmpersandEqualsToken
       ) {
         out.push({ kind: 'value', node: parent.right });
+      } else {
+        out.push({ kind: 'other', node: parent });
       }
       // `[x = fallback] = list`: the default is one value, the element another.
       if (operator === k.EqualsToken) this.destructuredWrite(parent, reference, out);
+      return;
+    }
+    if (
+      parent &&
+      (parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression) &&
+      ((parent as Ast.PrefixUnaryExpression).operator === k.PlusPlusToken || (parent as Ast.PrefixUnaryExpression).operator === k.MinusMinusToken)
+    ) {
+      out.push({ kind: 'other', node: parent });
+      return;
+    }
+    if (parent && parent.kind === k.ForInStatement && same((parent as Ast.ForInStatement).initializer, node)) {
+      out.push({ kind: 'other', node: parent });
       return;
     }
     this.destructuredWrite(node, reference, out);
@@ -2285,6 +2351,8 @@ export class ModuleAnalysis {
       let written: Value;
       let node: Ast.Node;
       switch (write.kind) {
+        case 'other':
+          continue;
         case 'opaque':
           return {
             targets: EMPTY.targets,

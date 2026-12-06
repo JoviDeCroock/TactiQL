@@ -948,6 +948,51 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  it('follows every value a binding is assigned', () => {
+    expect(documents('bindings.tsx')).toMatchInlineSnapshot(`
+      "query bindings_ReboundQuery {
+        todo_8e20505a: todo(id: "9") {
+          __typename
+          done
+        }
+        todo_ccff14e6: todo(id: "10") {
+          __typename
+          author {
+            __typename
+            name
+          }
+        }
+        todo_deeb53a8: todo(id: "11") {
+          __typename
+          author {
+            __typename
+            name
+          }
+        }
+        todos_75e19de9: todos(limit: 2) {
+          __typename
+          id
+        }
+        todos_e398fa63: todos(limit: 1) {
+          __typename
+          text
+        }
+      }
+      "
+    `);
+  });
+
+  it('reports assignments it cannot follow, and does not hoist bindings that change', () => {
+    const { diagnostics } = compiler.transform(file('bindingErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '9:10 NOGQL1001',
+      '21:21 NOGQL1004',
+      '21:55 NOGQL1004',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"todo" is assigned at line 8 in a way the compiler cannot follow');
+    expect(diagnostics[1]!.message).toContain('bindings that are never assigned again ("limit" is;');
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
@@ -965,6 +1010,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argErrors_RowSizeQuery',
       'argErrors_SpreadAfterQuery',
       'basic_ComponentQuery',
+      'bindingErrors_ChangingQuery',
+      'bindingErrors_UnfollowedQuery',
+      'bindings_ReboundQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
       'errors_lateVariableQuery',
@@ -999,7 +1047,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([37, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([40, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });
