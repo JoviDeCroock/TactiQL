@@ -35,7 +35,7 @@ describe('esbuild', () => {
       bundle: true,
       format: 'esm',
       outdir: 'dist',
-      external: ['@nogql/runtime/*'],
+      external: ['@nogql/runtime', '@nogql/runtime/*'],
       ...(production ? { define: { 'process.env.NODE_ENV': '"production"' } } : {}),
       plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql', persisted: { manifest: 'dist/operations.json', stripDocuments: 'production' } } })],
       logLevel: 'silent',
@@ -86,7 +86,7 @@ describe('esbuild', () => {
       entryPoints: ['src/broken.ts'],
       bundle: true,
       write: false,
-      external: ['@nogql/runtime/*'],
+      external: ['@nogql/runtime', '@nogql/runtime/*'],
       plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql', persisted: { manifest: 'dist/operations.json' } } })],
       logLevel: 'silent',
     });
@@ -109,7 +109,7 @@ describe('esbuild', () => {
       bundle: true,
       format: 'esm',
       outdir: 'dist',
-      external: ['@nogql/runtime/*'],
+      external: ['@nogql/runtime', '@nogql/runtime/*'],
       plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql' } })],
       logLevel: 'silent',
     });

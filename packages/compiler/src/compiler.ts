@@ -17,7 +17,7 @@ import {
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
-import { generateSchemaModule } from './codegen.ts';
+import { CORE_RUNTIME, generateSchemaModule } from './codegen.ts';
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
@@ -153,6 +153,15 @@ export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.f
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, code);
   return true;
+}
+
+/**
+ * The framework-free core of a runtime of the `@nogql/runtime` family (`/react`,
+ * `/preact`): what `connect` is imported from in compiled code. Undefined for a runtime
+ * of another package, whose exports the compiler cannot vouch for.
+ */
+function coreRuntimeOf(runtime: string): string | undefined {
+  return runtime === CORE_RUNTIME || runtime.startsWith(`${CORE_RUNTIME}/`) ? CORE_RUNTIME : undefined;
 }
 
 export class Compiler implements AnalysisHost {
@@ -793,7 +802,10 @@ export class Compiler implements AnalysisHost {
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = unique([...analysis.diagnostics, ...operations.flatMap((operation) => operation.diagnostics)]);
     const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
-    if (!operations.length && !analysis.edits.length) {
+    // What compiled code needs of the generated module's runtime comes from the core where it
+    // can: a module that only calls `connect` is rewritten for that alone.
+    const imports = analysis.importEdits(coreRuntimeOf(this.config.runtime));
+    if (!operations.length && !analysis.edits.length && !imports.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }
 
@@ -825,6 +837,7 @@ export class Compiler implements AnalysisHost {
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
+    edits.push(...imports);
     if (verify) declarations = analysis.verifyDeclarations(this.config.runtime) + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.

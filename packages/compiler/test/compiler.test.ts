@@ -2660,7 +2660,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { code, diagnostics } = compiler.transform(file('definitions/queries.ts'))!;
       expect(diagnostics).toEqual([]);
       expect(code!.slice(code!.indexOf(' import ') + 1)).toMatchInlineSnapshot(`
-        "import { defineQuery, type Status } from '../graphql';
+        "import type { defineQuery, Status } from '../graphql';
 
         const PAGE = 10;
 
@@ -2706,7 +2706,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         },
       });
       const source = stripTypeScriptTypes(
-        code!.replace(/import \{[^}]*\} from '..\/graphql';/, 'const connect = (client) => globalThis.nogqlConnect(client);'),
+        // connect comes from the framework-free core in compiled code.
+        code!.replace('import { connect } from "@nogql/runtime";', 'const connect = (client) => globalThis.nogqlConnect(client);'),
         { mode: 'strip' },
       );
       const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
@@ -2754,7 +2755,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { code, diagnostics, operations } = compiler.transform(file('definitions/script.ts'))!;
       expect(diagnostics).toEqual([]);
       expect(code!.slice(code!.indexOf(' import ') + 1)).toMatchInlineSnapshot(`
-        "import { connect, type Client } from '../graphql';
+        "import { connect } from "@nogql/runtime"; import type { Client } from '../graphql';
         import { todo, viewer } from './queries';
 
         export async function main(client: Client) {
@@ -3080,8 +3081,9 @@ describe('schema module', () => {
   it('generates no executors for a query-only schema', () => {
     const code = generate('type Query { hello: String }');
     expect(code).not.toMatch(/Mutation|Subscription/);
-    expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, defineQuery as $defineQuery, startPages as $startPages, refetch as $refetch, connect as $connect } from "@nogql/runtime/react";
+    expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
+      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch } from "@nogql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
     `);
   });
@@ -3175,8 +3177,9 @@ describe('schema module', () => {
         latest(listId: ID): [Todo!]
       }
     `);
-    expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, defineQuery as $defineQuery, startPages as $startPages, refetch as $refetch, connect as $connect, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
+    expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
+      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`

@@ -15,7 +15,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { DEFINE_QUERY, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
+import { CONNECT, DEFINE_QUERY, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
 import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { optimisticShape, optimisticValue, type OptimisticHost } from './optimistic.ts';
@@ -441,6 +441,8 @@ const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'se
 /** Array methods that change the array they are called on. */
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 /** Array methods whose result is elements of the list they are called on, or a list of them. */
+/** The generated module's exports compiled code imports differently (see `importEdits`). */
+const WATCHED_IMPORTS = new Set([DEFINE_QUERY, CONNECT]);
 const ELEMENT_KEEPERS = new Set(['filter', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse', 'find', 'findLast', 'at']);
 /** Array methods that call the function they are passed right away, with the elements. */
 const ARRAY_CALLBACKS = new Set([
@@ -9973,6 +9975,60 @@ export class ModuleAnalysis {
     }
     const captured = meta.pages?.kind === 'adhoc' ? this.capturesEdit(meta.pages.page) : undefined;
     return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }, ...(captured ? [captured] : [])];
+  }
+
+  /**
+   * The imports of the generated module that compiled code no longer needs from it:
+   * `defineQuery` is compiled away (kept as a type, for `typeof defineQuery`), and
+   * `connect` comes from the framework-free core (`core`), the same function. A module of
+   * definitions, or a script that only connects, then loads no view library, whatever
+   * runtime the generated module binds its hooks to.
+   */
+  importEdits(core: string | undefined): Edit[] {
+    const k = this.kind;
+    const out: Edit[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      const clause = declaration.importClause;
+      // `import type { ... }` and `import defer` (a phase modifier) stay as written.
+      if (!clause || clause.phaseModifier !== undefined || clause.name || clause.namedBindings?.kind !== k.NamedImports) continue;
+      const kept: string[] = [];
+      const types: string[] = [];
+      const moved: string[] = [];
+      let changed = false;
+      for (const specifier of (clause.namedBindings as Ast.NamedImports).elements) {
+        const text = this.text(specifier);
+        if (specifier.isTypeOnly) {
+          types.push(text.replace(/^type\s+/, ''));
+          continue;
+        }
+        // Only a name the generated module exports as defineQuery or connect is resolved.
+        const exported = (specifier.propertyName ?? specifier.name) as Ast.Node;
+        if (!WATCHED_IMPORTS.has(this.text(exported))) {
+          kept.push(text);
+          continue;
+        }
+        let symbol = this.symbolAt(specifier.name);
+        if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
+        const generated = symbol?.declarations.some((handle) => handle.path === this.host.generatedPath) ? symbol!.name : undefined;
+        if (generated === DEFINE_QUERY) types.push(text);
+        else if (generated === CONNECT && core) moved.push(text);
+        else {
+          kept.push(text);
+          continue;
+        }
+        changed = true;
+      }
+      if (!changed) continue;
+      const from = this.text(declaration.moduleSpecifier);
+      const parts: string[] = [];
+      if (moved.length) parts.push(`import { ${moved.join(', ')} } from ${JSON.stringify(core)};`);
+      if (kept.length) parts.push(`import { ${[...kept, ...types.map((text) => `type ${text}`)].join(', ')} } from ${from};`);
+      else if (types.length) parts.push(`import type { ${types.join(', ')} } from ${from};`);
+      out.push({ start: declaration.getStart(this.sourceFile), end: declaration.end, text: parts.join(' ') });
+    }
+    return out;
   }
 
   /** The names a binding pattern binds, in order: `{ a, b: { c = 1 }, ...rest }` binds a, c and rest. */
