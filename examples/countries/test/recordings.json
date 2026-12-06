@@ -1,0 +1,582 @@
+{
+ "App_ContinentsQuery {}": {
+  "data": {
+   "continents": [
+    {
+     "__typename": "Continent",
+     "code": "AF",
+     "name": "Africa"
+    },
+    {
+     "__typename": "Continent",
+     "code": "AN",
+     "name": "Antarctica"
+    },
+    {
+     "__typename": "Continent",
+     "code": "AS",
+     "name": "Asia"
+    },
+    {
+     "__typename": "Continent",
+     "code": "EU",
+     "name": "Europe"
+    },
+    {
+     "__typename": "Continent",
+     "code": "NA",
+     "name": "North America"
+    },
+    {
+     "__typename": "Continent",
+     "code": "OC",
+     "name": "Oceania"
+    },
+    {
+     "__typename": "Continent",
+     "code": "SA",
+     "name": "South America"
+    }
+   ]
+  }
+ },
+ "useCountriesQuery {\"eq\":\"EU\",\"regex\":\"\"}": {
+  "data": {
+   "countries_b943fd59": [
+    {
+     "__typename": "Country",
+     "code": "AD",
+     "emoji": "🇦🇩",
+     "name": "Andorra"
+    },
+    {
+     "__typename": "Country",
+     "code": "AL",
+     "emoji": "🇦🇱",
+     "name": "Albania"
+    },
+    {
+     "__typename": "Country",
+     "code": "AT",
+     "emoji": "🇦🇹",
+     "name": "Austria"
+    },
+    {
+     "__typename": "Country",
+     "code": "AX",
+     "emoji": "🇦🇽",
+     "name": "Åland"
+    },
+    {
+     "__typename": "Country",
+     "code": "BA",
+     "emoji": "🇧🇦",
+     "name": "Bosnia and Herzegovina"
+    },
+    {
+     "__typename": "Country",
+     "code": "BE",
+     "emoji": "🇧🇪",
+     "name": "Belgium"
+    },
+    {
+     "__typename": "Country",
+     "code": "BG",
+     "emoji": "🇧🇬",
+     "name": "Bulgaria"
+    },
+    {
+     "__typename": "Country",
+     "code": "BY",
+     "emoji": "🇧🇾",
+     "name": "Belarus"
+    },
+    {
+     "__typename": "Country",
+     "code": "CH",
+     "emoji": "🇨🇭",
+     "name": "Switzerland"
+    },
+    {
+     "__typename": "Country",
+     "code": "CY",
+     "emoji": "🇨🇾",
+     "name": "Cyprus"
+    },
+    {
+     "__typename": "Country",
+     "code": "CZ",
+     "emoji": "🇨🇿",
+     "name": "Czech Republic"
+    },
+    {
+     "__typename": "Country",
+     "code": "DE",
+     "emoji": "🇩🇪",
+     "name": "Germany"
+    },
+    {
+     "__typename": "Country",
+     "code": "DK",
+     "emoji": "🇩🇰",
+     "name": "Denmark"
+    },
+    {
+     "__typename": "Country",
+     "code": "EE",
+     "emoji": "🇪🇪",
+     "name": "Estonia"
+    },
+    {
+     "__typename": "Country",
+     "code": "ES",
+     "emoji": "🇪🇸",
+     "name": "Spain"
+    },
+    {
+     "__typename": "Country",
+     "code": "FI",
+     "emoji": "🇫🇮",
+     "name": "Finland"
+    },
+    {
+     "__typename": "Country",
+     "code": "FO",
+     "emoji": "🇫🇴",
+     "name": "Faroe Islands"
+    },
+    {
+     "__typename": "Country",
+     "code": "FR",
+     "emoji": "🇫🇷",
+     "name": "France"
+    },
+    {
+     "__typename": "Country",
+     "code": "GB",
+     "emoji": "🇬🇧",
+     "name": "United Kingdom"
+    },
+    {
+     "__typename": "Country",
+     "code": "GG",
+     "emoji": "🇬🇬",
+     "name": "Guernsey"
+    },
+    {
+     "__typename": "Country",
+     "code": "GI",
+     "emoji": "🇬🇮",
+     "name": "Gibraltar"
+    },
+    {
+     "__typename": "Country",
+     "code": "GR",
+     "emoji": "🇬🇷",
+     "name": "Greece"
+    },
+    {
+     "__typename": "Country",
+     "code": "HR",
+     "emoji": "🇭🇷",
+     "name": "Croatia"
+    },
+    {
+     "__typename": "Country",
+     "code": "HU",
+     "emoji": "🇭🇺",
+     "name": "Hungary"
+    },
+    {
+     "__typename": "Country",
+     "code": "IE",
+     "emoji": "🇮🇪",
+     "name": "Ireland"
+    },
+    {
+     "__typename": "Country",
+     "code": "IM",
+     "emoji": "🇮🇲",
+     "name": "Isle of Man"
+    },
+    {
+     "__typename": "Country",
+     "code": "IS",
+     "emoji": "🇮🇸",
+     "name": "Iceland"
+    },
+    {
+     "__typename": "Country",
+     "code": "IT",
+     "emoji": "🇮🇹",
+     "name": "Italy"
+    },
+    {
+     "__typename": "Country",
+     "code": "JE",
+     "emoji": "🇯🇪",
+     "name": "Jersey"
+    },
+    {
+     "__typename": "Country",
+     "code": "LI",
+     "emoji": "🇱🇮",
+     "name": "Liechtenstein"
+    },
+    {
+     "__typename": "Country",
+     "code": "LT",
+     "emoji": "🇱🇹",
+     "name": "Lithuania"
+    },
+    {
+     "__typename": "Country",
+     "code": "LU",
+     "emoji": "🇱🇺",
+     "name": "Luxembourg"
+    },
+    {
+     "__typename": "Country",
+     "code": "LV",
+     "emoji": "🇱🇻",
+     "name": "Latvia"
+    },
+    {
+     "__typename": "Country",
+     "code": "MC",
+     "emoji": "🇲🇨",
+     "name": "Monaco"
+    },
+    {
+     "__typename": "Country",
+     "code": "MD",
+     "emoji": "🇲🇩",
+     "name": "Moldova"
+    },
+    {
+     "__typename": "Country",
+     "code": "ME",
+     "emoji": "🇲🇪",
+     "name": "Montenegro"
+    },
+    {
+     "__typename": "Country",
+     "code": "MK",
+     "emoji": "🇲🇰",
+     "name": "North Macedonia"
+    },
+    {
+     "__typename": "Country",
+     "code": "MT",
+     "emoji": "🇲🇹",
+     "name": "Malta"
+    },
+    {
+     "__typename": "Country",
+     "code": "NL",
+     "emoji": "🇳🇱",
+     "name": "Netherlands"
+    },
+    {
+     "__typename": "Country",
+     "code": "NO",
+     "emoji": "🇳🇴",
+     "name": "Norway"
+    },
+    {
+     "__typename": "Country",
+     "code": "PL",
+     "emoji": "🇵🇱",
+     "name": "Poland"
+    },
+    {
+     "__typename": "Country",
+     "code": "PT",
+     "emoji": "🇵🇹",
+     "name": "Portugal"
+    },
+    {
+     "__typename": "Country",
+     "code": "RO",
+     "emoji": "🇷🇴",
+     "name": "Romania"
+    },
+    {
+     "__typename": "Country",
+     "code": "RS",
+     "emoji": "🇷🇸",
+     "name": "Serbia"
+    },
+    {
+     "__typename": "Country",
+     "code": "RU",
+     "emoji": "🇷🇺",
+     "name": "Russia"
+    },
+    {
+     "__typename": "Country",
+     "code": "SE",
+     "emoji": "🇸🇪",
+     "name": "Sweden"
+    },
+    {
+     "__typename": "Country",
+     "code": "SI",
+     "emoji": "🇸🇮",
+     "name": "Slovenia"
+    },
+    {
+     "__typename": "Country",
+     "code": "SJ",
+     "emoji": "🇸🇯",
+     "name": "Svalbard and Jan Mayen"
+    },
+    {
+     "__typename": "Country",
+     "code": "SK",
+     "emoji": "🇸🇰",
+     "name": "Slovakia"
+    },
+    {
+     "__typename": "Country",
+     "code": "SM",
+     "emoji": "🇸🇲",
+     "name": "San Marino"
+    },
+    {
+     "__typename": "Country",
+     "code": "UA",
+     "emoji": "🇺🇦",
+     "name": "Ukraine"
+    },
+    {
+     "__typename": "Country",
+     "code": "VA",
+     "emoji": "🇻🇦",
+     "name": "Vatican City"
+    },
+    {
+     "__typename": "Country",
+     "code": "XK",
+     "emoji": "🇽🇰",
+     "name": "Kosovo"
+    }
+   ]
+  }
+ },
+ "useCountriesQuery {\"eq\":\"EU\",\"regex\":\"^Bel\"}": {
+  "data": {
+   "countries_b943fd59": [
+    {
+     "__typename": "Country",
+     "code": "BE",
+     "emoji": "🇧🇪",
+     "name": "Belgium"
+    },
+    {
+     "__typename": "Country",
+     "code": "BY",
+     "emoji": "🇧🇾",
+     "name": "Belarus"
+    }
+   ]
+  }
+ },
+ "useCountriesQuery {\"eq\":\"OC\",\"regex\":\"\"}": {
+  "data": {
+   "countries_b943fd59": [
+    {
+     "__typename": "Country",
+     "code": "AS",
+     "emoji": "🇦🇸",
+     "name": "American Samoa"
+    },
+    {
+     "__typename": "Country",
+     "code": "AU",
+     "emoji": "🇦🇺",
+     "name": "Australia"
+    },
+    {
+     "__typename": "Country",
+     "code": "CK",
+     "emoji": "🇨🇰",
+     "name": "Cook Islands"
+    },
+    {
+     "__typename": "Country",
+     "code": "FJ",
+     "emoji": "🇫🇯",
+     "name": "Fiji"
+    },
+    {
+     "__typename": "Country",
+     "code": "FM",
+     "emoji": "🇫🇲",
+     "name": "Micronesia"
+    },
+    {
+     "__typename": "Country",
+     "code": "GU",
+     "emoji": "🇬🇺",
+     "name": "Guam"
+    },
+    {
+     "__typename": "Country",
+     "code": "KI",
+     "emoji": "🇰🇮",
+     "name": "Kiribati"
+    },
+    {
+     "__typename": "Country",
+     "code": "MH",
+     "emoji": "🇲🇭",
+     "name": "Marshall Islands"
+    },
+    {
+     "__typename": "Country",
+     "code": "MP",
+     "emoji": "🇲🇵",
+     "name": "Northern Mariana Islands"
+    },
+    {
+     "__typename": "Country",
+     "code": "NC",
+     "emoji": "🇳🇨",
+     "name": "New Caledonia"
+    },
+    {
+     "__typename": "Country",
+     "code": "NF",
+     "emoji": "🇳🇫",
+     "name": "Norfolk Island"
+    },
+    {
+     "__typename": "Country",
+     "code": "NR",
+     "emoji": "🇳🇷",
+     "name": "Nauru"
+    },
+    {
+     "__typename": "Country",
+     "code": "NU",
+     "emoji": "🇳🇺",
+     "name": "Niue"
+    },
+    {
+     "__typename": "Country",
+     "code": "NZ",
+     "emoji": "🇳🇿",
+     "name": "New Zealand"
+    },
+    {
+     "__typename": "Country",
+     "code": "PF",
+     "emoji": "🇵🇫",
+     "name": "French Polynesia"
+    },
+    {
+     "__typename": "Country",
+     "code": "PG",
+     "emoji": "🇵🇬",
+     "name": "Papua New Guinea"
+    },
+    {
+     "__typename": "Country",
+     "code": "PN",
+     "emoji": "🇵🇳",
+     "name": "Pitcairn Islands"
+    },
+    {
+     "__typename": "Country",
+     "code": "PW",
+     "emoji": "🇵🇼",
+     "name": "Palau"
+    },
+    {
+     "__typename": "Country",
+     "code": "SB",
+     "emoji": "🇸🇧",
+     "name": "Solomon Islands"
+    },
+    {
+     "__typename": "Country",
+     "code": "TK",
+     "emoji": "🇹🇰",
+     "name": "Tokelau"
+    },
+    {
+     "__typename": "Country",
+     "code": "TL",
+     "emoji": "🇹🇱",
+     "name": "East Timor"
+    },
+    {
+     "__typename": "Country",
+     "code": "TO",
+     "emoji": "🇹🇴",
+     "name": "Tonga"
+    },
+    {
+     "__typename": "Country",
+     "code": "TV",
+     "emoji": "🇹🇻",
+     "name": "Tuvalu"
+    },
+    {
+     "__typename": "Country",
+     "code": "UM",
+     "emoji": "🇺🇲",
+     "name": "U.S. Minor Outlying Islands"
+    },
+    {
+     "__typename": "Country",
+     "code": "VU",
+     "emoji": "🇻🇺",
+     "name": "Vanuatu"
+    },
+    {
+     "__typename": "Country",
+     "code": "WF",
+     "emoji": "🇼🇫",
+     "name": "Wallis and Futuna"
+    },
+    {
+     "__typename": "Country",
+     "code": "WS",
+     "emoji": "🇼🇸",
+     "name": "Samoa"
+    }
+   ]
+  }
+ },
+ "CountryDetailsQuery {\"code\":\"BE\"}": {
+  "data": {
+   "country_65e1b068": {
+    "__typename": "Country",
+    "capital": "Brussels",
+    "currencies": [
+     "EUR"
+    ],
+    "emoji": "🇧🇪",
+    "languages": [
+     {
+      "__typename": "Language",
+      "name": "Dutch"
+     },
+     {
+      "__typename": "Language",
+      "name": "French"
+     },
+     {
+      "__typename": "Language",
+      "name": "German"
+     }
+    ],
+    "native": "België",
+    "phone": "32",
+    "name": "Belgium"
+   }
+  }
+ }
+}
