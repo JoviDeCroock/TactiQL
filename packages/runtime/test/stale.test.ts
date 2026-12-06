@@ -59,3 +59,9 @@ describe('startQuery', () => {
     await thrown;
   });
 });
+
+describe('stripped documents', () => {
+  it('says that ids-only artifacts need a production build', () => {
+    expect(() => toDocument({ kind: 'query', name: 'ViewerQuery', id: 'b'.repeat(64) })).toThrow(/only works in\s+production builds/);
+  });
+});

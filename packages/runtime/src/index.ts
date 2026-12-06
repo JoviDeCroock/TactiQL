@@ -21,6 +21,8 @@ export interface OperationArtifact {
 
 export { setRuntimeGuard } from './guard.ts';
 
+declare const process: { env: { NODE_ENV?: string } };
+
 const documents = new WeakMap<OperationArtifact, DocumentInput>();
 
 /**
@@ -32,6 +34,14 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
 ): DocumentInput<Data, Variables> {
   let document = documents.get(artifact);
   if (!document) {
+    // urql's development build checks each operation against its document, and would
+    // fail on a stripped one with an error that does not say why.
+    if (!artifact.document && process.env.NODE_ENV !== 'production') {
+      throw new Error(
+        `nogql: ${artifact.name} was compiled without its document (persisted.stripDocuments), which only works in ` +
+          'production builds. Strip documents in production only; the Vite plugin does that for you.',
+      );
+    }
     document = artifact.document
       ? Object.assign(gql(artifact.document), { documentId: artifact.id })
       : ({ kind: 'Document', definitions: [], documentId: artifact.id } as unknown as DocumentInput);
