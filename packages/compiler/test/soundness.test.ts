@@ -279,6 +279,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('selects what an index signature or a union types, however the key is written and wherever the object comes from', async () => {
+    // [function prefix, key the caller reads, arguments]: each written inline, returned by
+    // a helper, awaited from an async helper and spread into a copy.
+    const keys: [string, string | number, unknown[]][] = [
+      ['Named', 'item', []],
+      ['Numeric', 42, []],
+      ['Pattern', 'item-42', []],
+      ['ComputedConst', 'item-42', []],
+      ['ComputedParam', 'item-42', ['item-42']],
+      ['Signed', -2, []],
+      ['NotANumber', NaN, []],
+    ];
+    for (const [key, read, args] of keys) {
+      for (const source of ['Inline', 'Helper', 'Awaited', 'Spread']) {
+        const { value } = await run('structuralKeys.ts', `${key}${source}`, ...args);
+        expect([key, source, (value as Record<string | number, { text: string }>)[read]!.text]).toEqual([key, source, 'todo 1']);
+      }
+    }
+    for (const source of ['Inline', 'Helper', 'Awaited', 'Spread']) {
+      const a = (await run('structuralKeys.ts', `Union${source}`, true)).value as { a: { text: string } };
+      const b = (await run('structuralKeys.ts', `Union${source}`, false)).value as { b: { done: boolean } };
+      expect([source, a.a.text, b.b.done]).toEqual([source, 'todo 1', false]);
+    }
+  });
+
   it('selects what each member of a union a value is handed on as can read', async () => {
     expect((await run('unions.ts', 'PropertyUnion', true)).value).toBe('todo 1');
     expect((await run('unions.ts', 'PropertyUnion', false)).value).toBe('todo 1');

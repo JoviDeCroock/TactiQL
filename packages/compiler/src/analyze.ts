@@ -132,10 +132,14 @@ export type Returned =
 
 /** The member path segment for what a returned function returns when it is called. */
 const CALLED = '()';
+/** The member path segment for properties a returned object has under keys the compiler cannot name (`{ [key]: todo }`). */
+const COMPUTED = '[]';
 
 /** The consumer fragment of a call for what the callee returns at a member path. */
 export const consumerName = (base: string, path: readonly string[]): string =>
-  path.length ? `${base}_${path.map((segment) => (segment === CALLED ? 'result' : graphqlName(segment))).join('_')}` : base;
+  path.length
+    ? `${base}_${path.map((segment) => (segment === CALLED ? 'result' : segment === COMPUTED ? 'key' : graphqlName(segment))).join('_')}`
+    : base;
 
 /** Where selections made on a value end up. */
 interface Target {
@@ -168,10 +172,22 @@ interface Value {
   members?: ReadonlyMap<string, readonly Ast.Node[]> | undefined;
   /** Properties not in `members` may come from a spread the compiler cannot follow. */
   open?: boolean | undefined;
+  /**
+   * Properties of an object literal under a computed key whose name the compiler cannot
+   * tell (`{ [key]: todo }` with `key: \`item-${number}\``): what they are written as,
+   * by their key. Any property not in `members` may be one of them.
+   */
+  computed?: readonly ComputedMember[] | undefined;
   /** Properties of an object returned by a call, computed when read (see `Returned`). */
   lazy?: ReadonlyMap<string, () => Value> | undefined;
   /** A function returned by a call: what calling it returns (see `Returned`). */
   result?: (() => Value) | undefined;
+}
+
+interface ComputedMember {
+  /** The key expression; undefined when it is out of this module (a call's result), so it may name anything. */
+  key?: Ast.Node | undefined;
+  get: () => Value;
 }
 
 /** Where a callback's parameters get their data from, or why they cannot be traced. */
@@ -3800,8 +3816,10 @@ export class ModuleAnalysis {
     let lazy: Map<string, (() => Value)[]> | undefined;
     let open = false;
     const results: (() => Value)[] = [];
+    const computed: ComputedMember[] = [];
     for (const value of values) {
       targets.push(...value.targets);
+      if (value.computed) computed.push(...value.computed);
       if (value.result) results.push(value.result);
       if (value.members) {
         members ??= new Map();
@@ -3822,12 +3840,13 @@ export class ModuleAnalysis {
       for (const [name, nodes] of members) lazy.set(name, [...(lazy.get(name) ?? []), () => this.union(nodes)]);
       members = undefined;
     }
+    const withComputed = computed.length ? { computed } : {};
     if (lazy) {
       const merged = new Map<string, () => Value>();
       for (const [name, gets] of lazy) merged.set(name, memo(() => this.mergeLost(gets.map((get) => get()))));
-      return { targets: dedupeTargets(targets), lazy: merged, open };
+      return { targets: dedupeTargets(targets), lazy: merged, open, ...withComputed };
     }
-    if (members) return { targets: dedupeTargets(targets), members, open };
+    if (members) return { targets: dedupeTargets(targets), members, open, ...withComputed };
     return targets.length ? { targets: dedupeTargets(targets) } : EMPTY;
   }
 
@@ -3849,10 +3868,12 @@ export class ModuleAnalysis {
     const targets: Target[] = [];
     let param: ParamPath | undefined;
     let open = false;
+    const computed: ComputedMember[] = [];
     for (const property of literal.properties) {
       if (property.kind === k.SpreadAssignment) {
         const spread = this.resolve((property as Ast.SpreadAssignment).expression);
         targets.push(...spread.targets);
+        computed.push(...(spread.computed ?? []));
         for (const [name, nodes] of spread.members ?? []) members.set(name, [...nodes]);
         for (const [name, get] of spread.lazy ?? []) {
           lazy.set(name, get);
@@ -3863,9 +3884,22 @@ export class ModuleAnalysis {
         else open ||= !!spread.open;
         continue;
       }
-      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      const key = (property as Ast.PropertyAssignment).name;
+      const name = this.nameOfProperty(key);
       if (name === undefined) {
-        open = true;
+        if (key?.kind !== k.ComputedPropertyName || property.kind !== k.PropertyAssignment) {
+          open = true;
+          continue;
+        }
+        // `{ [key]: todo }`: a key the checker knows (`const key = 'a'`, `[-2]`) names the
+        // property; one of several names may be any of them.
+        const expression = (key as Ast.ComputedPropertyName).expression;
+        const initializer = (property as Ast.PropertyAssignment).initializer;
+        const names = this.computedNames(expression);
+        if (names?.length === 1) {
+          lazy.delete(names[0]!);
+          members.set(names[0]!, [initializer]);
+        } else computed.push({ key: expression, get: memo(() => this.union([initializer])) });
         continue;
       }
       lazy.delete(name);
@@ -3873,7 +3907,10 @@ export class ModuleAnalysis {
       else if (property.kind === k.ShorthandPropertyAssignment) members.set(name, [(property as Ast.ShorthandPropertyAssignment).name]);
       else members.delete(name); // a method or accessor: code, not data
     }
-    return { targets: dedupeTargets(targets), members, param, open, lazy: lazy.size ? lazy : undefined };
+    return {
+      targets: dedupeTargets(targets), members, param, open, lazy: lazy.size ? lazy : undefined,
+      computed: computed.length ? computed : undefined,
+    };
   }
 
   /**
@@ -3886,6 +3923,10 @@ export class ModuleAnalysis {
     if (nodes) return this.union(nodes);
     const lazy = base.lazy?.get(name);
     if (lazy) return lazy();
+    // A property under a key the compiler cannot name may be this one.
+    if (base.computed) {
+      return this.mergeLost([...base.computed.map((member) => member.get()), this.memberOf({ ...base, computed: undefined }, name, access, receiver)]);
+    }
     if (base.targets.length && (name === '__typename' || this.schema.isFieldName(name))) {
       const typenames = [...new Set(base.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort();
       if (typenames.some((typename) => name === '__typename' || this.schema.field(typename, name)) && !(receiver && this.isListValue(receiver))) {
@@ -3930,7 +3971,7 @@ export class ModuleAnalysis {
           if (base.members || base.lazy) {
             return this.mergeValues([
               ...[...(base.members?.values() ?? [])].map((nodes) => this.union(nodes)),
-              ...[...(base.lazy?.values() ?? [])].map((member) => member()),
+              ...[...(base.lazy?.values() ?? []), ...(base.computed ?? []).map((member) => member.get)].map((member) => member()),
             ]);
           }
         }
@@ -4180,10 +4221,19 @@ export class ModuleAnalysis {
     if (holds === undefined) {
       holds = type.flags & TypeFlags.Union
         ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHolds(member))
-        : this.recordSlots(type).length > 0;
+        : this.recordSlots(type).length > 0 || this.indexHolds(type);
       this.holding.set(type.id, holds);
     }
     return holds;
+  }
+
+  /** `{ [key: \`item-${number}\`]: Todo }` (an object literal with a computed key): schema data under an index signature. */
+  private indexHolds(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (!(type.flags & TypeFlags.Object) || this.facts.isList(type)) return false;
+    const symbol = type.getSymbol();
+    if (symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return false;
+    return this.checker.getIndexInfosOfType(type).some((info) => this.facts.carried(info.valueType).length > 0);
   }
 
   /**
@@ -4313,6 +4363,10 @@ export class ModuleAnalysis {
         this.returned(fn, name, get(), false, node, [...path, member], depth + 1, summary);
         if (summary.length) members.set(member, summary);
       }
+      // Properties under keys it cannot name: callers may read any of them under any key.
+      const computed: Returned[] = [];
+      for (const { get } of value.computed ?? []) this.returned(fn, name, get(), false, node, [...path, COMPUTED], depth + 1, computed);
+      if (computed.length) members.set(COMPUTED, [...(members.get(COMPUTED) ?? []), ...computed]);
       out.push({ kind: 'object', members });
       if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
     }
@@ -4366,10 +4420,13 @@ export class ModuleAnalysis {
       }
       case 'object': {
         const lazy = new Map<string, () => Value>();
+        let computed: ComputedMember[] | undefined;
         for (const [name, members] of returned.members) {
-          lazy.set(name, memo(() => this.mergeLost(members.map((member) => this.fromReturned(member, call, fn, [...path, name])))));
+          const get = memo(() => this.mergeLost(members.map((member) => this.fromReturned(member, call, fn, [...path, name]))));
+          if (name === COMPUTED) computed = [{ get }];
+          else lazy.set(name, get);
         }
-        return { targets: EMPTY.targets, lazy };
+        return { targets: EMPTY.targets, lazy, computed };
       }
       case 'slot': {
         const arg = call.arguments[returned.index];
@@ -5437,7 +5494,9 @@ export class ModuleAnalysis {
   private mayHoldSchema(expression: Ast.Node): boolean {
     const node = this.skipOuter(expression);
     if (node.kind === this.kind.ObjectLiteralExpression) return true;
-    if (node.kind !== this.kind.Identifier && node.kind !== this.kind.PropertyAccessExpression) return false;
+    // Any other expression may evaluate to such an object: a variable, a property, what a
+    // helper returns (`box(todo)`, `await box(todo)`), either branch of a conditional.
+    if (this.isFunctionLiteral(node) || this.primitiveOnly(node)) return false;
     return this.typeHolds(this.typeAt(node));
   }
 
@@ -5585,7 +5644,12 @@ export class ModuleAnalysis {
     const { TypeFlags } = this.host.backend.sync;
     if (this.isLoose(expected)) return;
     if (value.targets.length) this.selectExpected(value.targets, expected, site, unseen, depth);
-    if (!value.members && !value.param && !value.lazy) return;
+    if (!value.members && !value.param && !value.lazy && !value.computed) {
+      // An object that may hold schema data the compiler cannot trace (a helper's result it
+      // cannot follow): what the place reads from it cannot be selected.
+      if (value.why && !value.targets.length) this.untraceable(site, value.why);
+      return;
+    }
     const type = this.withoutNullish(this.constraintOf(expected));
     if (type.flags & TypeFlags.Union) {
       // `{ kind: 'a'; t: { text: string } } | { kind: 'b' }`: whichever member the object is.
@@ -5618,12 +5682,50 @@ export class ModuleAnalysis {
     }
     // Members only an index signature types (`Record<string, { text: string }>`,
     // `Record<number, ...>`, `{ [key: \`item-${number}\`]: ... }`).
+    // Members of an object a call returned (`lazy`) count as much as those written inline.
     const named = new Set(properties.map((property) => property.name));
-    const unnamed = [...(value.members ?? [])].filter(([name]) => !named.has(name));
+    const unnamed = [...(value.members?.keys() ?? []), ...(value.lazy?.keys() ?? [])].filter((name) => !named.has(name));
     const infos = unnamed.length ? this.checker.getIndexInfosOfType(type) : [];
-    for (const [name, nodes] of infos.length ? unnamed : []) {
-      for (const info of this.indexInfosFor(infos, name)) for (const member of nodes) this.sink(member, info.valueType, unseen);
+    for (const name of infos.length ? unnamed : []) {
+      for (const info of this.indexInfosFor(infos, name)) {
+        const nodes = value.members?.get(name);
+        if (nodes) {
+          for (const member of nodes) this.sink(member, info.valueType, unseen);
+          continue;
+        }
+        const member = value.lazy!.get(name)!();
+        if (member.why && !member.targets.length) this.untraceable(site, member.why);
+        else this.sinkValue(member, info.valueType, site, unseen, depth + 1);
+      }
     }
+    // `{ [key]: todo }`: each property and index signature the key may name.
+    for (const { key, get } of value.computed ?? []) {
+      const keyType = key && this.typeAt(key);
+      const places = [
+        ...properties.filter((property) => this.keyMayName(keyType, property.name)).map((property) => this.checker.getTypeOfPropertyOfType(type, property.name)),
+        ...this.checker.getIndexInfosOfType(type).filter((info) => this.keyMayIndex(keyType, info.keyType)).map((info) => info.valueType),
+      ];
+      if (!places.length) continue;
+      const member = get();
+      if (member.why && !member.targets.length) this.untraceable(site, member.why);
+      else for (const place of places) if (place) this.sinkValue(member, place, site, unseen, depth + 1);
+    }
+  }
+
+  /** Whether a computed key of this type (undefined: a key out of sight) may be the property `name`. */
+  private keyMayName(keyType: Sync.Type | undefined, name: string): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (!keyType || keyType.flags & (TypeFlags.Any | TypeFlags.Unknown)) return true;
+    const numeric = name !== '' && String(Number(name)) === name;
+    return this.checker.isTypeAssignableTo(this.checker.getStringLiteralType(name), keyType) ||
+      (numeric && this.checker.isTypeAssignableTo(this.checker.getNumberLiteralType(Number(name)), keyType));
+  }
+
+  /** Whether a computed key of this type may be covered by an index signature keyed by `indexType`. */
+  private keyMayIndex(keyType: Sync.Type | undefined, indexType: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (!keyType || keyType.flags & (TypeFlags.Any | TypeFlags.Unknown) || indexType.flags & TypeFlags.String) return true;
+    return this.checker.isTypeAssignableTo(keyType, indexType) || this.checker.isTypeAssignableTo(indexType, keyType);
   }
 
   /** The index signatures a property name is typed by: string ones, number ones for numeric names, matching patterns. */
