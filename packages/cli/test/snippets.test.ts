@@ -130,7 +130,13 @@ describe('documented patterns compile and print the documents shown', () => {
   });
 
   const readme = readFileSync(join(repo, 'README.md'), 'utf8');
-  it.each([['the introduction', undefined], ['Queries', '## Queries'], ['Patterns', '## Patterns']])('README: %s', (_, heading) => {
+  it.each([
+    ['the introduction', undefined],
+    ['Queries', '## Queries'],
+    ['Patterns', '## Patterns'],
+    ['Refetching', '## Refetching'],
+    ['Pagination', '## Pagination'],
+  ])('README: %s', (_, heading) => {
     expectCompiles(readme, heading);
   });
 

@@ -284,6 +284,102 @@ a `Todo` refetches. With a normalized cache (Graphcache), read the fields that c
 the result (`const { status } = await mutation.toggleTodo({ id })`) so they are selected.
 See [the cache](#the-cache).
 
+**5. A Refresh button.**
+
+```tsx
+// src/Inbox.tsx
+import { refetch, startQuery } from './graphql';
+export function Inbox() {
+  const query = startQuery();
+  const todos = query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>);
+  return <div><button onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
+}
+```
+
+```graphql
+query InboxQuery { todos_c05b16f7: todos(limit: 5) { id text } }
+```
+
+`refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
+prop), keeps the data on screen and resolves when fresh data is in; it renders next, not in
+the closure that awaited. Lists already refresh after a mutation (pattern 4).
+
+**6. Page numbers**: the page is an argument; one page at a time.
+
+```tsx
+// src/PagedTodos.tsx
+import { startTransition, useState } from 'react';
+import { startQuery } from './graphql';
+export function PagedTodos() {
+  const [page, setPage] = useState(0);
+  const todos = startQuery().todos({ limit: 10, offset: page * 10 });
+  const next = () => startTransition(() => setPage(page + 1));
+  return <div><ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul><button onClick={next}>Next</button></div>;
+}
+```
+
+```graphql
+query PagedTodosQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $offset) { id text } }
+```
+
+`startTransition` keeps the page on screen while the next loads (Preact shows the fallback).
+
+**7. Pages as components**: each page starts its own query; the parent keeps the cursors.
+
+```tsx
+// src/TodoPages.tsx
+import { Suspense, useState } from 'react';
+import { startQuery } from './graphql';
+function TodoPage({ after, onMore }: { after: string | null; onMore?: (after: string) => void }) {
+  const { edges, pageInfo } = startQuery().todoPages({ first: 10, after });
+  const more = onMore && pageInfo.endCursor && <button onClick={() => onMore(pageInfo.endCursor!)}>More</button>;
+  return <>{edges.map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}{more}</>;
+}
+export function TodoPages() {
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const pages = cursors.map((after, index) => (
+    <Suspense key={after} fallback={<li>Loading…</li>}>
+      <TodoPage after={after} onMore={index === cursors.length - 1 ? (next) => setCursors([...cursors, next]) : undefined} />
+    </Suspense>
+  ));
+  return <ul>{pages}</ul>;
+}
+```
+
+```graphql
+query TodoPages_TodoPageQuery($after: String) {
+  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor } }
+}
+```
+
+**8. One list loaded page by page**: `startPages()`.
+
+```tsx
+// src/Feed.tsx
+import { refetch, startPages } from './graphql';
+export function Feed() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 10, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+  );
+  const items = feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>);
+  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>;
+  return <div><ul>{items}</ul>{more}<button onClick={() => refetch(feed)}>Refresh</button></div>;
+}
+```
+
+```graphql
+query Feed_feedPagesQuery($after: String) {
+  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor hasNextPage } }
+}
+```
+
+Both functions inline: the page from its query and the page parameter (its default is the
+first page's), then the next parameter or `undefined`. Offsets: `(query, offset = 0) => ...`,
+`(page, offset) => (page.length === 10 ? offset + 10 : undefined)`. The first page suspends;
+`loadMore()` sets `loading`, then `error`, keeping `pages`. Pages stay current; a mutation
+returning a `Todo` refetches each.
+
 ### Costs to know
 
 - A fragment spread on a list item is fetched for every item: a details panel given
@@ -381,6 +477,137 @@ updates them. Each compiled operation also lists every object type its response 
 contain; the runtime passes them to urql as `additionalTypenames`. With urql's default
 document cache this means a query refetches after a mutation returns one of its types,
 even when the query's list came back empty and so had no `Todo` in it to go by.
+
+## Refetching
+
+```tsx
+// src/Inbox.tsx
+import { refetch, startQuery } from './graphql';
+
+export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
+  const query = startQuery({ requestPolicy: 'cache-and-network' });
+  const todos = query.todos({ limit: 5 });
+  const refresh = () => refetch(query).then(onRefreshed, (error: Error) => alert(error.message));
+  return (
+    <section>
+      <button onClick={refresh}>Refresh</button>
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </section>
+  );
+}
+```
+
+- `refetch(target, options?)` runs again the query `target` was returned by:
+  `network-only` by default, or `{ requestPolicy: 'cache-and-network' }`. `target` is what
+  `startQuery()` or `startPages()` returned, or what a hook returned of it
+  (`return { viewer, refresh: () => refetch(query) }` works). Data read from a query, or
+  passed to a component, is not (NOGQL1066): a child that needs to refresh its parent's
+  query takes an `onRefresh` prop. Refetching selects nothing more.
+- The data stays on screen: no Suspense fallback. The promise resolves once fresh data is
+  in, and two refetches at once share one request. The fresh data arrives with the next
+  render, not in the closure that awaited: after `await refetch(query)`, `query` is still
+  the old render's data.
+- When it fails, the promise rejects with urql's `CombinedError` and the last good data
+  stays. Only a query's first load throws to an error boundary.
+- Every mounted component that started the query refetches its current request (its
+  current variables). Call it from an event handler or an effect; while rendering it
+  throws in development.
+- You rarely need it after a mutation: lists that can contain what the mutation returns
+  refetch by themselves ([the cache](#the-cache)).
+
+`startQuery({ requestPolicy })` picks urql's request policy for the query:
+`'cache-first'` (the default), `'cache-and-network'` or `'network-only'`. It is the only
+option; it is passed through as written.
+
+## Pagination
+
+Three ways, from the least to the most machinery (patterns 6 to 8 show each):
+
+- **Page numbers**: the page is a query argument (`query.todos({ limit, offset: page * limit })`).
+  One page is on screen at a time. With React, set the page in `startTransition` to keep
+  the current page on screen while the next loads; Preact shows the fallback.
+- **Pages as components**: a component per page, each with its own `startQuery()`, and a
+  parent that keeps the cursors (`<TodoPage after={cursor} />`). Each page is its own
+  request and cache entry, and suspends on its own.
+- **`startPages()`**: one list, loaded page by page.
+
+```tsx
+// src/AllTodos.tsx
+import { refetch, startPages } from './graphql';
+import { TodoRow } from './TodoRow';
+
+export function AllTodos() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 10, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+  );
+  return (
+    <section>
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <TodoRow key={edge.cursor} todo={edge.node} />)}</ul>
+      {feed.error && <p>{feed.error.message}</p>}
+      {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>}
+      <button onClick={() => refetch(feed)}>Refresh</button>
+    </section>
+  );
+}
+
+// src/TodoRow.tsx
+import type { Todo } from './graphql';
+export function TodoRow({ todo }: { todo: Todo }) {
+  return <li>{todo.text}</li>;
+}
+
+// src/RecentTodos.tsx
+import { startPages } from './graphql';
+export function RecentTodos() {
+  const feed = startPages(
+    (query, offset = 0) => query.todos({ limit: 10, offset }),
+    (page, offset) => (page.length === 10 ? offset + 10 : undefined),
+  );
+  return feed.pages.flat().map((todo) => <p key={todo.id}>{todo.text}</p>);
+}
+```
+
+```graphql
+query AllTodos_feedPagesQuery($after: String) {
+  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id ...TodoRow_todo } } pageInfo { endCursor hasNextPage } }
+}
+query RecentTodos_feedPagesQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $offset) { id text } }
+```
+
+- The first function reads one page from its query; its second parameter is the page
+  parameter, and its default is the first page's. It is the body of its own operation,
+  `<Function>_<binding>PagesQuery` (`PagesQuery` when the result is not assigned to a
+  name), run once per page. The page parameter and the values it captures become
+  variables, computed for each page, so they must be known when a page is requested
+  (NOGQL1004); conditions on them become `@include`.
+- The second function gets a page and its parameter and returns the next page's
+  parameter, or `undefined` when there is none. What it reads from the page is selected;
+  keep it free of effects. Both functions are written inline (NOGQL1060) and start no
+  other operation (NOGQL1061). The page parameter is a cursor, an offset or an id, never
+  schema data (NOGQL1065).
+- `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
+  (`flatMap`, `map`, passing an item to a component) select fields like reads of query
+  data, and so do reads of a feed a hook returns.
+- The first page suspends, and its errors go to an error boundary. `loadMore()` does
+  not suspend: it sets `loading`, then `error` when the page fails (the pages stay; call
+  it again to retry), and resolves when the page is in or failed; it never rejects.
+  Calls while a page loads share it.
+- Every loaded page stays subscribed. When a page changes, the parameter of the page after
+  it is computed again: when it differs, the following pages are requested again with the
+  new parameters, and `pages` keeps the last consistent list until they are in. A page that
+  says there is no more drops the pages after it. A list never has an item twice.
+- When a captured value changes (`query.todoPages({ first, after, status })` with a new
+  `status`), the list starts over from the first page, which suspends.
+- `refetch(feed)` loads the pages again from the first, up to as many as are loaded
+  (fewer when the list got shorter), and shows the new list once all are in. When it
+  fails it rejects; pages already refetched may show their new data.
+- Costs: one request per page, and with urql's document cache a mutation that returns a
+  type the pages contain refetches every loaded page.
+- To preload the first page outside a component, pass its artifact to `fetchQuery()` with
+  the first page's variables, as `nogql print` lists them.
+
+There is no `loadPrevious` yet.
 
 ## Fragment arguments
 
@@ -568,8 +795,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 
 ## Not built yet
 
-- **Pagination**: no connection helpers or `fetchMore`; page by changing arguments.
-- **Refetching** a query on demand (beyond what urql's cache invalidation does).
+- **Loading earlier pages** (`loadPrevious`) and polling.
 - **Optimistic updates** for mutations.
 - **Hooks called through a variable**: data a custom hook returns from its own query
   only reaches call sites that name the hook (see [Data flows](#data-flows-the-compiler-follows)).
