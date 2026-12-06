@@ -540,6 +540,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it.each([
+    ['pagesArrayMethods.ts', {
+      Slice: ['todo 3'], Filter: ['todo 1', 'todo 2'], At: ['todo 3'], ToReversed: ['todo 3', 'todo 1', 'todo 2'],
+      Concat: ['todo 1', 'todo 2', 'todo 3', 'todo 1', 'todo 2', 'todo 3'], SpreadArray: ['todo 1', 'todo 2', 'todo 3'],
+      ForOf: ['todo 1', 'todo 2', 'todo 3'], ReduceSpread: ['todo 1', 'todo 2', 'todo 3'], ReduceConcat: ['todo 1', 'todo 2', 'todo 3'],
+      Find: 'todo 3', Entries: ['todo 1', 'todo 3'],
+    }],
+    ['pagesArrayMethodsStructured.ts', {
+      Slice: ['todo 1', 'todo 2', 'todo 3'], Filter: ['todo 1', 'todo 2', 'todo 3'], At: ['todo 1', 'todo 2'],
+      ToReversed: ['todo 3', 'todo 1', 'todo 2'], Concat: ['todo 1', 'todo 2', 'todo 3', 'todo 1', 'todo 2', 'todo 3'],
+      SpreadArray: ['todo 1', 'todo 2', 'todo 3'], ForOf: ['todo 1', 'todo 2', 'todo 3'], Find: 'todo 1',
+    }],
+  ] as const)('follows feed.pages through array methods that keep its pages (%s)', async (name, expected) => {
+    // With the development guard on, a field the reads need and the document lacks throws.
+    expect(compile(name).diagnostics).toEqual([]);
+    const values: Record<string, unknown> = {};
+    for (const fn of Object.keys(expected)) values[fn] = (await run(name, fn)).value;
+    expect(values).toEqual(expected);
+  });
+
   it.each(['StructuredRest', 'StructuredReduce'])('diagnoses untraced fields in %s', (name) => {
     expect(compile(`pages-review-${name}.ts`).diagnostics.map(({ code }) => code)).toEqual(['NOGQL1001']);
   });
