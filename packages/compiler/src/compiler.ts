@@ -318,7 +318,7 @@ export class Compiler implements AnalysisHost {
         ? `, { ${linked.variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`
         : '';
       return `(${artifactBinding(operation)}${variables})`;
-    });
+    }, (operation) => linkedOf.get(operation)!.variables);
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);

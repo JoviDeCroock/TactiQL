@@ -907,13 +907,15 @@ export class ModuleAnalysis {
    * Rewrites `executor.field(args, ...rest)` into `executor(artifact, "field", variables, ...rest)`.
    * Argument values keep their place, so they run once, in source order, when the call does.
    */
-  private executorEdits(operation: OperationIR, inner: readonly Edit[]): Edit[] {
+  private executorEdits(operation: OperationIR, inner: readonly Edit[], linked: readonly VariableDef[]): Edit[] {
     const { call, executor } = this.operationMeta.get(operation)!;
     const { args, passthrough, receiver, field } = executor!;
     const source = (node: Ast.Node) => this.textWithEdits(node.getStart(this.sourceFile), node.end, inner);
 
     const entries: string[] = [];
-    for (const variable of operation.variables) {
+    // The linked variables: the call's own, minus any linking found unused, plus those
+    // the fragments spread on the result need. The latter are evaluated here too.
+    for (const variable of linked) {
       if (passthrough?.has(variable)) continue;
       const node = this.inPlace.get(variable);
       entries.push(`${variable.name}: ${node ? source(node) : variable.expr}`);
@@ -2327,9 +2329,13 @@ export class ModuleAnalysis {
    * Every rewrite of the module, composed inside-out: an edit that contains others
    * carries their rewritten text, so queries, executor calls and field reads nest in
    * any order. `queryArguments` gives the new argument list of a `startQuery()` call,
-   * which is known once the operation is linked.
+   * which is known once the operation is linked; so are an operation's final
+   * variables (`variablesOf`), since linking adds those that fragment arguments need.
    */
-  rewrites(queryArguments: (operation: OperationIR) => string): Edit[] {
+  rewrites(
+    queryArguments: (operation: OperationIR) => string,
+    variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables,
+  ): Edit[] {
     const edits: Edit[] = [...this.edits];
     for (const operation of this.operations) {
       if (operation.operation === 'query') edits.push({ start: operation.argsStart, end: operation.end, text: queryArguments(operation) });
@@ -2338,7 +2344,7 @@ export class ModuleAnalysis {
     const executors = this.operations
       .filter((operation) => operation.operation !== 'query')
       .sort((a, b) => a.end - a.start - (b.end - b.start));
-    for (const operation of executors) edits.push(...this.executorEdits(operation, edits));
+    for (const operation of executors) edits.push(...this.executorEdits(operation, edits, variablesOf(operation)));
     return outermost(edits);
   }
 

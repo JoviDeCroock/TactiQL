@@ -972,6 +972,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
   });
 
+  it('sends the variables a fragment spread on a mutation result needs', () => {
+    const result = compiler.transform(file('executors/fragmentArgs.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toMatchInlineSnapshot(`
+      "mutation fragmentArgs_addAndShow_addTodoMutation($count: Int) {
+        addTodo(text: "x") {
+          __typename
+          ...fragmentArgs_Comments_todo_99682446
+        }
+      }
+
+      fragment fragmentArgs_Comments_todo_99682446 on Todo {
+        __typename
+        comments_115ad97c: comments(first: $count) {
+          __typename
+          body
+        }
+      }
+      "
+    `);
+    expect(result.code).toContain('mutation($nogql_fragmentArgs_addAndShow_addTodoMutation, "addTodo", { count: props.count })');
+  });
+
   it('sends exactly the declared arguments of an object passed through, read once, with their defaults', () => {
     expect(documents('executors/passthrough.ts')).toMatchInlineSnapshot(`
       "mutation passthrough_save_addTodoMutation($text: String!, $done: Boolean! = true) {
