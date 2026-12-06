@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import MagicString, { type SourceMap } from 'magic-string';
-import { ModuleAnalysis, type AnalysisHost, type Consumer, type Entry, type FnNode, type Returned } from './analyze.ts';
+import { ModuleAnalysis, type AnalysisHost, type Consumer, type Entry, type FnNode, type ParameterWrite, type Returned } from './analyze.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
@@ -238,6 +238,10 @@ export class Compiler implements AnalysisHost {
 
   summaryFor(fn: FnNode): readonly Returned[] {
     return this.analysisOf(fn.getSourceFile().fileName)?.summaryOf(fn) ?? [];
+  }
+
+  parameterWritesFor(fn: FnNode): readonly ParameterWrite[] {
+    return this.analysisOf(fn.getSourceFile().fileName)?.parameterWrites(fn) ?? [];
   }
 
   consumersOf(fn: FnNode): readonly Consumer[] {

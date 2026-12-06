@@ -89,6 +89,8 @@ export interface AnalysisHost {
   summaryFor(fn: FnNode): readonly Returned[];
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
   consumersOf(fn: FnNode): readonly Consumer[];
+  /** What a function declared anywhere in the project changes in the objects passed to it. */
+  parameterWritesFor(fn: FnNode): readonly ParameterWrite[];
 }
 
 /** A direct call of a function that returns data of its own query, in another module or this one. */
@@ -171,6 +173,41 @@ type Write =
   | { kind: 'opaque'; node: Ast.Node }
   /** Arithmetic, `++`, `for (key in ...)`: no schema data, but the binding changes. */
   | { kind: 'other'; node: Ast.Node };
+
+/**
+ * Where a value lives: a binding, by its declaration, and the properties below it
+ * (`p.opts.n` is `p`, then `opts`, `n`).
+ */
+interface Place {
+  /** The declaration's identity: its file and position. */
+  root: string;
+  declaration: Ast.Node;
+  path: readonly string[];
+}
+
+/** Code that changes a place: `undefined` where it may happen anywhere (through an alias). */
+interface WriteSite {
+  at: Ast.Node | undefined;
+  /** Assigns the binding itself (`x = ...`), which changes no object. */
+  binding: boolean;
+}
+
+/** The places code changes, by root, then by path: `exact` at the path, `under` at or below it. */
+type WriteSites = Map<string, { exact: Map<string, WriteSite[]>; under: Map<string, WriteSite[]>; paths: Map<string, readonly string[]> }>;
+
+/** A path under a parameter that a function changes in the object it is passed; `[]`: any property. */
+export interface ParameterWrite {
+  readonly index: number;
+  readonly path: readonly string[];
+}
+
+/** Paths are cut here: a write to a prefix covers whatever is below it. */
+const MAX_PLACE_DEPTH = 6;
+/** Calls that change their first argument. */
+const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
+const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
+/** Array methods that change the array they are called on. */
+const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 
 interface OperationMeta {
   call: Ast.CallExpression;
@@ -425,7 +462,11 @@ export class ModuleAnalysis {
   private holding = new Map<number, boolean>();
   private setIds = new Map<SelectionSet, number>();
   private selectedExpected = new Set<string>();
-  private assignments = new Map<string, { found: Set<string>; sites: Map<string, (Ast.Node | undefined)[]> }>();
+  private assignments = new Map<string, WriteSites>();
+  /** Places each call changes in its arguments, by call. */
+  private changes = new Map<string, readonly { place: Place }[]>();
+  private parameterChanges = new Map<string, readonly ParameterWrite[]>();
+  private changing = new Set<string>();
   private provenance = new Map<string, ReadProvenance>();
   /** Fields selected for structural types this module passes schema data to, for `why`. */
   readonly structural: StructuralSelection[] = [];
@@ -1702,71 +1743,140 @@ export class ModuleAnalysis {
   }
 
   /**
-   * Whether `fn` assigns to `reference` (`x`, `props.x`) or to any object it is read
-   * from (`props`). Compared by name, so shadowing can only make this answer yes.
+   * Whether `fn` changes what `reference` (`x`, `props.x`) holds: assigns to it or to
+   * an object it is read from, or changes a property under it, directly, through
+   * another name for the same object, or by passing the object to a function that does.
    */
   private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
-    const written = fn.body ? this.writesIn(fn.body) : new Set<string>();
-    if (!written.size) return false;
-    for (let node = this.skipOuter(reference); ; node = this.skipOuter((node as Ast.PropertyAccessExpression).expression)) {
-      if (written.has(this.referenceText(node))) return true;
-      if (node.kind !== this.kind.PropertyAccessExpression) return false;
+    if (!fn.body) return false;
+    const place = this.readPlace(this.skipOuter(reference));
+    return !!place && this.writesTo(this.writeSitesIn(fn.body), place).length > 0;
+  }
+
+  /**
+   * The place a reference names: the binding it starts from, by declaration, and the
+   * properties read from it. A binding destructured from an object or declared as
+   * another name for one (`const { o } = p`, `const o = p.o`) stands for the place it
+   * was read from when properties are read through it, or when `whole` is set (the
+   * object itself is changed or read: an object alias is the same object). A key that
+   * is not a literal ends the path there: the place is the object it indexes.
+   * Undefined for globals and `this`.
+   */
+  private placeOf(reference: Ast.Node, whole: boolean, depth = 0): Place | undefined {
+    const k = this.kind;
+    const path: string[] = [];
+    let node = this.skipOuter(reference);
+    for (;;) {
+      if (node.kind === k.PropertyAccessExpression) {
+        path.unshift((node as Ast.PropertyAccessExpression).name.text);
+      } else if (node.kind === k.ElementAccessExpression) {
+        const key = this.literalKey((node as Ast.ElementAccessExpression).argumentExpression);
+        if (key === undefined) path.length = 0;
+        else path.unshift(key);
+      } else {
+        break;
+      }
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
     }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    // Globals and libraries: nothing the project's code is followed into.
+    if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return undefined;
+    return this.placeFrom(declaration, path, whole || path.length > 0, depth);
   }
 
-  /**
-   * References (`x`, `props.x`) that code in `container` may change what they hold or
-   * point to: targets of assignments, updates and `delete`, every object they are read
-   * from, and objects other names alias (`const a = props`), which can be changed
-   * through the alias. Compared by name, so shadowing can only add to it.
-   */
-  private writesIn(container: Ast.Node): Set<string> {
-    return this.writeSitesIn(container).found;
+  /** `placeOf` from a declaration, `path` below it; `through` follows aliases. */
+  private placeFrom(declaration: Ast.Node, path: readonly string[], through: boolean, depth: number): Place {
+    const k = this.kind;
+    if (through && depth < 8) {
+      if (declaration.kind === k.BindingElement && declaration.parent.kind === k.ObjectBindingPattern && !(declaration as Ast.BindingElement).dotDotDotToken) {
+        const element = declaration as Ast.BindingElement;
+        const name = this.nameOfProperty(element.propertyName ?? element.name);
+        const owner = element.parent.parent;
+        if (name !== undefined) {
+          if (owner.kind === k.Parameter || owner.kind === k.BindingElement) return this.placeFrom(owner, [name, ...path], true, depth + 1);
+          const initializer = owner.kind === k.VariableDeclaration ? (owner as Ast.VariableDeclaration).initializer : undefined;
+          const source = initializer && this.placeOf(initializer, true, depth + 1);
+          if (source) return { ...source, path: [...source.path, name, ...path] };
+        }
+      } else if (declaration.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).name.kind === k.Identifier) {
+        const initializer = (declaration as Ast.VariableDeclaration).initializer;
+        const source = initializer && this.placeOf(initializer, true, depth + 1);
+        if (source) return { ...source, path: [...source.path, ...path] };
+      }
+    }
+    // A pattern element's own place is the pattern's: the declaration is what the checker resolves.
+    const file = declaration.getSourceFile().fileName;
+    return { root: `${file}:${keyOf(declaration)}`, declaration, path: path.length > MAX_PLACE_DEPTH ? path.slice(0, MAX_PLACE_DEPTH) : path };
   }
 
-  /**
-   * `writesIn`, plus where each reference is written: by the exact reference written
-   * (`p.limit` for `p.limit++`, `p.items` for `p.items[0] = x`), the write, or
-   * undefined where an alias may write it anywhere.
-   */
-  private writeSitesIn(container: Ast.Node): { found: Set<string>; sites: Map<string, (Ast.Node | undefined)[]> } {
+  /** The place a reference in a hoisted value reads: an object alias read whole is its object. */
+  private readPlace(reference: Ast.Node): Place | undefined {
+    const node = this.skipOuter(reference);
+    if (node.kind !== this.kind.Identifier) return this.placeOf(node, false);
+    const whole = this.mayBeObject(this.typeAt(node));
+    const place = this.placeOf(node, whole);
+    // A `const` that holds no object cannot change: nothing to look for.
+    const name = place && (place.declaration as Ast.VariableDeclaration).name;
+    return !whole && place && !place.path.length && name && this.isConstName(name) ? undefined : place;
+  }
+
+  /** The writes in `sites` that may change what a place holds: to it, to an object it is read from, or under it. */
+  private writesTo(sites: WriteSites, place: Place): readonly WriteSite[] {
+    const writes = sites.get(place.root);
+    if (!writes) return [];
+    const out: WriteSite[] = [...(writes.under.get(place.path.join('\0')) ?? [])];
+    for (let length = 0; length < place.path.length; length++) out.push(...(writes.exact.get(place.path.slice(0, length).join('\0')) ?? []));
+    return out;
+  }
+
+  /** Where code in `container` changes places: assignments, updates, `delete`, and calls that change an argument. */
+  private writeSitesIn(container: Ast.Node): WriteSites {
     const key = keyOf(container);
     const known = this.assignments.get(key);
     if (known) return known;
     const k = this.kind;
-    const found = new Set<string>();
-    const sites = new Map<string, (Ast.Node | undefined)[]>();
-    const site = (text: string, at: Ast.Node | undefined) => {
-      const list = sites.get(text);
-      if (list) list.push(at);
-      else sites.set(text, [at]);
+    const sites: WriteSites = new Map();
+    const add = (place: Place | undefined, site: WriteSite) => {
+      if (!place) return;
+      let writes = sites.get(place.root);
+      if (!writes) sites.set(place.root, (writes = { exact: new Map(), under: new Map(), paths: new Map() }));
+      const exact = place.path.join('\0');
+      writes.paths.set(exact, place.path);
+      const list = writes.exact.get(exact);
+      if (list) list.push(site);
+      else writes.exact.set(exact, [site]);
+      for (let length = 0; length <= place.path.length; length++) {
+        const prefix = place.path.slice(0, length).join('\0');
+        const under = writes.under.get(prefix);
+        if (under) under.push(site);
+        else writes.under.set(prefix, [site]);
+      }
     };
     const aliases: Ast.Node[] = [];
-    const isReference = (node: Ast.Node) => node.kind === k.Identifier || node.kind === k.PropertyAccessExpression;
-    const target = (node: Ast.Node, at: Ast.Node | undefined) => {
+    const isReference = (node: Ast.Node) =>
+      node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression;
+    // What is assigned to: a binding (`x = ...`) or a property (`p.n++`, `p.items[i] = ...`).
+    const target = (node: Ast.Node, at: Ast.Node) => {
       node = this.skipOuter(node);
-      if (isReference(node) || node.kind === k.ElementAccessExpression) {
-        let chain: Ast.Node = node;
-        let exact = false;
-        for (;;) {
-          if (isReference(chain)) {
-            found.add(this.referenceText(chain));
-            if (!exact) site(this.referenceText(chain), at);
-            exact = true;
-          }
-          if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
-          chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
+      if (isReference(node)) {
+        add(this.placeOf(node, false), { at, binding: node.kind === k.Identifier });
+        return;
+      }
+      // Destructuring assignment: each target in the pattern is written.
+      if (node.kind === k.ObjectLiteralExpression) {
+        for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+          if (property.kind === k.PropertyAssignment) target((property as Ast.PropertyAssignment).initializer, at);
+          else if (property.kind === k.ShorthandPropertyAssignment) target((property as Ast.ShorthandPropertyAssignment).name, at);
+          else if (property.kind === k.SpreadAssignment) target((property as Ast.SpreadAssignment).expression, at);
         }
-      } else {
-        // Destructuring assignment: every name in the pattern may be written.
-        const names = (inner: Ast.Node) => {
-          if (inner.kind === k.Identifier) {
-            found.add((inner as Ast.Identifier).text);
-            site((inner as Ast.Identifier).text, at);
-          }
-          inner.forEachChild(names);
-        };
-        names(node);
+      } else if (node.kind === k.ArrayLiteralExpression) {
+        for (const element of (node as Ast.ArrayLiteralExpression).elements) {
+          if (element.kind === k.SpreadElement) target((element as Ast.SpreadElement).expression, at);
+          else if (element.kind !== k.OmittedExpression) target(element, at);
+        }
+      } else if (this.isAssignment(node) && node.operatorToken.kind === k.EqualsToken) {
+        target(node.left, at); // `[x = 1] = list`: the default
       }
     };
     const alias = (value: Ast.Node | undefined) => {
@@ -1779,6 +1889,7 @@ export class ModuleAnalysis {
         const operator = binary.operatorToken.kind;
         if (operator >= k.FirstAssignment && operator <= k.LastAssignment) {
           target(binary.left, node);
+          // `x = p`: changes through `x` later are changes of `p`, wherever they are.
           if (operator === k.EqualsToken) alias(binary.right);
         }
       } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
@@ -1790,19 +1901,148 @@ export class ModuleAnalysis {
         // `for (p.n of list)` assigns on every iteration.
         const initializer = (node as Ast.ForOfStatement).initializer;
         if (initializer.kind !== k.VariableDeclarationList) target(initializer, node);
-      } else if (node.kind === k.VariableDeclaration) {
-        const declaration = node as Ast.VariableDeclaration;
-        if (declaration.name.kind === k.Identifier) alias(declaration.initializer);
+      } else if (node.kind === k.CallExpression) {
+        for (const argument of this.changedBy(node as Ast.CallExpression)) add(argument.place, { at: node, binding: false });
       }
       node.forEachChild(visit);
     };
     visit(container);
     // An alias of a primitive is a copy; only objects can be changed through one.
     this.prefetchTypes(aliases);
-    for (const node of aliases) if (this.mayBeObject(this.typeAt(node))) target(node, undefined);
-    const result = { found, sites };
-    this.assignments.set(key, result);
-    return result;
+    for (const node of aliases) {
+      if (this.mayBeObject(this.typeAt(node))) add(this.placeOf(node, true), { at: undefined, binding: false });
+    }
+    this.assignments.set(key, sites);
+    return sites;
+  }
+
+  /**
+   * The places a call changes: the target of `Object.assign` and the like, an array
+   * an array method changes, and what a project function whose code is visible writes
+   * under the parameters the arguments are passed as. A function whose code is out of
+   * sight is assumed not to change its arguments.
+   */
+  private changedBy(call: Ast.CallExpression): readonly { place: Place }[] {
+    const key = keyOf(call);
+    const known = this.changes.get(key);
+    if (known) return known;
+    const out = this.changedByUncached(call);
+    this.changes.set(key, out);
+    return out;
+  }
+
+  private changedByUncached(call: Ast.CallExpression): { place: Place }[] {
+    const k = this.kind;
+    const args = call.arguments;
+    const callee = this.skipOuter(call.expression);
+    const whole = (node: Ast.Node | undefined) => {
+      const place = node && this.placeOf(node, true);
+      return place ? [{ place }] : [];
+    };
+    if (callee.kind === k.PropertyAccessExpression) {
+      const name = (callee as Ast.PropertyAccessExpression).name.text;
+      const receiver = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+      if (receiver.kind === k.Identifier) {
+        const owner = (receiver as Ast.Identifier).text;
+        const changes = owner === 'Object' ? OBJECT_MUTATORS : owner === 'Reflect' ? REFLECT_MUTATORS : undefined;
+        if (changes?.has(name)) {
+          const declaration = this.declarationOf(receiver);
+          if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return whole(args[0]);
+        }
+      }
+      if (ARRAY_MUTATORS.has(name) && this.isListValue(receiver)) return whole(receiver);
+    }
+    // Only objects can be changed: skip calls that pass none by name.
+    const references = args.filter((arg) => {
+      const node = this.skipOuter(arg);
+      return node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression;
+    });
+    if (!references.length) return [];
+    this.prefetchTypes(references);
+    if (!references.some((arg) => this.mayBeObject(this.typeAt(arg)))) return [];
+    const signature = this.checker.getResolvedSignature(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return [];
+    const fn = declaration.resolve();
+    if (!fn || !this.isFnNode(fn) || !fn.body) return [];
+    const out: { place: Place }[] = [];
+    const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
+    for (const { index, path } of this.host.parameterWritesFor(fn)) {
+      const arg = args[index];
+      if (!arg || (spread >= 0 && index >= spread)) continue;
+      const place = this.placeOf(arg, true);
+      if (place) out.push({ place: { ...place, path: [...place.path, ...path].slice(0, MAX_PLACE_DEPTH) } });
+    }
+    return out;
+  }
+
+  /**
+   * What a function of this module changes in the objects passed to it: paths under
+   * each parameter it writes, `[]` for any property of it. Computed in the function's
+   * own module, and read by callers (see `changedBy`).
+   */
+  parameterWrites(fn: FnNode): readonly ParameterWrite[] {
+    const key = keyOf(fn);
+    const known = this.parameterChanges.get(key);
+    if (known) return known;
+    if (this.changing.has(key)) {
+      // Recursion: assume each object it is passed is changed anywhere.
+      this.prefetchTypes(fn.parameters);
+      return fn.parameters.flatMap((parameter, index) => (this.mayBeObject(this.typeAt(parameter)) ? [{ index, path: [] }] : []));
+    }
+    this.changing.add(key);
+    const sites = this.writeSitesIn(fn);
+    const out: ParameterWrite[] = [];
+    fn.parameters.forEach((parameter, index) => {
+      const writes = sites.get(`${this.file}:${keyOf(parameter)}`);
+      for (const [text, list] of writes?.exact ?? []) {
+        const path = writes!.paths.get(text)!;
+        // Assigning the parameter itself changes nothing the caller has.
+        if (!path.length && list.every((site) => site.binding)) continue;
+        out.push({ index, path });
+      }
+    });
+    this.changing.delete(key);
+    this.parameterChanges.set(key, out);
+    return out;
+  }
+
+  /**
+   * The container whose code may change a place: the function that declares its
+   * binding, or the whole module for bindings declared at its top or imported.
+   */
+  private scopeOf(place: Place): Ast.Node {
+    if (place.declaration.getSourceFile().fileName !== this.file) return this.sourceFile;
+    let scope: Ast.Node = place.declaration;
+    while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
+    return scope.parent ?? scope;
+  }
+
+  /** The longest references (`p.opts.n`) in an expression, each once. */
+  private referencesIn(expression: Ast.Node): Ast.Node[] {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        // The name in `a.name` is not a reference of its own.
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        let chain: Ast.Node = node;
+        for (;;) {
+          const outer = chain.parent;
+          if (!outer || !within(outer, expression)) break;
+          const isBase = (outer.kind === k.PropertyAccessExpression || outer.kind === k.ElementAccessExpression) &&
+            same((outer as Ast.PropertyAccessExpression).expression, chain);
+          if (!isBase && !(outer.kind === k.ParenthesizedExpression || outer.kind === k.NonNullExpression)) break;
+          chain = outer;
+        }
+        out.push(chain);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return out;
   }
 
   /**
@@ -1812,44 +2052,19 @@ export class ModuleAnalysis {
    * later, or through an alias. Writes earlier in the same function are done by then.
    */
   private writtenAfter(expression: Ast.Node, meta: OperationMeta): { reference: Ast.Node; write: Ast.Node | undefined } | undefined {
-    const k = this.kind;
-    let found: { reference: Ast.Node; write: Ast.Node | undefined } | undefined;
     const functionOf = (node: Ast.Node) => {
       for (let parent = node.parent; parent; parent = parent.parent) if (this.isFunctionBoundary(parent)) return parent;
       return undefined;
     };
-    const visit = (node: Ast.Node) => {
-      if (found) return;
-      if (node.kind === k.Identifier) {
-        const parent = node.parent;
-        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
-        const declaration = this.declarationOf(node);
-        if (!declaration || declaration.getSourceFile().fileName !== this.file) return;
-        let scope: Ast.Node = declaration;
-        while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
-        const { sites } = this.writeSitesIn(scope.parent ?? scope);
-        let chain: Ast.Node = node;
-        while (chain.parent?.kind === k.PropertyAccessExpression && same((chain.parent as Ast.PropertyAccessExpression).expression, chain)) {
-          chain = chain.parent;
-        }
-        const text = this.referenceText(chain);
-        for (const [written, writes] of sites) {
-          if (!(written === text || text.startsWith(`${written}.`) || written.startsWith(`${text}.`))) continue;
-          for (const write of writes) {
-            const owner = write && functionOf(write);
-            const late = !write || write.pos >= meta.callStart || (owner ? !same(owner, meta.boundary) : !!meta.boundary);
-            if (late) {
-              found = { reference: chain, write };
-              return;
-            }
-          }
-        }
-        return;
+    for (const reference of this.referencesIn(expression)) {
+      const place = this.readPlace(reference);
+      if (!place) continue;
+      for (const { at } of this.writesTo(this.writeSitesIn(this.scopeOf(place)), place)) {
+        const owner = at && functionOf(at);
+        if (!at || at.pos >= meta.callStart || (owner ? !same(owner, meta.boundary) : !!meta.boundary)) return { reference, write: at };
       }
-      node.forEachChild(visit);
-    };
-    visit(expression);
-    return found;
+    }
+    return undefined;
   }
 
   private mayBeObject(type: Sync.Type): boolean {
@@ -1862,38 +2077,14 @@ export class ModuleAnalysis {
 
   /**
    * Whether a value hoisted to where the query starts may not be what is passed where
-   * it is read: some binding it reads (or an object it reads from) is assigned to,
-   * anywhere in the scope that declares it, including callbacks that run later.
+   * it is read: some place it reads (or an object it reads from) is changed anywhere
+   * in the scope that declares it, including callbacks that run later.
    */
   private isReassigned(expression: Ast.Node): boolean {
-    const k = this.kind;
-    let stale = false;
-    const visit = (node: Ast.Node) => {
-      if (stale) return;
-      if (node.kind === k.Identifier) {
-        const parent = node.parent;
-        // The name in `a.name` is not a reference of its own.
-        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
-        const declaration = this.declarationOf(node);
-        if (!declaration || declaration.getSourceFile().fileName !== this.file) return;
-        let scope: Ast.Node = declaration;
-        while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
-        const owner = scope.parent ?? scope;
-        const written = this.writesIn(owner);
-        let chain: Ast.Node = node;
-        while (chain.parent?.kind === k.PropertyAccessExpression && same((chain.parent as Ast.PropertyAccessExpression).expression, chain)) {
-          chain = chain.parent;
-        }
-        const text = this.referenceText(chain);
-        for (const write of written) {
-          if (write === text || text.startsWith(`${write}.`) || write.startsWith(`${text}.`)) stale = true;
-        }
-        return;
-      }
-      node.forEachChild(visit);
-    };
-    visit(expression);
-    return stale;
+    return this.referencesIn(expression).some((reference) => {
+      const place = this.readPlace(reference);
+      return !!place && this.writesTo(this.writeSitesIn(this.scopeOf(place)), place).length > 0;
+    });
   }
 
   /** The name callers know a slot by, which also names its fragment argument. */

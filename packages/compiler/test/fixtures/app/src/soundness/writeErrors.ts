@@ -1,5 +1,5 @@
 import { startMutation, startQuery, startSubscription } from '../graphql';
-import { bump, count } from './counter';
+import { bump, count, defaults } from './counter';
 
 // A property changed after the query starts would be sent with its old value.
 export function Incremented(p: { limit: number }) {
@@ -36,4 +36,71 @@ export function AfterSubscribe(p: { size: number }) {
   const result = startSubscription().todoAdded({}, (_previous: string | null | undefined, todo) => todo.author?.avatar({ size: p.size }) ?? null);
   p.size++;
   return result;
+}
+
+function bumpOne(o: { n: number }) {
+  o.n++;
+}
+
+function bumpInner(o: { inner: { n: number } }) {
+  bumpOne(o.inner);
+}
+
+// Calls that change the object after the query starts.
+export function Assigned(p: { n: number }) {
+  const q = startQuery();
+  Object.assign(p, { n: 2 });
+  return q.todos({ limit: p.n })[0]?.text;
+}
+
+export function Helper(p: { n: number }) {
+  const q = startQuery();
+  bumpOne(p);
+  return q.todos({ limit: p.n })[0]?.text;
+}
+
+export function HelperOfHelper(p: { inner: { n: number } }) {
+  const q = startQuery();
+  bumpInner(p);
+  return q.todos({ limit: p.inner.n })[0]?.text;
+}
+
+export function Pushed(p: { ns: number[] }) {
+  const q = startQuery();
+  p.ns.push(2);
+  return q.todos({ limit: p.ns.length })[0]?.text;
+}
+
+export function Defined(p: { n: number }) {
+  const q = startQuery();
+  Object.defineProperty(p, 'n', { value: 2 });
+  return q.todos({ limit: p.n })[0]?.text;
+}
+
+export function ReflectSet(p: { n: number }) {
+  const q = startQuery();
+  Reflect.set(p, 'n', 2);
+  return q.todos({ limit: p.n })[0]?.text;
+}
+
+// Changed through another name for the same object.
+export function Destructured(p: { o: { n: number } }) {
+  const q = startQuery();
+  const { o } = p;
+  o.n++;
+  return q.todos({ limit: p.o.n })[0]?.text;
+}
+
+export function Aliased(p: { o: { n: number } }) {
+  const q = startQuery();
+  const o = p.o;
+  o.n++;
+  return q.todos({ limit: p.o.n })[0]?.text;
+}
+
+// An object imported from another module, changed here.
+export function ImportedObject() {
+  const q = startQuery();
+  defaults.n++;
+  return q.todos({ limit: defaults.n })[0]?.text;
 }

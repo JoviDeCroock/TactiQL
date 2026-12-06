@@ -141,17 +141,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '26:27 NOGQL1004',
       '32:39 NOGQL1009',
       '36:128 NOGQL1009',
+      // Changed by a call: Object.assign, a function that writes to its parameter
+      // (directly or through another), an array method, defineProperty, Reflect.set.
+      '53:27 NOGQL1004',
+      '59:27 NOGQL1004',
+      '65:27 NOGQL1004',
+      '71:27 NOGQL1004',
+      '77:27 NOGQL1004',
+      '83:27 NOGQL1004',
+      // Changed through a destructured binding, an alias, and an imported object.
+      '91:27 NOGQL1004',
+      '98:27 NOGQL1004',
+      '105:27 NOGQL1004',
       // The required argument then has no value: reported as an invalid document too.
       '30:23 NOGQL2003',
       '36:18 NOGQL2003',
     ]);
-    const [incremented, , , imported] = compile('writeErrors.ts').diagnostics;
-    expect(incremented!.message).toContain('"p.limit" is changed at line 7 after that');
-    expect(imported!.message).toContain('"count" is a `let` its module can change at any time');
+    const diagnostics = compile('writeErrors.ts').diagnostics;
+    expect(diagnostics[0]!.message).toContain('"p.limit" is changed at line 7 after that');
+    expect(diagnostics[3]!.message).toContain('"count" is a `let` its module can change at any time');
+    expect(diagnostics[7]!.message).toContain('"p.n" is changed at line 58 after that');
+    expect(diagnostics[12]!.message).toContain('"p.o.n" is changed at line 90 after that');
+    expect(diagnostics[14]!.message).toContain('"defaults.n" is changed at line 104 after that');
     expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
+    // Changes before the query starts are done by then, through calls and other names too.
+    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_CalledBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'OtherArgument', { n: 1 }, { n: 1 })).sent).toEqual([{ operation: 'writes_OtherArgumentQuery', variables: { limit: 1 } }]);
+    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'writes_DestructuredBeforeQuery', variables: { limit: 2 } }]);
+    // A binding of the same name in an inner block is another object.
+    expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
 
   it('selects what every place a value is handed on to can read', async () => {
