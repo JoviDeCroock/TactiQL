@@ -1,0 +1,9 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/runtime" },
+    { "path": "packages/compiler" },
+    { "path": "packages/cli" },
+    { "path": "packages/vite-plugin" }
+  ]
+}

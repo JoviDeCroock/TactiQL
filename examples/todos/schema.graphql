@@ -1,0 +1,36 @@
+type Query {
+  todos(limit: Int, status: Status): [Todo!]!
+  search(text: String!): [SearchResult!]!
+  viewer: User!
+}
+
+interface Node {
+  id: ID!
+}
+
+type Todo implements Node {
+  id: ID!
+  text: String!
+  status: Status!
+  author: User!
+  comments(first: Int): [Comment!]!
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  avatar(size: Int!): String!
+}
+
+type Comment implements Node {
+  id: ID!
+  body: String!
+  author: User!
+}
+
+union SearchResult = Todo | User
+
+enum Status {
+  OPEN
+  DONE
+}

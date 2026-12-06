@@ -1,0 +1,26 @@
+{
+  "name": "@nogql/compiler",
+  "version": "0.0.0",
+  "description": "Type-checker driven GraphQL selection compiler",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "graphql": "^17.1.0",
+    "magic-string": "^1.4.5"
+  },
+  "peerDependencies": {
+    "tsrs": ">=7.1.0-rc.1",
+    "typescript": ">=7.1.1-rc"
+  },
+  "peerDependenciesMeta": {
+    "tsrs": { "optional": true },
+    "typescript": { "optional": true }
+  }
+}

@@ -1,0 +1,86 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { BackendName } from './backend.ts';
+
+export interface PersistedConfig {
+  /** Where to write the `{ id: document }` manifest. Defaults to `persisted-operations.json`. */
+  manifest?: string;
+  /**
+   * Drop the document text from compiled modules so only ids ship to the client.
+   * Leave this off when a normalized cache needs the documents at runtime.
+   */
+  stripDocuments?: boolean;
+}
+
+export interface NogqlConfig {
+  /** Project root. Defaults to the directory of the config file. */
+  root?: string;
+  /** GraphQL SDL file(s) describing the schema. */
+  schema: string | string[];
+  /** The generated TypeScript module selections are written against. Defaults to `src/graphql.ts`. */
+  output?: string;
+  /** Defaults to `tsconfig.json`. */
+  tsconfig?: string;
+  /** Type checker to run on. Defaults to `typescript`, falling back to `tsrs`. */
+  backend?: BackendName;
+  /** Module providing `startQuery` at runtime. Defaults to `@nogql/runtime/react`. */
+  runtime?: string;
+  /** TypeScript types for custom scalars. */
+  scalars?: Record<string, string>;
+  /** Persisted operations: `true` for the defaults. */
+  persisted?: boolean | PersistedConfig;
+}
+
+export interface ResolvedConfig {
+  root: string;
+  schema: string[];
+  output: string;
+  tsconfig: string;
+  backend: BackendName | undefined;
+  runtime: string;
+  scalars: Record<string, string>;
+  persisted: Required<PersistedConfig> | undefined;
+}
+
+export function defineConfig(config: NogqlConfig): NogqlConfig {
+  return config;
+}
+
+export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()): ResolvedConfig {
+  const root = resolve(cwd, config.root ?? '.');
+  const abs = (path: string) => (isAbsolute(path) ? path : resolve(root, path));
+  const persisted = config.persisted === true ? {} : config.persisted || undefined;
+  return {
+    root,
+    schema: (Array.isArray(config.schema) ? config.schema : [config.schema]).map(abs),
+    output: abs(config.output ?? 'src/graphql.ts'),
+    tsconfig: abs(config.tsconfig ?? 'tsconfig.json'),
+    backend: config.backend,
+    runtime: config.runtime ?? '@nogql/runtime/react',
+    scalars: config.scalars ?? {},
+    persisted: persisted && {
+      manifest: abs(persisted.manifest ?? 'persisted-operations.json'),
+      stripDocuments: persisted.stripDocuments ?? false,
+    },
+  };
+}
+
+const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
+
+export async function loadConfig(cwd: string = process.cwd(), file?: string): Promise<ResolvedConfig> {
+  const path = file
+    ? resolve(cwd, file)
+    : CONFIG_FILES.map((name) => resolve(cwd, name)).find((candidate) => existsSync(candidate));
+  if (!path || !existsSync(path)) {
+    throw new Error(`nogql: no config found in ${cwd}. Create a nogql.config.ts that exports { schema: "schema.graphql" }.`);
+  }
+  let config: NogqlConfig;
+  if (path.endsWith('.json')) {
+    config = JSON.parse(readFileSync(path, 'utf8'));
+  } else {
+    const module = await import(pathToFileURL(path).href);
+    config = module.default ?? module;
+  }
+  return resolveConfig(config, dirname(path));
+}

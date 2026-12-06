@@ -1,0 +1,102 @@
+import { readFileSync } from 'node:fs';
+import {
+  buildSchema,
+  getNamedType,
+  isAbstractType,
+  isCompositeType,
+  isInterfaceType,
+  isObjectType,
+  type GraphQLField,
+  type GraphQLNamedType,
+  type GraphQLSchema,
+} from 'graphql';
+
+/** Schema lookups the analyzer needs, memoized by type name. */
+export class SchemaModel {
+  readonly schema: GraphQLSchema;
+  readonly queryType: string | undefined;
+  readonly mutationType: string | undefined;
+  readonly subscriptionType: string | undefined;
+  private possible = new Map<string, readonly string[]>();
+
+  constructor(schema: GraphQLSchema) {
+    this.schema = schema;
+    this.queryType = schema.getQueryType()?.name;
+    this.mutationType = schema.getMutationType()?.name;
+    this.subscriptionType = schema.getSubscriptionType()?.name;
+  }
+
+  static fromSDL(sdl: string): SchemaModel {
+    return new SchemaModel(buildSchema(sdl, { assumeValidSDL: false }));
+  }
+
+  static fromFiles(files: readonly string[]): SchemaModel {
+    return SchemaModel.fromSDL(files.map((file) => readFileSync(file, 'utf8')).join('\n\n'));
+  }
+
+  type(name: string): GraphQLNamedType | undefined {
+    return this.schema.getType(name) ?? undefined;
+  }
+
+  isComposite(name: string): boolean {
+    const type = this.type(name);
+    return !!type && isCompositeType(type);
+  }
+
+  isAbstract(name: string): boolean {
+    const type = this.type(name);
+    return !!type && isAbstractType(type);
+  }
+
+  /** Concrete object types a composite type can resolve to, sorted by name. */
+  possibleTypes(name: string): readonly string[] {
+    let result = this.possible.get(name);
+    if (!result) {
+      const type = this.type(name);
+      if (type && isObjectType(type)) result = [type.name];
+      else if (type && isAbstractType(type)) {
+        result = this.schema.getPossibleTypes(type).map((t) => t.name).sort();
+      } else result = [];
+      this.possible.set(name, result);
+    }
+    return result;
+  }
+
+  /** Field definition on an object or interface type. Unions have no fields. */
+  field(typeName: string, fieldName: string): GraphQLField<unknown, unknown> | undefined {
+    const type = this.type(typeName);
+    if (type && (isObjectType(type) || isInterfaceType(type))) return type.getFields()[fieldName];
+    return undefined;
+  }
+
+  /** Name of the composite type a field returns, if it returns one. */
+  compositeFieldType(field: GraphQLField<unknown, unknown>): string | undefined {
+    const named = getNamedType(field.type);
+    return isCompositeType(named) ? named.name : undefined;
+  }
+
+  /**
+   * Find the type condition that describes a set of concrete object types: the type
+   * itself for a single object type, otherwise the tightest abstract type covering them.
+   */
+  typeConditionFor(typenames: readonly string[], hint?: string): string | undefined {
+    if (typenames.length === 1) return typenames[0];
+    if (!typenames.length) return undefined;
+    const covers = (name: string) => {
+      const possible = this.possibleTypes(name);
+      return typenames.every((t) => possible.includes(t));
+    };
+    if (hint && this.isAbstract(hint) && covers(hint)) return hint;
+    let best: string | undefined;
+    let bestSize = Infinity;
+    for (const type of Object.values(this.schema.getTypeMap())) {
+      if (!isAbstractType(type) || !covers(type.name)) continue;
+      const size = this.possibleTypes(type.name).length;
+      if (size < bestSize || (size === bestSize && best !== undefined && type.name < best)) {
+        best = type.name;
+        bestSize = size;
+      }
+    }
+    return best;
+  }
+}

@@ -1,0 +1,103 @@
+import type { Backend, Sync } from './backend.ts';
+import type { SchemaModel } from './schema.ts';
+
+const NONE: readonly string[] = Object.freeze([]);
+
+/**
+ * Maps TypeScript types back to the GraphQL object types they stand for. Everything is
+ * memoized by type id, since each question is a round trip to the checker process.
+ */
+export class TypeFacts {
+  private readonly backend: Backend;
+  private readonly checker: Sync.Checker;
+  private readonly schema: SchemaModel;
+  /** Canonical path key of the generated schema module. */
+  private readonly generatedPath: string;
+  private objectNames = new Map<number, string | null>();
+  private directNames = new Map<number, readonly string[]>();
+  private carriedNames = new Map<number, readonly string[]>();
+
+  constructor(backend: Backend, checker: Sync.Checker, schema: SchemaModel, generatedPath: string) {
+    this.backend = backend;
+    this.checker = checker;
+    this.schema = schema;
+    this.generatedPath = generatedPath;
+  }
+
+  /** The schema object type a TS type is the generated interface of, if any. */
+  objectName(type: Sync.Type): string | undefined {
+    let name = this.objectNames.get(type.id);
+    if (name === undefined) {
+      name = null;
+      if (type.flags & this.backend.sync.TypeFlags.Object) {
+        const symbol = type.getSymbol();
+        if (
+          symbol &&
+          this.schema.possibleTypes(symbol.name).length === 1 &&
+          !this.schema.isAbstract(symbol.name) &&
+          symbol.declarations.some((declaration) => declaration.path === this.generatedPath)
+        ) {
+          name = symbol.name;
+        }
+      }
+      this.objectNames.set(type.id, name);
+    }
+    return name ?? undefined;
+  }
+
+  /**
+   * Schema object typenames when the type *is* schema data: an object type, or a union
+   * of them (abstract types, nullable fields). This reflects control-flow narrowing.
+   */
+  direct(type: Sync.Type): readonly string[] {
+    let names = this.directNames.get(type.id);
+    if (!names) {
+      const { TypeFlags } = this.backend.sync;
+      if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+        const set = new Set<string>();
+        for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) {
+          for (const name of this.direct(member)) set.add(name);
+        }
+        names = set.size ? [...set].sort() : NONE;
+      } else if (type.flags & TypeFlags.TypeParameter) {
+        const constraint = this.checker.getBaseConstraintOfType(type);
+        names = constraint && constraint.id !== type.id ? this.direct(constraint) : NONE;
+      } else {
+        const name = this.objectName(type);
+        names = name ? [name] : NONE;
+      }
+      this.directNames.set(type.id, names);
+    }
+    return names;
+  }
+
+  /**
+   * Schema object typenames a value of this type can hold on to: the type itself, or
+   * what it wraps (arrays, tuples, promises and other generic containers).
+   */
+  carried(type: Sync.Type, depth = 0): readonly string[] {
+    let names = this.carriedNames.get(type.id);
+    if (!names) {
+      const { TypeFlags, ObjectFlags } = this.backend.sync;
+      const set = new Set<string>(this.direct(type));
+      if (depth < 4) {
+        if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+          for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) {
+            for (const name of this.carried(member, depth + 1)) set.add(name);
+          }
+        } else if (
+          type.flags & TypeFlags.Object &&
+          (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference
+        ) {
+          for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) {
+            for (const name of this.carried(argument, depth + 1)) set.add(name);
+          }
+        }
+      }
+      names = set.size ? [...set].sort() : NONE;
+      // Only cache complete answers; depth-limited ones may be partial.
+      if (depth === 0) this.carriedNames.set(type.id, names);
+    }
+    return names;
+  }
+}

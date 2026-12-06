@@ -1,0 +1,18 @@
+{
+  "name": "nogql-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "tsc -b && vitest run",
+    "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "7.1.1-rc",
+    "tsrs": "^7.1.0-rc.1",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,45 @@
+type Query {
+  todos(limit: Int, filter: TodoFilter, status: Status): [Todo!]!
+  todo(id: ID!): Todo
+  node(id: ID!): Node
+  search(text: String!): [SearchResult!]!
+  viewer: User
+}
+
+interface Node {
+  id: ID!
+}
+
+"""A thing to do."""
+type Todo implements Node {
+  id: ID!
+  text: String!
+  done: Boolean!
+  author: User
+  comments(first: Int): [Comment!]!
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  avatar(size: Int!): String
+  todos: [Todo!]!
+}
+
+type Comment implements Node {
+  id: ID!
+  body: String!
+  author: User!
+}
+
+union SearchResult = Todo | User
+
+input TodoFilter {
+  done: Boolean
+  authorIds: [ID!]
+}
+
+enum Status {
+  OPEN
+  DONE
+}
