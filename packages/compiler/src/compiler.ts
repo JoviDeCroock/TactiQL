@@ -37,9 +37,10 @@ export interface LinkedOperation {
   typenames: readonly string[];
   /**
    * The fragments the document is built from (before specialization), and their modules:
-   * spread ones, and what callers read of a hook's data, which is merged into its selection.
+   * spread ones, and those `merged` into the selection they are spread on instead (what
+   * callers read of a hook's data, what a callback reads of the data it is called with).
    */
-  fragments: readonly { name: string; file: string }[];
+  fragments: readonly { name: string; file: string; merged?: true }[];
   diagnostics: readonly Diagnostic[];
 }
 
@@ -317,7 +318,8 @@ export class Compiler implements AnalysisHost {
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
       dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
-      fragments: result.fragments.map((fragment) => ({ name: fragment.name, file: fragment.file })),
+      fragments: result.fragments.map((fragment) =>
+        result.merged.includes(fragment.name) ? { name: fragment.name, file: fragment.file, merged: true as const } : { name: fragment.name, file: fragment.file }),
       typenames: result.typenames,
       diagnostics,
     };
