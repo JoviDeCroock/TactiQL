@@ -8,6 +8,7 @@
  * Bundlers replace `process.env.NODE_ENV`, so in production builds the guard and
  * everything it references are dead code.
  */
+import { stringifyVariables } from '@urql/core';
 import { installCloneSupport } from './clone.ts';
 import type { OperationArtifact } from './index.ts';
 
@@ -176,39 +177,22 @@ function sameValue(a: unknown, b: unknown): boolean {
  * variable is kept, an undefined one too (it stands for the default of its definition).
  */
 function snapshot(variables: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const sent = serialized(variables) as Record<string, unknown>;
   const copy: Record<string, unknown> = {};
-  for (const name of Object.keys(variables)) copy[name] = serialized(variables[name], name, []);
+  for (const name of Object.keys(variables)) copy[name] = sent[name];
   return copy;
 }
 
 /**
- * A value as `JSON.stringify` writes it into the request, as plain data: `toJSON` called
- * (a `Date` becomes its ISO string), numbers that are not finite `null`, and undefined
- * values, functions and symbols left out of objects (`null` in arrays). A value that
- * refers to itself, which a request could not send, stays as it is there.
+ * A value exactly as urql writes it into the request (its fetch exchange and GET URLs
+ * both use `stringifyVariables`), read back as plain data: `toJSON()` called without a
+ * key (a `Date` becomes its ISO string), holes and undefined entries of arrays `null`,
+ * undefined values, functions and symbols left out of objects, a value that refers to
+ * itself `null`. Comparing these compares what goes over the wire, nothing else.
  */
-function serialized(value: unknown, key: string, ancestors: object[]): unknown {
-  if (typeof value === 'object' && value !== null && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-    value = (value as { toJSON(key: string): unknown }).toJSON(key);
-  }
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value !== 'object' || value === null || ancestors.includes(value)) return value;
-  // Boxed primitives (`new String('a')`) are written as the primitive.
-  if (value instanceof Number || value instanceof String || value instanceof Boolean) return serialized(value.valueOf(), key, ancestors);
-  const inner = [...ancestors, value];
-  const skipped = (item: unknown) => item === undefined || typeof item === 'function' || typeof item === 'symbol';
-  if (Array.isArray(value)) {
-    return value.map((item, index) => {
-      const written = serialized(item, String(index), inner);
-      return skipped(written) ? null : written;
-    });
-  }
-  const copy: Record<string, unknown> = {};
-  for (const name of Object.keys(value)) {
-    const written = serialized((value as Record<string, unknown>)[name], name, inner);
-    if (!skipped(written)) copy[name] = written;
-  }
-  return copy;
+function serialized(value: unknown): unknown {
+  const written = stringifyVariables(value);
+  return written === '' ? undefined : JSON.parse(written);
 }
 
 function isPlain(value: unknown): value is object {
@@ -256,10 +240,9 @@ function verify(check: Check, origin: Origin): void {
     }
     if (!expected) continue;
     let actual = check.args;
-    let step = '';
-    for (step of path.split('.')) actual = typeof actual === 'object' && actual !== null ? (actual as Record<string, unknown>)[step] : undefined;
+    for (const step of path.split('.')) actual = typeof actual === 'object' && actual !== null ? (actual as Record<string, unknown>)[step] : undefined;
     // The value the read computes, as it would be sent: what the variables were kept as.
-    actual = serialized(actual, step, []);
+    actual = serialized(actual);
     if (sameValue(actual, expected.value)) continue;
     const field = check.key.replace(/_[0-9a-f]{8}$/, '');
     const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';

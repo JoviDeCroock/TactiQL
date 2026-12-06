@@ -1,3 +1,4 @@
+import { stringifyVariables } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { guardData, sentVariables } from '../src/guard.ts';
 import { setRuntimeGuard, unguarded, verifyArguments, type OperationArtifact } from '../src/index.ts';
@@ -205,6 +206,25 @@ describe('the development check of hoisted arguments', () => {
     expect(sent).toEqual({ price: '1 EUR', tags: [null, 'a'], filter: {} });
     money.amount = 2;
     expect(sent.price).toBe('1 EUR');
+  });
+
+  it('compares exactly what urql writes into the request: holes in lists, toJSON called without a key', () => {
+    const sparse: unknown[] = [];
+    sparse[1] = 'a';
+    const wire = (value: unknown) => JSON.parse(stringifyVariables(value));
+    const ids = guardData({ todos_12345678: [] }, filtered, { ids: sparse }) as any;
+    expect(ids[verifyArguments(ids, 'todos_12345678', ['FilteredQuery'], ['ids', 'ids'], { ids: [null, 'a'] })]).toEqual([]);
+    // urql calls toJSON() without a key, whatever the argument or variable is named.
+    const scalar = { toJSON: (key?: string) => key ?? 'wire' };
+    expect(sentVariables({ scalar })).toEqual(wire({ scalar }));
+    const keyed = guardData({ todos_12345678: [] }, filtered, { scalar }) as any;
+    expect(keyed[verifyArguments(keyed, 'todos_12345678', ['FilteredQuery'], ['arg', 'scalar'], { arg: scalar })]).toEqual([]);
+    // A class instance without fields of its own is sent as an identity of its own: another one differs.
+    class Token {}
+    const token = new Token();
+    const tokens = guardData({ todos_12345678: [] }, filtered, { token }) as any;
+    expect(tokens[verifyArguments(tokens, 'todos_12345678', ['FilteredQuery'], ['token', 'token'], { token })]).toEqual([]);
+    expect(() => tokens[verifyArguments(tokens, 'todos_12345678', ['FilteredQuery'], ['token', 'token'], { token: new Token() })]).toThrow(/with token = /);
   });
 
   it('compares numbers as they are sent: -0 is 0, NaN is NaN', () => {
