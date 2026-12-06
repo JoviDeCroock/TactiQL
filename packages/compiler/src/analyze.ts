@@ -416,6 +416,26 @@ const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties',
 const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
 /** Array methods that change the array they are called on. */
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
+/**
+ * How the value of a built-in holds what it was given (see `ModuleAnalysis.handedBy`):
+ * it is the object itself (`same`), one of its members (`member`), a new list of its
+ * members (`members`), or a new list of `[key, member]` pairs (`entries`). Writes through
+ * the value are writes of what was given.
+ */
+type Handed = 'same' | 'member' | 'members' | 'entries';
+/** `Object.<name>(target, ...)`: what the value holds of `target`. */
+const OBJECT_HANDS: ReadonlyMap<string, Handed> = new Map<string, Handed>([
+  ['assign', 'same'], ['defineProperty', 'same'], ['defineProperties', 'same'], ['setPrototypeOf', 'same'],
+  ['freeze', 'same'], ['seal', 'same'], ['preventExtensions', 'same'],
+  ['values', 'members'], ['entries', 'entries'],
+]);
+/** `list.<name>(...)`: what the value holds of the list. */
+const LIST_HANDS: ReadonlyMap<string, Handed> = new Map<string, Handed>([
+  ['sort', 'same'], ['reverse', 'same'], ['fill', 'same'], ['copyWithin', 'same'],
+  ['find', 'member'], ['findLast', 'member'], ['at', 'member'], ['pop', 'member'], ['shift', 'member'],
+  ['filter', 'members'], ['slice', 'members'], ['splice', 'members'], ['toSorted', 'members'], ['toReversed', 'members'],
+  ['toSpliced', 'members'], ['with', 'members'], ['values', 'members'], ['entries', 'entries'],
+]);
 /** Array methods that call the function they are passed right away, with the elements. */
 const ARRAY_CALLBACKS = new Set([
   'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted',
@@ -3241,6 +3261,11 @@ export class ModuleAnalysis {
       const owner = this.thisOwner(node);
       return owner && this.ownPlace('this', owner, path, closed);
     }
+    // `Object.assign(p, extra).n`, `identity(p).n`: below what the call returns of what it was given.
+    if (node.kind === k.CallExpression && follow && depth < 8) {
+      const handed = closed ? this.handedBy(node as Ast.CallExpression) : undefined;
+      return handed ? this.memberPlace(handed.from, depth) : this.valuePlace(node, path, depth + 1, write, closed, true);
+    }
     if (node.kind !== k.Identifier) return undefined;
     const declaration = this.declarationOf(node);
     if (!declaration && (node as Ast.Identifier).text === 'arguments') {
@@ -3357,8 +3382,63 @@ export class ModuleAnalysis {
     if (value) return this.valuePlace(value, path, depth + 1, write, false, follow);
     const statement = declaration.parent?.parent;
     if (statement?.kind !== k.ForOfStatement) return undefined;
-    const list = this.placeOf((statement as Ast.ForOfStatement).expression, true, depth + 1);
-    return list && { ...list, closed: true };
+    const iterated = this.skipOuter((statement as Ast.ForOfStatement).expression);
+    const list = this.placeOf(iterated, true, depth + 1);
+    if (list) return { ...list, closed: true };
+    // `for (const [key, value] of Object.entries(p))`: the elements are what a built-in hands out of `p`.
+    const handed = iterated.kind === k.CallExpression ? this.handedBy(iterated as Ast.CallExpression) : undefined;
+    if (!handed || (handed.kind === 'entries' && (path[0] !== '1' || this.ownedBy(write, path)))) return undefined;
+    return this.memberPlace(handed.from, depth);
+  }
+
+  /**
+   * What the value of a built-in call holds of what it was given (see `Handed`): the
+   * target of `Object.assign` and its like, the receiver of a list method that returns
+   * it or its elements, the object `Object.values` and `Object.entries` read. Undefined
+   * for any other call, and for a binding named like a built-in that is not one.
+   */
+  private handedBy(call: Ast.CallExpression): { from: Ast.Node; kind: Handed } | undefined {
+    const k = this.kind;
+    const target = this.calleeTarget(call.expression);
+    if (!target?.receiver) return undefined;
+    const name = target.text;
+    const owner = OBJECT_HANDS.has(name) ? this.calleeTarget(target.receiver) : undefined;
+    if (owner?.text === 'Object' && !owner.receiver) {
+      const handle = owner.symbol && (owner.symbol.valueDeclaration ?? owner.symbol.declarations[0]);
+      const from = call.arguments[0];
+      if ((!handle || isExternalPath(handle.path)) && from && from.kind !== k.SpreadElement) return { from, kind: OBJECT_HANDS.get(name)! };
+      return undefined;
+    }
+    const kind = LIST_HANDS.get(name);
+    return kind && this.mayBeList(target.receiver) ? { from: target.receiver, kind } : undefined;
+  }
+
+  /** The place `path` below the value of a built-in call (see `handedBy`): where in what it was given. */
+  private handedPlace(handed: { from: Ast.Node; kind: Handed }, path: readonly string[], depth: number, write?: WriteAt, closed = false): Place | undefined {
+    switch (handed.kind) {
+      case 'same':
+        return this.valuePlace(handed.from, path, depth + 1, write, closed, true);
+      case 'member':
+        return this.memberPlace(handed.from, depth);
+      case 'members':
+        // An index of the new list is its own; below it, a member of what was given.
+        return path.length && !this.ownedBy(write, path) ? this.memberPlace(handed.from, depth) : undefined;
+      case 'entries':
+        // `[key, member]` pairs: below a pair's second element, a member of what was given.
+        return path.length > 1 && path[1] === '1' && !this.ownedBy(write, path.slice(1)) ? this.memberPlace(handed.from, depth) : undefined;
+    }
+  }
+
+  /**
+   * Any member of what an expression evaluates to: its place, closed. A member of what a
+   * built-in hands out (`list.toSorted().filter(...)`) is a member of what it was given.
+   */
+  private memberPlace(expression: Ast.Node, depth: number): Place | undefined {
+    const node = this.skipOuter(expression);
+    const handed = node.kind === this.kind.CallExpression && depth < 8 ? this.handedBy(node as Ast.CallExpression) : undefined;
+    if (handed) return this.memberPlace(handed.from, depth + 1);
+    const place = this.valuePlace(node, [], depth + 1, undefined, true, true);
+    return place && { ...place, closed: true };
   }
 
   /**
@@ -3421,8 +3501,10 @@ export class ModuleAnalysis {
         const list = this.valuePlace((spreads[0] as Ast.SpreadElement).expression, [], depth + 1, write, false, true);
         return list && { ...list, closed: true };
       }
-      case k.CallExpression:
-        return this.returnedPlace(node as Ast.CallExpression, path, depth, write, closed);
+      case k.CallExpression: {
+        const handed = this.handedBy(node as Ast.CallExpression);
+        return handed ? this.handedPlace(handed, path, depth, write, closed) : this.returnedPlace(node as Ast.CallExpression, path, depth, write, closed);
+      }
       case k.NewExpression:
         return this.constructedPlace(node as Ast.NewExpression, path, depth, write, closed);
     }
@@ -3624,9 +3706,12 @@ export class ModuleAnalysis {
         target(node.left, at); // `[x = 1] = list`: the default
       }
     };
+    // Values assigned to a binding: references, and calls of built-ins that hand on what they were given (resolved below).
+    const assignedValues: Ast.Node[] = [];
     const alias = (value: Ast.Node | undefined) => {
       const node = value && this.skipOuter(value);
       if (node && isReference(node)) aliases.push(node);
+      else if (node?.kind === k.CallExpression) assignedValues.push(node);
     };
     const visit = (node: Ast.Node) => {
       if (node.kind === k.BinaryExpression) {
@@ -3675,6 +3760,13 @@ export class ModuleAnalysis {
       for (const { place, later, resumes } of this.changedBy(call)) {
         add(place, later ? { at: undefined, binding: false, ...(resumes ? { resumes: call } : {}) } : { at: call, binding: false });
       }
+    }
+    // `x = Object.assign(p, extra)`, `x = list.find(...)`: `x` is another name for `p`, or for a member of `list`.
+    for (let value of assignedValues) {
+      for (let handed = this.handedBy(value as Ast.CallExpression); handed; handed = value.kind === k.CallExpression ? this.handedBy(value as Ast.CallExpression) : undefined) {
+        value = this.skipOuter(handed.from);
+      }
+      if (isReference(value)) aliases.push(value);
     }
     // An alias of a primitive is a copy; only objects can be changed through one.
     this.prefetchTypes(aliases);
