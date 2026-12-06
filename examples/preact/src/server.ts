@@ -1,0 +1,157 @@
+// A GraphQL server that lives in the page, standing in for a real endpoint. It answers
+// requests the way a server with a persisted operation store would.
+import { buildSchema, graphql, parse, subscribe, type ExecutionResult } from 'graphql';
+import sdl from '../schema.graphql?raw';
+
+const schema = buildSchema(sdl);
+
+const users = [
+  { __typename: 'User', id: 'u1', name: 'Ada', avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=ada` },
+  { __typename: 'User', id: 'u2', name: 'Grace', avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=grace` },
+];
+
+const texts = ['Write the compiler', 'Wire up urql', 'Ship persisted operations', 'Delete the .graphql files', 'Take a nap'];
+
+function createTodo(text: string, index: number, author = users[index % users.length]!) {
+  return {
+    __typename: 'Todo',
+    id: `t${index + 1}`,
+    text,
+    status: index % 2 ? 'DONE' : 'OPEN',
+    author,
+    comments: ({ first }: { first?: number }) =>
+      [
+        { __typename: 'Comment', id: `c${index}a`, body: 'Looks good', author: users[1] },
+        { __typename: 'Comment', id: `c${index}b`, body: 'Ship it', author: users[0] },
+      ].slice(0, first ?? undefined),
+  };
+}
+
+type Todo = ReturnType<typeof createTodo>;
+
+const todos = texts.map((text, index) => createTodo(text, index));
+
+/** Who is listening for new todos: one callback per running subscription. */
+const listeners = new Set<(todo: Todo) => void>();
+
+/** The event stream of one `todoAdded` subscription, as graphql-js expects it. */
+function todoAddedEvents(): AsyncIterableIterator<{ todoAdded: Todo }> {
+  const queued: Todo[] = [];
+  let wake: ((result: IteratorResult<{ todoAdded: Todo }>) => void) | undefined;
+  const listener = (todo: Todo) => {
+    if (wake) wake({ value: { todoAdded: todo }, done: false });
+    else queued.push(todo);
+    wake = undefined;
+  };
+  listeners.add(listener);
+  return {
+    next: () =>
+      queued.length
+        ? Promise.resolve({ value: { todoAdded: queued.shift()! }, done: false })
+        : new Promise((resolve) => (wake = resolve)),
+    return: () => {
+      listeners.delete(listener);
+      wake?.({ value: undefined, done: true });
+      return Promise.resolve({ value: undefined, done: true });
+    },
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+  };
+}
+
+const rootValue = {
+  todos: ({ limit, status }: { limit?: number; status?: string }) =>
+    todos.filter((todo) => !status || todo.status === status).slice(0, limit ?? undefined),
+  search: ({ text }: { text: string }) => {
+    const needle = text.toLowerCase();
+    return [
+      ...todos.filter((todo) => todo.text.toLowerCase().includes(needle)),
+      ...users.filter((user) => user.name.toLowerCase().includes(needle)),
+    ];
+  },
+  viewer: () => users[0],
+  addTodo: ({ text }: { text: string }) => {
+    const todo = createTodo(text, todos.length, users[0]);
+    todo.status = 'OPEN';
+    todos.push(todo);
+    for (const listener of listeners) listener(todo);
+    return todo;
+  },
+  toggleTodo: ({ id }: { id: string }) => {
+    const todo = todos.find((candidate) => candidate.id === id);
+    if (!todo) throw new Error(`No todo with id ${id}`);
+    todo.status = todo.status === 'DONE' ? 'OPEN' : 'DONE';
+    return todo;
+  },
+  todoAdded: todoAddedEvents,
+};
+
+let persisted: Record<string, string> = {};
+
+/** Loads the manifest the compiler wrote, like a server would at startup. */
+export function setPersistedOperations(manifest: Record<string, string>): void {
+  persisted = manifest;
+}
+
+export interface Request {
+  query?: string;
+  documentId?: string;
+  variables?: Record<string, unknown>;
+}
+
+export const requests: Request[] = [];
+
+/** Running subscriptions, so callers can wait until one is listening. */
+export function subscriptionCount(): number {
+  return listeners.size;
+}
+
+const unknownOperation = (request: Request): ExecutionResult => ({
+  errors: [{ message: `Unknown persisted operation ${request.documentId}` }] as never,
+});
+
+export const localFetch: typeof fetch = async (_input, init) => {
+  const body: Request = JSON.parse(String(init?.body));
+  requests.push(body);
+  const source = body.query ?? persisted[body.documentId!];
+  const result = source
+    ? await graphql({ schema, source, rootValue, variableValues: body.variables })
+    : unknownOperation(body);
+  return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
+};
+
+interface Sink {
+  next(result: ExecutionResult): void;
+  error(error: unknown): void;
+  complete(): void;
+}
+
+/** The transport for urql's `subscriptionExchange`: runs graphql-js `subscribe` in the page. */
+export function localSubscription(request: Request) {
+  return {
+    subscribe(sink: Sink) {
+      requests.push(request);
+      let stream: AsyncIterator<ExecutionResult> | undefined;
+      let closed = false;
+      (async () => {
+        const source = request.query ?? persisted[request.documentId!];
+        if (!source) return sink.next(unknownOperation(request));
+        const result = await subscribe({ schema, document: parse(source), rootValue, variableValues: request.variables });
+        if (!(Symbol.asyncIterator in result)) return sink.next(result);
+        stream = result;
+        if (closed) return void stream.return?.();
+        for await (const event of result) sink.next(event);
+      })().then(
+        () => sink.complete(),
+        (error) => sink.error(error),
+      );
+      return {
+        unsubscribe() {
+          closed = true;
+          void stream?.return?.();
+        },
+      };
+    },
+  };
+}

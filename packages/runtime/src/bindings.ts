@@ -6,6 +6,7 @@ import {
   type DocumentInput,
   type Operation,
   type OperationContext,
+  type OperationResult,
 } from '@urql/core';
 import {
   notCompiled,
@@ -24,7 +25,10 @@ export interface UrqlHooks {
     query: DocumentInput;
     variables?: AnyVariables;
     context?: Partial<OperationContext>;
-  }): readonly [{ data?: unknown; error?: CombinedError | undefined }, ...unknown[]];
+  }): readonly [
+    { data?: unknown; error?: CombinedError | undefined; operation?: Operation | undefined },
+    ...unknown[],
+  ];
   useClient(): Client;
   useSubscription(
     args: {
@@ -79,6 +83,13 @@ export interface Bindings {
 }
 
 const SUSPENSE = { suspense: true };
+const CACHE_ONLY = { requestPolicy: 'cache-only' } as const;
+
+/** A request started because the hook had no result for the current variables. */
+interface Awaited {
+  promise: Promise<void>;
+  result: OperationResult | undefined;
+}
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 
 /** Properties tools probe functions for; they are not uncompiled field calls. */
@@ -106,6 +117,34 @@ interface Folded {
 
 export function createBindings(hooks: UrqlHooks): Bindings {
   const mutationExecutors = new WeakMap<Client, MutationExecutor>();
+  const awaited = new WeakMap<Client, Map<number, Awaited>>();
+
+  /**
+   * The data for exactly this request, when the binding's own hook is still holding on
+   * to the result of earlier variables. Suspends (throws a promise) until it is there.
+   */
+  const current = (client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number): unknown => {
+    // After the first fetch the cache usually has it; reading it does not hit the network.
+    const cached = client.readQuery(query, variables, CACHE_ONLY);
+    if (cached && cached.data != null && !cached.error) return cached.data;
+
+    let requests = awaited.get(client);
+    if (!requests) awaited.set(client, (requests = new Map()));
+    let entry = requests.get(key);
+    if (!entry) {
+      const started: Awaited = { result: undefined, promise: undefined! };
+      started.promise = client
+        .query(query, variables)
+        .toPromise()
+        .then((result) => void (started.result = result));
+      requests.set(key, (entry = started));
+    }
+    if (!entry.result) throw entry.promise;
+    // Hand the result over once: from the next render on the hook has caught up.
+    requests.delete(key);
+    if (entry.result.error && entry.result.data == null) throw entry.result.error;
+    return entry.result.data;
+  };
 
   const subscribe: SubscriptionExecutor = (artifact, field, variables = NO_VARIABLES, reducerOrOptions, options) => {
     if (!artifact || field === undefined) notCompiled('startSubscription');
@@ -139,9 +178,16 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const subscriptionExecutor = guardUncompiled(subscribe, 'startSubscription');
 
   return {
-    startQuery(artifact, variables) {
+    startQuery(artifact, variables = NO_VARIABLES) {
       if (!artifact) notCompiled();
-      const [result] = hooks.useQuery({ query: toDocument(artifact), variables, context: SUSPENSE });
+      const client = hooks.useClient();
+      const query = toDocument(artifact);
+      const { key } = createRequest(query, variables);
+      const [result] = hooks.useQuery({ query, variables, context: SUSPENSE });
+      // A binding can hand back the previous result while new variables load. Its shape
+      // belongs to those earlier variables (an @include may have been off), so the reads
+      // this render makes could be missing from it: wait for the right result instead.
+      if (result.operation?.key !== key) return current(client, query, variables, key);
       if (result.error && !result.data) throw result.error;
       return result.data;
     },

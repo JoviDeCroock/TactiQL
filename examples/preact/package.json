@@ -1,0 +1,27 @@
+{
+  "name": "nogql-example-preact",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "codegen": "nogql codegen",
+    "check": "nogql check",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nogql/runtime": "workspace:*",
+    "@urql/core": "^6.0.4",
+    "@urql/preact": "^5.0.0",
+    "graphql": "^17.1.0",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@nogql/cli": "workspace:*",
+    "@nogql/compiler": "workspace:*",
+    "@nogql/vite-plugin": "workspace:*",
+    "@preact/preset-vite": "^2.10.0",
+    "typescript": "7.1.1-rc",
+    "vite": "^8.4.1"
+  }
+}

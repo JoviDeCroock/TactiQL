@@ -1,0 +1,28 @@
+import { Suspense } from 'preact/compat';
+import { useState } from 'preact/hooks';
+import { AddTodo } from './AddTodo';
+import { LatestTodo } from './LatestTodo';
+import { TodoList } from './TodoList';
+
+export function App() {
+  const [limit, setLimit] = useState(3);
+  const [detailed, setDetailed] = useState(false);
+
+  return (
+    <main>
+      <h1>Todos</h1>
+      <label>
+        Show <input type="number" min={1} max={8} value={limit} onInput={(event) => setLimit(Number(event.currentTarget.value))} />
+      </label>{' '}
+      <label>
+        <input type="checkbox" checked={detailed} onChange={(event) => setDetailed(event.currentTarget.checked)} />
+        details
+      </label>
+      <Suspense fallback={<p>Loading…</p>}>
+        <TodoList limit={limit} detailed={detailed} />
+      </Suspense>
+      <AddTodo />
+      <LatestTodo />
+    </main>
+  );
+}
