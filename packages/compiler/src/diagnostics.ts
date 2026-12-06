@@ -36,6 +36,7 @@ export const codes = {
   guardNotHoistable: 'NOGQL1015',
   structuralArguments: 'NOGQL1016',
   structuralDepth: 'NOGQL1017',
+  callbackData: 'NOGQL1018',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
