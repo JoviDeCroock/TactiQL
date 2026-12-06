@@ -20,6 +20,7 @@ import {
   type SubscriptionOptions,
 } from './index.ts';
 import { guardData } from './guard.ts';
+import * as optimism from './optimistic.ts';
 import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -34,12 +35,24 @@ export interface UrqlHooks {
     variables?: AnyVariables;
     context?: Partial<OperationContext>;
   }): readonly [
-    { data?: unknown; error?: CombinedError | undefined; operation?: Operation | undefined },
+    {
+      data?: unknown;
+      error?: CombinedError | undefined;
+      operation?: Operation | undefined;
+      stale?: boolean;
+      fetching?: boolean;
+    },
     ...unknown[],
   ];
   useClient(): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
+  /**
+   * An effect that runs as the component commits, before the browser handles another
+   * event: mounted views register for optimistic updates there, so a mutation started
+   * right after data appears reaches them. `useEffect` when absent.
+   */
+  useLayoutEffect?(effect: () => () => void, deps: readonly unknown[]): void;
   /** Whether a component is rendering right now, for the development check in `refetch`. */
   isRendering?(): boolean;
 }
@@ -52,7 +65,7 @@ export type MutationExecutor = (
   artifact?: OperationArtifact,
   field?: string,
   variables?: Record<string, unknown>,
-  options?: MutationOptions,
+  options?: MutationOptions<unknown>,
 ) => Promise<unknown>;
 
 type Reducer = (previous: unknown, event: unknown) => unknown;
@@ -132,6 +145,13 @@ interface QuerySite {
   request: Fetch | undefined;
   /** The data of the latest result that had some, and the request it belongs to. */
   good: { key: number; data: unknown } | undefined;
+  /** The latest result of the request on screen, and whether it is being refreshed. */
+  last: object | undefined;
+  loading: boolean;
+  /** What was handed out of `good`: the data with any optimistic overlays applied. */
+  handed: unknown;
+  /** Renders the call site again, when overlays change what it shows. */
+  update(): void;
 }
 
 /** Data `startQuery()` handed out: the call sites that showed it, and the request it came from. */
@@ -190,6 +210,7 @@ interface CallSite {
 const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
 
 export function createBindings(hooks: UrqlHooks): Bindings {
+  const useCommitEffect = hooks.useLayoutEffect ?? hooks.useEffect;
   const mutationExecutors = new WeakMap<Client, MutationExecutor>();
   const awaited = new WeakMap<Client, Map<number, Awaited>>();
 
@@ -250,6 +271,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useClient: hooks.useClient,
     useState: hooks.useState,
     useEffect: hooks.useEffect,
+    useCommitEffect,
     awaitResult,
     handOut,
     queryContext: (artifact) => queryContext(artifact),
@@ -335,14 +357,45 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const context = queryContext(artifact, options?.requestPolicy);
       const { key } = createRequest(query, variables);
       const [result] = hooks.useQuery({ query, variables, context });
-      const [site] = hooks.useState<QuerySite>(() => ({ live: false, request: undefined, good: undefined }));
+      const [, setVersion] = hooks.useState(() => 0);
+      const [site] = hooks.useState<QuerySite>(() => ({
+        live: false,
+        request: undefined,
+        good: undefined,
+        last: undefined,
+        loading: false,
+        handed: undefined,
+        update: () => setVersion((version) => version + 1),
+      }));
       hooks.useEffect(() => {
         site.live = true;
         return () => void (site.live = false);
       }, [site]);
+      useCommitEffect(
+        () =>
+          optimism.watch(client, {
+            shown: () => (site.good ? [[site.good.key, site.good.data] as const] : []),
+            loading: () => site.loading,
+            changed: () => {
+              const good = site.good;
+              if (good && optimism.patch(client, good.key, good.data) !== site.handed) site.update();
+            },
+            reexecute: () => {
+              const request = site.request;
+              if (request) void request.client.query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' }).toPromise();
+            },
+          }),
+        [site, client],
+      );
       site.live = true;
       const request: Fetch = { client, query, variables, key, context };
       site.request = request;
+      if (result.operation?.key === key && result !== site.last) {
+        // Optimistic overlays let go by which request a result answers, so they see each one.
+        site.last = result;
+        site.loading = !!(result.stale || result.fetching);
+        optimism.received(client, key, result);
+      }
 
       let data: unknown;
       if (result.operation?.key !== key) {
@@ -360,8 +413,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         data = result.data;
       }
       site.good = { key, data };
-      const value = handOut(data, artifact);
-      remember(value, data, site, request);
+      const patched = optimism.patch(client, key, data);
+      site.handed = patched;
+      const value = handOut(patched, artifact);
+      remember(value, patched, site, request);
       return value;
     },
 
@@ -408,13 +463,34 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (!executor) {
         const mutate: MutationExecutor = (artifact, field, variables = NO_VARIABLES, options) => {
           if (!artifact || field === undefined) notCompiled('startMutation');
-          return client
-            .mutation(toDocument(artifact), variables, withTypenames(artifact, options?.context))
-            .toPromise()
-            .then((result) => {
-              if (result.error) throw result.error;
-              return guardData(result.data as Record<string, unknown>, artifact)[field];
+          const literal = options?.optimistic;
+          if (literal !== undefined && !artifact.optimistic && process.env.NODE_ENV !== 'production') {
+            throw new Error(
+              `nogql: ${artifact.name} was called with an optimistic value the compiler did not see. Write it as an object ` +
+                'literal in the call itself, e.g. mutation.toggleTodo({ id }, { optimistic: { id, done: true } }), so the ' +
+                'compiler can select its fields and tell the runtime how to find its objects.',
+            );
+          }
+          const source = client.mutation(toDocument(artifact), variables, withTypenames(artifact, options?.context));
+          const unwrap = (result: OperationResult) => {
+            if (result.error) throw result.error;
+            return guardData(result.data as Record<string, unknown>, artifact)[field];
+          };
+          if (literal === undefined || !artifact.optimistic) return source.toPromise().then(unwrap);
+          const pending = optimism.start(client, artifact, artifact.optimistic, literal);
+          return new Promise((resolve, reject) => {
+            // Settled where the result leaves the exchanges, before any refetch it causes is sent.
+            source.subscribe((result) => {
+              if (result.hasNext) return;
+              if (result.error) pending.fail();
+              else pending.confirm((result.data as Record<string, unknown> | null | undefined)?.[field] ?? null);
+              try {
+                resolve(unwrap(result));
+              } catch (error) {
+                reject(error);
+              }
             });
+          });
         };
         executor = guardUncompiled(mutate, 'startMutation');
         mutationExecutors.set(client, executor);

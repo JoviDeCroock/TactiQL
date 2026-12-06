@@ -1,5 +1,5 @@
 import { options } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { useClient, useQuery } from '@urql/preact';
 import { createBindings } from './bindings.ts';
 
@@ -38,5 +38,7 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   useClient,
   useState,
   useEffect,
+  // Layout effects do nothing on the server, where React 18 warns about them.
+  useLayoutEffect: typeof document === 'undefined' ? useEffect : useLayoutEffect,
   isRendering: () => rendering,
 });

@@ -46,6 +46,7 @@
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@urql/core": "^6.0.4",
+    "@urql/exchange-graphcache": "^9.0.3",
     "@urql/preact": "^5.0.0",
     "graphql": "^17.1.0",
     "happy-dom": "^20.14.6",

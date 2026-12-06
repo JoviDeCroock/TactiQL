@@ -8,6 +8,7 @@
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import type { OperationArtifact, Pages } from './index.ts';
+import * as optimism from './optimistic.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -19,6 +20,8 @@ export interface PagesHost {
   useClient(): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
+  /** An effect that runs as the component commits (see `UrqlHooks.useLayoutEffect`). */
+  useCommitEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** The result for a request, suspending (throwing a promise) until there is one. */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>): OperationResult;
   /** Every piece of data handed out passes here. */
@@ -50,8 +53,8 @@ interface Page {
   subscription: { unsubscribe(): void } | undefined;
   /** The page `loadMore()` asked for, until it is in or failed. */
   more: Deferred | undefined;
-  /** What the first callback made of `good`, and with which callback. */
-  memo?: { good: OperationResult; page: PageCallback; value: unknown };
+  /** What the first callback made of `good` (with any optimistic overlays applied: `data`), and with which callback. */
+  memo?: { good: OperationResult; data: unknown; page: PageCallback; value: unknown };
 }
 
 /** A list handed out: it is consistent, and stays on screen until the next consistent one. */
@@ -116,9 +119,10 @@ export function createPages(host: PagesHost) {
 
   const valueOf = (site: Site, page: Page): unknown => {
     const good = page.good!;
-    if (page.memo?.good === good && page.memo.page === site.page) return page.memo.value;
-    const value = site.page(host.handOut(good.data, site.artifact), page.param);
-    page.memo = { good, page: site.page, value };
+    const data = optimism.patch(site.client, page.key, good.data);
+    if (page.memo?.good === good && page.memo.data === data && page.memo.page === site.page) return page.memo.value;
+    const value = site.page(host.handOut(data, site.artifact), page.param);
+    page.memo = { good, data, page: site.page, value };
     return value;
   };
 
@@ -155,6 +159,7 @@ export function createPages(host: PagesHost) {
   };
 
   const receive = (site: Site, feed: Feed, page: Page, result: OperationResult) => {
+    optimism.received(site.client, page.key, result);
     if (result.data != null) {
       page.good = result;
       page.stale = !!result.stale;
@@ -270,6 +275,25 @@ export function createPages(host: PagesHost) {
     return rest.some((page) => createRequest(site.query, site.variables(page.param)[0]).key !== page.key);
   };
 
+  /** Registers a mounted feed for optimistic updates. */
+  const watch = (site: Site, feed: Feed) =>
+    optimism.watch(site.client, {
+      shown: () => feed.pages.flatMap((page) => (page.good ? [[page.key, page.good.data] as const] : [])),
+      loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.stale)),
+      changed: () => {
+        if (site.feed !== feed) return;
+        const changed = feed.pages.some((page) => page.good && page.memo && optimism.patch(site.client, page.key, page.good.data) !== page.memo.data);
+        if (changed) {
+          settle(site, feed);
+          site.update();
+        }
+      },
+      reexecute: (key) => {
+        const page = feed.pages.find((candidate) => candidate.key === key);
+        if (page) void site.client.query(site.query, page.variables, { ...site.context, requestPolicy: 'network-only' }).toPromise();
+      },
+    });
+
   const activate = (site: Site, feed: Feed) => {
     site.mounted = true;
     for (const page of feed.pages) open(site, feed, page);
@@ -319,7 +343,8 @@ export function createPages(host: PagesHost) {
         const result = await site.client.query(site.query, variables, { ...site.context, requestPolicy }).toPromise();
         if (result.error) throw result.error;
         if (site.feed !== feed) return;
-        param = site.next(site.page(host.handOut(result.data, site.artifact), resolved), resolved);
+        const key = createRequest(site.query, variables).key;
+        param = site.next(site.page(host.handOut(optimism.patch(site.client, key, result.data), site.artifact), resolved), resolved);
         if (param === undefined) break;
       }
     } finally {
@@ -367,6 +392,7 @@ export function createPages(host: PagesHost) {
       activate(site, feed);
       return () => deactivate(site, feed);
     }, [site, feed]);
+    host.useCommitEffect(() => watch(site, feed), [site, feed]);
 
     // The first page suspends, like `startQuery()`; later pages arrive through their subscriptions.
     const first = feed.pages[0]!;
