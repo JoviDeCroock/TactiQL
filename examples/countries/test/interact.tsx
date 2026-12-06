@@ -42,7 +42,7 @@ export async function interact(): Promise<Record<string, unknown>> {
   await until(() => text().includes('Retry'), 'the error boundary');
   snapshots.offline = text();
   button(container, 'Retry').click();
-  await until(() => text().includes('Belgium'), 'the countries of Europe');
+  await until(() => text().includes('Belgium') && text().includes('Oceania'), 'the continents and the countries of Europe');
   snapshots.loaded = container.innerHTML;
 
   type(container.querySelector('input')!, 'bel');

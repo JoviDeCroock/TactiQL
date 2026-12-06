@@ -61,7 +61,7 @@ it('pages through characters, filters them, and navigates between entities, agai
   expect(result.episode).toContain('S01E01 Pilot');
   expect(result.location).toContain('Citadel of Ricks');
   expect(result.requests).toEqual([
-    // The first request failed (offline); Retry started over with a new client.
+    // The first request failed (offline); Retry asked for it again, and only for it.
     'CharacterList_feedPagesQuery {"filter":{"name":"","species":"","status":""},"page":1}',
     'CharacterList_feedPagesQuery {"filter":{"name":"","species":"","status":""},"page":1}',
     'CharacterList_feedPagesQuery {"filter":{"name":"","species":"","status":""},"page":2}',

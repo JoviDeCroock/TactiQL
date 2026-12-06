@@ -62,11 +62,10 @@ it('scrolls, searches, filters by type, opens a Pokémon and builds a team, agai
   expect(result.team).toContain('#4 charmander');
   expect(result.evolved).toBe('#5 charmeleon');
   expect(result.requests).toEqual([
-    // The first request failed (offline); Retry started over with a new client.
+    // The first request failed (offline); Retry asked for it again, and only for it.
     'TypeFilterQuery {}',
     'usePokedexPagesQuery {"_ilike":"%%","limit":25,"offset":0,"pokemontypes":{}}',
     'TypeFilterQuery {}',
-    'usePokedexPagesQuery {"_ilike":"%%","limit":25,"offset":0,"pokemontypes":{}}',
     'usePokedexPagesQuery {"_ilike":"%%","limit":25,"offset":24,"pokemontypes":{}}',
     'usePokedexPagesQuery {"_ilike":"%char%","limit":25,"offset":0,"pokemontypes":{}}',
     'usePokedexPagesQuery {"_ilike":"%char%","limit":25,"offset":0,"pokemontypes":{"type":{"name":{"_eq":"fire"}}}}',

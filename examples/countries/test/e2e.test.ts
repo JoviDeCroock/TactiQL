@@ -61,11 +61,10 @@ it('browses continents, searches, and opens a country, against recorded response
   expect(result.details).toContain('EUR');
   expect(result.oceania).toContain('Fiji');
   expect(result.requests).toEqual([
-    // The first request failed (offline); Retry started over with a new client.
+    // The first request failed (offline); Retry asked for it again, and only for it.
     'App_ContinentsQuery {}',
     'useCountriesQuery {"eq":"EU","regex":""}',
     'App_ContinentsQuery {}',
-    'useCountriesQuery {"eq":"EU","regex":""}',
     'useCountriesQuery {"eq":"EU","regex":"^Bel"}',
     'CountryDetailsQuery {"code":"BE"}',
     'useCountriesQuery {"eq":"OC","regex":""}',

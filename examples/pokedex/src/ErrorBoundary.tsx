@@ -2,7 +2,6 @@ import { Component, type ReactNode } from 'react';
 
 interface Props {
   children: ReactNode;
-  onRetry: () => void;
 }
 
 /** Shows a failed first load (offline, rate limited) with a Retry button. */
@@ -14,7 +13,6 @@ export class ErrorBoundary extends Component<Props, { error: Error | null }> {
   }
 
   retry = () => {
-    this.props.onRetry();
     this.setState({ error: null });
   };
 

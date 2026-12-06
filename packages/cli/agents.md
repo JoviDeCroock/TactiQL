@@ -1,7 +1,6 @@
 # nogql: guide for coding agents
 
-This project fetches GraphQL data with nogql. There are no `.graphql` documents to
-write: a compiler reads the TypeScript and writes the queries from what the code reads.
+This project fetches GraphQL data with nogql: a compiler writes the queries from what the code reads.
 
 ## Mental model
 
