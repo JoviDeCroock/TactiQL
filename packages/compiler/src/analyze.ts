@@ -562,6 +562,8 @@ export class ModuleAnalysis {
   private assignments = new Map<string, WriteSites>();
   /** Places each call changes in its arguments, by call. */
   private changes = new Map<string, readonly { place: Place }[]>();
+  /** Whether a call may throw (see `callMayThrow`), by call. */
+  private throwingCalls = new Map<string, boolean>();
   private functionChanges = new Map<string, FunctionWrites>();
   private changing = new Set<string>();
   private provenance = new Map<string, ReadProvenance>();
@@ -1831,12 +1833,13 @@ export class ModuleAnalysis {
     access: Ast.Node,
     operation: OperationIR,
     throughFunctions: boolean,
-  ): { hoisted: HoistedGuard[]; blocked: Ast.Node | undefined; unmodeled: Ast.Node | undefined } | undefined {
+  ): { hoisted: HoistedGuard[]; blocked: Ast.Node | undefined; unmodeled: Ast.Node | undefined; before: Ast.Node[] } | undefined {
     const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
     const hoisted: HoistedGuard[] = [];
     let blocked: Ast.Node | undefined;
     let unmodeled: Ast.Node | undefined;
+    const before: Ast.Node[] = [];
     const guard = (expression: Ast.Node, positive: boolean, nullish?: true) => {
       // `if (!user) return` guards on `user`.
       expression = this.skipOuter(expression);
@@ -1877,6 +1880,7 @@ export class ModuleAnalysis {
           if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
           // Exits that ran before the query started did not stop it from starting.
           else if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = statement;
+          if (statement.end > meta.callStart) before.push(statement);
         }
         for (const exit of exits.reverse()) guard(exit.expression, false);
       } else if (this.isConditionalStatement(node, child)) {
@@ -1885,7 +1889,55 @@ export class ModuleAnalysis {
     }
     // Reads outside the function that starts the query cannot be tied to its guards.
     if (meta.boundary && !node) return undefined;
-    return { hoisted: hoisted.reverse(), blocked, unmodeled };
+    return { hoisted: hoisted.reverse(), blocked, unmodeled, before };
+  }
+
+  /**
+   * The first of the statements run between the query start and a read (see
+   * `guardsOnPath`) with a call that may throw: an assertion function (`asserts x`), or
+   * a project function that throws, directly or through the functions it calls. A value
+   * that can throw must not run before it: where the call throws, the source never
+   * gets to the value.
+   */
+  private throwingCallIn(statements: readonly Ast.Node[]): Ast.Node | undefined {
+    const k = this.kind;
+    return statements.find((statement) => {
+      let found = false;
+      const visit = (node: Ast.Node) => {
+        if (found || this.isFunctionBoundary(node)) return;
+        if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression, 0)) found = true;
+        else node.forEachChild(visit);
+      };
+      visit(statement);
+      return found;
+    });
+  }
+
+  private callMayThrow(call: Ast.CallExpression, depth: number): boolean {
+    const k = this.kind;
+    const key = this.symbolKey(call);
+    const known = this.throwingCalls.get(key);
+    if (known !== undefined) return known;
+    this.throwingCalls.set(key, false); // recursion: what the cycle adds is found by its first call
+    let throws = false;
+    const signature = this.signatureOf(call);
+    const handle = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    const declaration = handle?.resolve() as Ast.SignatureDeclaration | undefined;
+    // `asserts x`, `asserts x is T`: it throws where `x` does not hold.
+    const predicate = declaration?.type;
+    if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) throws = true;
+    else if (declaration && handle && !isExternalPath(handle.path) && depth < 4) {
+      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
+      const visit = (node: Ast.Node) => {
+        if (throws || this.isFunctionBoundary(node)) return;
+        if (node.kind === k.ThrowStatement) throws = true;
+        else if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression, depth + 1)) throws = true;
+        else node.forEachChild(visit);
+      };
+      fn?.body?.forEachChild(visit);
+    }
+    this.throwingCalls.set(key, throws);
+    return throws;
   }
 
   /**
@@ -1992,20 +2044,42 @@ export class ModuleAnalysis {
     const bigint = TypeFlags.BigInt | TypeFlags.BigIntLiteral | loose;
     const symbol = TypeFlags.ESSymbol | TypeFlags.UniqueESSymbol | loose;
     const checks: { node: Ast.Node; flags: number }[] = [];
+    // `in` needs an object on its right: what `typeof x === 'object'` (and `x &&`) to its left proved.
+    const objects = new Map<string, number>();
+    const truthy = new Map<string, number>();
+    const ins: { node: Ast.Node; object: boolean; truthy: boolean }[] = [];
     let found = false;
     const visit = (node: Ast.Node) => {
       if (found || this.isFunctionBoundary(node)) return;
       if (node.kind === k.BinaryExpression) {
         const binary = node as Ast.BinaryExpression;
         switch (binary.operatorToken.kind) {
-          case k.InKeyword:
+          case k.AmpersandAmpersandToken: {
+            visit(binary.left);
+            const proved = [...this.typeofObjectReferences(binary.left)];
+            const present = [...this.testedReferences(binary.left)];
+            for (const ref of proved) objects.set(ref, (objects.get(ref) ?? 0) + 1);
+            for (const ref of present) truthy.set(ref, (truthy.get(ref) ?? 0) + 1);
+            visit(binary.right);
+            for (const ref of proved) objects.set(ref, objects.get(ref)! - 1);
+            for (const ref of present) truthy.set(ref, truthy.get(ref)! - 1);
+            return;
+          }
+          case k.InKeyword: {
+            const right = this.skipOuter(binary.right);
+            const ref = right.kind === k.Identifier || right.kind === k.PropertyAccessExpression ? this.referenceText(right) : undefined;
+            ins.push({ node: right, object: !!ref && !!objects.get(ref), truthy: !!ref && !!truthy.get(ref) });
+            break;
+          }
           case k.InstanceOfKeyword:
             found = true;
             return;
           case k.SlashToken:
           case k.PercentToken:
           case k.AsteriskAsteriskToken:
-            checks.push({ node: binary.left, flags: bigint | symbol }, { node: binary.right, flags: bigint | symbol });
+            // A bigint literal divisor (`n / 2n`) is not zero, and one as exponent not negative.
+            checks.push({ node: binary.left, flags: this.skipOuter(binary.right).kind === k.BigIntLiteral && !/^0+n$/.test(this.text(binary.right).replace(/[\s()_]/g, '')) ? symbol : bigint | symbol });
+            if (this.skipOuter(binary.right).kind !== k.BigIntLiteral) checks.push({ node: binary.right, flags: bigint | symbol });
             break;
           case k.PlusToken:
           case k.MinusToken:
@@ -2034,13 +2108,105 @@ export class ModuleAnalysis {
     };
     visit(expression);
     if (found) return true;
-    if (!checks.length) return false;
-    this.prefetchTypes(checks.map(({ node }) => this.skipOuter(node)));
+    if (!checks.length && !ins.length) return false;
+    this.prefetchTypes([...checks, ...ins].map(({ node }) => this.skipOuter(node)));
+    const membersOf = (types: readonly Sync.Type[]) =>
+      types.flatMap((type) => (type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]));
+    if (ins.some(({ node, object, truthy }) => {
+      const types = this.declaredTypes(node);
+      if (!types) return true;
+      return membersOf(types).some((member) => {
+        if (member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)) return false;
+        // `typeof x === 'object'` holds for null too: that takes `x` being truthy.
+        if (member.flags & TypeFlags.Null) return !(object && truthy);
+        if (member.flags & (loose | TypeFlags.Undefined | TypeFlags.Void)) return !(object && truthy);
+        return !object;
+      });
+    })) return true;
     return checks.some(({ node, flags }) => {
-      const type = this.declaredType(node) ?? this.typeAt(this.skipOuter(node));
-      const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
-      return members.some((member) => !!(member.flags & flags));
+      const types = this.declaredTypes(node);
+      return !types || membersOf(types).some((member) => !!(member.flags & flags));
     });
+  }
+
+  /** References `typeof x === 'object'` (or `'function'`) proves are objects or null, through `&&`. */
+  private typeofObjectReferences(expression: Ast.Node): Set<string> {
+    const k = this.kind;
+    const out = new Set<string>();
+    const visit = (node: Ast.Node) => {
+      node = this.skipOuter(node);
+      if (node.kind !== k.BinaryExpression) return;
+      const binary = node as Ast.BinaryExpression;
+      const operator = binary.operatorToken.kind;
+      if (operator === k.AmpersandAmpersandToken) {
+        visit(binary.left);
+        visit(binary.right);
+        return;
+      }
+      if (operator !== k.EqualsEqualsEqualsToken && operator !== k.EqualsEqualsToken) return;
+      for (const [left, right] of [[binary.left, binary.right], [binary.right, binary.left]] as const) {
+        const test = this.skipOuter(left);
+        const kind = this.skipOuter(right);
+        if (test.kind !== k.TypeOfExpression || (kind.kind !== k.StringLiteral && kind.kind !== k.NoSubstitutionTemplateLiteral)) continue;
+        if ((kind as Ast.StringLiteral).text !== 'object' && (kind as Ast.StringLiteral).text !== 'function') continue;
+        const operand = this.skipOuter((test as Ast.TypeOfExpression).expression);
+        if (operand.kind === k.Identifier || operand.kind === k.PropertyAccessExpression) out.add(this.referenceText(operand));
+      }
+    };
+    visit(expression);
+    return out;
+  }
+
+  /**
+   * The types an expression may evaluate to as the code declares them, before any
+   * narrowing: a reference's declared type, a literal key's property, an index
+   * signature's values, either branch of a conditional or operand of `||`, `??`, `&&`.
+   * Undefined when the declarations say nothing (it may be anything).
+   */
+  private declaredTypes(expression: Ast.Node): Sync.Type[] | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    switch (node.kind) {
+      case k.Identifier:
+      case k.PropertyAccessExpression: {
+        const type = this.declaredType(node);
+        return type && [type];
+      }
+      case k.ElementAccessExpression: {
+        const access = node as Ast.ElementAccessExpression;
+        const base = this.declaredTypes(access.expression);
+        if (!base) return undefined;
+        const key = this.literalKey(access.argumentExpression);
+        const { IndexKind } = this.host.backend.sync;
+        const out: Sync.Type[] = [];
+        for (const type of base) {
+          const object = this.checker.getNonNullableType(type);
+          const member = key !== undefined ? this.checker.getTypeOfPropertyOfType(object, key) : undefined;
+          const found = member ?? this.checker.getIndexTypeOfType(object, IndexKind.Number) ?? this.checker.getIndexTypeOfType(object, IndexKind.String);
+          if (!found) return undefined;
+          out.push(found);
+        }
+        return out;
+      }
+      case k.ConditionalExpression: {
+        const conditional = node as Ast.ConditionalExpression;
+        const whenTrue = this.declaredTypes(conditional.whenTrue);
+        const whenFalse = whenTrue && this.declaredTypes(conditional.whenFalse);
+        return whenTrue && whenFalse && [...whenTrue, ...whenFalse];
+      }
+      case k.BinaryExpression: {
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        if (operator === k.CommaToken) return this.declaredTypes(binary.right);
+        if (operator === k.BarBarToken || operator === k.QuestionQuestionToken || operator === k.AmpersandAmpersandToken) {
+          const left = this.declaredTypes(binary.left);
+          const right = left && this.declaredTypes(binary.right);
+          return left && right && [...left, ...right];
+        }
+        break;
+      }
+    }
+    return [this.typeAt(node)];
   }
 
   /**
@@ -2062,9 +2228,10 @@ export class ModuleAnalysis {
     // Anything else that throws has to be kept from running by the guards themselves.
     const safe = this.totalText(expression, new Set(), true);
     const guards = safe === undefined ? undefined : this.guardsOnPath(expression, operation, true);
-    if (safe === undefined || (otherwise && (!guards || guards.unmodeled))) {
+    const thrower = otherwise && guards && !guards.unmodeled ? this.throwingCallIn(guards.before) : undefined;
+    if (safe === undefined || (otherwise && (!guards || guards.unmodeled || thrower))) {
       if (report) {
-        const unmodeled = guards?.unmodeled;
+        const unmodeled = guards?.unmodeled ?? thrower;
         this.report('error', codes.guardNotHoistable, expression,
           `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}` +
           (unmodeled ? `, and whether it runs depends on "${this.text(unmodeled).split('\n')[0]!.replace(/\s*\{$/, '')}", which the query cannot evaluate there. ` : '. ') +
@@ -3306,7 +3473,7 @@ export class ModuleAnalysis {
    * can be hoisted as well, as one condition, and whether any other might be about
    * the value (a guard on query data cannot be: the value is read before the data).
    */
-  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean; unmodeled: boolean } {
+  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean; unmodeled: boolean; before?: Ast.Node[] } {
     const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
     // One group per guard, innermost first; within a guard, the source's operand order,
@@ -3314,6 +3481,7 @@ export class ModuleAnalysis {
     const groups: { node: Ast.Node; positive: boolean; nullish?: true }[][] = [];
     let unsure = false;
     let unmodeled = false;
+    const before: Ast.Node[] = [];
     const atom = (expression: Ast.Node, positive: boolean, parts: { node: Ast.Node; positive: boolean; nullish?: true }[]): void => {
       let node = this.skipOuter(expression);
       while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
@@ -3366,6 +3534,7 @@ export class ModuleAnalysis {
         for (const statement of (node as Ast.Block).statements) {
           if (same(statement, child)) break;
           if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = true;
+          if (statement.end > meta.callStart) before.push(statement);
         }
       } else if (this.isConditionalStatement(node, child)) {
         unmodeled = true;
@@ -3384,7 +3553,7 @@ export class ModuleAnalysis {
       parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
       if (positive && !nullish) for (const ref of this.testedReferences(guarded)) known.add(ref);
     }
-    return { when: parts.length ? parts.join(' && ') : undefined, unsure, unmodeled };
+    return { when: parts.length ? parts.join(' && ') : undefined, unsure, unmodeled, before };
   }
 
   /**
@@ -3527,7 +3696,7 @@ export class ModuleAnalysis {
     expression: Ast.Node,
     root: RootIR,
     timely: boolean,
-    context?: { when: string | undefined; unsure: boolean; unmodeled: boolean },
+    context?: { when: string | undefined; unsure: boolean; unmodeled: boolean; before?: Ast.Node[] },
   ): PassedValue | undefined {
     const node = this.skipOuter(expression);
     const literal = this.literalOf(node);
@@ -3539,7 +3708,9 @@ export class ModuleAnalysis {
       // A value that can throw other than on a missing object only runs where its guards hold.
       const otherwise = this.throwsOtherwise(node);
       const total = this.totalText(node, new Set(), true);
-      if (total === undefined || (otherwise && (!context || context.unsure || context.unmodeled))) return this.unknownPassed('throws', node);
+      if (total === undefined || (otherwise && (!context || context.unsure || context.unmodeled || this.throwingCallIn(context.before ?? [])))) {
+        return this.unknownPassed('throws', node);
+      }
       const expr = otherwise && context?.when ? `${context.when} ? ${/^[\w$.?]+$/.test(total) ? total : `(${total})`} : undefined` : total;
       const text = this.text(node);
       const hint = /^[\w$.]+$/.test(text) ? text.split('.').pop() : undefined;

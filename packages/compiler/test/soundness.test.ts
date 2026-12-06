@@ -150,6 +150,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('throwingErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "for (const on of [false])"');
   });
 
+  it('keeps a hoisted value that can throw behind its guards and the calls before it, however it is written', async () => {
+    // A symbol interpolated in a template: through a dot, a literal key, a conditional,
+    // `??`, `&&`, a comma, a nested template. Behind the typeof guard, none throws.
+    for (const form of ['Dot', 'Bracket', 'Conditional', 'Nullish', 'Or', 'Comma', 'Nested']) {
+      expect([form, (await run('throwingSyntax.ts', `Template${form}`, { x: Symbol('s') }, true)).value]).toEqual([form, false]);
+      expect([form, (await run('throwingSyntax.ts', `Template${form}`, { x: 'ab' }, true)).value]).toEqual([form, 2]);
+    }
+    // A bigint operator with a literal on the right that cannot throw needs no guard.
+    for (const form of ['DivideLiteral', 'RemainderLiteral', 'PowerLiteral', 'DivideParenthesized']) {
+      expect([form, (await run('throwingSyntax.ts', form, 4n)).value]).toEqual([form, 1]);
+    }
+    // An `in` guard made safe by an earlier typeof (and truthiness) or by the declared type.
+    expect((await run('throwingSyntax.ts', 'InAfterTypeof', { o: 1 }, 0n)).value).toBe(false);
+    expect((await run('throwingSyntax.ts', 'InAfterTypeof', { o: { n: 1 } }, 1n)).value).toBe(1);
+    expect((await run('throwingSyntax.ts', 'InOnObject', { o: {} }, 0n)).value).toBe(false);
+    expect((await run('throwingSyntax.ts', 'InAfterTruthyTypeof', { o: null }, 0n)).value).toBe(null);
+    expect((await run('throwingSyntax.ts', 'InAfterTruthyTypeof', { o: { n: 1 } }, 1n)).value).toBe(1);
+    // An exit of its own is a guard; a call that cannot throw is no exit; one before the query start is done by then.
+    await expect(run('throwingSyntax.ts', 'ThrowsBefore', 0n)).rejects.toThrow('zero input');
+    expect((await run('throwingSyntax.ts', 'QuietCallBefore', 1n)).value).toBe(1);
+    expect((await run('throwingSyntax.ts', 'CheckedBefore', 1n)).value).toBe(1);
+    // The unsound neighbours: a divisor that may be zero, an `in` nothing makes safe, and
+    // a call that may throw between the query start and the read (an assertion function,
+    // a function that throws, directly, through another, as a constructor or a method).
+    const source = readFileSync(file('throwingSyntaxErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1} NOGQL1015`] : []));
+    expect(reads).toHaveLength(11);
+    const { diagnostics } = compile('throwingSyntaxErrors.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(reads);
+    expect(diagnostics[6]!.message).toContain('whether it runs depends on "check(n);"');
+  });
+
   it('does not hoist values that are changed after the operation starts', async () => {
     expect(errors('writeErrors.ts')).toEqual([
       '8:27 NOGQL1004',
