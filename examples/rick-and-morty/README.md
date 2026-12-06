@@ -29,6 +29,11 @@ pnpm --filter nogql-example-rick-and-morty check    # nogql check
   [`EpisodePage`](src/EpisodePage.tsx) and [`LocationPage`](src/LocationPage.tsx) each start
   their own query; the route is a signal read from `location.hash`.
 
+The API limits requests per IP by their cost (a location with its hundred residents costs 8 of a
+budget of 30, refilled over time). Over the limit it answers 429 without CORS headers, which the
+browser reports as "Failed to fetch": the error boundary shows it, and Retry works once the
+budget has refilled.
+
 The schema makes almost everything nullable (`results: [Character]`, `id: ID`), so lists are
 filtered with `character && <CharacterCard … />` and the page function ends with
 `?? undefined`.

@@ -10,7 +10,8 @@ export function CharacterPage({ id }: { id: string }) {
       <h2>{character.name}</h2>
       <img src={character.image ?? ''} alt="" width={150} height={150} />
       <p>
-        {character.status} {character.species} {character.type && `(${character.type})`}, {character.gender}
+        {character.status} {character.species}
+        {character.type ? ` (${character.type})` : ''}, {character.gender}
       </p>
       <p>
         From <LocationLink location={character.origin} />, last seen on <LocationLink location={character.location} />.
