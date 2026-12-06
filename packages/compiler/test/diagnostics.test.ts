@@ -44,6 +44,13 @@ describe('diagnostics', () => {
     expect(conflict.related).toEqual([
       expect.objectContaining({ line: 18, column: 34, message: 'first spread of ArgItem_todo, with comments: 1' }),
     ]);
+    // The help is about this code, not the registry's generic example.
+    expect(conflict.help).toMatchInlineSnapshot(`
+      "Pass ArgItem_todo the same "comments" in both places:
+        argErrors.tsx:18:34  comments: 1
+        argErrors.tsx:18:72  comments: 2
+      Or render one of them from a component that starts its own query."
+    `);
     const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;
     expect(missing.related![0]).toMatchObject({ file: file('ArgProps.tsx'), message: 'ArgProps_todo is defined here' });
   });

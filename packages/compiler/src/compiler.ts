@@ -457,6 +457,8 @@ export class Compiler implements AnalysisHost {
         ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message)
         : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message);
       if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
+      // The site's own advice replaces the registry's generic recipes.
+      if (problem.help) diagnostic.help = problem.help;
       return diagnostic;
     });
 
