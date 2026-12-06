@@ -229,6 +229,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { limit: 1 } }]);
   });
 
+  it('follows overloaded functions and methods into their implementation', async () => {
+    expect((await run('overloads.ts', 'Overloaded')).value).toBe('todo 1');
+    expect((await run('overloads.ts', 'OverloadedMethod')).value).toBe('user 2');
+    expect((await run('overloads.ts', 'OverloadedReader')).value).toBe('> todo 3');
+    // A global declared in a `.d.ts` and implemented in the project is one function to
+    // the checker; a module's `.d.ts` stays out of sight.
+    expect(errors('declared.ts')).toEqual(['14:23 NOGQL1007']);
+    expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
+  });
+
   it('selects what every place a value is handed on to can read', async () => {
     // Each function returns the value as the place it was handed to holds it; the
     // test reads `text` from it, out of the compiler's sight, through the guard.

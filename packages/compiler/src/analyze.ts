@@ -4031,9 +4031,11 @@ export class ModuleAnalysis {
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
     if (declaration && !isExternalPath(declaration.path)) {
       const fn = declaration.resolve();
-      const result = fn && this.isFnNode(fn) && fn.body ? this.callResult(call, fn) : undefined;
+      // An overload signature runs its implementation.
+      const body = fn && this.isFnNode(fn) ? this.implementationOf(fn) : undefined;
+      const result = body ? this.callResult(call, body) : undefined;
       if (result) return result;
-      // A function whose code is out of sight (a function-typed value, an overload), or
+      // A function whose code is out of sight (a function-typed value, a declaration), or
       // that sees no schema data in what it returns, can return data from anywhere,
       // unless it is declared to return what it is given (`<T>(items: T[]) => T`), or
       // a promise of it (`async <T>(make: () => Promise<T>) => await make()`).
@@ -4045,7 +4047,7 @@ export class ModuleAnalysis {
         const callee = this.text(call.expression);
         return {
           targets: EMPTY.targets,
-          why: fn && this.isFnNode(fn) && fn.body
+          why: body
             ? `"${callee}" returns schema data from somewhere the compiler cannot follow`
             : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
         };
@@ -4388,8 +4390,9 @@ export class ModuleAnalysis {
       const signature = this.checker.getResolvedSignature(call);
       const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
       if (!declaration || isExternalPath(declaration.path)) continue;
-      const fn = declaration.resolve();
-      if (!fn || !this.isFnNode(fn) || !fn.body) continue;
+      const resolved = declaration.resolve();
+      const fn = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) : undefined;
+      if (!fn) continue;
       const visit = (items: readonly Returned[], path: readonly string[]) => {
         for (const item of items) {
           if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on);
@@ -4943,7 +4946,9 @@ export class ModuleAnalysis {
         declaration.kind === k.MethodDeclaration)
     ) {
       const fn = declaration.resolve() as FnNode | undefined;
-      if (fn?.body) return fn;
+      // An overload signature runs its implementation.
+      const body = fn && this.implementationOf(fn);
+      if (body) return body;
     }
     // Wrapped components (`memo`, `forwardRef`, ...) resolve to the wrapper's signature.
     const callee = this.isCallLike(node) ? node.expression : node.tagName;
