@@ -420,9 +420,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '91:27 NOGQL1004',
       '98:27 NOGQL1004',
       '105:27 NOGQL1004',
-      // The required argument then has no value: reported as an invalid document too.
-      '30:23 NOGQL2003',
-      '36:18 NOGQL2003',
+      // The required argument then has no value, which is not repeated as an invalid document (NOGQL2003).
     ]);
     const diagnostics = compile('writeErrors.ts').diagnostics;
     expect(diagnostics[0]!.message).toContain('"p.limit" is changed at line 7 after that');

@@ -2603,8 +2603,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The defect fixtures under src/executors/ and src/soundness/ are covered by their own tests.
-    const operations = all.filter((operation) => !operation.file.includes('/executors/') && !operation.file.includes('/soundness/'));
+    // The defect fixtures under src/executors/, src/soundness/ and src/cascade/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

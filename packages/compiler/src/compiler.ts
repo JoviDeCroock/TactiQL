@@ -625,7 +625,13 @@ export class Compiler implements AnalysisHost {
 
     const owner = this.analysisOf(operation.file)!;
     const result = this.linker.link(operation, this.config.fragmentArguments);
-    const diagnostics = result.problems.map((problem) => {
+    // A read the analysis rejected (an argument it could not move to the query start, a
+    // field called without its arguments) leaves the document incomplete: validating it
+    // only repeats that error as a compiler bug. The error at the read is the one to fix.
+    const rejected = [operation.file, ...result.fragments.map((fragment) => fragment.file)]
+      .some((file) => this.analysisOf(file)?.run().diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
+    const problems = rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems;
+    const diagnostics = problems.map((problem) => {
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
       const diagnostic = analysis && at
