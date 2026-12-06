@@ -69,6 +69,10 @@ export async function main(argv: string[]): Promise<void> {
       const operations = result.operations.filter((operation) => !argument || operation.name.includes(argument));
       for (const operation of operations) {
         console.log(`# ${display(operation.file)} (${operation.id})\n${operation.document}`);
+        // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
+        if (operation.persistedDocument !== operation.document) {
+          console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
+        }
       }
     } else if (ok) {
       const file = resolve(cwd, argument ?? config.persisted?.manifest ?? 'persisted-operations.json');
