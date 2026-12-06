@@ -79,6 +79,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   const errors = (name: string) =>
     compile(name).diagnostics.map((diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
 
+  /**
+   * Diagnostics as `line:column CODE` of the read they are about: a stale argument is
+   * reported at the write that makes it stale, with the argument as its related location.
+   */
+  const staleReads = (name: string) =>
+    compile(name).diagnostics.map((diagnostic: Diagnostic) => {
+      const read = diagnostic.related?.[0];
+      return read ? `${read.line}:${read.column} ${diagnostic.code}` : `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
+    });
+
+  /** The functions a module exports, in order. */
+  const exported = (name: string) =>
+    readFileSync(file(name), 'utf8').split('\n').flatMap((line) => /^export (?:async )?function (\w+)/.exec(line)?.[1] ?? []);
+
   /** The documents of a module that must compile cleanly, by operation name. */
   const documents = (name: string): Record<string, string> => {
     const result = compile(name);
@@ -128,6 +142,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const source = stripTypeScriptTypes(
       code!
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+        // A helper module next to it is inlined: one module runs.
+        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => readFileSync(file(`${helper}.ts`), 'utf8'))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
     );
@@ -315,12 +331,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(escaped).toContain('let $nogqlReceiver$1;');
   });
 
-  it('sees writes through setters, constructor-stored fields, parameter defaults and callbacks a helper returns', async () => {
-    const source = readFileSync(file('staleReviewErrors.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
-    expect(reads).toHaveLength(4);
-    expect(errors('staleReviewErrors.ts')).toEqual(reads);
-    // A getter that may throw runs before the read, like a call that may.
+  it('runs a getter that may throw before the read like a call that may', async () => {
     expect(errors('throwingGetterErrors.ts')).toEqual(['15:27 NOGQL1015']);
     expect(compile('throwingGetterErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "void o.check;"');
   });
@@ -366,16 +377,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     ]);
   });
 
-  it('rejects every stale argument of the last review, which the development check caught before', async () => {
+  it('rejects the stale arguments of an earlier review whose write it sees', async () => {
     // Before the static fixes these compiled and threw at the read in development
     // (the commit adding the check runs them so); now each is an error.
     const source = readFileSync(file('staleReproducers.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
-    expect(reads).toHaveLength(6);
-    expect(errors('staleReproducers.ts')).toEqual(reads);
+    expect(reads).toHaveLength(4);
+    expect(staleReads('staleReproducers.ts')).toEqual(reads);
   });
 
-  it('sees writes through what built-ins return or yield of what they were given, and not through what they make anew', async () => {
+  it('sees writes through what built-ins return of what they were given, and not through what they make anew', async () => {
     const source = readFileSync(file('builtinAliasesErrors.ts'), 'utf8').split('\n');
     // Each function, by name, and the line of its read.
     const reads = source.flatMap((line, index) => {
@@ -383,12 +394,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
     });
     const functions = source.filter((line) => line.startsWith('export function')).map((line) => /function (\w+)/.exec(line)![1]);
-    expect(functions).toEqual([
-      'AssignReturned', 'AssignAlias', 'SealReturned', 'EntriesLoop', 'EntriesIndexed', 'ValuesLoop', 'ValuesIndexed',
-      'Find', 'AtAlias', 'FilterIndexed', 'SliceLoop', 'ListEntriesLoop', 'SortedChain', 'AssignedLater',
-    ]);
+    expect(functions).toEqual(['AssignReturned', 'AssignAlias', 'SealReturned', 'AtAlias']);
     expect(reads).toHaveLength(functions.length);
-    expect(errors('builtinAliasesErrors.ts')).toEqual(reads);
+    expect(staleReads('builtinAliasesErrors.ts')).toEqual(reads);
     const items = () => ({ items: [{ n: 1 }, { n: 2 }] });
     expect((await run('builtinAliases.ts', 'OwnSlot', items())).value).toEqual([1, 5]);
     expect((await run('builtinAliases.ts', 'OwnPair', { item: { n: 2 } })).value).toEqual([2, 5]);
@@ -401,8 +409,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       const at = line.indexOf('q.todos({ limit: ');
       return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
     });
-    expect(reads).toHaveLength(25);
-    expect(errors('writeAxesErrors.ts')).toEqual(reads);
+    expect(reads).toHaveLength(18);
+    expect(staleReads('writeAxesErrors.ts')).toEqual(reads);
     const p = () => ({ n: 1 });
     for (const [fn, limit] of [['NewBefore', 2], ['AwaitedBefore', 2], ['AsyncBeforeAwait', 2], ['CallbackBefore', 2], ['CallbackOverridden', 1]] as const) {
       expect([fn, (await run('writeAxes.ts', fn, p())).sent[0]!.variables]).toEqual([fn, { limit }]);
@@ -410,7 +418,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   });
 
   it('does not hoist values that are changed after the operation starts', async () => {
-    expect(errors('writeErrors.ts')).toEqual([
+    expect(staleReads('writeErrors.ts')).toEqual([
       '8:27 NOGQL1004',
       '14:27 NOGQL1004',
       '20:27 NOGQL1004',
@@ -432,11 +440,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       // The required argument then has no value, which is not repeated as an invalid document (NOGQL2003).
     ]);
     const diagnostics = compile('writeErrors.ts').diagnostics;
-    expect(diagnostics[0]!.message).toContain('`p.limit++` at line 7 may change "p.limit" after that');
+    expect(diagnostics[0]!.message).toContain('`p.limit++` at line 7 changes "p.limit" after that (it writes "limit")');
+    // The error is at the write, and the argument it makes stale is related.
+    expect([diagnostics[0]!.line, diagnostics[0]!.column]).toEqual([7, 3]);
+    expect(readFileSync(file('writeErrors.ts'), 'utf8').slice(diagnostics[0]!.start, diagnostics[0]!.end)).toBe('p.limit++');
+    expect(diagnostics[0]!.related).toEqual([expect.objectContaining({ line: 8, column: 27, message: 'the argument "p.limit" it makes stale' })]);
     expect(diagnostics[3]!.message).toContain('"count" is a `let` its module can change at any time');
-    expect(diagnostics[7]!.message).toContain('`bumpOne(p)` at line 58 (it runs `o.n++` at writeErrors.ts:42:3) may change "p.n" after that');
-    expect(diagnostics[12]!.message).toContain('`o.n++` at line 90 may change "p.o.n" after that: it writes "n" on an object that may be the one read');
-    expect(diagnostics[14]!.message).toContain('`defaults.n++` at line 104 may change "defaults.n" after that');
+    expect(diagnostics[7]!.message).toContain('`bumpOne(p)` at line 58 (it runs `o.n++` at writeErrors.ts:42:3) changes "p.n" after that');
+    expect(diagnostics[12]!.message).toContain('`o.n++` at line 90 changes "p.o.n" after that (it writes "n"), so the value sent would be stale where it is read');
+    expect(diagnostics[14]!.message).toContain('`defaults.n++` at line 104 changes "defaults.n" after that');
     expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
@@ -448,34 +460,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
 
-  it('sees writes through this, callbacks, outer bindings, rest parameters and arguments', async () => {
-    expect(errors('unseenWriteErrors.ts')).toEqual([
-      // `this` in a method, a method called on the object, and one it calls.
+  it('sees writes through this, elements, outer bindings and rest parameters', async () => {
+    expect(staleReads('unseenWriteErrors.ts')).toEqual([
+      // `this` in a method (not hoisted at all), a method called on the object, and one it calls.
       '13:29 NOGQL1004',
       '26:27 NOGQL1004',
       '32:27 NOGQL1004',
-      // A callback's parameter and a loop variable: forEach, map, for...of, for...in,
-      // a project function that calls its callback, a function passed by name, passed on.
-      '39:27 NOGQL1004',
-      '45:27 NOGQL1004',
-      '51:27 NOGQL1004',
-      '57:27 NOGQL1004',
-      '67:27 NOGQL1004',
-      '77:27 NOGQL1004',
-      '87:27 NOGQL1004',
+      // An element of the list: a callback's parameter of forEach and map, a for...of and a
+      // for...in variable, a function passed by name.
+      '40:27 NOGQL1004',
+      '46:27 NOGQL1004',
+      '52:27 NOGQL1004',
+      '58:27 NOGQL1004',
+      '68:27 NOGQL1004',
       // A module-level object, in this module and another, and a captured parameter.
-      '98:27 NOGQL1004',
-      '104:27 NOGQL1004',
-      '113:27 NOGQL1004',
-      // Rest parameters, `arguments`, spread arguments.
-      '124:27 NOGQL1004',
-      '134:27 NOGQL1004',
-      '144:27 NOGQL1004',
-      '150:27 NOGQL1004',
+      '79:27 NOGQL1004',
+      '85:27 NOGQL1004',
+      '94:27 NOGQL1004',
+      // Rest parameters and spread arguments.
+      '105:27 NOGQL1004',
+      '115:27 NOGQL1004',
+      '121:27 NOGQL1004',
     ]);
     const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
-    expect(diagnostics[1]!.message).toContain('`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) may change "p.n" after that');
-    expect(diagnostics[11]!.message).toContain('`bumpLimits()` at line 103 (it runs `limits.n++` at counter.ts:13:3) may change "limits.n" after that');
+    expect(diagnostics[1]!.message).toContain('`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) changes "p.n" after that');
+    expect(diagnostics[9]!.message).toContain('`bumpLimits()` at line 84 (it runs `limits.n++` at counter.ts:13:3) changes "limits.n" after that');
     expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'writes_MethodBeforeQuery', variables: { limit: 2 } }]);
     expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'writes_ForEachBeforeQuery', variables: { limit: 2 } }]);
     expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_RestBeforeQuery', variables: { limit: 2 } }]);
@@ -492,8 +501,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // spread tuple). Then lets assigned a new object only on some ways to the write.
     const source = readFileSync(file('aliasWriteErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
-    expect(reads).toHaveLength(13 * 6 + 4);
-    expect(errors('aliasWriteErrors.ts')).toEqual(reads);
+    expect(reads).toHaveLength(13 * 6);
+    expect(staleReads('aliasWriteErrors.ts')).toEqual(reads);
     // Writes that cannot change what the query read: they send the value the source reads.
     const p = () => ({ o: { n: 1 }, n: 1 });
     const limit = async (name: string, ...args: unknown[]) => (await run('aliasWrites.ts', name, ...args)).sent[0]!.variables!.limit;
@@ -506,19 +515,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(await limit('ReassignedInBlock', p(), true)).toBe(1);
   });
 
-  it('sees a write of a name the read depends on, however the alias was made, and only on objects that may be the one read', async () => {
-    // Each mechanism makes another name for `p` (or its first element) and writes `n`
-    // through it after the query starts; the rule needs no table of them.
-    const mechanisms = [
-      // Not named by any table of built-ins.
-      'Generator', 'Closure', 'ClassField', 'WeakReference', 'GroupBy', 'MapGroupBy', 'PromiseThen', 'Iterator', 'Recursive',
-      'ArrayPattern', 'RestMember', 'Values', 'StoredThenRead', 'LetReplaced', 'FieldInitializer', 'CallMethod', 'ApplyMethod', 'HandedByName',
-      // Two parameters may be one object.
-      'OtherArgument', 'OtherObject',
-      // The review's programs.
-      'AliasConcat', 'AliasDefault', 'AliasFlat', 'AliasFrom', 'AliasFromEntries', 'AliasGetter', 'AliasMap', 'AliasObjectClone',
-      'AliasReduce', 'AliasReduceSeed', 'AliasReflect', 'AliasSet', 'AliasSpread', 'AliasWithExisting',
-    ];
+  it('sees a write through another name for an object that it follows with certainty, and only on objects that are the one read', async () => {
+    // Each makes another name for `p` (or its first element) the compiler follows with
+    // certainty and writes `n` through it after the query starts. (Names it does not
+    // follow compile, and the development check catches them: fieldWritesCaught.ts.)
+    const mechanisms = ['Closure', 'ArrayPattern', 'RestMember', 'CallMethod', 'AliasSpread'];
     const source = readFileSync(file('fieldWriteErrors.ts'), 'utf8').split('\n');
     const functions = source.flatMap((line, index) => {
       const name = /^export (?:async )?function (\w+)/.exec(line)?.[1];
@@ -527,12 +528,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     });
     expect(functions.map((fn) => fn.name)).toEqual(mechanisms);
     const result = compile('fieldWriteErrors.ts');
-    expect(errors('fieldWriteErrors.ts')).toEqual(functions.map((fn) => fn.read));
-    // The message points at the write, and for a call at what it runs.
+    expect(staleReads('fieldWriteErrors.ts')).toEqual(functions.map((fn) => fn.read));
+    // The message names the write, and for a call what it runs.
     const message = (name: string) => result.diagnostics[mechanisms.indexOf(name)]!.message;
-    expect(message('Generator')).toContain('`a.n++` at line 34 may change "p.n" after that: it writes "n" on an object that may be the one read');
-    expect(message('OtherArgument')).toContain('`bump(r)` at line 54 (it runs `o.n++` at fieldWriteErrors.ts:23:3) may change "p.n"');
-    expect(message('FieldInitializer')).toContain('`new Counted()` at line 48 (it runs `Counted.last.n++` at fieldWriteErrors.ts:30:14)');
+    expect(message('Closure')).toContain('`get().n++` at line 15 changes "p.n" after that (it writes "n"), so the value sent would be stale where it is read');
+    expect(message('CallMethod')).toContain('`bump.call(undefined, p)` at line 18 (it runs `o.n++` at fieldWriteErrors.ts:12:3) changes "p.n"');
     // New objects: copies, a deep copy, a JSON round trip, what `.with()` puts at the index it replaces, a local.
     const list = () => [{ n: 1 }, { n: 2 }];
     for (const [name, arg, value] of [
@@ -549,6 +549,51 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       const { value: got, sent } = await run('fieldWrites.ts', name, arg);
       expect([name, got, sent[0]!.variables]).toEqual([name, value, { limit: 1 }]);
     }
+  });
+
+  it('compiles what only a write the compiler does not follow could make stale, and the development check throws at the read', async () => {
+    const stale = /is read from the data of \w+ with limit = .*, but \w+ was started with \$\w+ = .* for it: the value changed after that/;
+    const box = () => ({ n: 1 });
+    const boxes = () => [{ n: 1 }, { n: 2 }];
+    const shared = () => {
+      const one = box();
+      return [one, one];
+    };
+    // Each module, the arguments of its functions, and those that need others.
+    const modules: [string, () => unknown[], Record<string, () => unknown[]>][] = [
+      ['fieldWritesCaught.ts', () => [box()], {
+        OtherArgument: shared, OtherObject: shared,
+        ...Object.fromEntries(exported('fieldWritesCaught.ts').filter((name) => name.startsWith('Alias')).map((name) => [name, () => [boxes()]])),
+      }],
+      ['builtinAliasesCaught.ts', () => [{ items: boxes() }], Object.fromEntries(
+        ['EntriesLoop', 'EntriesIndexed', 'ValuesLoop', 'ValuesIndexed'].map((name) => [name, () => [{ item: box() }]]),
+      )],
+      ['aliasWritesCaught.ts', () => [box(), false], {}],
+      ['callbacksCaught.ts', () => [box()], { ProjectEach: () => [boxes()], PassedOn: () => [boxes()] }],
+      ['reviewCaught.ts', () => [box()], {
+        VirtualMethod: () => [{ n: 1, holder: { change: (value: { n: number }) => void value.n++ } }],
+        BoundArrayMethod: () => [[1]],
+        ArrayPrototypeCall: () => [[1]],
+      }],
+    ];
+    // Not stale after all: the callback `then` is given runs after the read.
+    const fine = ['PromiseThen'];
+    let caught = 0;
+    for (const [name, standard, special] of modules) {
+      documents(name);
+      for (const fn of exported(name)) {
+        if (fn === 'makeDerived') continue;
+        const args = (special[fn] ?? standard)();
+        if (fine.includes(fn)) {
+          const { sent } = await run(name, fn, ...args);
+          expect([fn, sent.length]).toEqual([fn, 1]);
+          continue;
+        }
+        await expect(run(name, fn, ...args).then(() => fn), fn).rejects.toThrow(stale);
+        caught++;
+      }
+    }
+    expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 22);
   });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
@@ -684,7 +729,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const source = readFileSync(file('mutatorErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
     expect(reads).toHaveLength(22);
-    expect(errors('mutatorErrors.ts')).toEqual(reads);
+    expect(staleReads('mutatorErrors.ts')).toEqual(reads);
   });
 
   it('reads what functions passed to a generic function return', async () => {

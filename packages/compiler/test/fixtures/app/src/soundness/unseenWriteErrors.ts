@@ -32,7 +32,8 @@ export function MethodOfMethod(p: Counter) {
   return q.todos({ limit: p.n })[0]?.text;
 }
 
-// Through a callback's parameter: an element is part of its list.
+// Through an element of the list: a callback's parameter, a loop variable, a function
+// passed by name. (A project function that calls its callback: see callbacksCaught.ts.)
 export function ForEach(items: { n: number }[]) {
   const q = startQuery();
   items.forEach((item) => item.n++);
@@ -57,16 +58,6 @@ export function ForIn(o: Record<string, number>) {
   return q.todos({ limit: o.a })[0]?.text;
 }
 
-function each<T>(list: T[], fn: (item: T) => void) {
-  for (const item of list) fn(item);
-}
-
-export function ProjectEach(items: { n: number }[]) {
-  const q = startQuery();
-  each(items, (item) => item.n++);
-  return q.todos({ limit: items[0]!.n })[0]?.text;
-}
-
 function bumpOne(o: { n: number }) {
   o.n++;
 }
@@ -74,16 +65,6 @@ function bumpOne(o: { n: number }) {
 export function ByReference(items: { n: number }[]) {
   const q = startQuery();
   items.forEach(bumpOne);
-  return q.todos({ limit: items[0]!.n })[0]?.text;
-}
-
-function eachOf<T>(list: T[], fn: (item: T) => void) {
-  list.forEach(fn);
-}
-
-export function PassedOn(items: { n: number }[]) {
-  const q = startQuery();
-  eachOf(items, bumpOne);
   return q.todos({ limit: items[0]!.n })[0]?.text;
 }
 
@@ -113,7 +94,7 @@ export function Closure(p: { n: number }) {
   return q.todos({ limit: p.n })[0]?.text;
 }
 
-// Rest parameters and `arguments`.
+// Rest parameters.
 function bumpRest(...xs: { n: number }[]) {
   xs[0]!.n++;
 }
@@ -131,16 +112,6 @@ function bumpAll(...xs: { n: number }[]) {
 export function RestLoop(p: { n: number }) {
   const q = startQuery();
   bumpAll({ n: 0 }, p);
-  return q.todos({ limit: p.n })[0]?.text;
-}
-
-function bumpArguments(_o: { n: number }) {
-  (arguments[0] as { n: number }).n++;
-}
-
-export function Arguments(p: { n: number }) {
-  const q = startQuery();
-  bumpArguments(p);
   return q.todos({ limit: p.n })[0]?.text;
 }
 

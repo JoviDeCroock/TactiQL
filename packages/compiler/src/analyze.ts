@@ -367,11 +367,16 @@ export interface FieldWrite {
    * `this`, or undefined for an object the caller cannot name. `'*'` in a path is an
    * element or property the function does not name.
    */
-  readonly target?: { readonly param: number; readonly path: readonly string[]; readonly rest?: true } | { readonly self: readonly string[] };
+  readonly target?:
+    | { readonly param: number; readonly path: readonly string[]; readonly rest?: true }
+    | { readonly self: readonly string[] }
+    | { readonly binding: string; readonly path: readonly string[] };
   /** May happen after the function returns: in a function it makes, after it first suspends, or in a generator. */
   readonly later?: true;
   /** The write as written, with where it is (`o.n++` at writes.ts:26), for messages. */
   readonly text: string;
+  /** Assumed while the function's own summary is computed (recursion), not seen. */
+  readonly assumed?: true;
 }
 
 /**
@@ -395,7 +400,24 @@ interface FieldSite {
   readonly resumes?: Ast.Node;
   /** A binding assigned (`x = ...`): the name written, instead of a property. */
   readonly binding?: Ast.Node;
+  /** The object written, when a called function names it itself: a module-level binding (see `placeOf`). */
+  readonly place?: Place;
+  /** Assumed of a recursive call, not seen (see `fieldWrites`): no reason to reject an argument. */
+  readonly assumed?: true;
 }
+
+/**
+ * Where a value is, as far as the compiler can tell with certainty: a declaration (a
+ * parameter, a binding, `this` of a function) and the path of property names below it
+ * (`*`: one it cannot name). Two expressions with the same place reach the same object.
+ */
+interface Place {
+  readonly root: string;
+  readonly path: readonly string[];
+}
+
+/** Which question a write is asked about a hoisted value (see `writtenAfter`). */
+type WriteRule = 'argument' | 'guard';
 
 /** A write found to reach what a hoisted value reads (see `writtenAfter`). */
 interface StaleWrite {
@@ -427,6 +449,8 @@ const NO_ROOTS: ReadonlySet<string> = new Set();
 const LIST_COPIES = new Set(['filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed', 'toSpliced', 'keys', 'values', 'entries']);
 /** `Object.<name>(x)` that returns a new object or list. */
 const OBJECT_COPIES = new Set(['values', 'keys', 'fromEntries', 'getOwnPropertyNames', 'getOwnPropertyDescriptors', 'groupBy', 'create']);
+/** `Object.<name>(x, ...)` that returns `x`. */
+const RETURNS_TARGET = new Set(['assign', 'seal', 'freeze', 'preventExtensions', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
 /** Built-in methods that return the object they are called on. */
 const RETURNS_RECEIVER = new Set(['sort', 'reverse', 'fill', 'copyWithin', 'set', 'add']);
 /** Methods of `Map` and `Set` that change what `size` reads. */
@@ -883,6 +907,8 @@ export class ModuleAnalysis {
   /** Whether a binding's object (`deep`: or anything in it) is only reached through the binding (see `contained`). */
   private containedBindings = new Map<string, boolean>();
   private staleWrites = new Map<string, StaleWrite | null>();
+  /** Places of expressions, by node and path (see `placeOf`). */
+  private places = new Map<string, Place | null>();
   /** Declarations `readRoots` found, by key. */
   private rootDeclarations = new Map<string, Ast.Node>();
   private provenance = new Map<string, ReadProvenance>();
@@ -2738,16 +2764,18 @@ export class ModuleAnalysis {
 
   /**
    * Whether an expression can be evaluated where the query starts: it must be free of
-   * side effects (no calls or assignments) and only use bindings that exist by then.
+   * side effects (no calls or assignments) and only use bindings that exist by then,
+   * and nothing may change it before the read, by the rule for an argument or a guard
+   * (see `writtenAfter`).
    */
-  private canHoist(expression: Ast.Node, operation: OperationIR): boolean {
+  private canHoist(expression: Ast.Node, operation: OperationIR, rule: WriteRule = 'argument'): boolean {
     if (this.isInPlace(expression, operation)) return true;
-    const cacheKey = `${keyOf(expression)}@${operation.name}`;
+    const cacheKey = `${keyOf(expression)}@${operation.name}:${rule}`;
     let result = this.hoistable.get(cacheKey);
     if (result === undefined) {
       const meta = this.operationMeta.get(operation)!;
       // `api.query()` computes its variables when the call runs, before the callback reads them.
-      result = this.checkHoist(expression, meta) && (meta.pages?.kind === 'adhoc' || !this.writtenAfter(expression, meta));
+      result = this.checkHoist(expression, meta) && (meta.pages?.kind === 'adhoc' || !this.writtenAfter(expression, meta, rule));
       this.hoistable.set(cacheKey, result);
     }
     return result;
@@ -3052,7 +3080,7 @@ export class ModuleAnalysis {
         positive = !positive;
         expression = this.skipOuter((expression as Ast.PrefixUnaryExpression).operand);
       }
-      if (this.canHoist(expression, operation)) hoisted.push(nullish ? { expression, positive, nullish } : { expression, positive });
+      if (this.canHoist(expression, operation, 'guard')) hoisted.push(nullish ? { expression, positive, nullish } : { expression, positive });
       else blocked = expression; // the outermost one, since the walk goes outwards
     };
 
@@ -3743,87 +3771,396 @@ export class ModuleAnalysis {
   }
 
   // ---------------------------------------------------------------------------
-  // The write rule: nothing may write a property of the same name between the start
-  // of the query and the read, unless it is clearly another object
+  // The write rule. An argument is computed where the query starts. A write between
+  // that and the read that the compiler can see lands on the very value read is an
+  // error (must-alias); what it cannot see, the development check catches at the read.
+  // A guard is widened by any write that may reach it (may-alias), never rejected.
   // ---------------------------------------------------------------------------
 
   /**
-   * A write that may change, between the start of the query and the read, what a
-   * hoisted expression reads: a write of a property with a name the read depends on
-   * (one on its way, `p.opts.size`, or one inside the value read), on an object the
-   * compiler cannot prove is another (see `differs`). How the two came to share an
-   * object (an alias, a container, a closure, a built-in) does not matter, only the
-   * name. Writes count after the query starts in the function that starts it, in a
-   * function made there that may run before the read, and in what calls there run.
+   * A write that changes, between the start of the query and the read, what a hoisted
+   * expression reads. For an argument (see `argumentWrite`): a write the compiler can
+   * see lands on the value read, or on the way to it. For a guard (see `guardWrite`): a
+   * write that may, which widens the guard. Writes count after the query starts in the
+   * function that starts it, in a function made there that may run before the read,
+   * and in what calls there run (see `inWindow`).
    */
-  private writtenAfter(expression: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
-    const key = `${keyOf(expression)}@${meta.callStart}`;
+  private writtenAfter(expression: Ast.Node, meta: OperationMeta, rule: WriteRule): StaleWrite | undefined {
+    const key = `${keyOf(expression)}@${meta.callStart}:${rule}`;
     const known = this.staleWrites.get(key);
     if (known !== undefined) return known ?? undefined;
     let found: StaleWrite | undefined;
     for (const reference of this.referencesIn(expression)) {
-      found = this.staleWrite(reference, meta);
+      found = rule === 'argument' ? this.argumentWrite(reference, meta) : this.guardWrite(reference, meta);
       if (found) break;
     }
     this.staleWrites.set(key, found ?? null);
     return found;
   }
 
-  private staleWrite(reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
-    const read = this.namesRead(reference);
-    if (!read.names.size && !read.index && !read.any) return undefined;
-    const boundary = meta.boundary;
+  /**
+   * A write the compiler can see lands on what an argument reads (must-alias): at the
+   * same place (see `placeOf`), on a property on the way to the value read, or inside
+   * it. A write to another object, or to one the compiler cannot name, is not: the
+   * development check compares the value at the read with the one sent.
+   */
+  private argumentWrite(reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
+    const read = this.placeOf(reference);
+    if (!read) return undefined;
     const roots = this.readRoots(reference);
-    // Read in the function that starts the query, once: a function made there runs before
-    // the read only if it is used before it.
-    const direct = !!boundary && same(this.functionOf(reference), boundary) && !this.inLoop(reference, boundary);
-    for (const site of this.windowSites(roots, boundary)) {
-      // An assigned binding is not hoisted at all (see `checkHoist`).
-      if (site.binding) continue;
-      const name = this.overlap(site.names, read);
-      if (name === undefined) continue;
-      if (site.resumes && this.resumesAfter(site.resumes, reference)) continue;
-      const owner = this.functionOf(site.site);
-      const inside = owner ? same(owner, boundary) : !boundary;
-      if (inside && !site.later && site.site.pos < meta.callStart) continue;
-      if (!inside && direct && this.unusedBefore(site.site, boundary!, reference)) continue;
-      if (site.receiver && this.differs(site.receiver, site.path ?? [], { roots, at: site.site, boundary, start: meta.callStart })) continue;
-      return { reference, site, name };
+    const once = this.readOnce(reference, meta);
+    let inside: PropertyNames | undefined;
+    for (const site of this.windowSites(roots, meta.boundary)) {
+      if (site.binding || site.assumed) continue;
+      const written = this.sitePlace(site);
+      if (!written || written.root !== read.root) continue;
+      const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(reference)));
+      if (name !== undefined && this.inWindow(site, reference, meta, once)) return { reference, site, name };
     }
     return undefined;
   }
 
   /**
-   * Whether `fn` changes what `reference` (`x`, `props.x`) holds, by the same rule as a
-   * hoisted value (see `writtenAfter`), anywhere in it: the value is what the caller
-   * passed when the function starts.
+   * A write that may change what a guard reads (may-alias): a property with a name the
+   * read depends on, on an object the compiler cannot prove is another (see `differs`).
+   * How the two came to share an object does not matter, only the name.
+   */
+  private guardWrite(reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
+    const read = this.namesRead(reference);
+    if (!read.names.size && !read.index && !read.any) return undefined;
+    const roots = this.readRoots(reference);
+    const once = this.readOnce(reference, meta);
+    for (const site of this.windowSites(roots, meta.boundary)) {
+      if (site.binding) continue;
+      const name = this.overlap(site.names, read);
+      if (name === undefined || !this.inWindow(site, reference, meta, once)) continue;
+      if (site.receiver && this.differs(site.receiver, site.path ?? [], { roots, at: site.site, boundary: meta.boundary, start: meta.callStart })) continue;
+      return { reference, site, name };
+    }
+    return undefined;
+  }
+
+  /** Whether a reference is read in the function that starts the query, once (not in a loop or a function made there). */
+  private readOnce(reference: Ast.Node, meta: OperationMeta): boolean {
+    const boundary = meta.boundary;
+    return !!boundary && same(this.functionOf(reference), boundary) && !this.inLoop(reference, boundary);
+  }
+
+  /**
+   * Whether a write may run between the start of the query and `reference`: not before
+   * the start, nor, for a reference read once, after it or on a way out of the function
+   * before it; a function made there runs before the read only if it is used before it.
+   */
+  private inWindow(site: FieldSite, reference: Ast.Node, meta: OperationMeta, once: boolean): boolean {
+    const boundary = meta.boundary;
+    if (site.resumes && this.resumesAfter(site.resumes, reference)) return false;
+    const owner = this.functionOf(site.site);
+    const inside = owner ? same(owner, boundary) : !boundary;
+    if (inside && !site.later) {
+      if (site.site.pos < meta.callStart) return false;
+      if (once && (site.site.pos >= reference.end || this.leavesBefore(site.site, reference, boundary!))) return false;
+    }
+    return inside || !once || !this.unusedBefore(site.site, boundary!, reference);
+  }
+
+  /**
+   * Whether every way on from `site` leaves the function before `reference`: `site` is
+   * in a block that `reference` is not in, and a `return` or `throw` follows it at the
+   * block's own level. Not inside a `try`, whose `finally` or `catch` may still read.
+   */
+  private leavesBefore(site: Ast.Node, reference: Ast.Node, boundary: Ast.Node): boolean {
+    const k = this.kind;
+    for (let node = site.parent; node && !same(node, boundary); node = node.parent) if (node.kind === k.TryStatement) return false;
+    let child = site;
+    for (let parent = site.parent; parent && !same(parent, boundary); child = parent, parent = parent.parent) {
+      if (within(reference, parent)) return false;
+      if (parent.kind !== k.Block && parent.kind !== k.CaseClause && parent.kind !== k.DefaultClause) continue;
+      const statements = (parent as Ast.Block).statements;
+      const at = statements.findIndex((statement) => same(statement, child));
+      if (at >= 0 && statements.slice(at).some((statement) => statement.kind === k.ReturnStatement || statement.kind === k.ThrowStatement)) return true;
+    }
+    return false;
+  }
+
+  /** Where a write lands (see `placeOf`), or undefined: on an object the compiler cannot name. */
+  private sitePlace(site: FieldSite): Place | undefined {
+    if (site.place) return site.place;
+    return site.receiver ? this.placeOf(site.receiver, site.path ?? []) : undefined;
+  }
+
+  /**
+   * The name a write of `names` at `written` changes of the value read at `read`, both
+   * below the same root (`*`: one the compiler cannot name), or undefined. On the way
+   * to the read it changes the next step (`p.o = x` for `p.o.n`); at or below the value
+   * read, a name inside it (`inside`: those of its type).
+   */
+  private pathWritten(written: readonly string[], names: PropertyNames, read: readonly string[], inside: () => PropertyNames): string | undefined {
+    const shared = Math.min(written.length, read.length);
+    for (let index = 0; index < shared; index++) {
+      const step = written[index]!;
+      const other = read[index]!;
+      if (step !== other && step !== '*' && other !== '*') return undefined;
+    }
+    if (written.length < read.length) {
+      const step = read[written.length]!;
+      return this.overlap(names, step === '*' ? ANY_NAMES : this.named(step));
+    }
+    return this.overlap(names, inside());
+  }
+
+  /** The names inside a value read, when it is an object: the variable sends all of it. */
+  private namesInside(reference: Ast.Node): PropertyNames {
+    const type = this.typeAt(this.skipOuter(reference));
+    return this.mayBeObject(type) ? this.facts.deepNames(type) : NO_NAMES;
+  }
+
+  /**
+   * Whether `fn` changes what `reference` (`x`, `props.x`) holds, by the rule for an
+   * argument (see `argumentWrite`), anywhere in it: the value is what the caller passed
+   * when the function starts.
    */
   private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
     if (!fn.body) return false;
     const node = this.skipOuter(reference);
-    const read = this.namesRead(node);
     const roots = this.readRoots(node);
+    const read = this.placeOf(node);
+    let inside: PropertyNames | undefined;
     for (const site of this.fieldSitesIn(fn).sites) {
       if (site.binding) {
         const declaration = this.declarationOf(site.binding);
         if (declaration && roots.has(keyOf(declaration))) return true;
         continue;
       }
-      if (this.overlap(site.names, read) === undefined) continue;
-      if (site.receiver && this.differs(site.receiver, site.path ?? [], { roots, at: site.site, boundary: fn, start: fn.pos })) continue;
-      return true;
+      const written = read && !site.assumed ? this.sitePlace(site) : undefined;
+      if (!read || !written || written.root !== read.root) continue;
+      if (this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(node))) !== undefined) return true;
     }
     return false;
   }
 
-  /** What `writtenAfter` says about a stale write, for messages. */
+  /** What `writtenAfter` says about a write that makes an argument stale, for messages. */
   private describeStale(stale: StaleWrite): string {
     const { reference, site, name } = stale;
     const runs = site.inner ? ` (it runs ${site.inner})` : '';
     const what = name === '*' ? 'a property it does not name' : `"${name}"`;
-    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} may change "${this.text(reference)}" after that: ` +
-      `it writes ${what} on an object that may be the one read, so the value would be stale where it is read. ` +
+    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} changes "${this.text(reference)}" after that ` +
+      `(it writes ${what}), so the value sent would be stale where it is read. ` +
       'Compute the final value first, pass it in as it should be sent, or change a copy ({ ...x }) instead.';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Places: which object an expression reaches, where the compiler can tell for certain
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The place of the value at `path` below an expression (see `Place`), following only
+   * names that cannot hold another object: a binding never assigned again, through what
+   * it was declared with; a destructured binding; a member of a literal; what a project
+   * function returns of a parameter; what a built-in returns of its receiver or target.
+   * Undefined: a new object, or one the compiler cannot name.
+   */
+  private placeOf(expression: Ast.Node, path: readonly string[] = [], depth = 0): Place | undefined {
+    if (depth > 12) return undefined;
+    const key = `${keyOf(expression)}|${path.join('\0')}`;
+    const known = this.places.get(key);
+    if (known !== undefined) return known ?? undefined;
+    const found = this.findPlace(expression, path, depth);
+    this.places.set(key, found ?? null);
+    return found;
+  }
+
+  private findPlace(expression: Ast.Node, path: readonly string[], depth: number): Place | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    switch (node.kind) {
+      case k.PropertyAccessExpression: {
+        const access = node as Ast.PropertyAccessExpression;
+        return this.placeOf(access.expression, [access.name.text, ...path], depth + 1);
+      }
+      case k.ElementAccessExpression: {
+        const access = node as Ast.ElementAccessExpression;
+        return this.placeOf(access.expression, [this.literalKey(access.argumentExpression) ?? '*', ...path], depth + 1);
+      }
+      case k.ThisKeyword: {
+        // An arrow's `this` is its maker's; a class field's, the instance's.
+        let owner = this.functionOf(node);
+        while (owner && owner.kind === k.ArrowFunction) {
+          if (owner.parent?.kind === k.PropertyDeclaration) return { root: `this:${keyOf(owner.parent.parent!)}`, path };
+          owner = this.functionOf(owner);
+        }
+        return owner ? { root: `this:${keyOf(owner)}`, path } : undefined;
+      }
+      case k.ObjectLiteralExpression:
+      case k.ArrayLiteralExpression:
+        return path.length ? this.literalPlace(node, path, depth) : undefined;
+      case k.CallExpression:
+        return this.returnedPlace(node as Ast.CallExpression, path, depth);
+      case k.Identifier:
+        return this.bindingPlace(node as Ast.Identifier, path, depth);
+    }
+    return undefined;
+  }
+
+  /** A binding's place: its own, or, for one never assigned again, that of what it was declared with. */
+  private bindingPlace(identifier: Ast.Identifier, path: readonly string[], depth: number): Place | undefined {
+    const k = this.kind;
+    const declaration = this.declarationOf(identifier);
+    if (!declaration) return undefined;
+    const own: Place = { root: keyOf(declaration), path };
+    this.rootDeclarations.set(own.root, declaration);
+    if (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter) return own;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    // Assigned again: which object it holds at the write depends on the way there.
+    if (name.kind !== k.Identifier) return own;
+    // A parameter of another module's function, as it is when the function starts.
+    if (declaration.kind === k.Parameter && declaration.getSourceFile().fileName !== this.file) return own;
+    if (!this.isConstName(name) && (declaration.getSourceFile().fileName !== this.file || this.writesOf(name).length)) return undefined;
+    if (declaration.kind === k.Parameter) return this.elementPlace(declaration as Ast.ParameterDeclaration, path, depth) ?? own;
+    if (declaration.kind === k.BindingElement) return this.patternPlace(declaration as Ast.BindingElement, path, depth) ?? own;
+    return this.declaredPlace(declaration as Ast.VariableDeclaration, path, depth) ?? own;
+  }
+
+  /** What a variable holds: what it is declared with, or, for a `for...of` variable, an element of the list. */
+  private declaredPlace(variable: Ast.VariableDeclaration, path: readonly string[], depth: number): Place | undefined {
+    const k = this.kind;
+    if (variable.initializer) return this.placeOf(variable.initializer, path, depth + 1);
+    const loop = variable.parent?.parent;
+    if (loop?.kind !== k.ForOfStatement || (loop as Ast.ForOfStatement).awaitModifier) return undefined;
+    const list = (loop as Ast.ForOfStatement).expression;
+    return this.mayBeList(list) ? this.placeOf(list, ['*', ...path], depth + 1) : undefined;
+  }
+
+  /** What the element parameter of an array method's callback holds: an element of the list (`items.forEach((item) => ...)`). */
+  private elementPlace(parameter: Ast.ParameterDeclaration, path: readonly string[], depth: number): Place | undefined {
+    const k = this.kind;
+    let fn: Ast.Node = parameter.parent;
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    while (fn.parent && this.isWrapper(fn.parent)) fn = fn.parent;
+    const call = fn.parent;
+    if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], fn)) return undefined;
+    const member = this.calleeMember((call as Ast.CallExpression).expression);
+    if (!member || !ARRAY_CALLBACKS.has(member.name ?? '') || !this.isListValue(member.receiver)) return undefined;
+    const index = (parameter.parent as FnNode).parameters.findIndex((other) => same(other, parameter));
+    const element = member.name!.startsWith('reduce') ? index === 1 : member.name === 'sort' || member.name === 'toSorted' ? index <= 1 : index === 0;
+    return element ? this.placeOf(member.receiver, ['*', ...path], depth + 1) : undefined;
+  }
+
+  /** The place of what a destructured binding holds: through the pattern, at what it destructures. */
+  private patternPlace(element: Ast.BindingElement, path: readonly string[], depth: number): Place | undefined {
+    const k = this.kind;
+    const full = [...path];
+    let node: Ast.Node = element;
+    while (node.kind === k.BindingElement) {
+      const binding = node as Ast.BindingElement;
+      // A default may stand in for what is there.
+      if (binding.initializer) return undefined;
+      const pattern = binding.parent;
+      if (pattern.kind === k.ObjectBindingPattern) {
+        if (binding.dotDotDotToken) {
+          // `...rest`: a new object with the other properties of the same object.
+          const elements = (pattern as Ast.ObjectBindingPattern).elements;
+          if (!full.length || elements.some((other) => !other.dotDotDotToken && this.nameOfProperty(other.propertyName ?? other.name) === full[0])) return undefined;
+        } else {
+          const name = this.nameOfProperty(binding.propertyName ?? binding.name);
+          if (name === undefined) return undefined;
+          full.unshift(name);
+        }
+      } else {
+        const index = (pattern as Ast.ArrayBindingPattern).elements.findIndex((other) => same(other, binding));
+        if (binding.dotDotDotToken) {
+          // `...rest`: a new list of the elements from `index` on.
+          const head = full[0];
+          if (head === undefined || (head !== '*' && !INDEX_NAME.test(head))) return undefined;
+          if (head !== '*') full[0] = String(index + Number(head));
+        } else full.unshift(String(index));
+      }
+      node = pattern.parent;
+    }
+    if (node.kind === k.Parameter) {
+      this.rootDeclarations.set(keyOf(node), node);
+      return this.elementPlace(node as Ast.ParameterDeclaration, full, depth) ?? { root: keyOf(node), path: full };
+    }
+    return node.kind === k.VariableDeclaration ? this.declaredPlace(node as Ast.VariableDeclaration, full, depth) : undefined;
+  }
+
+  /** What is at `path` in a literal: a member it was made with, or what it spreads there. */
+  private literalPlace(literal: Ast.Node, path: readonly string[], depth: number): Place | undefined {
+    const k = this.kind;
+    const head = path[0]!;
+    const rest = path.slice(1);
+    if (head === '*') return undefined;
+    if (literal.kind === k.ArrayLiteralExpression) {
+      if (!INDEX_NAME.test(head)) return undefined;
+      const elements = (literal as Ast.ArrayLiteralExpression).elements;
+      const index = Number(head);
+      const spread = elements.findIndex((element) => element.kind === k.SpreadElement);
+      if (spread < 0 || index < spread) {
+        const element = elements[index];
+        return element && element.kind !== k.OmittedExpression ? this.placeOf(element, rest, depth + 1) : undefined;
+      }
+      // `[a, ...list]`: from the spread on, element `n` is the list's `n - spread`, when nothing follows it.
+      if (spread !== elements.length - 1) return undefined;
+      return this.placeOf((elements[spread] as Ast.SpreadElement).expression, [String(index - spread), ...rest], depth + 1);
+    }
+    // The last property that may give `head` its value; a spread only when nothing before it may.
+    let found: { value: Ast.Node | undefined; spread?: true } | undefined;
+    for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.SpreadAssignment) {
+        found = found ? { value: undefined } : { value: (property as Ast.SpreadAssignment).expression, spread: true };
+        continue;
+      }
+      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      if (name === undefined) found = { value: undefined };
+      else if (name === head) {
+        found = {
+          value: property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+            : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+            : undefined,
+        };
+      }
+    }
+    if (!found?.value) return undefined;
+    return found.spread ? this.placeOf(found.value, path, depth + 1) : this.placeOf(found.value, rest, depth + 1);
+  }
+
+  /**
+   * The place of what a call returns, when it is something it was given: a built-in's
+   * receiver (`list.sort()`) or target (`Object.assign(x, ...)`), the parameter a
+   * project function returns (or a module-level object it returns).
+   */
+  private returnedPlace(call: Ast.CallExpression, path: readonly string[], depth: number): Place | undefined {
+    const k = this.kind;
+    const target = this.calleeTarget(call.expression);
+    if (!target) return undefined;
+    const handle = target.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
+    if (!handle || isExternalPath(handle.path)) {
+      const owner = target.receiver?.kind === k.Identifier ? (target.receiver as Ast.Identifier).text : undefined;
+      if (owner === 'Object' && RETURNS_TARGET.has(target.text) && call.arguments[0]) return this.placeOf(call.arguments[0], path, depth + 1);
+      if (target.receiver && RETURNS_RECEIVER.has(target.text) && (this.mayBeList(target.receiver) || this.isCollection(target.receiver))) {
+        return this.placeOf(target.receiver, path, depth + 1);
+      }
+      // `list.at(0)` is `list[0]`.
+      const index = target.text === 'at' && call.arguments.length === 1 ? this.literalKey(call.arguments[0]!) : undefined;
+      if (target.receiver && index !== undefined && INDEX_NAME.test(index) && this.mayBeList(target.receiver)) {
+        return this.placeOf(target.receiver, [index, ...path], depth + 1);
+      }
+      return undefined;
+    }
+    const callees = this.calleeBodies(call);
+    const fn = callees.length === 1 ? callees[0]! : undefined;
+    const returned = fn && this.returnedExpressions(fn);
+    if (!fn || returned?.length !== 1) return undefined;
+    const inner = this.placeOf(returned[0]!, path, depth + 1);
+    const declaration = inner && this.rootDeclarations.get(inner.root);
+    if (!inner || !declaration) return undefined;
+    // A binding from outside the function (a module's, or one it closes over) is the same at every call.
+    if (declaration.kind !== k.Parameter || !same(declaration.parent, fn)) return within(declaration, fn) ? undefined : inner;
+    const index = fn.parameters.findIndex((parameter) => same(parameter, declaration));
+    const args = call.arguments;
+    if (index < 0 || (declaration as Ast.ParameterDeclaration).dotDotDotToken || !args[index] || args.slice(0, index + 1).some((arg) => arg.kind === k.SpreadElement)) {
+      return undefined;
+    }
+    return this.placeOf(args[index]!, inner.path, depth + 1);
   }
 
   /** The first line of a node's code, shortened, for messages. */
@@ -3962,7 +4299,12 @@ export class ModuleAnalysis {
   private overlap(write: PropertyNames, read: PropertyNames): string | undefined {
     const reads = read.names.size > 0 || !!read.index || !!read.any;
     if (write.any && reads) return '*';
-    for (const name of write.names) if (read.any || read.names.has(name) || (read.index && INDEX_NAME.test(name))) return name;
+    for (const name of write.names) {
+      if (read.any || read.names.has(name) || (read.index && INDEX_NAME.test(name))) return name;
+      // A list's length and its elements change each other: `length = 1` drops `[1]`, `[2] = x` makes `length` 3.
+      if (name === 'length' && (read.index || [...read.names].some((other) => INDEX_NAME.test(other)))) return name;
+      if (INDEX_NAME.test(name) && read.names.has('length')) return name;
+    }
     if (write.index) {
       if (read.any || read.index) return '*';
       for (const name of read.names) if (INDEX_NAME.test(name)) return name;
@@ -4274,7 +4616,18 @@ export class ModuleAnalysis {
         if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) continue;
         const now = same(value, held) && arg.kind !== k.SpreadElement && (arrayMethod || (callees.length > 0 && callees.every((fn) =>
           this.host.fieldWritesFor(fn).callsNow.some((entry) => entry.index === index && !entry.path.length))));
-        for (const fn of this.functionsOf(node)) this.handedWrites(fn, call, site, later || !now, pending, add);
+        // `items.forEach(bump)`: what it writes of its element parameter lands on the list's elements.
+        const elements = arrayMethod && index === 0 && now ? this.placeOf(member!.receiver, ['*']) : undefined;
+        const param = member?.name?.startsWith('reduce') ? 1 : 0;
+        for (const fn of this.functionsOf(node)) {
+          this.handedWrites(fn, call, site, later || !now, pending, add);
+          if (!elements) continue;
+          for (const write of this.host.fieldWritesFor(fn).writes) {
+            const target = write.target;
+            if (write.assumed || !target || !('param' in target) || target.param !== param || target.rest) continue;
+            add(write.names, undefined, call, site, later || !!write.later, { inner: write.text, place: { root: elements.root, path: [...elements.path, ...target.path] } });
+          }
+        }
       }
     });
   }
@@ -4290,7 +4643,10 @@ export class ModuleAnalysis {
   ): void {
     const summary = this.host.fieldWritesFor(fn);
     for (const key of summary.pending ?? []) pending.add(key);
-    for (const write of summary.writes) add(write.names, undefined, at, site, later || !!write.later, { inner: write.text });
+    for (const write of summary.writes) {
+      const place = write.target && 'binding' in write.target ? { place: { root: write.target.binding, path: write.target.path } } : {};
+      add(write.names, undefined, at, site, later || !!write.later, { inner: write.text, ...place });
+    }
   }
 
   /**
@@ -4365,10 +4721,11 @@ export class ModuleAnalysis {
     const resumes = !(fn as Ast.FunctionExpression).asteriskToken && !!fn.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword);
     for (const write of summary.writes) {
       const afterwards = !!write.later && !waits;
-      const extra: Partial<FieldSite> = { inner: write.text, ...(afterwards && resumes ? { resumes: at } : {}) };
+      const extra: Partial<FieldSite> = { inner: write.text, ...(afterwards && resumes ? { resumes: at } : {}), ...(write.assumed ? { assumed: true as const } : {}) };
       const when = later || afterwards;
       const target = write.target;
       if (!target) add(write.names, undefined, at, site, when, extra);
+      else if ('binding' in target) add(write.names, undefined, at, site, when, { ...extra, place: { root: target.binding, path: target.path } });
       else if ('self' in target) {
         if (made) continue; // `new C()`: `this` is the new object
         if (self) add(write.names, self, at, site, when, { ...extra, path: target.self });
@@ -4439,8 +4796,9 @@ export class ModuleAnalysis {
         target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) },
         ...later,
         text,
+        assumed: true,
       }));
-      writes.push({ names: ANY_NAMES, target: { self: [] }, ...later, text });
+      writes.push({ names: ANY_NAMES, target: { self: [] }, ...later, text, assumed: true });
       return { writes, callsNow: [], pending: new Set([key]) };
     }
     this.fieldComputing.add(key);
@@ -4456,14 +4814,14 @@ export class ModuleAnalysis {
           !!(fn as Ast.FunctionDeclaration).asteriskToken;
         const target = this.writeTarget(fn, site, later);
         if (target === 'new') continue;
-        const id = JSON.stringify([target ?? null, later]);
+        const id = JSON.stringify([target ?? null, later, !!site.assumed]);
         const before = merged.get(id);
         if (before) {
           merged.set(id, { ...before, names: this.unionNames(before.names, site.names) });
           continue;
         }
         const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
-        merged.set(id, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text });
+        merged.set(id, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
       }
       const out: FieldWrites = { writes: [...merged.values()], callsNow: this.callsNowIn(fn), ...(pending.size ? { pending } : {}) };
       if (!pending.size) this.fieldSummaries.set(key, out);
@@ -4529,7 +4887,7 @@ export class ModuleAnalysis {
    */
   private writeTarget(fn: FnNode, site: FieldSite, later: boolean): FieldWrite['target'] | 'new' {
     const k = this.kind;
-    if (!site.receiver) return undefined;
+    if (!site.receiver) return site.place && { binding: site.place.root, path: site.place.path };
     const path = site.path ?? [];
     const context: DiffersContext = later ? { roots: NO_ROOTS, at: site.site } : { roots: NO_ROOTS, at: site.site, boundary: fn, start: fn.pos };
     if (this.differs(site.receiver, path, context)) return 'new';
@@ -4552,7 +4910,21 @@ export class ModuleAnalysis {
       return head === '*' ? { param: index, path: full.slice(1), rest: true } : { param: index + Number(head), path: full.slice(1) };
     }
     const param = this.paramPathOf(root);
-    return param && same(param.fn, fn) ? { param: param.index, path: [...param.path, ...full] } : undefined;
+    if (param && same(param.fn, fn)) return { param: param.index, path: [...param.path, ...full] };
+    // Under a parameter through another name, or a module-level object its callers name the same way.
+    const place = this.placeOf(site.receiver, path);
+    const held = place && this.rootDeclarations.get(place.root);
+    if (!place || !held) return undefined;
+    if (held.kind === k.Parameter) {
+      const index = fn.parameters.findIndex((parameter) => same(parameter, held));
+      if (index < 0) return undefined;
+      if (!(held as Ast.ParameterDeclaration).dotDotDotToken) return { param: index, path: place.path };
+      // A rest parameter: element `n` is argument `index + n`.
+      const [head, ...rest] = place.path;
+      if (head === '*') return { param: index, path: rest, rest: true };
+      return head !== undefined && INDEX_NAME.test(head) ? { param: index + Number(head), path: rest } : undefined;
+    }
+    return this.scopeNode(held).kind === k.SourceFile ? { binding: place.root, path: place.path } : undefined;
   }
 
   /** The node a chain of member reads starts from, and the names read from it (`*` for a key that is not a literal). */
@@ -5310,7 +5682,7 @@ export class ModuleAnalysis {
           return;
         }
       }
-      if (this.canHoist(node, operation)) parts.push({ node, positive });
+      if (this.canHoist(node, operation, 'guard')) parts.push({ node, positive });
       else if (!this.isQueryData(node)) unsure = true;
     };
     const guard = (expression: Ast.Node, positive: boolean) => {
@@ -5337,7 +5709,7 @@ export class ModuleAnalysis {
           else if (binary.operatorToken.kind === k.BarBarToken) guard(binary.left, false);
           else if (binary.operatorToken.kind === k.QuestionQuestionToken) {
             const left = this.skipOuter(binary.left);
-            if (this.canHoist(left, operation)) groups.push([{ node: left, positive: true, nullish: true }]);
+            if (this.canHoist(left, operation, 'guard')) groups.push([{ node: left, positive: true, nullish: true }]);
             else unsure = true;
           }
         }
@@ -5515,7 +5887,7 @@ export class ModuleAnalysis {
     if (literal) return literal.value === undefined ? undefined : { kind: 'literal', value: literal.value };
     if (root.kind === 'operation') {
       // Before `canHoist`, which rules out reassigned bindings too but says less.
-      if (this.reassignedBinding(node) || this.writtenAfter(node, this.operationMeta.get(root)!)) return this.unknownPassed('written', node);
+      if (this.reassignedBinding(node) || this.writtenAfter(node, this.operationMeta.get(root)!, 'argument')) return this.unknownPassed('written', node);
       if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
       // A value that can throw other than on a missing object only runs where its guards hold.
       const otherwise = this.throwsOtherwise(node);
@@ -5731,16 +6103,22 @@ export class ModuleAnalysis {
       return undefined;
     }
     if (!this.canHoist(expression, root)) {
-      const written = this.writtenAfter(expression, this.operationMeta.get(root)!);
+      const written = this.writtenAfter(expression, this.operationMeta.get(root)!, 'argument');
       const imported = this.importedLet(expression);
       const change = imported
         ? ` "${imported}" is a \`let\` its module can change at any time. Export it as a const, or read it into a const before the query starts.`
         : written && ` ${this.describeStale(written)}`;
+      // A write that makes the value stale is what to change: the error is there, and the argument is related.
+      const stale = !imported && written ? written.site.at : undefined;
+      const at = stale ?? expression;
+      const extra = stale && {
+        related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the argument "${this.text(expression)}" it makes stale`)],
+      };
       const pages = this.operationMeta.get(root)!.pages;
       // A call is never moved to where the query starts, whatever it calls: that is the
       // reason to give, not what its callee is bound to.
       const call = root.operation === 'query' ? this.firstCall(expression) : undefined;
-      if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change);
+      if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change, at, extra);
       else if (call) this.callNotHoisted(expression, call, hint, !!pages);
       else if (pages?.kind === 'definition') {
         const named = this.foreignName(expression, pages);
@@ -5757,17 +6135,17 @@ export class ModuleAnalysis {
           'of them, without calling functions or declaring variables in the function it is given.');
       } else if (pages) {
         const param = pages.param ? `the page parameter ("${this.text(pages.param.name)}"), ` : '';
-        this.report('error', codes.notHoistable, expression,
+        this.report('error', codes.notHoistable, at,
           `"${this.text(expression)}" must be known when a page is requested, before the page function runs: use ${param}values ` +
           `declared before ${START_PAGES}(), and property reads of them, without calling functions or declaring variables in the ` +
-          `page function.${change ?? ''}`);
+          `page function.${change ?? ''}`, extra);
       } else {
         const reassigned = this.reassignedBinding(expression);
-        this.report('error', codes.notHoistable, expression,
+        this.report('error', codes.notHoistable, reassigned ? expression : at,
           `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
           (reassigned
             ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).`
-            : change ? `.${change}` : '.'));
+            : change ? `.${change}` : '.'), reassigned ? undefined : extra);
       }
       return undefined;
     }
@@ -5793,12 +6171,12 @@ export class ModuleAnalysis {
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
-  private notKnownWhenSent(expression: Ast.Node, operation: OperationIR, change?: string): void {
+  private notKnownWhenSent(expression: Ast.Node, operation: OperationIR, change?: string, at: Ast.Node = expression, extra?: Pick<Diagnostic, 'related'>): void {
     const field = this.operationMeta.get(operation)!.executor!.field.name;
-    this.report('error', codes.notKnownWhenSent, expression,
+    this.report('error', codes.notKnownWhenSent, at,
       `"${this.text(expression)}" must be known when the ${operation.operation} is sent, because fields read from the result of ` +
       `${field}() are part of the same request. Use values declared before the ${field}() call, without calling functions.` +
-      (change ?? ' If the value comes from the result itself, read the field in a follow-up query.'));
+      (change ?? ' If the value comes from the result itself, read the field in a follow-up query.'), extra);
   }
 
   /** Prints a JavaScript expression as a GraphQL value, hoisting whatever is not a literal. */
