@@ -636,7 +636,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
    * sends for `props` (as JSON, so `undefined` is left out) and returns the data of
    * `todo(id: "1")`, which both documents must agree on.
    */
-  const executeTodo = (operation: LinkedOperation, props: Record<string, unknown>) => {
+  const executeTodo = (operation: LinkedOperation, props: Record<string, unknown> | undefined) => {
     const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     const todo = {
       id: '1',
@@ -716,10 +716,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(reassigned.document).toMatch(/fragment argBindings_Flag_todo_\w+ on Todo \{\n  __typename\n  text\n\}/);
     expect(reassigned.document).toContain('fragment argBindings_Aliasing_todo on Todo {\n  __typename\n  done\n}');
     // Values are errors.
-    const errors = bindingErrors().filter((each) => each.line > 9).sort((a, b) => a.start - b.start);
+    const errors = bindingErrors().filter((each) => each.line > 9 && each.line < 30).sort((a, b) => a.start - b.start);
     expect(errors.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['16:39 NOGQL1012', '22:33 NOGQL1005']);
     expect(errors[0]!.message).toContain('"first" is assigned to after it is declared');
     expect(errors[1]!.message).toContain('Mutating assigns to it or changes it through an alias');
+  });
+
+  it('evaluates bindings where the query starts without running into the guards around them', () => {
+    const optional = operation('argBindings.tsx', 'argBindings_OptionalQuery', 'native');
+    expect(optional.variables.map((variable) => variable.expr)).toEqual(['!!(props?.show)', '!!(props) ? props?.size : 0']);
+    // Without props the source never reaches the children; the query still starts.
+    expect(executeTodo(optional, undefined)).not.toHaveProperty('text');
+    const given = executeTodo(optional, { show: true, size: 8 });
+    expect(given.text).toBe('todo 1');
+    expect(given.author).toMatchObject({ avatar_8958ccf1: 'avatar-8' });
+
+    const [unsure] = bindingErrors().filter((each) => each.line === 37);
+    expect(`${unsure?.column} ${unsure?.code}`).toBe('40 NOGQL1012');
+    expect(unsure!.message).toContain('only runs behind a condition the query cannot evaluate when it starts');
   });
 
   it('picks up edited files', () => {
@@ -937,9 +951,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argBindingErrors_ComputedKeyQuery',
       'argBindingErrors_MutatedQuery',
       'argBindingErrors_ReassignedQuery',
+      'argBindingErrors_UnsureQuery',
       'argBindings_ComputedKeysQuery',
       'argBindings_DottedKeysQuery',
       'argBindings_HashClashQuery',
+      'argBindings_OptionalQuery',
       'argBindings_ReadOrderQuery',
       'argBindings_ReassignedQuery',
       'argDefaults_EnclosingDefaultQuery',
@@ -971,7 +987,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([35, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([37, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

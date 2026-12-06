@@ -132,12 +132,22 @@ export const defaultsKey = (defaults: SlotDefaults): string => JSON.stringify(de
  */
 export type PassedValue =
   | { readonly kind: 'literal'; readonly value: JsLiteral }
-  | { readonly kind: 'hoist'; readonly expr: string; readonly hint: string | undefined; readonly timely: boolean }
+  | {
+      readonly kind: 'hoist';
+      /** Source text that evaluates to the value without throwing, wherever the query starts. */
+      readonly expr: string;
+      readonly hint: string | undefined;
+      readonly timely: boolean;
+      /** The guards on the way to the call that can be hoisted too, as one condition. */
+      readonly when: string | undefined;
+      /** Some guard on the way to the call cannot be hoisted and may be about this value. */
+      readonly unsure: boolean;
+    }
   | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly defaults: SlotDefaults; readonly timely: boolean }
   | {
       readonly kind: 'unknown';
       /** `default`: nothing is passed, and the default that applies is not a literal. */
-      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'opaque' | 'default';
+      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default';
       readonly text: string;
       readonly start: number;
       readonly end: number;

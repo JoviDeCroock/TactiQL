@@ -62,3 +62,13 @@ export function Reassigned() {
   show = !show;
   return todo && [<Flag todo={todo} on={show} />, Aliasing(todo, { show: false })];
 }
+
+function Sized({ todo, size }: { todo: Todo; size: number }) {
+  return todo.author?.avatar({ size });
+}
+
+// Bindings are read where the query starts, before `props &&` has run.
+export function Optional(props?: { show: boolean; size: number }) {
+  const todo = startQuery().todo({ id: '1' });
+  return props && todo && [<Flag todo={todo} on={props.show} />, <Sized todo={todo} size={props.size} />];
+}

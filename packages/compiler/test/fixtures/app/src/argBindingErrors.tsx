@@ -26,3 +26,13 @@ export function Mutated() {
   const todo = startQuery().todo({ id: '1' });
   return todo && Mutating(todo, { first: 1 });
 }
+
+function Sized({ todo, size }: { todo: Todo; size: number }) {
+  return todo.author?.avatar({ size });
+}
+
+export function Unsure(props?: { size: number }) {
+  const todo = startQuery().todo({ id: '1' });
+  const ready = props !== undefined;
+  return ready && todo && <Sized todo={todo} size={props!.size} />;
+}

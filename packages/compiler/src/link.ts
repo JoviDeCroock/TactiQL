@@ -12,7 +12,19 @@
  * values. The native one keeps them in the syntax of the fragment arguments RFC.
  */
 import { createHash } from 'node:crypto';
-import { parse, parseType, typeFromAST, validate, type GraphQLInputType, type GraphQLSchema } from 'graphql';
+import {
+  getNullableType,
+  isEnumType,
+  isInputObjectType,
+  isListType,
+  isNonNullType,
+  parse,
+  parseType,
+  typeFromAST,
+  validate,
+  type GraphQLInputType,
+  type GraphQLSchema,
+} from 'graphql';
 import { START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import {
@@ -100,6 +112,38 @@ interface Specialization {
   readonly signature: string;
   readonly fragment: FragmentIR;
   readonly uses: { set: SelectionSet; node: SpreadNode }[];
+}
+
+/**
+ * JavaScript source for some valid value of an input type, for a variable whose value
+ * does not matter; undefined for a custom scalar, whose valid values are not known.
+ */
+function placeholderOf(type: GraphQLInputType, depth = 0): string | undefined {
+  if (depth > 8) return undefined;
+  const inner = getNullableType(type) as GraphQLInputType;
+  if (isListType(inner)) return '[]';
+  if (isEnumType(inner)) return JSON.stringify(inner.getValues()[0]?.name);
+  if (isInputObjectType(inner)) {
+    const fields: string[] = [];
+    for (const field of Object.values(inner.getFields())) {
+      if (!isNonNullType(field.type) || field.defaultValue !== undefined) continue;
+      const value = placeholderOf(field.type, depth + 1);
+      if (value === undefined) return undefined;
+      fields.push(`${JSON.stringify(field.name)}: ${value}`);
+    }
+    return `{ ${fields.join(', ')} }`;
+  }
+  switch ((inner as { name: string }).name) {
+    case 'Int':
+    case 'Float':
+      return '0';
+    case 'String':
+    case 'ID':
+      return '""';
+    case 'Boolean':
+      return 'false';
+  }
+  return undefined;
 }
 
 const isRecord = (value: JsLiteral | undefined): value is { readonly [key: string]: JsLiteral } =>
@@ -517,8 +561,23 @@ class OperationLink {
         }
         return value;
       }
-      case 'hoist':
-        return variable(this.addVariable(passed.hint ?? arg.name, arg.type, passed.expr, arg.default && printValue(arg.default)));
+      case 'hoist': {
+        let expr = passed.expr;
+        // Where the call is not reached the value does not matter, but a field that
+        // needs one still needs a valid one: the hoisted guards pick a placeholder.
+        if (arg.type.endsWith('!') && !arg.default && (passed.when || passed.unsure)) {
+          const placeholder = placeholderOf(this.linker.inputType(arg.type));
+          if (passed.unsure || placeholder === undefined) {
+            this.problem(codes.unknownArgument,
+              `"${prop}" of ${child.name} is a required field argument, but the call passing it only runs behind a condition the query ` +
+              `cannot evaluate when it starts, so it may have no value then. Give "${prop}" a literal default, or pass a value that is always defined.`,
+              site);
+            return undefined;
+          }
+          expr = `${passed.when} ? ${/^[\w$.?]+$/.test(expr) ? expr : `(${expr})`} : ${placeholder}`;
+        }
+        return variable(this.addVariable(passed.hint ?? arg.name, arg.type, expr, arg.default && printValue(arg.default)));
+      }
       case 'slot': {
         const own = rootArgs.find((other) => sameArgument(other, 'value', arg.type, passed));
         if (own) return variable(own.name);
@@ -534,6 +593,7 @@ class OperationLink {
         const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;
         const messages = {
           late: `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs, without calling functions or reading query data.`,
+          throws: `${what}, but "${passed.text}" may throw where the query starts, before the guards around this call run. Compute the value without \`in\` or \`instanceof\`.`,
           written: `${what}, but "${passed.text}" is assigned to after it is declared, so the value the query starts with may not be the one passed here. Pass a value that is never reassigned or changed.`,
           local: `${what}, but "${passed.text}" is not. Pass a literal or one of this component's own props, or compute the value in the component that starts the query.`,
           spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,

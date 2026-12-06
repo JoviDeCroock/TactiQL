@@ -1407,20 +1407,180 @@ export class ModuleAnalysis {
     return true;
   }
 
-  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written', node: Ast.Node): PassedValue {
+  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws', node: Ast.Node): PassedValue {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
+  /**
+   * The guards on the way from a call up to the function that starts the query, for
+   * values the call passes that are hoisted to where the query starts: the ones that
+   * can be hoisted as well, as one condition, and whether any other might be about
+   * the value (a guard on query data cannot be: the value is read before the data).
+   */
+  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean } {
+    const meta = this.operationMeta.get(operation)!;
+    const k = this.kind;
+    const parts: string[] = [];
+    let unsure = false;
+    const atom = (expression: Ast.Node, positive: boolean): void => {
+      let node = this.skipOuter(expression);
+      while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
+        positive = !positive;
+        node = this.skipOuter((node as Ast.PrefixUnaryExpression).operand);
+      }
+      if (node.kind === k.BinaryExpression) {
+        // `a && b` being true means both are; `a || b` being false means both are.
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        if ((positive && operator === k.AmpersandAmpersandToken) || (!positive && operator === k.BarBarToken)) {
+          atom(binary.left, positive);
+          atom(binary.right, positive);
+          return;
+        }
+      }
+      if (this.canHoist(node, operation)) parts.push(`${positive ? '!!' : '!'}(${this.text(node)})`);
+      else if (!this.isQueryData(node)) unsure = true;
+    };
+    let child = site;
+    let node = site.parent;
+    for (; node && !same(node, meta.boundary); child = node, node = node.parent) {
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true };
+      if (node.kind === k.IfStatement) {
+        const statement = node as Ast.IfStatement;
+        if (same(child, statement.thenStatement)) atom(statement.expression, true);
+        else if (same(child, statement.elseStatement)) atom(statement.expression, false);
+      } else if (node.kind === k.ConditionalExpression) {
+        const conditional = node as Ast.ConditionalExpression;
+        if (same(child, conditional.whenTrue)) atom(conditional.condition, true);
+        else if (same(child, conditional.whenFalse)) atom(conditional.condition, false);
+      } else if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        if (same(child, binary.right)) {
+          if (binary.operatorToken.kind === k.AmpersandAmpersandToken) atom(binary.left, true);
+          else if (binary.operatorToken.kind === k.BarBarToken) atom(binary.left, false);
+        }
+      }
+    }
+    if (meta.boundary && !node) unsure = true;
+    return { when: parts.length ? parts.reverse().join(' && ') : undefined, unsure };
+  }
+
+  /** Whether every name a guard reads holds schema data, which no hoisted value reads. */
+  private isQueryData(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let names = 0;
+    let other = false;
+    const visit = (node: Ast.Node) => {
+      if (other) return;
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        names++;
+        if (!this.resolve(node).targets.length) other = true;
+        return;
+      }
+      if (this.isCallLike(node) || this.isFunctionBoundary(node)) other = true;
+      else node.forEachChild(visit);
+    };
+    visit(expression);
+    return names > 0 && !other;
+  }
+
+  /**
+   * Source text of a value hoisted to where the query starts that does not throw
+   * there, though the code passing it may only run behind a guard (`p && <C s={p.s} />`):
+   * member accesses on a base that may be nullish by its declared type become
+   * optional. Wherever the original does not throw, both evaluate the same. Undefined
+   * when the expression can throw in another way (`in`, `instanceof`).
+   */
+  private totalText(expression: Ast.Node): string | undefined {
+    const k = this.kind;
+    const edits: Edit[] = [];
+    let throws = false;
+    const visit = (node: Ast.Node) => {
+      node.forEachChild(visit);
+      if (node.kind === k.BinaryExpression) {
+        const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+        if (operator === k.InKeyword || operator === k.InstanceOfKeyword) throws = true;
+        return;
+      }
+      if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return;
+      const access = node as Ast.PropertyAccessExpression;
+      const base = access.expression;
+      const shortened = edits.some((edit) => edit.start >= base.pos && edit.end <= base.end);
+      if (!shortened && !this.mayBeNullish(base)) return;
+      const at = this.tokenAfter(base.end, node.kind === k.PropertyAccessExpression ? '.' : '[');
+      if (at === undefined) {
+        throws = true;
+        return;
+      }
+      if (access.questionDotToken) return;
+      edits.push(node.kind === k.PropertyAccessExpression ? { start: at, end: at, text: '?' } : { start: at, end: at, text: '?.' });
+    };
+    visit(expression);
+    if (throws) return undefined;
+    return this.textWithEdits(expression.getStart(this.sourceFile), expression.end, edits);
+  }
+
+  /** Position of `char` after `from`, past whitespace and comments only. */
+  private tokenAfter(from: number, char: string): number | undefined {
+    const text = this.sourceFile.text;
+    let at = from;
+    while (at < text.length) {
+      if (/\s/.test(text[at]!)) at++;
+      else if (text.startsWith('//', at)) at = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
+      else if (text.startsWith('/*', at)) at = text.indexOf('*/', at) < 0 ? text.length : text.indexOf('*/', at) + 2;
+      else if (text.startsWith('?.', at)) return at + 1;
+      else return text[at] === char ? at : undefined;
+    }
+    return undefined;
+  }
+
+  /** Whether an expression may be null or undefined by the types it is declared with. */
+  private mayBeNullish(expression: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.declaredType(expression);
+    if (!type) return true;
+    const nullish = TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown;
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.some((member) => !!(member.flags & (nullish | TypeFlags.TypeParameter)));
+  }
+
+  /** The type an expression has before narrowing: guards do not hold where the query starts. */
+  private declaredType(expression: Ast.Node): Sync.Type | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.Identifier) {
+      const symbol = this.symbolAt(node);
+      return symbol && this.checker.getTypeOfSymbol(symbol);
+    }
+    if (node.kind === k.PropertyAccessExpression) {
+      const access = node as Ast.PropertyAccessExpression;
+      const base = this.declaredType(access.expression);
+      return base && this.checker.getTypeOfPropertyOfType(this.checker.getNonNullableType(base), access.name.text);
+    }
+    if (node.kind === k.ElementAccessExpression) return undefined;
+    return this.typeAt(node);
+  }
+
   /** Classifies what a caller passes for one slot, in the caller's own root. */
-  private classifyPassed(expression: Ast.Node, root: RootIR, timely: boolean): PassedValue | undefined {
+  private classifyPassed(
+    expression: Ast.Node,
+    root: RootIR,
+    timely: boolean,
+    context?: { when: string | undefined; unsure: boolean },
+  ): PassedValue | undefined {
     const node = this.skipOuter(expression);
     const literal = this.literalOf(node);
     if (literal) return literal.value === undefined ? undefined : { kind: 'literal', value: literal.value };
     if (root.kind === 'operation') {
       if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
       if (this.isReassigned(node)) return this.unknownPassed('written', node);
-      const expr = this.text(node);
-      return { kind: 'hoist', expr, hint: /^[\w$.]+$/.test(expr) ? expr.split('.').pop() : undefined, timely };
+      const expr = this.totalText(node);
+      if (expr === undefined) return this.unknownPassed('throws', node);
+      const text = this.text(node);
+      const hint = /^[\w$.]+$/.test(text) ? text.split('.').pop() : undefined;
+      return { kind: 'hoist', expr, hint, timely, when: context?.when, unsure: context?.unsure ?? false };
     }
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
@@ -1444,6 +1604,7 @@ export class ModuleAnalysis {
     const open = new Set<number>();
     let restFrom: number | undefined;
     const timely = this.isTimely(node, root);
+    const context = root.kind === 'operation' ? this.hoistContext(node, root) : undefined;
     const isSchemaSlot = (index: number, name?: string) =>
       entry.slots.some((slot) =>
         slot.index === index && (name === undefined ? !slot.path.length : slot.path.length === 1 && slot.path[0] === name));
@@ -1478,7 +1639,7 @@ export class ModuleAnalysis {
           if (entry.kind === 'computed') values.set(key, this.unknownPassed('computed', node));
           else if (!entry.value) values.set(key, { kind: 'literal', value: true });
           else {
-            const value = this.classifyPassed(entry.value, root, timely);
+            const value = this.classifyPassed(entry.value, root, timely, context);
             if (value) values.set(key, value);
             else values.delete(key);
           }
@@ -1515,7 +1676,7 @@ export class ModuleAnalysis {
           break;
         }
         if (isSchemaSlot(index)) continue;
-        const value = this.classifyPassed(arg, root, timely);
+        const value = this.classifyPassed(arg, root, timely, context);
         if (value) values.set(passedValueKey(index), value);
         const object = this.skipOuter(arg);
         if (object.kind !== k.ObjectLiteralExpression) continue;
