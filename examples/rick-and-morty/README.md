@@ -16,7 +16,7 @@ pnpm --filter nogql-example-rick-and-morty check    # nogql check
 - **`startPages()` with page numbers.** [`CharacterList`](src/CharacterList.tsx#L5-L9) reads
   `characters({ page, filter })`; the API's `info.next` is the next page's number, or `null`
   on the last page.
-- **Filters in signals, passed down as an input object.** [`Characters`](src/Characters.tsx#L8-L27)
+- **Filters in signals, passed down as an input object.** [`Characters`](src/Characters.tsx#L8-L28)
   binds the inputs to the signals in [`state.ts`](src/state.ts#L15-L20) and passes their values
   to the list as one `FilterCharacter` prop, which becomes the `$filter` variable. When a filter
   changes, the list starts over from its first page.
