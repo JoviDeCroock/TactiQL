@@ -69,6 +69,8 @@ interface Page {
   more: Deferred | undefined;
   /** What the first callback made of `good` (with any optimistic overlays applied: `data`), and with which callback. */
   memo?: { good: OperationResult; data: unknown; page: PageCallback; value: unknown };
+  /** What the first callback made of `good` itself, while overlays change it: what the chain is decided by. */
+  plain?: { good: OperationResult; page: PageCallback; value: unknown };
 }
 
 /** A list handed out: it is consistent, and stays on screen until the next consistent one. */
@@ -185,6 +187,21 @@ export function createPages(host: PagesHost) {
     const value = callbacks.page(host.handOut(data, feed.artifact, page.variables), page.param);
     page.memo = { good, data, page: callbacks.page, value };
     return value;
+  };
+
+  /**
+   * The page's value without optimistic overlays, which the second callback sees: the
+   * server decides which pages a feed has, an overlay only changes what they show, so
+   * taking it back (a failed mutation) never leaves a page missing.
+   */
+  const chainOf = (feed: Feed, page: Page, callbacks: Callbacks): unknown => {
+    const value = valueOf(feed, page, callbacks);
+    const good = page.good!;
+    if (page.memo!.data === good.data) return value;
+    if (page.plain?.good === good && page.plain.page === callbacks.page) return page.plain.value;
+    const plain = callbacks.page(host.handOut(good.data, feed.artifact, page.variables), page.param);
+    page.plain = { good, page: callbacks.page, value: plain };
+    return plain;
   };
 
   /** What `valueOf` made the page's value of, right after it did. */
@@ -354,7 +371,7 @@ export function createPages(host: PagesHost) {
         request(feed, page, policy);
         return;
       }
-      const param = callbacks.next(valueOf(feed, page, callbacks), page.param);
+      const param = callbacks.next(chainOf(feed, page, callbacks), page.param);
       const following = pages[index + 1];
       if (!following) {
         const wanted = feed.wanted;
@@ -398,10 +415,9 @@ export function createPages(host: PagesHost) {
       if (!page.good || page.running !== undefined || page.failed) return undefined;
       const before = pages[index - 1];
       if (before && page.sent < before.sent) return undefined;
-      const value = valueOf(feed, page, callbacks);
-      values.push(value);
+      values.push(valueOf(feed, page, callbacks));
       sources.push(sourceOf(page));
-      const param = callbacks.next(value, page.param);
+      const param = callbacks.next(chainOf(feed, page, callbacks), page.param);
       const following = pages[index + 1];
       if (param === undefined) return { values, hasMore: false, sources };
       if (!following) return { values, hasMore: true, sources };
@@ -621,7 +637,7 @@ export function createPages(host: PagesHost) {
     // The first page is in, so the feed has been consistent at least with that page alone.
     const shown = (feed.shown ??= {
       values: [valueOf(feed, first, callbacks)],
-      hasMore: next(valueOf(feed, first, callbacks), first.param) !== undefined,
+      hasMore: next(chainOf(feed, first, callbacks), first.param) !== undefined,
       sources: [sourceOf(first)],
     });
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);

@@ -632,6 +632,38 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     expect(todosAfter(server, 2).length).toBeGreaterThan(0);
   });
 
+  it('keeps every loaded page when the mutation that changed what the next-page callback reads fails', async () => {
+    const server = createServer();
+    const answer = gate();
+    server.hold = ({ operation }) => (operation === 'ToggleMutation' ? answer.promise : undefined);
+    server.fail = ({ operation }) => operation === 'ToggleMutation';
+    function Capped() {
+      const feed = startPages<Connection>(
+        feedQuery,
+        (after = null) => [{ first: 2, after }, after],
+        (data) => (data as { todoPages: Connection }).todoPages,
+        (data) => {
+          const page = data as Connection;
+          return page.pageInfo.hasNextPage && !page.edges[0]?.node.done ? page.pageInfo.endCursor : undefined;
+        },
+      );
+      seen.feed = feed as Pages<unknown>;
+      const shown = show(feed.pages.flatMap(({ edges }) => edges.map(({ node }) => node)));
+      seen.texts.push(shown);
+      return h('p', null, shown);
+    }
+    start(server.client(), h(Capped, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('t1:o t2:o'));
+    await seen.feed!.loadMore();
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o'));
+    const done = toggle('t1', true).catch((error: Error) => error);
+    // The overlay decorates the pages; which pages are loaded is the server's to say.
+    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o'));
+    answer.release();
+    expect(await done).toBeInstanceOf(Error);
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o'), 300);
+  });
+
   it('keeps object identities when the server confirms exactly the optimistic value', async () => {
     const server = createServer();
     const answer = gate();
