@@ -136,6 +136,18 @@ interface Guard {
   default: boolean | undefined;
 }
 
+/** Where the fields of one read ended up, or which hop could not be followed: for `nogql why`. */
+export interface ReadProvenance {
+  /** Range of the read: a property access or a destructured binding. */
+  start: number;
+  end: number;
+  field: string;
+  /** Each selection set the field was added to, under which response key. */
+  lands: { root: RootIR; set: SelectionSet; key: string }[];
+  /** The expression whose source the compiler lost, when the read is untraceable. */
+  untraced?: { start: number; end: number; text: string } | undefined;
+}
+
 const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
 
 const NOTHING_PASSED: PassedValues = Object.freeze({
@@ -222,6 +234,7 @@ export class ModuleAnalysis {
   private guards = new Map<FragmentIR, Map<string, Guard>>();
   private passedCache = new Map<string, PassedValues>();
   private assignments = new Map<string, Set<string>>();
+  private provenance = new Map<string, ReadProvenance>();
 
   constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
     this.host = host;
@@ -1546,6 +1559,7 @@ export class ModuleAnalysis {
         const existing = target.set.fields.get(fieldName);
         if (existing) existing.cond = mergeCondition(existing.cond, cond);
         else target.set.fields.set(fieldName, { key: fieldName, name: fieldName, args: [], set: undefined, cond });
+        this.recordRead(access, fieldName, { root: target.root, set: target.set, key: fieldName });
         continue;
       }
 
@@ -1589,6 +1603,7 @@ export class ModuleAnalysis {
         let field = set.fields.get(key);
         if (field) field.cond = mergeCondition(field.cond, cond);
         else set.fields.set(key, (field = { key, name: fieldName, args, set: undefined, cond }));
+        this.recordRead(access, fieldName, { root: target.root, set, key });
 
         const childType = this.schema.compositeFieldType(definition);
         if (childType) {
@@ -1714,7 +1729,7 @@ export class ModuleAnalysis {
       if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
       const base = this.resolve(receiver);
       if (!base.targets.length) {
-        this.untraceable(receiver);
+        this.untraceable(receiver, access, name);
         return EMPTY;
       }
       return { targets: this.selectField(base.targets, typenames, name, access) };
@@ -1731,7 +1746,8 @@ export class ModuleAnalysis {
     return { targets: EMPTY.targets, param: next };
   }
 
-  private untraceable(node: Ast.Node): void {
+  private untraceable(node: Ast.Node, read?: Ast.Node, field?: string): void {
+    if (read && field !== undefined) this.recordUntraced(read, field, node);
     this.report('error', codes.untraceable, node,
       `Cannot tell where "${this.text(node)}" comes from. Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.');
@@ -1846,7 +1862,7 @@ export class ModuleAnalysis {
     if (typenames.length) {
       if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
       if (!source.targets.length) {
-        this.untraceable(element);
+        this.untraceable(element, element, name);
         return EMPTY;
       }
       return { targets: this.selectField(source.targets, typenames, name, element) };
@@ -2166,6 +2182,36 @@ export class ModuleAnalysis {
     const covered = (edit: Edit) => executors.some((outer) => edit.start >= outer.start && edit.end <= outer.end);
     this.edits.push(...aliases.filter((edit) => !covered(edit)), ...executors);
     return this;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Provenance, for `nogql why`
+  // ---------------------------------------------------------------------------
+
+  private provenanceOf(read: Ast.Node, field: string): ReadProvenance {
+    const key = keyOf(read);
+    let entry = this.provenance.get(key);
+    if (!entry) this.provenance.set(key, (entry = { start: read.getStart(this.sourceFile), end: read.end, field, lands: [] }));
+    return entry;
+  }
+
+  private recordRead(read: Ast.Node, field: string, land: ReadProvenance['lands'][number]): void {
+    const { lands } = this.provenanceOf(read, field);
+    if (!lands.some((other) => other.set === land.set && other.key === land.key)) lands.push(land);
+  }
+
+  private recordUntraced(read: Ast.Node, field: string, lost: Ast.Node): void {
+    this.provenanceOf(read, field).untraced = { start: lost.getStart(this.sourceFile), end: lost.end, text: this.text(lost) };
+  }
+
+  /** The innermost read of schema data around an offset of this module. */
+  readAt(offset: number): ReadProvenance | undefined {
+    let best: ReadProvenance | undefined;
+    for (const entry of this.provenance.values()) {
+      if (offset < entry.start || offset > entry.end) continue;
+      if (!best || entry.end - entry.start < best.end - best.start) best = entry;
+    }
+    return best;
   }
 
   /**

@@ -1,0 +1,65 @@
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadConfig, writeSchemaModule } from '@nogql/compiler';
+import { UsageError } from './errors.ts';
+import type { Context } from './index.ts';
+
+const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
+
+/** `schema.graphql` when it is there, otherwise the only (or first) SDL file in the directory. */
+function findSchema(dir: string): string | undefined {
+  if (existsSync(join(dir, 'schema.graphql'))) return 'schema.graphql';
+  const candidates = readdirSync(dir).filter((name) => /\.(graphqls?|gql)$/.test(name)).sort();
+  return candidates[0];
+}
+
+function dependencies(dir: string): Record<string, string> {
+  try {
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    return { ...manifest.dependencies, ...manifest.devDependencies };
+  } catch {
+    return {};
+  }
+}
+
+function configSource(schema: string, deps: Record<string, string>): string {
+  const runtime = deps.preact && !deps.react ? "  runtime: '@nogql/runtime/preact',\n" : '';
+  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${runtime}}`;
+  // `defineConfig` only adds types; without the compiler installed a plain object works.
+  return deps['@nogql/compiler']
+    ? `import { defineConfig } from '@nogql/compiler';\n\nexport default defineConfig(${body});\n`
+    : `export default ${body};\n`;
+}
+
+export async function initProject(context: Context): Promise<number> {
+  const { cwd } = context;
+  const created: string[] = [];
+  const existing = CONFIG_FILES.find((name) => existsSync(join(cwd, name)));
+  if (!existing) {
+    const schema = findSchema(cwd);
+    if (!schema) {
+      throw new UsageError(`No GraphQL schema found in ${cwd}. Save your schema's SDL as schema.graphql and run "nogql init" again.`);
+    }
+    writeFileSync(join(cwd, 'nogql.config.ts'), configSource(schema, dependencies(cwd)));
+    created.push('nogql.config.ts');
+  }
+
+  const config = await loadConfig(cwd);
+  context.config = config;
+  if (writeSchemaModule(config)) created.push(context.display(config.output));
+
+  const next = [
+    `Make sure tsconfig.json includes ${context.display(config.output)}.`,
+    'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin".',
+    'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
+    'Run "nogql check" after every change; "nogql agents" prints the guide for coding agents.',
+  ];
+  if (context.json) {
+    context.emit({ ok: true, diagnostics: [], created, config: existing ?? 'nogql.config.ts', next });
+  } else {
+    if (existing) console.log(`Using ${existing}.`);
+    for (const file of created) console.log(`Created ${file}`);
+    console.log(`\nNext:\n${next.map((step) => `  - ${step}`).join('\n')}`);
+  }
+  return 0;
+}

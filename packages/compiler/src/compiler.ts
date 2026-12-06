@@ -33,6 +33,8 @@ export interface LinkedOperation {
   variables: readonly VariableDef[];
   /** Other modules whose fragments are part of this document. */
   dependencies: readonly string[];
+  /** The fragments the document is built from (before specialization), and their modules. */
+  fragments: readonly { name: string; file: string }[];
   diagnostics: readonly Diagnostic[];
 }
 
@@ -231,6 +233,7 @@ export class Compiler implements AnalysisHost {
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
       dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
+      fragments: result.fragments.map((fragment) => ({ name: fragment.name, file: fragment.file })),
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -293,8 +296,11 @@ export class Compiler implements AnalysisHost {
     };
   }
 
-  /** Analyzes and links the whole project. */
-  check(): CheckResult {
+  /**
+   * Analyzes and links the whole project, or only the given modules and the modules
+   * their operations spread fragments from.
+   */
+  check(files?: readonly string[]): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
     const seenOperations = new Map<string, OperationIR>();
@@ -302,9 +308,12 @@ export class Compiler implements AnalysisHost {
     const elsewhere = (root: OperationIR | FragmentIR) =>
       ({ related: [this.locate(root.file, root.start, root.end, `the other "${root.name}"`)] });
 
-    for (const file of this.sourceFiles()) {
-      const analysis = this.analyze(file);
-      if (!analysis) continue;
+    const queue = files ? [...files] : this.sourceFiles();
+    const visited = new Set<string>();
+    for (let index = 0; index < queue.length; index++) {
+      const analysis = this.analyze(queue[index]!);
+      if (!analysis || visited.has(analysis.file)) continue;
+      visited.add(analysis.file);
       diagnostics.push(...analysis.diagnostics);
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
@@ -324,6 +333,7 @@ export class Compiler implements AnalysisHost {
         const linked = this.link(operation);
         diagnostics.push(...linked.diagnostics);
         operations.push(linked);
+        if (files) queue.push(...linked.dependencies);
       }
     }
 
