@@ -898,6 +898,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(body('executors/effects.ts')).toContain('mutation($nogql_effects_Effects_addTodoMutation, "addTodo", { text: next() }),');
   });
 
+  it('reports spread arguments to an executor call', () => {
+    expect(messages('executors/spread.ts')).toMatchInlineSnapshot(`
+      [
+        "5:39 NOGQL1032: Pass the arguments of addTodo() one by one instead of spreading "...pair": addTodo(args, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
+        "11:28 NOGQL1032: Pass the arguments of tick() one by one instead of spreading "...rest": tick(reducer, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
+      ]
+    `);
+  });
+
+  it('drops type arguments of an executor call, leaving a valid call', () => {
+    expect(body('executors/typeArguments.ts')).toMatchInlineSnapshot(`
+      "
+      export function Texts() {
+        const subscription = startSubscription();
+        return subscription($nogql_typeArguments_Texts_todoAddedSubscription, "todoAdded", undefined, (all = [], todo) => [...all, todo.text]);
+      }
+      "
+    `);
+  });
+
   it('inserts the operation after a directive that has no semicolon', () => {
     const { code } = compiler.transform(file('transforms/directive.ts'))!;
     const lines = code!.split('\n');

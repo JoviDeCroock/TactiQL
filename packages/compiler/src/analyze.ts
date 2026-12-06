@@ -702,10 +702,22 @@ export class ModuleAnalysis {
       target: childType ? createSelectionSet(childType) : undefined,
     };
     const operation = this.createOperation(call, kind, suffix, rootType, executor);
+    const spread = call.arguments.find((arg) => arg.kind === this.kind.SpreadElement);
+    if (spread) {
+      // The compiled call puts the artifact first and the variables in their own
+      // position; a spread hides which of its values goes where.
+      executor.args = undefined;
+      this.report('error', codes.executorSpread, spread,
+        `Pass the arguments of ${field.name}() one by one instead of spreading "${this.text(spread)}": ` +
+        `${field.name}(${field.args.length ? 'args, ' : ''}${kind === 'subscription' ? 'reducer, ' : ''}options), ` +
+        'leaving out what you do not need, so the compiler can see the arguments object and the options.');
+    }
 
     let args: readonly Argument[] = [];
     const value = executor.args && this.skipOuter(executor.args);
-    if (value && !(value.kind === this.kind.Identifier && (value as Ast.Identifier).text === 'undefined')) {
+    // Declared all the same, so the only error is the one above.
+    if (spread) args = this.passthroughArguments(field, operation, executor, spread);
+    else if (value && !(value.kind === this.kind.Identifier && (value as Ast.Identifier).text === 'undefined')) {
       if (this.isArgumentsLiteral(value)) {
         const printed = this.fieldArguments(field, call, operation);
         if (printed !== undefined) args = printed;
@@ -715,7 +727,7 @@ export class ModuleAnalysis {
     }
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
-    if (kind === 'subscription') this.findReducer(call, executor);
+    if (kind === 'subscription' && !spread) this.findReducer(call, executor);
     return operation;
   }
 
