@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { guardData } from '../src/guard.ts';
-import { setRuntimeGuard, type OperationArtifact } from '../src/index.ts';
+import { setRuntimeGuard, unguarded, type OperationArtifact } from '../src/index.ts';
 
 const artifact: OperationArtifact = { kind: 'query', name: 'TodoListQuery', id: 'list' };
 
@@ -72,6 +72,17 @@ describe('the development guard', () => {
     const raw = Object.freeze({ todo: Object.freeze({ id: 't1' }) });
     const data = guardData(raw, artifact) as any;
     expect(data.todo.id).toBe('t1');
+  });
+
+  it('hands out the plain data for structured cloning', () => {
+    const raw = response();
+    const data = guardData(raw, artifact);
+    // A proxy cannot be cloned: `unguarded` gives the response data it wraps.
+    expect(() => structuredClone(data.todos[0])).toThrow();
+    expect(structuredClone(unguarded(data.todos[0]))).toEqual(raw.todos[0]);
+    expect(unguarded(data)).toBe(raw);
+    expect(unguarded(raw)).toBe(raw);
+    expect(unguarded('text')).toBe('text');
   });
 
   it('can be turned off, and is off in production', () => {

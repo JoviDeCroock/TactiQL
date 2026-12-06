@@ -1,0 +1,208 @@
+/**
+ * Soundness: code that compiles without diagnostics fetches every field it reads and
+ * sends the variable values the source computes. Each fixture under
+ * `fixtures/app/src/soundness/` is compiled, then run against a GraphQL server built
+ * from the fixture schema, with the development guard on: a read the document does not
+ * select throws, as it would in a dev session.
+ */
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSchema, executeSync, parse } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { guardData } from '../../runtime/src/guard.ts';
+import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const file = (name: string) => join(root, 'src', 'soundness', name);
+const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+
+/** The server's data: a few todos, their authors, and a viewer. */
+function rootValue() {
+  const user = (n: number) => ({
+    id: `u${n}`,
+    name: `user ${n}`,
+    avatar: ({ size }: { size: number }) => `avatar-${size}`,
+    todos: () => [],
+  });
+  const todo = (id: string) => ({
+    id,
+    text: `todo ${id}`,
+    done: id === '2',
+    author: user(Number(id) || 0),
+    comments: ({ first }: { first?: number | null }) =>
+      Array.from({ length: first ?? 2 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}`, author: user(9) })),
+  });
+  return {
+    todo: ({ id }: { id: string }) => todo(id),
+    todos: ({ limit }: { limit?: number | null }) => ['1', '2', '3'].slice(0, limit ?? undefined).map(todo),
+    viewer: () => user(0),
+    addTodo: ({ text }: { text: string }) => ({ ...todo('9'), text }),
+  };
+}
+
+interface Artifact {
+  kind: string;
+  name: string;
+  document: string;
+}
+
+/** What running a compiled module did: the variables each operation was sent with. */
+interface Run {
+  value: unknown;
+  sent: { operation: string; variables: Record<string, unknown> | undefined }[];
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
+  let compiler: Compiler;
+
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+  });
+  afterAll(() => compiler.close());
+
+  const compile = (name: string) => compiler.transform(file(name))!;
+
+  /** Diagnostics as `line:column CODE`, for fixtures that must be rejected. */
+  const errors = (name: string) =>
+    compile(name).diagnostics.map((diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
+
+  /** The documents of a module that must compile cleanly, by operation name. */
+  const documents = (name: string): Record<string, string> => {
+    const result = compile(name);
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`)).toEqual([]);
+    return Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+  };
+
+  /**
+   * Compiles a module of plain TypeScript (no JSX, no imports but `../graphql`) and calls
+   * one of its functions, with the development guard on the data it reads.
+   */
+  const run = async (name: string, fn: string, ...args: unknown[]): Promise<Run> => {
+    const { code, diagnostics } = compile(name);
+    expect(diagnostics).toEqual([]);
+    const sent: Run['sent'] = [];
+    const execute = (artifact: Artifact, variables: Record<string, unknown> | undefined) => {
+      // As urql serializes them: undefined values are left out.
+      const variableValues = JSON.parse(JSON.stringify(variables ?? {}));
+      sent.push({ operation: artifact.name, variables: variableValues });
+      const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+      expect(result.errors).toBeUndefined();
+      return guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', id: artifact.name, name: artifact.name });
+    };
+    const startQuery = (artifact: Artifact, variables?: Record<string, unknown>) => execute(artifact, variables);
+    const startMutation = () => async (artifact: Artifact, field: string, variables?: Record<string, unknown>) =>
+      (execute(artifact, variables) as Record<string, unknown>)[field];
+    const startSubscription = () => (artifact: Artifact, field: string, variables?: Record<string, unknown>) => {
+      sent.push({ operation: artifact.name, variables: JSON.parse(JSON.stringify(variables ?? {})) });
+      return null;
+    };
+    const source = stripTypeScriptTypes(
+      code!
+        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+        .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
+    );
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription)[fn](...args);
+    return { value, sent };
+  };
+
+  it('rewrites computed field keys at their brackets, keeping keys with effects', async () => {
+    expect((await run('rewrites.ts', 'BracketInKey')).value).toBe('todo 1');
+    expect((await run('rewrites.ts', 'BracketInComment')).value).toBe('todo 1');
+    const p = { n: 1 };
+    expect((await run('rewrites.ts', 'KeyWithEffects', p)).value).toEqual(['todo 1', 2]);
+    expect(p.n).toBe(2);
+  });
+
+  it('evaluates hoisted guards and values without throwing before the narrowing they rely on', async () => {
+    expect((await run('guards.ts', 'OperandOrder', {})).value).toBeNull();
+    expect((await run('guards.ts', 'OperandOrder', { opts: { size: 3 } })).value).toBe('avatar-3');
+    expect((await run('guards.ts', 'NestedAfterExit', undefined)).value).toBeNull();
+    expect((await run('guards.ts', 'NestedAfterExit', { n: 4 })).value).toBe('avatar-4');
+    expect((await run('guards.ts', 'SwitchNarrowed', undefined)).value).toBeNull();
+    expect((await run('guards.ts', 'SwitchNarrowed', { kind: 'a', size: 5 })).value).toBe('avatar-5');
+    expect((await run('guards.ts', 'TypeGuardExit', undefined)).value).toBeNull();
+    expect((await run('guards.ts', 'TypeGuardExit', { on: true })).value).toBe('user 0');
+    // Operands keep their order, made optional where the source relies on narrowing.
+    const order = compile('guards.ts').operations.find((operation) => operation.name === 'guards_OperandOrderQuery')!;
+    expect(order.variables.map((variable) => variable.expr)).toEqual([
+      '!!(p.opts && p.opts.size > 0)',
+      '!!(p.opts) && !!(p.opts.size > 0) ? p.opts?.size : 0',
+    ]);
+  });
+
+  it('does not hoist values that are changed after the operation starts', async () => {
+    expect(errors('writeErrors.ts')).toEqual([
+      '8:27 NOGQL1004',
+      '14:27 NOGQL1004',
+      '20:27 NOGQL1004',
+      '26:27 NOGQL1004',
+      '32:39 NOGQL1009',
+      '36:128 NOGQL1009',
+      // The required argument then has no value: reported as an invalid document too.
+      '30:23 NOGQL2003',
+      '36:18 NOGQL2003',
+    ]);
+    const [incremented, , , imported] = compile('writeErrors.ts').diagnostics;
+    expect(incremented!.message).toContain('"p.limit" is changed at line 7 after that');
+    expect(imported!.message).toContain('"count" is a `let` its module can change at any time');
+    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
+    // The guard widens: the field is fetched whatever `show` was when the query started.
+    expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
+    expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
+  });
+
+  it('selects what every place a value is handed on to can read', async () => {
+    // Each function returns the value as the place it was handed to holds it; the
+    // test reads `text` from it, out of the compiler's sight, through the guard.
+    const positions = [
+      'Annotation', 'Return', 'ArrowBody', 'Cast', 'Satisfies', 'ObjectMember', 'ShorthandMember', 'ArrayElement',
+      'ArraySpread', 'CallArgument', 'NewArgument', 'Assignment', 'ParameterDefault', 'BindingDefault', 'Yield',
+      'Await', 'Union', 'IndexSignature', 'Computed', 'ComputedSpread', 'Bracket',
+    ];
+    for (const position of positions) {
+      const { value } = await run('sinks.ts', position);
+      expect([position, (value as { text: string }).text]).toEqual([position, 'todo 1']);
+    }
+    const sinks = documents('sinks.ts');
+    expect(Object.keys(sinks).sort()).toEqual([...positions, 'TemplateSpan'].map((name) => `sinks_${name}Query`).sort());
+    // A template span reads a string, and hands nothing on.
+    expect(sinks.sinks_TemplateSpanQuery).not.toContain('text');
+    const jsx = documents('sinksJsx.tsx');
+    for (const name of ['JsxAttribute', 'JsxSpread', 'JsxChild', 'NewArgument']) {
+      expect([name, /\btext\b/.test(jsx[`sinksJsx_${name}Query`]!)]).toEqual([name, true]);
+    }
+  });
+
+  it('rejects schema data cast back from a type that says nothing about its fields', () => {
+    expect(errors('erased.ts')).toEqual(['17:10 NOGQL1001', '7:11 NOGQL1001', '12:11 NOGQL1001']);
+    expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
+    expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
+  });
+
+  it('knows hooks under other names, and fetches what is read from an earlier render unconditionally', () => {
+    const { diagnostics, operations } = compile('renders.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:18 NOGQL1001']);
+    expect(diagnostics[0]!.message).toContain('"useState" keeps its value across renders');
+    const document = (name: string) => operations.find((operation) => operation.name === `renders_${name}Query`)!.document;
+    expect(document('Memoized')).toMatch(/\btext\b(?! @include)/);
+    expect(document('Deferred')).toMatch(/\btext\b(?! @include)/);
+    expect(document('Current')).toContain('text @include(if: $show)');
+  });
+
+  it('reads what functions passed to a generic function return', async () => {
+    expect((await run('factories.ts', 'Factory')).value).toBe('todo 2');
+    expect((await run('factories.ts', 'InlineFactory')).value).toBe('todo 3');
+    expect((await run('factories.ts', 'DeclaredFactory')).value).toBe('todo 2');
+    expect(errors('factoryErrors.ts')).toEqual(['10:10 NOGQL1001']);
+    expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
+    expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
+  });
+
+  it('follows a binding declared again with var', async () => {
+    expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
+    expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
+  });
+});

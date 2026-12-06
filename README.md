@@ -129,7 +129,9 @@ is not in the response throws (naming the operation, the field and the path) ins
 of returning `undefined`. That catches what static analysis cannot see, such as a
 cast through `any` or code outside the TypeScript project. It is off when
 `NODE_ENV` is `production`, so bundlers remove it; `setRuntimeGuard(false)` from
-`@nogql/runtime` turns it off.
+`@nogql/runtime` turns it off. The wrapped data cannot be copied by the structured
+clone algorithm (`structuredClone`, `postMessage`, IndexedDB): pass
+`unguarded(todo)` from `@nogql/runtime` to those, which is the data itself.
 
 ## Queries
 
