@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadConfig, writeSchemaModule } from '@nogql/compiler';
+import { loadConfig, scalarsHint, SchemaModel, unconfiguredScalars, writeSchemaModule } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
 import { writeAgentsFile } from './guide.ts';
 import type { Context } from './index.ts';
@@ -47,18 +47,27 @@ export async function initProject(context: Context, options: { agents: boolean }
 
   const config = await loadConfig(cwd);
   context.config = config;
-  if (writeSchemaModule(config)) created.push(context.display(config.output));
+  const schema = SchemaModel.fromFiles(config.schema);
+  if (writeSchemaModule(config, schema)) created.push(context.display(config.output));
+  const scalars = scalarsHint(unconfiguredScalars(schema, config.scalars));
 
   if (options.agents) {
     const outcome = writeAgentsFile(join(cwd, 'AGENTS.md'));
     created.push(outcome === 'created' ? 'AGENTS.md' : `AGENTS.md (${outcome})`);
   }
 
+  // The hints name the framework the generated module is built for.
+  const preact = config.runtime === '@nogql/runtime/preact';
   const next = [
+    ...(scalars ? [scalars] : []),
     `Make sure tsconfig.json includes ${context.display(config.output)}.`,
-    'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin" (other bundlers: @nogql/unplugin; no bundler: nogql transform).',
+    preact
+      ? 'Add the Vite plugin: plugins: [nogql(), preact()], nogql from "@nogql/vite-plugin" and preact from "@preact/preset-vite" (other bundlers: @nogql/unplugin; no bundler: nogql transform).'
+      : 'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin" (other bundlers: @nogql/unplugin; no bundler: nogql transform).',
     'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
-    'Render components that call startQuery() under <Suspense> and an error boundary: a failed first load throws to it (its retry remounts them).',
+    preact
+      ? 'Render components that call startQuery() under <Suspense> (from preact/compat) and an error boundary (useErrorBoundary() from preact/hooks): a failed first load throws to it.'
+      : 'Render components that call startQuery() under <Suspense> and an error boundary: a failed first load throws to it (its retry remounts them).',
     options.agents
       ? 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli).'
       : 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli); "nogql init --agents" adds the guide for coding agents to AGENTS.md.',

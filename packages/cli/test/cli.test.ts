@@ -479,6 +479,22 @@ describe('nogql init', () => {
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export interface Query');
   });
+
+  it('gives Preact hints in a Preact project, and names the custom scalars that need a type', () => {
+    const dir = mkdtempSync(join(scratch, 'init-preact-'));
+    writeFileSync(join(dir, 'schema.graphql'), 'scalar DateTime\nscalar JSON\ntype Query { now: DateTime }');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0' } }));
+    const result = spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('plugins: [nogql(), preact()]');
+    expect(result.stdout).toContain('<Suspense> (from preact/compat)');
+    expect(result.stdout).not.toMatch(/\breact\(\)/);
+    const hint = 'Custom scalars typed unknown: DateTime, JSON. Give them TypeScript types with "scalars" in the nogql config: ' +
+      "scalars: { DateTime: 'string' }.";
+    expect(result.stdout).toContain(hint);
+    const codegen = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
+    expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\n${hint}\n`);
+  });
 });
 
 describe('nogql agents', () => {

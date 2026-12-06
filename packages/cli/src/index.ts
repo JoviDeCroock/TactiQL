@@ -10,6 +10,9 @@ import {
   printFragment,
   registry,
   rootFieldsOf,
+  scalarsHint,
+  SchemaModel,
+  unconfiguredScalars,
   useColor,
   callsOnLine,
   why,
@@ -420,13 +423,20 @@ async function run(
     case 'codegen': {
       const config = await load(context, options.config);
       let changed: boolean;
+      let unconfigured: string[];
       try {
-        changed = writeSchemaModule(config);
+        const schema = SchemaModel.fromFiles(config.schema);
+        changed = writeSchemaModule(config, schema);
+        unconfigured = unconfiguredScalars(schema, config.scalars);
       } catch (error) {
         throw new UsageError((error as Error).message, 'config');
       }
-      if (context.json) context.emit({ ok: true, diagnostics: [], output: context.display(config.output), changed });
-      else console.log(`${changed ? 'Wrote' : 'Up to date:'} ${context.display(config.output)}`);
+      if (context.json) context.emit({ ok: true, diagnostics: [], output: context.display(config.output), changed, unconfiguredScalars: unconfigured });
+      else {
+        console.log(`${changed ? 'Wrote' : 'Up to date:'} ${context.display(config.output)}`);
+        const hint = scalarsHint(unconfigured);
+        if (hint) console.log(hint);
+      }
       return 0;
     }
     case 'check':

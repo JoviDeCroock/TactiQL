@@ -4,7 +4,7 @@ export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
 export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
-export { generateSchemaModule } from './codegen.ts';
+export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codegen.ts';
 export type { CodegenOptions } from './codegen.ts';
 export { SchemaModel } from './schema.ts';
 export {

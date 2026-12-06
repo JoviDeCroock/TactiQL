@@ -60,6 +60,24 @@ function doc(description: string | null | undefined, deprecation: string | null 
 }
 
 /**
+ * The custom scalars of a schema that `scalars` gives no TypeScript type: the generated
+ * module types them `unknown` until it does.
+ */
+export function unconfiguredScalars(model: SchemaModel, scalars: Readonly<Record<string, string>> | undefined): string[] {
+  return Object.values(model.schema.getTypeMap())
+    .filter((type) => isScalarType(type) && !type.name.startsWith('__') && !(type.name in BUILTIN_SCALARS) && !(scalars && Object.hasOwn(scalars, type.name)))
+    .map((type) => type.name)
+    .sort();
+}
+
+/** The one-line hint `nogql codegen` prints for them. */
+export function scalarsHint(names: readonly string[]): string | undefined {
+  if (!names.length) return undefined;
+  return `Custom scalars typed unknown: ${names.join(', ')}. Give them TypeScript types with "scalars" in the nogql config: ` +
+    `scalars: { ${names[0]}: 'string' }.`;
+}
+
+/**
  * Generates the TypeScript module users write their selections against. Object types
  * become interfaces, abstract types become unions of their concrete types (so that
  * `__typename` checks narrow them), and fields with arguments become methods.
