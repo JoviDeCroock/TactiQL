@@ -197,6 +197,10 @@ describe('nogql CLI', () => {
     const human = nogql('why', 'src/soundness/lossErrors.ts:11', '--brief');
     expect(human.stdout).toBe("11:21  sorted[0]!.text  untraced  lost at 10:18 sortBy(todos, 'text')\n");
     expect(nogql('why', 'src/soundness/lossErrors.ts:11').stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
+    // Through several variables after the call that lost it: the call, not the last of them.
+    expect(nogql('why', 'src/cascade/hops.ts:12', '--brief').stdout).toBe(
+      "12:17  picked.text  untraced  lost at 8:18 bucket(todos, (todo) => (todo.done ? 'done' : 'open'))\n",
+    );
   });
 
   it('why: an argument expression says which variable of which operation it is, and what computes it', () => {
