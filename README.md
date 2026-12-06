@@ -180,6 +180,9 @@ bindings reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
+Arguments and the conditions around a read are computed again where the query starts:
+they are assumed stable and free of effects until the read (see [Assumptions](#assumptions)).
+
 ## Patterns
 
 The examples use the schema of `examples/todos`. Each pattern compiles as shown (a test
@@ -301,6 +304,14 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
 
 Values that live across renders (`useState`, `useRef`, `useContext`, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id and look the object up in the current data (pattern 3).
+
+### Assumptions
+
+What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
+
+- **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, apart from the writes the compiler sees, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies.
+- **Code out of sight does not change what it is given.** The compiler sees assignments, `++`, `Object.assign`, `Object.defineProperty`, `Reflect.set`, array methods such as `push`, and project functions that write to their parameters. A call into a function whose body it cannot see (a library, a declaration) is assumed not to change its arguments. A function's writes to objects it reaches other than through its parameters (a module-level object, `this`) and writes through a callback's parameter (`items.forEach((item) => item.n++)`) or a `for...of` element are not seen either.
+- **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
 ## Mutations and subscriptions
 

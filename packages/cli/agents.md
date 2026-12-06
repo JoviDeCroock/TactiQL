@@ -37,6 +37,11 @@ bindings reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
+Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again
+where the query starts: keep them stable and free of effects until the read (no changing
+getters, no proxies). Library calls are assumed not to change their arguments. An argument
+that can throw (`a / b` on bigints, `key in obj`) must be guarded by values known at the start.
+
 ## Patterns
 
 Each pattern compiles as shown. Documents are what `nogql print` prints, on fewer lines and
