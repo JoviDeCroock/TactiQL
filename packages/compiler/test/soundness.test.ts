@@ -115,4 +115,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('rewrites.ts', 'KeyWithEffects', p)).value).toEqual(['todo 1', 2]);
     expect(p.n).toBe(2);
   });
+
+  it('evaluates hoisted guards and values without throwing before the narrowing they rely on', async () => {
+    expect((await run('guards.ts', 'OperandOrder', {})).value).toBeNull();
+    expect((await run('guards.ts', 'OperandOrder', { opts: { size: 3 } })).value).toBe('avatar-3');
+    expect((await run('guards.ts', 'NestedAfterExit', undefined)).value).toBeNull();
+    expect((await run('guards.ts', 'NestedAfterExit', { n: 4 })).value).toBe('avatar-4');
+    expect((await run('guards.ts', 'SwitchNarrowed', undefined)).value).toBeNull();
+    expect((await run('guards.ts', 'SwitchNarrowed', { kind: 'a', size: 5 })).value).toBe('avatar-5');
+    expect((await run('guards.ts', 'TypeGuardExit', undefined)).value).toBeNull();
+    expect((await run('guards.ts', 'TypeGuardExit', { on: true })).value).toBe('user 0');
+    // Operands keep their order, made optional where the source relies on narrowing.
+    const order = compile('guards.ts').operations.find((operation) => operation.name === 'guards_OperandOrderQuery')!;
+    expect(order.variables.map((variable) => variable.expr)).toEqual([
+      '!!(p.opts && p.opts.size > 0)',
+      '!!(p.opts) && !!(p.opts.size > 0) ? p.opts?.size : 0',
+    ]);
+  });
 });

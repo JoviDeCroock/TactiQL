@@ -1415,8 +1415,16 @@ export class ModuleAnalysis {
     // moment at which a guard could be decided.
     if (root.operation !== 'query') return null;
     const guards = this.guardsOnPath(access, root, false);
-    if (!guards?.hoisted.length) return null;
-    return new Set([guards.hoisted.map(({ expression, positive }) => `${positive ? '!!' : '!'}(${this.text(expression)})`).join(' && ')]);
+    // A guard that could throw where the query starts is dropped, which widens.
+    const known = new Set<string>();
+    const parts: string[] = [];
+    for (const { expression, positive } of guards?.hoisted ?? []) {
+      const text = this.totalText(expression, known);
+      if (text === undefined) continue;
+      parts.push(`${positive ? '!!' : '!'}(${text})`);
+      if (positive) for (const ref of this.testedReferences(expression)) known.add(ref);
+    }
+    return parts.length ? new Set([parts.join(' && ')]) : null;
   }
 
   /**
@@ -1529,26 +1537,44 @@ export class ModuleAnalysis {
     const text = this.text(expression);
     if (this.isInPlace(expression, operation)) return { text, guarded: false };
     if (!this.mayThrow(expression)) return { text, guarded: this.mayBeNullish(this.skipOuter(expression)) };
-    const guards = this.guardsOnPath(expression, operation, true);
-    if (!guards) return { text, guarded: true };
-    if (guards.blocked) {
+    const where = operation.operation === 'query' ? `query starts (${START_QUERY}() runs)` : `${operation.operation} is sent`;
+    // What narrows the value in the source (an early exit, a `switch`, a type guard) has
+    // not run yet where it is computed: optional chaining keeps it from throwing there.
+    const safe = this.totalText(expression);
+    if (safe === undefined) {
       if (report) {
         this.report('error', codes.guardNotHoistable, expression,
-          `"${text}" is only safe to evaluate when "${this.text(guards.blocked)}" holds, but that is not known when the ` +
-          `${operation.operation === 'query' ? `query starts (${START_QUERY}() runs)` : `${operation.operation} is sent`}, ` +
-          'where the value is needed. Guard it with values declared before that point, or pass the value in from a parent.');
+          `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}. ` +
+          'Compute the value with property reads only, or pass it in from a parent.');
       }
       return undefined;
     }
-    if (!guards.hoisted.length) return { text, guarded: true };
+    const guards = this.guardsOnPath(expression, operation, true);
+    if (!guards) return { text: safe, guarded: true };
+    const blocked = guards.blocked ?? guards.hoisted.find(({ expression: guard }) => this.guardText(guard) === undefined)?.expression;
+    if (blocked) {
+      if (report) {
+        this.report('error', codes.guardNotHoistable, expression,
+          `"${text}" is only safe to evaluate when "${this.text(blocked)}" holds, but that is not known when the ` +
+          `${where}, where the value is needed. Guard it with values declared before that point, or pass the value in from a parent.`);
+      }
+      return undefined;
+    }
+    if (!guards.hoisted.length) return { text: safe, guarded: true };
+    // References the guards test before the value is computed are not nullish there.
+    const known = new Set<string>();
+    for (const { expression: guard, positive } of guards.hoisted) {
+      if (positive) for (const ref of this.testedReferences(guard)) known.add(ref);
+    }
+    const value = this.totalText(expression, known) ?? safe;
     const condition = guards.hoisted
       .map(({ expression: guard, positive }) => {
-        const inner = this.text(guard);
-        const simple = /^[\w$.]+$/.test(inner);
+        const inner = this.guardText(guard)!;
+        const simple = /^[\w$.?]+$/.test(inner);
         return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;
       })
       .join(' && ');
-    return { text: `${condition} ? ${/^[\w$.]+$/.test(text) ? text : `(${text})`} : undefined`, guarded: true };
+    return { text: `${condition} ? ${/^[\w$.?]+$/.test(value) ? value : `(${value})`} : undefined`, guarded: true };
   }
 
   // ---------------------------------------------------------------------------
@@ -1989,9 +2015,11 @@ export class ModuleAnalysis {
   private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean } {
     const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
-    const parts: string[] = [];
+    // One group per guard, innermost first; within a guard, the source's operand order,
+    // since an earlier operand can be what makes a later one safe (`p.opts && p.opts.size > 0`).
+    const groups: { node: Ast.Node; positive: boolean }[][] = [];
     let unsure = false;
-    const atom = (expression: Ast.Node, positive: boolean): void => {
+    const atom = (expression: Ast.Node, positive: boolean, parts: { node: Ast.Node; positive: boolean }[]): void => {
       let node = this.skipOuter(expression);
       while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
         positive = !positive;
@@ -2002,13 +2030,18 @@ export class ModuleAnalysis {
         const binary = node as Ast.BinaryExpression;
         const operator = binary.operatorToken.kind;
         if ((positive && operator === k.AmpersandAmpersandToken) || (!positive && operator === k.BarBarToken)) {
-          atom(binary.left, positive);
-          atom(binary.right, positive);
+          atom(binary.left, positive, parts);
+          atom(binary.right, positive, parts);
           return;
         }
       }
-      if (this.canHoist(node, operation)) parts.push(`${positive ? '!!' : '!'}(${this.text(node)})`);
+      if (this.canHoist(node, operation)) parts.push({ node, positive });
       else if (!this.isQueryData(node)) unsure = true;
+    };
+    const guard = (expression: Ast.Node, positive: boolean) => {
+      const parts: { node: Ast.Node; positive: boolean }[] = [];
+      atom(expression, positive, parts);
+      groups.push(parts);
     };
     let child = site;
     let node = site.parent;
@@ -2016,22 +2049,45 @@ export class ModuleAnalysis {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true };
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
-        if (same(child, statement.thenStatement)) atom(statement.expression, true);
-        else if (same(child, statement.elseStatement)) atom(statement.expression, false);
+        if (same(child, statement.thenStatement)) guard(statement.expression, true);
+        else if (same(child, statement.elseStatement)) guard(statement.expression, false);
       } else if (node.kind === k.ConditionalExpression) {
         const conditional = node as Ast.ConditionalExpression;
-        if (same(child, conditional.whenTrue)) atom(conditional.condition, true);
-        else if (same(child, conditional.whenFalse)) atom(conditional.condition, false);
+        if (same(child, conditional.whenTrue)) guard(conditional.condition, true);
+        else if (same(child, conditional.whenFalse)) guard(conditional.condition, false);
       } else if (node.kind === k.BinaryExpression) {
         const binary = node as Ast.BinaryExpression;
         if (same(child, binary.right)) {
-          if (binary.operatorToken.kind === k.AmpersandAmpersandToken) atom(binary.left, true);
-          else if (binary.operatorToken.kind === k.BarBarToken) atom(binary.left, false);
+          if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard(binary.left, true);
+          else if (binary.operatorToken.kind === k.BarBarToken) guard(binary.left, false);
         }
       }
     }
     if (meta.boundary && !node) unsure = true;
-    return { when: parts.length ? parts.reverse().join(' && ') : undefined, unsure };
+    // Outermost first; what an earlier operand proves present is not made optional later.
+    const known = new Set<string>();
+    const parts: string[] = [];
+    for (const { node: guarded, positive } of groups.reverse().flat()) {
+      const text = this.totalText(guarded, known);
+      if (text === undefined) {
+        unsure = true;
+        continue;
+      }
+      parts.push(`${positive ? '!!' : '!'}(${text})`);
+      if (positive) for (const ref of this.testedReferences(guarded)) known.add(ref);
+    }
+    return { when: parts.length ? parts.join(' && ') : undefined, unsure };
+  }
+
+  /**
+   * Source text of a guard evaluated where the query starts, made unable to throw:
+   * there it runs before the narrowing the source relies on (an early exit, a `switch`,
+   * a type guard), so `p.on` becomes `p?.on`. Wherever the source evaluates the guard
+   * without throwing both agree; where the source would not get that far, the read it
+   * guards does not happen either. Undefined when it can throw some other way.
+   */
+  private guardText(expression: Ast.Node): string | undefined {
+    return this.totalText(expression);
   }
 
   /** Whether every name a guard reads holds schema data, which no hoisted value reads. */
@@ -2062,22 +2118,30 @@ export class ModuleAnalysis {
    * optional. Wherever the original does not throw, both evaluate the same. Undefined
    * when the expression can throw in another way (`in`, `instanceof`).
    */
-  private totalText(expression: Ast.Node): string | undefined {
+  private totalText(expression: Ast.Node, tested: ReadonlySet<string> = new Set()): string | undefined {
     const k = this.kind;
     const edits: Edit[] = [];
+    const known = new Set(tested);
     let throws = false;
     const visit = (node: Ast.Node) => {
-      node.forEachChild(visit);
       if (node.kind === k.BinaryExpression) {
-        const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
         if (operator === k.InKeyword || operator === k.InstanceOfKeyword) throws = true;
+        visit(binary.left);
+        // `a && a.b`: the right operand only runs once the left one held.
+        const added = operator === k.AmpersandAmpersandToken ? [...this.testedReferences(binary.left)].filter((ref) => !known.has(ref)) : [];
+        for (const ref of added) known.add(ref);
+        visit(binary.right);
+        for (const ref of added) known.delete(ref);
         return;
       }
+      node.forEachChild(visit);
       if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return;
       const access = node as Ast.PropertyAccessExpression;
       const base = access.expression;
       const shortened = edits.some((edit) => edit.start >= base.pos && edit.end <= base.end);
-      if (!shortened && !this.mayBeNullish(base)) return;
+      if (!shortened && (!this.mayBeNullish(base) || known.has(this.referenceText(base)))) return;
       const at = this.tokenAfter(base.end, node.kind === k.PropertyAccessExpression ? '.' : '[');
       if (at === undefined) {
         throws = true;
@@ -2089,6 +2153,23 @@ export class ModuleAnalysis {
     visit(expression);
     if (throws) return undefined;
     return this.textWithEdits(expression.getStart(this.sourceFile), expression.end, edits);
+  }
+
+  /** References an expression being truthy proves present: `a` and `a.b` in `a && a.b`. */
+  private testedReferences(expression: Ast.Node): Set<string> {
+    const k = this.kind;
+    const out = new Set<string>();
+    const visit = (node: Ast.Node) => {
+      node = this.skipOuter(node);
+      if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken) {
+        visit((node as Ast.BinaryExpression).left);
+        visit((node as Ast.BinaryExpression).right);
+      } else if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression) {
+        out.add(this.referenceText(node));
+      }
+    };
+    visit(expression);
+    return out;
   }
 
   /** Position of `char` after `from`, past whitespace and comments only. */
