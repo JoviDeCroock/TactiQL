@@ -840,6 +840,8 @@ export class ModuleAnalysis {
   private entries = new Map<string, Entry | null>();
   private operationsByCall = new Map<string, OperationIR | null>();
   private definitionUses = new Map<string, DefinitionUse | null>();
+  /** What each ad-hoc query's callback captures (see `adhocCaptures`). */
+  private captures = new Map<string, string[]>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   private serialized: { expression: Ast.Node; targets: readonly Target[] }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
@@ -9828,24 +9830,133 @@ export class ModuleAnalysis {
       if (param && param.name.kind !== this.kind.Identifier) bind(param);
       const nextParam = meta.pages.next?.parameters[1];
       if (nextParam && this.nextBound.has(meta.pages)) bind(nextParam);
-      if (!param) text = `() => [${entries}, undefined]`;
-      else {
+      // A definition's read takes the argument as resolved here: its defaults, and those
+      // inside its destructuring, are evaluated once per run, and what is read is what was sent.
+      const definition = meta.pages.kind === 'definition' && param && param.name.kind !== this.kind.Identifier;
+      const resolved = definition
+        ? `{ ${this.namesBound(param.name).map((name) => `${name.text}: ${this.pageParamText(name)}`).join(', ')} }`
+        : paramName;
+      if (!param) {
+        // An ad-hoc query's read gets what its callback captures as of the call (see `adhocCaptures`).
+        const captured = meta.pages.kind === 'adhoc' ? this.adhocCaptures(meta.pages.page) : [];
+        text = `() => [${entries}, ${captured.length ? `{ ${captured.join(', ')} }` : 'undefined'}]`;
+      } else {
         const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}`;
         text = bindings.length
-          ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${paramName}]; }`
-          : `(${head}) => [${entries}, ${paramName}]`;
+          ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${resolved}]; }`
+          : `(${head}) => [${entries}, ${resolved}]`;
       }
     }
     if (meta.pages?.kind === 'definition') {
       // Plain data, so that a module of definitions imports no runtime: what every way of
       // running the definition reads (see the runtime's `CompiledDefinition`).
       const arity = meta.pages.page.parameters.length > 1 ? 1 : 0;
+      const param = meta.pages.param;
       return [
         { start: meta.call.getStart(this.sourceFile), end: next.getStart(this.sourceFile), text: `{ artifact: ${binding}, arity: ${arity}, variables: ${text}, read: ` },
+        ...(param && (this.hasDefaults(param) || param.name.kind !== this.kind.Identifier) ? [this.resolvedParamEdit(param)] : []),
         { start: next.end, end: meta.call.end, text: ' }' },
       ];
     }
-    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }];
+    const captured = meta.pages?.kind === 'adhoc' ? this.capturesEdit(meta.pages.page) : undefined;
+    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }, ...(captured ? [captured] : [])];
+  }
+
+  /** The names a binding pattern binds, in order: `{ a, b: { c = 1 }, ...rest }` binds a, c and rest. */
+  private namesBound(name: Ast.Node): Ast.Identifier[] {
+    const k = this.kind;
+    if (name.kind === k.Identifier) return [name as Ast.Identifier];
+    if (name.kind !== k.ObjectBindingPattern && name.kind !== k.ArrayBindingPattern) return [];
+    return (name as Ast.ObjectBindingPattern).elements.flatMap((element) =>
+      element.kind === k.BindingElement ? this.namesBound((element as Ast.BindingElement).name!) : []);
+  }
+
+  /**
+   * A definition's parameter in its read, which is given the argument resolved by the
+   * variables function: the names it binds, without defaults to evaluate a second time.
+   */
+  private resolvedParamEdit(param: Ast.ParameterDeclaration): Edit {
+    const start = param.getStart(this.sourceFile);
+    if (param.name.kind === this.kind.Identifier) {
+      const end = (param.type ?? param.questionToken ?? param.name).end;
+      return { start, end: param.end, text: this.sourceFile.text.slice(start, end) };
+    }
+    return { start, end: param.end, text: `{ ${this.namesBound(param.name).map((name) => name.text).join(', ')} }` };
+  }
+
+  /**
+   * The names an ad-hoc query's callback reads from around the call that a statement
+   * could change before the response is in: bindings declared with `let` or `var`, and
+   * parameters. Their values as of the call are handed to the read (see `capturesEdit`),
+   * so two calls in flight each read their own. A name the callback assigns stays live.
+   */
+  private adhocCaptures(callback: FnNode): string[] {
+    const known = this.captures.get(keyOf(callback));
+    if (known) return known;
+    const k = this.kind;
+    const assigned = new Set<string>();
+    const names = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        const target = this.skipOuter(binary.left);
+        if (binary.operatorToken.kind >= k.FirstAssignment && binary.operatorToken.kind <= k.LastAssignment && target.kind === k.Identifier) {
+          assigned.add((target as Ast.Identifier).text);
+        }
+      } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        const target = this.skipOuter(unary.operand);
+        if ((unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) && target.kind === k.Identifier) assigned.add((target as Ast.Identifier).text);
+      } else if (node.kind === k.Identifier && this.isValueReference(node)) {
+        const declaration = this.declarationOf(node);
+        if (declaration && !within(declaration, callback) && this.isMutableBinding(declaration)) names.add((node as Ast.Identifier).text);
+      }
+      node.forEachChild(visit);
+    };
+    callback.body && visit(callback.body);
+    const out = [...names].filter((name) => !assigned.has(name)).sort();
+    this.captures.set(keyOf(callback), out);
+    return out;
+  }
+
+  /** An identifier that names a value where it stands: not a property name, a key or a label. */
+  private isValueReference(node: Ast.Node): boolean {
+    const k = this.kind;
+    const parent = node.parent;
+    if (!parent) return false;
+    if (parent.kind === k.PropertyAccessExpression) return !same((parent as Ast.PropertyAccessExpression).name, node);
+    if (parent.kind === k.PropertyAssignment) return !same((parent as Ast.PropertyAssignment).name, node);
+    if (parent.kind === k.BindingElement) return false;
+    if (parent.kind === k.VariableDeclaration || parent.kind === k.Parameter) return false;
+    if (parent.kind === k.MethodDeclaration || parent.kind === k.PropertyDeclaration || parent.kind === k.PropertySignature) return false;
+    if (parent.kind === k.LabeledStatement || parent.kind === k.BreakStatement || parent.kind === k.ContinueStatement) return false;
+    if (parent.kind === k.TypeReference || parent.kind === k.QualifiedName || parent.kind === k.TypeQuery) return false;
+    if (parent.kind === k.JsxAttribute) return false;
+    return true;
+  }
+
+  /** A binding that can hold another value later: declared with `let` or `var`, or a parameter. */
+  private isMutableBinding(declaration: Ast.Node): boolean {
+    const k = this.kind;
+    if (declaration.kind === k.Parameter) return true;
+    if (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement) return false;
+    let node: Ast.Node | undefined = declaration;
+    while (node && node.kind === k.BindingElement) node = node.parent?.parent;
+    if (node?.kind === k.Parameter) return true;
+    if (node?.kind !== k.VariableDeclaration) return false;
+    return !this.isConstName((declaration as Ast.VariableDeclaration).name);
+  }
+
+  /** Hands an ad-hoc query's read the values its call captured: `(query) =>` becomes `(query, { limit }) =>`. */
+  private capturesEdit(callback: FnNode): Edit | undefined {
+    const captured = this.adhocCaptures(callback);
+    const first = callback.parameters[0];
+    if (!captured.length || !first) return undefined;
+    const object = `{ ${captured.join(', ')} }`;
+    const before = this.sourceFile.text.slice(callback.getStart(this.sourceFile), first.getStart(this.sourceFile));
+    // `query => ...`, without parentheses.
+    if (!before.includes('(')) return { start: first.getStart(this.sourceFile), end: first.end, text: `(${this.text(first)}, ${object})` };
+    return { start: first.end, end: first.end, text: `, ${object}` };
   }
 
   // ---------------------------------------------------------------------------

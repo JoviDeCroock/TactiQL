@@ -2668,7 +2668,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         export const todo = { artifact: $nogql_queries_todoQuery, arity: 1, variables: ($nogql_param: string) => [{ id: $nogql_param }, $nogql_param], read: (query, id: string) => query.todo_ddac779b };
 
         /** A filtered list, with a default argument. */
-        export const todos = { artifact: $nogql_queries_todosQuery, arity: 1, variables: ($nogql_param: { status: Status | null; page?: number } = { status: null }) => { const { status: $nogql_p_status, page: $nogql_p_page = 0 } = $nogql_param; return [{ status: $nogql_p_status, offset: $nogql_p_page * PAGE }, $nogql_param]; }, read: (query, { status, page = 0 }: { status: Status | null; page?: number } = { status: null }) =>
+        export const todos = { artifact: $nogql_queries_todosQuery, arity: 1, variables: ($nogql_param: { status: Status | null; page?: number } = { status: null }) => { const { status: $nogql_p_status, page: $nogql_p_page = 0 } = $nogql_param; return [{ status: $nogql_p_status, offset: $nogql_p_page * PAGE }, { status: $nogql_p_status, page: $nogql_p_page }]; }, read: (query, { status, page }) =>
           query.todos_0daaf967 };
 
         /** No argument. */
@@ -2684,10 +2684,40 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const source = stripTypeScriptTypes(code!.replace(/import \{[^}]*\} from '..\/graphql';/, ''), { mode: 'strip' });
       const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
       expect(module.todo.variables('a')).toEqual([{ id: 'a' }, 'a']);
-      expect(module.todos.variables(undefined)).toEqual([{ status: null, offset: 0 }, { status: null }]);
+      // The argument resolved, defaults applied, as the read takes it.
+      expect(module.todos.variables(undefined)).toEqual([{ status: null, offset: 0 }, { status: null, page: 0 }]);
       expect(module.todos.variables({ status: 'OPEN', page: 2 })).toEqual([{ status: 'OPEN', offset: 20 }, { status: 'OPEN', page: 2 }]);
       expect(module.viewer.variables(undefined)).toEqual([{}, undefined]);
       expect([module.todo.arity, module.todos.arity, module.viewer.arity]).toEqual([1, 1, 0]);
+    });
+
+    it('evaluates a definition\'s defaults once per run, and hands an ad-hoc read the values its call captured', async () => {
+      const { code, diagnostics } = compiler.transform(file('definitions/evaluated.ts'))!;
+      expect(diagnostics).toEqual([]);
+      expect(code).toContain('read: (query, { limit }) =>');
+      expect(code).toContain('api.query($nogql_evaluated_startQuery, () => [{ limit: limit }, { limit }], (query, { limit }) =>');
+      const sent: unknown[] = [];
+      (globalThis as { nogqlConnect?: unknown }).nogqlConnect = () => ({
+        query: (_artifact: unknown, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) => {
+          const [values, captured] = variables();
+          sent.push(values);
+          // Answered later, after the code around the call changed what it captured.
+          return () => read({ todos_10fafee0: Array.from({ length: values.limit as number }, () => ({})) }, captured);
+        },
+      });
+      const source = stripTypeScriptTypes(
+        code!.replace(/import \{[^}]*\} from '..\/graphql';/, 'const connect = (client) => globalThis.nogqlConnect(client);'),
+        { mode: 'strip' },
+      );
+      const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+      const [first, second, calls] = module.launch(undefined) as [() => unknown, () => unknown, number];
+      expect([first(), second()]).toEqual([{ count: 1, limit: 1 }, { count: 2, limit: 2 }]);
+      expect(sent).toEqual([{ limit: 1 }, { limit: 2 }]);
+      // The default runs once, for the variables; the read gets the value they were computed from.
+      const [variables, param] = module.counted.variables(undefined);
+      expect(variables).toEqual({ limit: calls + 1 });
+      expect(module.counted.read({ todos_10fafee0: [] }, param).limit).toBe(calls + 1);
+      expect(module.launch(undefined)[2]).toBe(calls + 1);
     });
 
     it('runs definitions, ad-hoc queries, mutations and subscriptions on connect(client)', () => {
@@ -2706,7 +2736,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           let after = 0;
           const texts: string[] = [];
           for (;;) {
-            const page = await api.query($nogql_script_main_pageQuery, () => [{ offset: after }, undefined], (query) => query.todos_fc46b7e2.map((t) => t.text));
+            const page = await api.query($nogql_script_main_pageQuery, () => [{ offset: after }, { after }], (query, { after }) => query.todos_fc46b7e2.map((t) => t.text));
             texts.push(...page);
             if (page.length < 2) break;
             after += 2;
@@ -2912,6 +2942,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'definitionErrors_twoArgsQuery',
       'directive_viewerNameQuery',
       'errors_lateVariableQuery',
+      'evaluated_countedQuery',
+      'evaluated_startQuery',
       'executorErrors_addAndCount_addTodoMutation',
       'fragmentHook_useFragmentTodoQuery',
       'kinds_AddButton_addTodoMutation',
@@ -2983,7 +3015,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([134, 7, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([136, 7, 6]);
   });
 });
 

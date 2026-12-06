@@ -835,7 +835,8 @@ export class Compiler implements AnalysisHost {
     if (!failed) {
       try {
         for (const edit of edits) {
-          if (edit.text) output.overwrite(edit.start, edit.end, edit.text);
+          if (edit.start === edit.end) output.appendLeft(edit.start, edit.text);
+          else if (edit.text) output.overwrite(edit.start, edit.end, edit.text);
           else output.remove(edit.start, edit.end);
         }
       } catch {
