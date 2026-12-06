@@ -1,4 +1,30 @@
+import { readFileSync } from 'node:fs';
+
 export type Severity = 'error' | 'warning';
+
+/** A second place a diagnostic points at, such as the first of two conflicting spreads. */
+export interface RelatedLocation {
+  file: string;
+  start: number;
+  end: number;
+  line: number;
+  column: number;
+  message: string;
+}
+
+export interface TextEdit {
+  file: string;
+  /** UTF-16 offsets into the file's text; an insertion has `start === end`. */
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** A machine-applicable fix: apply every edit and the diagnostic goes away. */
+export interface Fix {
+  description: string;
+  edits: TextEdit[];
+}
 
 export interface Diagnostic {
   severity: Severity;
@@ -10,12 +36,13 @@ export interface Diagnostic {
   end: number;
   line: number;
   column: number;
-}
-
-export function formatDiagnostic(diagnostic: Diagnostic, cwd?: string): string {
-  let file = diagnostic.file;
-  if (cwd && file.startsWith(cwd)) file = file.slice(cwd.length).replace(/^[\\/]/, '');
-  return `${file}:${diagnostic.line}:${diagnostic.column} - ${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`;
+  /** Short name of the code, from the registry. */
+  title?: string | undefined;
+  /** How to fix it: the call site's own advice, or the registry's recipes. */
+  help?: string | undefined;
+  related?: RelatedLocation[] | undefined;
+  /** Only where the fix is unambiguous. */
+  fix?: Fix | undefined;
 }
 
 export const codes = {
@@ -37,3 +64,396 @@ export const codes = {
   missingFragment: 'NOGQL2004',
   argumentConflict: 'NOGQL2005',
 } as const;
+
+export interface Recipe {
+  /** What the change does, in a few words. */
+  title: string;
+  before: string;
+  after: string;
+}
+
+export interface CodeInfo {
+  title: string;
+  /** Why nogql needs this, in one paragraph. */
+  explanation: string;
+  recipes: Recipe[];
+}
+
+/**
+ * What every code means and how to fix it. Kept apart from `codes` so that call sites
+ * only ever pass a code; a code without an entry still works, with just its message.
+ * The agent guide and `nogql explain` are generated from this.
+ */
+export const registry: Readonly<Record<string, CodeInfo>> = {
+  NOGQL1001: {
+    title: 'Read cannot be traced to a query',
+    explanation:
+      'Every field you read must be added to some query, so the compiler follows each value back to where it came from: ' +
+      'a startQuery() call, a mutation or subscription result, or a parameter of the function the read is in (which makes ' +
+      'that parameter a fragment its callers spread). A value from anywhere else, such as a function the compiler cannot ' +
+      'see into, a module-level variable or a cast, would be read without being fetched and be undefined at runtime.',
+    recipes: [
+      {
+        title: 'Receive the data as a parameter instead of loading it some other way',
+        before: 'function Title() {\n  const todo = loadTodo();\n  return todo.text;\n}',
+        after: 'function Title({ todo }: { todo: Todo }) {\n  return todo.text;\n}',
+      },
+      {
+        title: 'Read from the query in the component that starts it',
+        before: 'const todos = getTodosSomehow();\nreturn todos.length;',
+        after: 'const query = startQuery();\nconst todos = query.todos({ limit: 10 });\nreturn todos.length;',
+      },
+    ],
+  },
+  NOGQL1002: {
+    title: 'Field with arguments read without calling it',
+    explanation:
+      'Fields with arguments are methods in the generated types, because the arguments are part of what is fetched. The ' +
+      'compiler aliases each call by its arguments, so the same field can be read with different arguments in one query.',
+    recipes: [
+      {
+        title: 'Call the field, with its arguments or none',
+        before: 'todo.comments.length',
+        after: 'todo.comments({ first: 2 }).length',
+      },
+    ],
+  },
+  NOGQL1003: {
+    title: 'Arguments are not an object literal',
+    explanation:
+      'The compiler writes each argument into the document, so it has to see them one by one. A variable holding the ' +
+      'whole arguments object hides which arguments are passed.',
+    recipes: [
+      {
+        title: 'Write the arguments as an object literal',
+        before: 'const args = { limit: 10 };\nquery.todos(args);',
+        after: 'query.todos({ limit: 10 });',
+      },
+    ],
+  },
+  NOGQL1004: {
+    title: 'Argument is not known when the query starts',
+    explanation:
+      'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
+      'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
+      'functions or reading query data (which does not exist yet).',
+    recipes: [
+      {
+        title: 'Compute the value before the query starts, from props or state',
+        before: 'const query = startQuery();\nconst limit = Math.random();\nquery.todos({ limit });',
+        after: 'function List({ limit }: { limit: number }) {\n  const query = startQuery();\n  return query.todos({ limit });\n}',
+      },
+      {
+        title: 'Read data that depends on other data in a second component with its own query',
+        before: 'const user = query.viewer;\nquery.todos({ author: user.id });',
+        after: '<TodosBy author={query.viewer.id} />\n// TodosBy calls startQuery() and reads query.todos({ author })',
+      },
+    ],
+  },
+  NOGQL1005: {
+    title: 'Value in a fragment is not a fragment argument',
+    explanation:
+      'A function that receives schema data is a fragment. Values it uses in field arguments become fragment arguments: ' +
+      'they must be literals or the function\'s own parameters (props), with literal defaults if any, so that whoever ' +
+      'spreads the fragment can bind them when the query starts.',
+    recipes: [
+      {
+        title: 'Take the value as a prop',
+        before: 'function Comments({ todo }: { todo: Todo }) {\n  const first = pageSize();\n  return todo.comments({ first });\n}',
+        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  return todo.comments({ first });\n}',
+      },
+      {
+        title: 'Give the prop a literal default',
+        before: 'function Comments({ todo, first = PAGE * 2 }: Props)',
+        after: 'function Comments({ todo, first = 10 }: Props)',
+      },
+    ],
+  },
+  NOGQL1006: {
+    title: 'Fragment function has no name',
+    explanation:
+      'Fragments are named after the module, the function and the parameter (Module_function_param), so documents stay ' +
+      'stable and readable. An anonymous function has no name to use. (Today the reads in such a function are ' +
+      'reported as NOGQL1001: name the function to make its parameter a fragment.)',
+    recipes: [
+      {
+        title: 'Name the function',
+        before: 'export default ({ todo }: { todo: Todo }) => <li>{todo.text}</li>;',
+        after: 'export default function TodoItem({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}',
+      },
+    ],
+  },
+  NOGQL1007: {
+    title: 'Cannot see what is passed to a fragment prop',
+    explanation:
+      'When a function takes schema data inside an object parameter, callers spread its fragment where they build that ' +
+      'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
+      'are not added to the caller\'s query.',
+    recipes: [
+      {
+        title: 'Pass an object literal at the call',
+        before: 'const props = { todo };\nrenderItem(props);',
+        after: 'renderItem({ todo });',
+      },
+    ],
+  },
+  NOGQL1008: {
+    title: 'No GraphQL type for a parameter',
+    explanation:
+      'A fragment is written "on" one GraphQL type. A parameter whose TypeScript type mixes schema types that share no ' +
+      'interface or union cannot become one fragment.',
+    recipes: [
+      {
+        title: 'Use a schema union or interface, or split the parameter',
+        before: 'function Label({ item }: { item: Todo | Comment })',
+        after: 'function Label({ item }: { item: SearchResult })\n// or two parameters: { todo?: Todo; comment?: Comment }',
+      },
+    ],
+  },
+  NOGQL1009: {
+    title: 'Argument is not known when the mutation or subscription is sent',
+    explanation:
+      'Fields read from the result of a mutation or subscription are part of the same request. Their arguments must be ' +
+      'known when it is sent, so they cannot depend on the result itself.',
+    recipes: [
+      {
+        title: 'Use values from before the call',
+        before: 'const todo = await mutation.addTodo({ text });\ntodo.comments({ first: todo.text.length });',
+        after: 'const first = 5;\nconst todo = await mutation.addTodo({ text });\ntodo.comments({ first });',
+      },
+      {
+        title: 'Read data that depends on the result in a follow-up query (a component that receives the id)',
+        before: 'todo.comments({ first: todo.count })',
+        after: '<Comments todoId={todo.id} />',
+      },
+    ],
+  },
+  NOGQL1010: {
+    title: 'Mutation or subscription field is not called directly',
+    explanation:
+      'Each call of a mutation or subscription field compiles into its own operation at that call site. A field that is ' +
+      'stored, passed around or picked at runtime cannot be tied to a call site.',
+    recipes: [
+      {
+        title: 'Call the field where it is used; wrap it in a function to pass it around',
+        before: 'const add = mutation.addTodo;\nawait add({ text });',
+        after: 'const add = (text: string) => mutation.addTodo({ text });\nawait add(text);',
+      },
+    ],
+  },
+  NOGQL1011: {
+    title: 'Required fragment argument is not passed',
+    explanation:
+      'A component uses one of its props in a field argument that is required (non-null) in the schema. Every place that ' +
+      'renders the component has to pass that prop, or the component has to give it a literal default.',
+    recipes: [
+      {
+        title: 'Pass the prop',
+        before: '<Avatar user={user} />',
+        after: '<Avatar user={user} size={24} />',
+      },
+      {
+        title: 'Or give it a literal default where it is destructured',
+        before: 'function Avatar({ user, size }: Props)',
+        after: 'function Avatar({ user, size = 24 }: Props)',
+      },
+    ],
+  },
+  NOGQL1012: {
+    title: 'Fragment argument value is not known when the query starts',
+    explanation:
+      'A prop used in a child\'s field argument becomes a fragment argument, bound where the child is rendered. Its value ' +
+      'must be known when the query starts: a literal, a value the query can hoist (props or state of the component that ' +
+      'starts the query), or a prop of the parent passed straight through. Query data, values computed in loops and ' +
+      'spread attributes are not.',
+    recipes: [
+      {
+        title: 'Pass a literal or a prop, not query data',
+        before: '<Avatar user={todo.author} size={todo.text.length} />',
+        after: '<Avatar user={todo.author} size={24} />',
+      },
+      {
+        title: 'Pass the prop after a spread attribute, so the spread cannot override it',
+        before: '<Item todo={todo} first={1} {...rest} />',
+        after: '<Item todo={todo} {...rest} first={1} />',
+      },
+    ],
+  },
+  NOGQL2001: {
+    title: 'Two operations or fragments have the same name',
+    explanation:
+      'Operation and fragment names come from module and function names. Two modules with the same file name exporting ' +
+      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names.',
+    recipes: [
+      {
+        title: 'Rename one of the functions or files',
+        before: 'src/a/List.tsx: export function List()\nsrc/b/List.tsx: export function List()',
+        after: 'src/a/List.tsx: export function List()\nsrc/b/TodoList.tsx: export function TodoList()',
+      },
+    ],
+  },
+  NOGQL2002: {
+    title: 'Fragment spreads itself',
+    explanation:
+      'GraphQL fragments cannot be recursive, so a component that renders itself with schema data (a tree of comments, ' +
+      'say) cannot be one fragment.',
+    recipes: [
+      {
+        title: 'Start a query per level, passing the id down',
+        before: 'function Thread({ comment }: { comment: Comment }) {\n  return comment.replies.map((reply) => <Thread comment={reply} />);\n}',
+        after: 'function Thread({ id }: { id: string }) {\n  const query = startQuery();\n  return query.comment({ id }).replies.map((reply) => <Thread id={reply.id} />);\n}',
+      },
+    ],
+  },
+  NOGQL2003: {
+    title: 'The generated document is not valid GraphQL',
+    explanation:
+      'The compiler validates every document it builds against the schema. This should not happen; it usually means two ' +
+      'reads produced conflicting selections the compiler could not merge.',
+    recipes: [
+      {
+        title: 'Inspect the document and report it',
+        before: 'nogql check',
+        after: 'nogql print <OperationName>   # look at the document, then report a bug with it',
+      },
+    ],
+  },
+  NOGQL2004: {
+    title: 'Spread fragment was not found',
+    explanation:
+      'An operation spreads a fragment from another module that the analysis of that module did not produce, usually ' +
+      'because the module is not part of the TypeScript project.',
+    recipes: [
+      {
+        title: 'Include the module in tsconfig.json',
+        before: '"include": ["src/app"]',
+        after: '"include": ["src"]',
+      },
+    ],
+  },
+  NOGQL2005: {
+    title: 'Same fragment spread with different arguments',
+    explanation:
+      'Two renderings of one component in the same place read the same fields; with different argument values they ' +
+      'would need the same response key to hold two different results.',
+    recipes: [
+      {
+        title: 'Pass the same values',
+        before: '<Item todo={todo} first={1} />\n<Item todo={todo} first={2} />',
+        after: '<Item todo={todo} first={2} />\n<Item todo={todo} first={2} />',
+      },
+      {
+        title: 'Or render one of them from its own query',
+        before: '<Item todo={todo} first={2} />',
+        after: '<ItemById id={todo.id} first={2} />  // starts its own query',
+      },
+    ],
+  },
+};
+
+/** Lowercase code, so `nogql explain nogql1001` works too. */
+export function infoOf(code: string): CodeInfo | undefined {
+  return registry[code.toUpperCase()];
+}
+
+export function formatRecipes(info: CodeInfo): string {
+  return info.recipes
+    .map((recipe) => `${recipe.title}:\n${indent(recipe.before, '  - ')}\n${indent(recipe.after, '  + ')}`)
+    .join('\n');
+}
+
+const indent = (text: string, prefix: string) =>
+  text.split('\n').map((line) => prefix + line).join('\n');
+
+/** Adds what the registry knows about a diagnostic's code: its title and the recipes. */
+export function enrich(diagnostic: Diagnostic): Diagnostic {
+  const info = infoOf(diagnostic.code);
+  if (!info) return diagnostic;
+  diagnostic.title ??= info.title;
+  diagnostic.help ??= formatRecipes(info);
+  return diagnostic;
+}
+
+export interface FormatOptions {
+  /** Paths are printed relative to this directory. */
+  cwd?: string | undefined;
+  /** The file's text; read from disk when absent. */
+  source?: string | undefined;
+  color?: boolean | undefined;
+  /** Leave out `help:` (the recipes). */
+  brief?: boolean | undefined;
+}
+
+/** Colors when writing to a terminal, unless `NO_COLOR` is set. */
+export function useColor(stream: { isTTY?: boolean } = process.stderr): boolean {
+  return !!stream.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb';
+}
+
+const paint = (on: boolean, code: string, text: string) => (on ? `\x1b[${code}m${text}\x1b[0m` : text);
+
+function relativeTo(file: string, cwd: string | undefined): string {
+  if (cwd && file.startsWith(cwd)) return file.slice(cwd.length).replace(/^[\\/]/, '');
+  return file;
+}
+
+/** The lines a range covers, with a caret line under the exact columns. */
+function codeFrame(source: string, start: number, end: number, color: boolean): string {
+  const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+  let lineEnd = source.indexOf('\n', start);
+  if (lineEnd === -1) lineEnd = source.length;
+  const line = source.slice(lineStart, lineEnd).replace(/\r$/, '');
+  const number = source.slice(0, lineStart).split('\n').length;
+  const gutter = String(number);
+  const pad = ' '.repeat(gutter.length);
+  // Ranges spanning lines underline to the end of the first one.
+  const width = Math.max(1, Math.min(end, lineStart + line.length) - start);
+  const prefix = line.slice(0, start - lineStart).replace(/[^\t]/g, ' ');
+  return [
+    `${pad} |`,
+    `${gutter} | ${line}`,
+    `${pad} | ${prefix}${paint(color, '31', '^'.repeat(width))}`,
+  ].join('\n');
+}
+
+function readSource(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `file:line:col - error CODE: message`, then a code frame, related locations and the
+ * help. A string second argument is the `cwd`, as before.
+ */
+export function formatDiagnostic(diagnostic: Diagnostic, options: string | FormatOptions = {}): string {
+  const { cwd, source, color = false, brief = false } = typeof options === 'string' ? { cwd: options } : options;
+  const file = relativeTo(diagnostic.file, cwd);
+  const severity = paint(color, diagnostic.severity === 'error' ? '1;31' : '1;33', diagnostic.severity);
+  const lines = [
+    `${paint(color, '36', `${file}:${diagnostic.line}:${diagnostic.column}`)} - ${severity} ${paint(color, '2', diagnostic.code)}: ${diagnostic.message}`,
+  ];
+  const text = source ?? readSource(diagnostic.file);
+  if (text !== undefined && diagnostic.start <= text.length) lines.push(codeFrame(text, diagnostic.start, diagnostic.end, color));
+  for (const related of diagnostic.related ?? []) {
+    lines.push(`  ${paint(color, '36', `${relativeTo(related.file, cwd)}:${related.line}:${related.column}`)}: ${related.message}`);
+  }
+  if (diagnostic.fix) lines.push(`${paint(color, '1;32', 'fix:')} ${diagnostic.fix.description}`);
+  if (!brief && diagnostic.help) {
+    lines.push(`${paint(color, '1;34', 'help:')} ${diagnostic.help.split('\n').join('\n      ')}`);
+  }
+  return lines.join('\n');
+}
+
+/** The registry entry for a code, as `nogql explain` prints it. */
+export function formatExplanation(code: string): string | undefined {
+  const info = infoOf(code);
+  if (!info) return undefined;
+  return `${code.toUpperCase()}: ${info.title}\n\n${info.explanation}\n\n${formatRecipes(info)}`;
+}
+
+/** Codes listed in `codes` that have no registry entry yet. */
+export function undocumentedCodes(): string[] {
+  return Object.values(codes).filter((code) => !registry[code]);
+}

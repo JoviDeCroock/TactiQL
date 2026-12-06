@@ -6,9 +6,9 @@ import { ModuleAnalysis, type AnalysisHost, type Entry, type FnNode } from './an
 import { loadBackend, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
-import { codes, type Diagnostic } from './diagnostics.ts';
+import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
-import { artifactBinding, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
+import { artifactBinding, type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
 import { Linker } from './link.ts';
 import { SchemaModel } from './schema.ts';
 
@@ -33,6 +33,10 @@ export interface LinkedOperation {
   variables: readonly VariableDef[];
   /** Other modules whose fragments are part of this document. */
   dependencies: readonly string[];
+  /** Every object type the response can contain: urql's `additionalTypenames`. */
+  typenames: readonly string[];
+  /** The fragments the document is built from (before specialization), and their modules. */
+  fragments: readonly { name: string; file: string }[];
   diagnostics: readonly Diagnostic[];
 }
 
@@ -133,6 +137,7 @@ export class Compiler implements AnalysisHost {
     this.facts = new TypeFacts(this.backend, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
+    this.keyFields.clear();
     this.linker = new Linker({
       schema: this.schema.schema,
       fragmentOf: (spread) => this.analyze(spread.file)?.fragments.get(spread.name),
@@ -140,7 +145,20 @@ export class Compiler implements AnalysisHost {
         const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
       },
+      keyFields: (type) => this.keyFieldsOf(type),
     });
+  }
+
+  private keyFields = new Map<string, readonly string[]>();
+
+  /** The configured key fields a type has, without arguments. */
+  keyFieldsOf(type: string): readonly string[] {
+    let keys = this.keyFields.get(type);
+    if (!keys) {
+      keys = this.config.keyFields.filter((name) => this.schema.field(type, name)?.args.length === 0);
+      this.keyFields.set(type, keys);
+    }
+    return keys;
   }
 
   /** Brings the compiler up to date with file changes. Invalidates all analyses. */
@@ -210,6 +228,12 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(fn.getSourceFile().fileName)?.entryOf(fn);
   }
 
+  /** A second location for a diagnostic, with its line and column. */
+  locate(file: string, start: number, end: number, message: string): RelatedLocation {
+    const at = this.analysisOf(file)?.diagnostic('error', '', start, end, '');
+    return { file, start, end, line: at?.line ?? 1, column: at?.column ?? 1, message };
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
@@ -220,9 +244,11 @@ export class Compiler implements AnalysisHost {
     const diagnostics = result.problems.map((problem) => {
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
-      return analysis && at
+      const diagnostic = analysis && at
         ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message)
         : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message);
+      if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
+      return diagnostic;
     });
 
     const persistedDocument = result.native ?? result.document;
@@ -235,6 +261,8 @@ export class Compiler implements AnalysisHost {
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
       dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
+      fragments: result.fragments.map((fragment) => ({ name: fragment.name, file: fragment.file })),
+      typenames: result.typenames,
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -285,8 +313,9 @@ export class Compiler implements AnalysisHost {
     analysis.operations.forEach((operation, index) => {
       const linked = operations[index]!;
       const local = artifactBinding(operation);
-      const artifact: Record<string, string> = { kind: linked.kind, name: linked.name, id: linked.id };
+      const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.document;
+      if (linked.typenames.length) artifact.typenames = linked.typenames;
       declarations += `const ${local} = ${JSON.stringify(artifact)};`;
       // The analyzer already rewrote executor calls: their arguments stay in place.
       if (operation.operation !== 'query') return;
@@ -310,35 +339,44 @@ export class Compiler implements AnalysisHost {
     };
   }
 
-  /** Analyzes and links the whole project. */
-  check(): CheckResult {
+  /**
+   * Analyzes and links the whole project, or only the given modules and the modules
+   * their operations spread fragments from.
+   */
+  check(files?: readonly string[]): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
-    const seenOperations = new Map<string, string>();
-    const seenFragments = new Map<string, string>();
+    const seenOperations = new Map<string, OperationIR>();
+    const seenFragments = new Map<string, FragmentIR>();
+    const elsewhere = (root: OperationIR | FragmentIR) =>
+      ({ related: [this.locate(root.file, root.start, root.end, `the other "${root.name}"`)] });
 
-    for (const file of this.sourceFiles()) {
-      const analysis = this.analyze(file);
-      if (!analysis) continue;
+    const queue = files ? [...files] : this.sourceFiles();
+    const visited = new Set<string>();
+    for (let index = 0; index < queue.length; index++) {
+      const analysis = this.analyze(queue[index]!);
+      if (!analysis || visited.has(analysis.file)) continue;
+      visited.add(analysis.file);
       diagnostics.push(...analysis.diagnostics);
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
-        if (other && other !== fragment.file) {
-          diagnostics.push(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
-            `Fragment "${fragment.name}" is also produced by ${other}. Rename one of the functions or modules.`));
+        if (other && other.file !== fragment.file) {
+          diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
+            `Fragment "${fragment.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
         }
-        seenFragments.set(fragment.name, fragment.file);
+        seenFragments.set(fragment.name, fragment);
       }
       for (const operation of analysis.operations) {
         const other = seenOperations.get(operation.name);
         if (other) {
-          diagnostics.push(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
-            `Operation "${operation.name}" is also produced by ${other}. Rename one of the functions or modules.`));
+          diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
+            `Operation "${operation.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
         }
-        seenOperations.set(operation.name, operation.file);
+        seenOperations.set(operation.name, operation);
         const linked = this.link(operation);
         diagnostics.push(...linked.diagnostics);
         operations.push(linked);
+        if (files) queue.push(...linked.dependencies);
       }
     }
 

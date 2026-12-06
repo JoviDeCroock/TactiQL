@@ -11,7 +11,7 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "bin"],
+  "files": ["dist", "bin", "agents.md"],
   "dependencies": {
     "@nogql/compiler": "workspace:*"
   }

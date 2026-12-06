@@ -33,7 +33,7 @@ describe('startQuery', () => {
     const { key } = createRequest(toDocument(artifact), { detailed: true });
     const data = { todo: { text: 'x', author: { name: 'Ada' } } };
     const { startQuery } = createBindings(hooksReturning({ key }, data, client()));
-    expect(startQuery(artifact, { detailed: true })).toBe(data);
+    expect(startQuery(artifact, { detailed: true })).toEqual(data);
   });
 
   it('suspends instead of returning the result of earlier variables', async () => {

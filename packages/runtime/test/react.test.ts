@@ -10,9 +10,9 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { Component, act, createElement } = await import('react');
+const { Component, Suspense, act, createElement } = await import('react');
 const { createRoot } = await import('react-dom/client');
-const { Provider, startMutation, startSubscription } = await import('../src/react.ts');
+const { Provider, startMutation, startQuery, startSubscription } = await import('../src/react.ts');
 
 interface Stream {
   kind: string;
@@ -21,7 +21,7 @@ interface Stream {
   closed: boolean;
 }
 
-/** A client whose transport the test drives by hand; mutations get `respond`'s answer. */
+/** A client whose transport the test drives by hand; queries and mutations get `respond`'s answer. */
 function createTestClient(respond: (variables: Record<string, unknown>) => ExecutionResult = () => ({ data: {} })) {
   const streams: Stream[] = [];
   const client = new Client({
@@ -38,7 +38,7 @@ function createTestClient(respond: (variables: Record<string, unknown>) => Execu
               closed: false,
             };
             streams.push(stream);
-            if (operation.kind === 'mutation') {
+            if (operation.kind === 'mutation' || operation.kind === 'query') {
               Promise.resolve().then(() => {
                 sink.next(respond(stream.variables ?? {}));
                 sink.complete();
@@ -224,5 +224,50 @@ describe('startMutation (React)', () => {
     expect(() => subscriptionExecutor.todoAdded).toThrow('nogql: startSubscription() reached the runtime without being compiled.');
     // Tools that probe values (promises, serializers) are left alone.
     expect(executor.then).toBeUndefined();
+  });
+});
+
+describe('startQuery (React)', () => {
+  it('throws in development when a read the compiler could not see is missing from the response', async () => {
+    const { client } = createTestClient(() => ({ data: { todos: [{ __typename: 'Todo', id: 't1' }] } }));
+    const list: OperationArtifact = {
+      kind: 'query',
+      name: 'List_Query',
+      id: 'list',
+      document: 'query List_Query { todos { __typename id } }',
+    };
+    const caught: unknown[] = [];
+    const read: unknown[] = [];
+    class Boundary extends Component<{ children: unknown }, { error?: unknown }> {
+      override state: { error?: unknown } = {};
+      static getDerivedStateFromError(error: unknown) {
+        caught.push(error);
+        return { error };
+      }
+      override render() {
+        return this.state.error ? null : (this.props.children as never);
+      }
+    }
+    const Probe = () => {
+      const data = startQuery(list) as { todos: { id: string }[] };
+      // The compiler sees through the generated types, never through \`any\`.
+      const todo = data.todos[0] as any;
+      read.push(todo.id);
+      read.push(todo.text);
+      return null;
+    };
+    const container = document.createElement('div');
+    const root = createRoot(container as unknown as Element);
+    const consoleError = console.error;
+    console.error = () => {};
+    try {
+      const tree = createElement(Boundary, null, createElement(Suspense, { fallback: null }, createElement(Probe)));
+      await act(async () => root.render(createElement(Provider, { value: client }, tree)));
+    } finally {
+      console.error = consoleError;
+    }
+    cleanup = () => root.unmount();
+    expect(read).toEqual(['t1', 't1']); // React renders once more before giving up
+    expect(String(caught[0])).toContain('nogql: "text" was read from the data of List_Query at todos.0');
   });
 });

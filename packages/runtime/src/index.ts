@@ -11,7 +11,15 @@ export interface OperationArtifact {
   id: string;
   /** The GraphQL document. Absent when documents are stripped for persisted operations. */
   document?: string;
+  /**
+   * Every object type the response can contain. Passed to urql as
+   * `additionalTypenames`, so a mutation that returns a `Todo` refetches a query whose
+   * list of todos came back empty (and so had no `Todo` in it to go by).
+   */
+  typenames?: readonly string[];
 }
+
+export { setRuntimeGuard } from './guard.ts';
 
 const documents = new WeakMap<OperationArtifact, DocumentInput>();
 
@@ -52,6 +60,18 @@ export function notCompiled(entry = 'startQuery'): never {
   );
 }
 
+/** The artifact's typenames merged into a request context, as urql's `additionalTypenames`. */
+export function withTypenames(
+  artifact: OperationArtifact,
+  context: Partial<OperationContext> | undefined,
+): Partial<OperationContext> | undefined {
+  if (!artifact.typenames?.length) return context;
+  const additionalTypenames = context?.additionalTypenames
+    ? [...new Set([...artifact.typenames, ...context.additionalTypenames])]
+    : [...artifact.typenames];
+  return { ...context, additionalTypenames };
+}
+
 /** Runs a compiled operation outside of a component, for preloading or scripts. */
 export async function fetchQuery<Data = unknown>(
   client: Client,
@@ -59,7 +79,7 @@ export async function fetchQuery<Data = unknown>(
   variables?: Record<string, unknown>,
   context?: Partial<OperationContext>,
 ): Promise<Data> {
-  const result = await client.query(toDocument<Data>(artifact), variables ?? {}, context).toPromise();
+  const result = await client.query(toDocument<Data>(artifact), variables ?? {}, withTypenames(artifact, context)).toPromise();
   if (result.error) throw result.error;
   return result.data as Data;
 }

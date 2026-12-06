@@ -11,10 +11,12 @@ import {
 import {
   notCompiled,
   toDocument,
+  withTypenames,
   type MutationOptions,
   type OperationArtifact,
   type SubscriptionOptions,
 } from './index.ts';
+import { guardData } from './guard.ts';
 
 /**
  * The hooks a view library's urql binding provides. `urql` (React) and `@urql/preact`
@@ -83,12 +85,19 @@ export interface Bindings {
 }
 
 const SUSPENSE = { suspense: true };
-const CACHE_ONLY = { requestPolicy: 'cache-only' } as const;
-
 /** A request started because the hook had no result for the current variables. */
 interface Awaited {
   promise: Promise<void>;
   result: OperationResult | undefined;
+}
+
+/** One context per artifact: urql restarts a query whose context object changes. */
+const queryContexts = new WeakMap<OperationArtifact, Partial<OperationContext>>();
+
+function queryContext(artifact: OperationArtifact): Partial<OperationContext> {
+  let context = queryContexts.get(artifact);
+  if (!context) queryContexts.set(artifact, (context = withTypenames(artifact, SUSPENSE)!));
+  return context;
 }
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 
@@ -123,9 +132,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * The data for exactly this request, when the binding's own hook is still holding on
    * to the result of earlier variables. Suspends (throws a promise) until it is there.
    */
-  const current = (client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number): unknown => {
+  const current = (
+    client: Client,
+    query: DocumentInput,
+    variables: Record<string, unknown>,
+    key: number,
+    context: Partial<OperationContext>,
+  ): unknown => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
-    const cached = client.readQuery(query, variables, CACHE_ONLY);
+    const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
     if (cached && cached.data != null && !cached.error) return cached.data;
 
     let requests = awaited.get(client);
@@ -134,7 +149,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!entry) {
       const started: Awaited = { result: undefined, promise: undefined! };
       started.promise = client
-        .query(query, variables)
+        .query(query, variables, context)
         .toPromise()
         .then((result) => void (started.result = result));
       requests.set(key, (entry = started));
@@ -159,7 +174,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       reducer &&
         ((previous: Folded | null | undefined, data: Record<string, unknown>): Folded => ({
           key,
-          value: reducer(previous?.key === key ? previous.value : undefined, data[field]),
+          value: reducer(previous?.key === key ? previous.value : undefined, guardData(data, artifact)[field]),
         })),
     );
 
@@ -173,7 +188,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (result.error) throw result.error;
     if (result.data == null) return undefined;
     if (reducer) return folded!.key === key ? folded!.value : undefined;
-    return (result.data as Record<string, unknown>)[field];
+    return guardData(result.data as Record<string, unknown>, artifact)[field];
   };
   const subscriptionExecutor = guardUncompiled(subscribe, 'startSubscription');
 
@@ -182,14 +197,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (!artifact) notCompiled();
       const client = hooks.useClient();
       const query = toDocument(artifact);
+      const context = queryContext(artifact);
       const { key } = createRequest(query, variables);
-      const [result] = hooks.useQuery({ query, variables, context: SUSPENSE });
+      const [result] = hooks.useQuery({ query, variables, context });
       // A binding can hand back the previous result while new variables load. Its shape
       // belongs to those earlier variables (an @include may have been off), so the reads
       // this render makes could be missing from it: wait for the right result instead.
-      if (result.operation?.key !== key) return current(client, query, variables, key);
+      if (result.operation?.key !== key) return guardData(current(client, query, variables, key, context), artifact);
       if (result.error && !result.data) throw result.error;
-      return result.data;
+      return guardData(result.data, artifact);
     },
 
     startMutation() {
@@ -199,11 +215,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         const mutate: MutationExecutor = (artifact, field, variables = NO_VARIABLES, options) => {
           if (!artifact || field === undefined) notCompiled('startMutation');
           return client
-            .mutation(toDocument(artifact), variables, options?.context)
+            .mutation(toDocument(artifact), variables, withTypenames(artifact, options?.context))
             .toPromise()
             .then((result) => {
               if (result.error) throw result.error;
-              return (result.data as Record<string, unknown>)[field];
+              return guardData(result.data as Record<string, unknown>, artifact)[field];
             });
         };
         executor = guardUncompiled(mutate, 'startMutation');

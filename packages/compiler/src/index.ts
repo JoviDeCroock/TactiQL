@@ -5,8 +5,17 @@ export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { generateSchemaModule } from './codegen.ts';
 export type { CodegenOptions } from './codegen.ts';
 export { SchemaModel } from './schema.ts';
-export { formatDiagnostic } from './diagnostics.ts';
-export type { Diagnostic, Severity } from './diagnostics.ts';
+export {
+  codes,
+  formatDiagnostic,
+  formatExplanation,
+  formatRecipes,
+  infoOf,
+  registry,
+  undocumentedCodes,
+  useColor,
+} from './diagnostics.ts';
+export type { CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
 export { printFragment, printOperation } from './print.ts';
 export type {
   ArgValue,
@@ -20,4 +29,6 @@ export type {
   VariableDef,
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
-export type { ModuleAnalysis } from './analyze.ts';
+export type { ModuleAnalysis, ReadProvenance } from './analyze.ts';
+export { why } from './why.ts';
+export type { WhyInclusion, WhyLanding, WhyResult } from './why.ts';

@@ -12,7 +12,7 @@
  * values. The native one keeps them in the syntax of the fragment arguments RFC.
  */
 import { createHash } from 'node:crypto';
-import { parse, parseType, typeFromAST, validate, type GraphQLInputType, type GraphQLSchema } from 'graphql';
+import { isAbstractType, parse, parseType, typeFromAST, validate, type GraphQLInputType, type GraphQLSchema } from 'graphql';
 import { START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import {
@@ -43,6 +43,8 @@ export interface LinkHost {
   fragmentOf(spread: SpreadNode): FragmentIR | undefined;
   /** `file:line:column` of an offset, for messages that point at a second place. */
   position(file: string, offset: number): string;
+  /** Fields every selection set of a type selects (`id`), for normalized caches. */
+  keyFields?(type: string): readonly string[];
 }
 
 export interface LinkProblem {
@@ -50,6 +52,8 @@ export interface LinkProblem {
   message: string;
   /** Where the problem is; the operation itself when absent. */
   at?: { file: string; start: number; end: number } | undefined;
+  /** Other places that explain it, such as the first of two conflicting spreads. */
+  related?: { file: string; start: number; end: number; message: string }[] | undefined;
 }
 
 export interface LinkResult {
@@ -61,6 +65,11 @@ export interface LinkResult {
   variables: VariableDef[];
   /** Fragments the documents are built from (before specialization), by name. */
   fragments: FragmentIR[];
+  /**
+   * Every object type the response can contain, sorted. Caches use them to know which
+   * results a mutation may change, even when a list came back empty.
+   */
+  typenames: string[];
   problems: LinkProblem[];
 }
 
@@ -292,10 +301,11 @@ class OperationLink {
     const nativeUsed = nativeSet && usedVariables(nativeSet);
     const variables = this.variables.filter((v) => inlineUsed.has(v.name) || nativeUsed?.has(v.name));
 
+    const options = { keyFields: this.host.keyFields?.bind(this.host) };
     const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>) =>
       [
-        printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }),
-        ...byKey(fragments).map(printFragment),
+        printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, options),
+        ...byKey(fragments).map((fragment) => printFragment(fragment, options)),
       ].join('\n\n') + '\n';
     const document = print(inlineSet, inlineUsed, this.inlineFragments);
     const native = nativeSet && print(nativeSet, nativeUsed!, this.nativeFragments);
@@ -310,8 +320,24 @@ class OperationLink {
       native,
       variables,
       fragments: byKey(this.fragments),
+      typenames: this.typenames(inlineSet),
       problems: [...this.problems.values()],
     };
+  }
+
+  /** Object types of every selection set below the root, through the fragments it spreads. */
+  private typenames(root: SelectionSet): string[] {
+    const { schema } = this.host;
+    const names = new Set<string>();
+    const visit = (set: SelectionSet) => {
+      if (set === root) return;
+      const type = schema.getType(set.type);
+      if (isAbstractType(type)) for (const possible of schema.getPossibleTypes(type)) names.add(possible.name);
+      else if (type) names.add(type.name);
+    };
+    walkSelectionSets(root, visit);
+    for (const fragment of this.inlineFragments.values()) walkSelectionSets(fragment.set, visit);
+    return [...names].sort();
   }
 
   private validate(document: string, native: boolean): void {
@@ -327,9 +353,9 @@ class OperationLink {
     }
   }
 
-  private problem(code: string, message: string, at?: LinkProblem['at']): void {
+  private problem(code: string, message: string, at?: LinkProblem['at'], related?: LinkProblem['related']): void {
     const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
-    if (!this.problems.has(id)) this.problems.set(id, { code, message, at });
+    if (!this.problems.has(id)) this.problems.set(id, related ? { code, message, at, related } : { code, message, at });
   }
 
   private resolve(spread: SpreadNode, stack: readonly string[]): FragmentIR | undefined {
@@ -422,7 +448,7 @@ class OperationLink {
       if (arg.type.endsWith('!') && !arg.default) {
         this.problem(codes.missingArgument,
           `${child.name} needs "${prop}" (${arg.type}) for a field argument, but it is not passed here. Pass "${prop}", or give it a literal default where it is destructured.`,
-          site);
+          site, [{ file: child.file, start: child.start, end: child.end, message: `${child.name} is defined here` }]);
       }
       return undefined;
     }
@@ -483,7 +509,8 @@ class OperationLink {
     this.problem(codes.argumentConflict,
       `${child.name} is spread into the same selection at ${this.host.position(root.file, first.spread.start)} with ${first.values}, ` +
       `and here with ${values}. Both would read the same fields with different arguments. Pass the same values, or move one of them to its own query.`,
-      { file: root.file, start: spread.start, end: spread.end });
+      { file: root.file, start: spread.start, end: spread.end },
+      [{ file: root.file, start: first.spread.start, end: first.spread.end, message: `first spread of ${child.name}, with ${first.values}` }]);
   }
 
   /**

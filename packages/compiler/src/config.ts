@@ -37,6 +37,12 @@ export interface NogqlConfig {
    * that support it; the client still sends the inline document.
    */
   fragmentArguments?: 'inline' | 'native';
+  /**
+   * Fields every selection selects when its type has them (without arguments), so a
+   * normalized cache can identify objects and mutation results update them. Defaults
+   * to `['id']`; `false` selects only what the code reads.
+   */
+  keyFields?: string[] | false;
 }
 
 export interface ResolvedConfig {
@@ -49,6 +55,7 @@ export interface ResolvedConfig {
   scalars: Record<string, string>;
   persisted: Required<PersistedConfig> | undefined;
   fragmentArguments: 'inline' | 'native';
+  keyFields: readonly string[];
 }
 
 export function defineConfig(config: NogqlConfig): NogqlConfig {
@@ -78,6 +85,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
       stripDocuments: persisted.stripDocuments ?? false,
     },
     fragmentArguments: config.fragmentArguments ?? 'inline',
+    keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
   };
 }
 
