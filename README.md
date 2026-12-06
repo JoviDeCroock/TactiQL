@@ -295,20 +295,21 @@ export function TodoPicker() {
 query TodoPickerQuery { todos_eae30699: todos(limit: 20) { id status text } }
 ```
 
-**4. A mutation that makes lists refresh.**
+**4. A mutation that shows its result at once, and makes lists refresh.**
 
 ```tsx
 // src/ToggleButton.tsx
 import { startMutation, type Todo } from './graphql';
 export function ToggleButton({ todo }: { todo: Todo }) {
   const mutation = startMutation();
-  const label = todo.status === 'OPEN' ? 'Mark done' : 'Mark open';
-  return <button onClick={() => mutation.toggleTodo({ id: todo.id })}>{label}</button>;
+  const next = todo.status === 'OPEN' ? 'DONE' : 'OPEN';
+  const toggle = () => mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: next } });
+  return <button onClick={toggle}>{next === 'DONE' ? 'Mark done' : 'Mark open'}</button>;
 }
 ```
 
 ```graphql
-mutation ToggleButton_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 Lists refresh because the compiler puts every type an operation can return into urql's
@@ -316,6 +317,8 @@ Lists refresh because the compiler puts every type an operation can return into 
 a `Todo` refetches. With a normalized cache (Graphcache), read the fields that change from
 the result (`const { status } = await mutation.toggleTodo({ id })`) so they are selected.
 See [the cache](#the-cache).
+`optimistic` shows the new status before the server answers: see
+[Optimistic updates](#optimistic-updates).
 
 **5. A Refresh button.**
 
@@ -508,6 +511,54 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
   Subscriptions follow the rules of hooks, return `undefined` until an event for the
   current variables arrives (never one from earlier variables), and throw errors
   while rendering, for an error boundary.
+
+### Optimistic updates
+
+```tsx
+// src/TodoRow.tsx
+import { startMutation, type Todo } from './graphql';
+
+export function TodoRow({ todo }: { todo: Todo }) {
+  const mutation = startMutation();
+  const done = todo.status === 'DONE';
+  const toggle = () =>
+    mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: done ? 'OPEN' : 'DONE' } });
+  return <input type="checkbox" checked={done} onChange={toggle} />;
+}
+```
+
+```graphql
+mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
+  toggleTodo(id: $id) {
+    __typename
+    id
+    status
+  }
+}
+```
+
+- `optimistic` is the value to show while the mutation runs: the object it returns, with
+  its key fields (`id`, the `keyFields` config) and the fields that change. Every query
+  and page that has that object shows it at once; only components whose data changes
+  re-render. Nested objects work the same way, each with its own `id`.
+- Every field written in it is selected, so the server's answer replaces each one. When
+  the mutation fails, the value is taken back and the call rejects. When it succeeds,
+  the server's values stay on screen until the queries show them too: a refetch that
+  answers with data from before the mutation does not flash the old value back, and a
+  refetch urql drops while another request for the same query is in flight is asked
+  for again.
+- Mutations that overlap stack: the later one wins a field, and each is taken back or
+  confirmed on its own.
+- Write it as an object literal in the call, with the fields one by one: the compiler
+  has to see them. The generated module types it per mutation (key fields required,
+  the rest optional), so most mistakes are type errors first; NOGQL1070 to NOGQL1075
+  explain the rest. An interface or union result needs `__typename: 'Todo'`.
+- It changes objects that are on screen; it cannot add to or remove from a list, and
+  fields with arguments cannot be set. Lists refresh when the mutation returns.
+- Nothing to install: no exchange, any urql cache (Graphcache's own `optimistic` config
+  keeps working). Without a running optimistic mutation, queries hand out urql's data
+  as it is. In development, a value that matched nothing on screen logs a warning,
+  usually a wrong `id` or a typo in a field.
 
 ### The cache
 
@@ -870,7 +921,6 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 ## Not built yet
 
 - **Loading earlier pages** (`loadPrevious`) and polling.
-- **Optimistic updates** for mutations.
 
 ## Packages
 

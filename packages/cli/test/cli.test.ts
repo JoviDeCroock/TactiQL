@@ -239,8 +239,9 @@ describe('nogql agents', () => {
     const explained = JSON.parse(nogql('explain', '--json').stdout).codes;
     for (const { code, title } of explained) expect(stdout).toContain(`| ${code} | ${title} | `);
     expect(stdout).not.toContain('<!-- nogql:recipes -->');
-    // Patterns 5 to 8 (refetch and pagination) and their codes made it longer; keep it near this size.
-    expect(stdout.split('\n').length).toBeLessThanOrEqual(335);
+    // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
+    // codes made it longer; keep it near this size.
+    expect(stdout.split('\n').length).toBeLessThanOrEqual(345);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {
