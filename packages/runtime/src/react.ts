@@ -1,7 +1,7 @@
-import { useQuery } from 'urql';
+import { useClient, useQuery, useSubscription } from 'urql';
 import { createBindings } from './bindings.ts';
 
 export { Provider } from 'urql';
-export type { OperationArtifact } from './index.ts';
+export type { MutationOptions, OperationArtifact, SubscriptionOptions } from './index.ts';
 
-export const { startQuery } = createBindings({ useQuery });
+export const { startQuery, startMutation, startSubscription } = createBindings({ useQuery, useClient, useSubscription });

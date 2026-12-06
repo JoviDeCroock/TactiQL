@@ -1,11 +1,11 @@
 import { gql, type AnyVariables, type Client, type DocumentInput, type OperationContext } from '@urql/core';
 
 /**
- * What the compiler puts in place of a `startQuery()` call's (empty) arguments: the
- * operation that module reads, as one document including every fragment it spreads.
+ * What the compiler passes to the runtime for every operation: the document a
+ * `startQuery()` call or executor call site needs, including every fragment it spreads.
  */
 export interface OperationArtifact {
-  kind: 'query';
+  kind: 'query' | 'mutation' | 'subscription';
   name: string;
   /** SHA-256 of the document: the persisted operation id. */
   id: string;
@@ -32,9 +32,22 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
   return document as DocumentInput<Data, Variables>;
 }
 
-export function notCompiled(): never {
+/** Options of a compiled mutation call: the last argument of `mutation.field(...)`. */
+export interface MutationOptions {
+  context?: Partial<OperationContext>;
+}
+
+/** Options of a compiled subscription call: the last argument of `subscription.field(...)`. */
+export interface SubscriptionOptions {
+  /** Do not subscribe (or stop) while true. */
+  pause?: boolean;
+  /** Keep this object stable between renders: a new one restarts the subscription. */
+  context?: Partial<OperationContext>;
+}
+
+export function notCompiled(entry = 'startQuery'): never {
   throw new Error(
-    'nogql: startQuery() reached the runtime without being compiled. ' +
+    `nogql: ${entry}() reached the runtime without being compiled. ` +
       'Make sure the nogql compiler runs on this file (for example through @nogql/vite-plugin).',
   );
 }
