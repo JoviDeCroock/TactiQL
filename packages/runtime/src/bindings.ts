@@ -362,7 +362,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       }, [site, client, query, key, context]);
 
       let data: unknown;
-      if (result.operation?.key !== key) {
+      if (result.operation?.key !== key && site.good?.key === key) {
+        // Rendered again before the hook caught up (it does once the render commits): the
+        // result this call site already received. `awaitResult` hands a result over once,
+        // and another call site waiting for the same request may have taken it since; asking
+        // again would start the request over, and then that call site the same.
+        data = site.good.data;
+      } else if (result.operation?.key !== key) {
         // A binding can hand back the previous result while new variables load. Its shape
         // belongs to those earlier variables (an @include may have been off), so the reads
         // this render makes could be missing from it: wait for the right result instead.

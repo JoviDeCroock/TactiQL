@@ -63,8 +63,10 @@ export function createServer(count = 7) {
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
     },
-    client(): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], fetch, preferGetMethod: false });
+    /** A client behind urql's document cache, or without a cache. */
+    client(cache = true): Client {
+      const exchanges = cache ? [cacheExchange, fetchExchange] : [fetchExchange];
+      return new Client({ url: 'http://localhost/graphql', exchanges, fetch, preferGetMethod: false });
     },
   };
   const rootValue = {
@@ -332,6 +334,14 @@ export function scenarios(view: View, bindings: Bindings): void {
     start(server, h(Outer, null));
     await until(() => expect(view.text()).toBe('2t1,t2'));
     expect(server.responses).toBe(1);
+  });
+
+  it('mounts two readers of one query with a client without a cache', async () => {
+    const server = createServer();
+    view.render(app(server.client(false), [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]));
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
+    await sleep(50);
+    expect(view.text()).toBe('t1,t2t1,t2');
   });
 
   it('refetches two mounted readers of one query with one request', async () => {
