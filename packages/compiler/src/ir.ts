@@ -137,7 +137,7 @@ export type PassedValue =
   | {
       readonly kind: 'unknown';
       /** `default`: nothing is passed, and the default that applies is not a literal. */
-      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'opaque' | 'default';
+      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'opaque' | 'default';
       readonly text: string;
       readonly start: number;
       readonly end: number;

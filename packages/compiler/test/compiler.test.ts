@@ -694,6 +694,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     );
   });
 
+  const bindingErrors = () => compiler.transform(file('argBindingErrors.tsx'))!.diagnostics;
+
   it('lets computed keys override what an object literal passes before them', () => {
     const computed = operation('argBindings.tsx', 'argBindings_ComputedKeysQuery', 'native');
     expect(computed.document).toContain('comments(first: 2)');
@@ -702,9 +704,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(computed.document).toMatch(/fragment argBindings_Flag_todo_\w+ on Todo \{\n  __typename\n  text\n\}/);
     expect(computed.persistedDocument).toContain('...argBindings_Flag_todo(on: true)');
 
-    const { diagnostics } = compiler.transform(file('argBindingErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['9:31 NOGQL1012']);
-    expect(diagnostics[0]!.message).toContain(`the computed key in "['n' + '']: 2" after it may override it`);
+    const [diagnostic] = bindingErrors().filter((each) => each.line === 9);
+    expect(`${diagnostic!.column} ${diagnostic!.code}`).toBe('31 NOGQL1012');
+    expect(diagnostic!.message).toContain(`the computed key in "['n' + '']: 2" after it may override it`);
+  });
+
+  it('does not bind fragment arguments to values that change after the query starts', () => {
+    // Guards widen: `text` and `done` are fetched whatever the values.
+    const reassigned = operation('argBindings.tsx', 'argBindings_ReassignedQuery', 'native');
+    expect(reassigned.variables).toEqual([]);
+    expect(reassigned.document).toMatch(/fragment argBindings_Flag_todo_\w+ on Todo \{\n  __typename\n  text\n\}/);
+    expect(reassigned.document).toContain('fragment argBindings_Aliasing_todo on Todo {\n  __typename\n  done\n}');
+    // Values are errors.
+    const errors = bindingErrors().filter((each) => each.line > 9).sort((a, b) => a.start - b.start);
+    expect(errors.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['16:39 NOGQL1012', '22:33 NOGQL1005']);
+    expect(errors[0]!.message).toContain('"first" is assigned to after it is declared');
+    expect(errors[1]!.message).toContain('Mutating assigns to it or changes it through an alias');
   });
 
   it('picks up edited files', () => {
@@ -920,10 +935,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
       'argBindingErrors_ComputedKeyQuery',
+      'argBindingErrors_MutatedQuery',
+      'argBindingErrors_ReassignedQuery',
       'argBindings_ComputedKeysQuery',
       'argBindings_DottedKeysQuery',
       'argBindings_HashClashQuery',
       'argBindings_ReadOrderQuery',
+      'argBindings_ReassignedQuery',
       'argDefaults_EnclosingDefaultQuery',
       'argDefaults_GuardDefaultQuery',
       'argDefaults_GuardForwardQuery',
@@ -953,7 +971,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([32, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([35, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

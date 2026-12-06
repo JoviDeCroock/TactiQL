@@ -48,3 +48,17 @@ export function ComputedKeys(props: { key: string; which: 'n' | 'm' }) {
     three && [Flag({ todo: three, on: false, [props.key]: true }), Flag({ todo: three, on: false, [props.which]: true })],
   ];
 }
+
+// Values that change after the query starts: the guards widen.
+function Aliasing(todo: Todo, options: { show: boolean }) {
+  const alias = options;
+  alias.show = true;
+  return options.show && todo.done;
+}
+
+export function Reassigned() {
+  let show = Boolean(0);
+  const todo = startQuery().todo({ id: '1' });
+  show = !show;
+  return todo && [<Flag todo={todo} on={show} />, Aliasing(todo, { show: false })];
+}

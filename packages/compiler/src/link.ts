@@ -534,6 +534,7 @@ class OperationLink {
         const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;
         const messages = {
           late: `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs, without calling functions or reading query data.`,
+          written: `${what}, but "${passed.text}" is assigned to after it is declared, so the value the query starts with may not be the one passed here. Pass a value that is never reassigned or changed.`,
           local: `${what}, but "${passed.text}" is not. Pass a literal or one of this component's own props, or compute the value in the component that starts the query.`,
           spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,
           computed: `${what}, but the computed key in "${passed.text}" after it may override it. Use a plain property name, or pass "${prop}" after it.`,

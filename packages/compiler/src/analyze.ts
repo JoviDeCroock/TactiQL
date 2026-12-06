@@ -1010,49 +1010,119 @@ export class ModuleAnalysis {
    * from (`props`). Compared by name, so shadowing can only make this answer yes.
    */
   private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
-    const key = keyOf(fn);
-    let assigned = this.assignments.get(key);
-    if (!assigned) {
-      const k = this.kind;
-      const found = new Set<string>();
-      const target = (node: Ast.Node) => {
-        node = this.skipOuter(node);
-        if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
-          let chain: Ast.Node = node;
-          for (;;) {
-            if (chain.kind === k.PropertyAccessExpression || chain.kind === k.Identifier) found.add(this.referenceText(chain));
-            if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
-            chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
-          }
-        } else {
-          // Destructuring assignment: every name in the pattern may be written.
-          const names = (inner: Ast.Node) => {
-            if (inner.kind === k.Identifier) found.add((inner as Ast.Identifier).text);
-            inner.forEachChild(names);
-          };
-          names(node);
-        }
-      };
-      const visit = (node: Ast.Node) => {
-        if (node.kind === k.BinaryExpression) {
-          const binary = node as Ast.BinaryExpression;
-          const operator = binary.operatorToken.kind;
-          if (operator >= k.FirstAssignment && operator <= k.LastAssignment) target(binary.left);
-        } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
-          const unary = node as Ast.PrefixUnaryExpression;
-          if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand);
-        }
-        node.forEachChild(visit);
-      };
-      if (fn.body) visit(fn.body);
-      assigned = found;
-      this.assignments.set(key, assigned);
-    }
-    if (!assigned.size) return false;
-    for (let node = reference; ; node = (node as Ast.PropertyAccessExpression).expression) {
-      if (assigned.has(this.referenceText(node))) return true;
+    const written = fn.body ? this.writesIn(fn.body) : new Set<string>();
+    if (!written.size) return false;
+    for (let node = this.skipOuter(reference); ; node = this.skipOuter((node as Ast.PropertyAccessExpression).expression)) {
+      if (written.has(this.referenceText(node))) return true;
       if (node.kind !== this.kind.PropertyAccessExpression) return false;
     }
+  }
+
+  /**
+   * References (`x`, `props.x`) that code in `container` may change what they hold or
+   * point to: targets of assignments, updates and `delete`, every object they are read
+   * from, and objects other names alias (`const a = props`), which can be changed
+   * through the alias. Compared by name, so shadowing can only add to it.
+   */
+  private writesIn(container: Ast.Node): Set<string> {
+    const key = keyOf(container);
+    const known = this.assignments.get(key);
+    if (known) return known;
+    const k = this.kind;
+    const found = new Set<string>();
+    const aliases: Ast.Node[] = [];
+    const isReference = (node: Ast.Node) => node.kind === k.Identifier || node.kind === k.PropertyAccessExpression;
+    const target = (node: Ast.Node) => {
+      node = this.skipOuter(node);
+      if (isReference(node) || node.kind === k.ElementAccessExpression) {
+        let chain: Ast.Node = node;
+        for (;;) {
+          if (isReference(chain)) found.add(this.referenceText(chain));
+          if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
+          chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
+        }
+      } else {
+        // Destructuring assignment: every name in the pattern may be written.
+        const names = (inner: Ast.Node) => {
+          if (inner.kind === k.Identifier) found.add((inner as Ast.Identifier).text);
+          inner.forEachChild(names);
+        };
+        names(node);
+      }
+    };
+    const alias = (value: Ast.Node | undefined) => {
+      const node = value && this.skipOuter(value);
+      if (node && isReference(node)) aliases.push(node);
+    };
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        if (operator >= k.FirstAssignment && operator <= k.LastAssignment) {
+          target(binary.left);
+          if (operator === k.EqualsToken) alias(binary.right);
+        }
+      } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand);
+      } else if (node.kind === k.DeleteExpression) {
+        target((node as Ast.DeleteExpression).expression);
+      } else if (node.kind === k.VariableDeclaration) {
+        const declaration = node as Ast.VariableDeclaration;
+        if (declaration.name.kind === k.Identifier) alias(declaration.initializer);
+      }
+      node.forEachChild(visit);
+    };
+    visit(container);
+    // An alias of a primitive is a copy; only objects can be changed through one.
+    this.prefetchTypes(aliases);
+    for (const node of aliases) if (this.mayBeObject(this.typeAt(node))) target(node);
+    this.assignments.set(key, found);
+    return found;
+  }
+
+  private mayBeObject(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.mayBeObject(member));
+    const objectLike = TypeFlags.Object | TypeFlags.Intersection | TypeFlags.TypeParameter | TypeFlags.Any |
+      TypeFlags.Unknown | TypeFlags.NonPrimitive | TypeFlags.IndexedAccess | TypeFlags.Conditional | TypeFlags.Substitution;
+    return !!(type.flags & objectLike);
+  }
+
+  /**
+   * Whether a value hoisted to where the query starts may not be what is passed where
+   * it is read: some binding it reads (or an object it reads from) is assigned to,
+   * anywhere in the scope that declares it, including callbacks that run later.
+   */
+  private isReassigned(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let stale = false;
+    const visit = (node: Ast.Node) => {
+      if (stale) return;
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        // The name in `a.name` is not a reference of its own.
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        const declaration = this.declarationOf(node);
+        if (!declaration || declaration.getSourceFile().fileName !== this.file) return;
+        let scope: Ast.Node = declaration;
+        while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
+        const owner = scope.parent ?? scope;
+        const written = this.writesIn(owner);
+        let chain: Ast.Node = node;
+        while (chain.parent?.kind === k.PropertyAccessExpression && same((chain.parent as Ast.PropertyAccessExpression).expression, chain)) {
+          chain = chain.parent;
+        }
+        const text = this.referenceText(chain);
+        for (const write of written) {
+          if (write === text || text.startsWith(`${write}.`) || write.startsWith(`${text}.`)) stale = true;
+        }
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return stale;
   }
 
   /** The name callers know a slot by, which also names its fragment argument. */
@@ -1337,7 +1407,7 @@ export class ModuleAnalysis {
     return true;
   }
 
-  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed', node: Ast.Node): PassedValue {
+  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written', node: Ast.Node): PassedValue {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
@@ -1348,6 +1418,7 @@ export class ModuleAnalysis {
     if (literal) return literal.value === undefined ? undefined : { kind: 'literal', value: literal.value };
     if (root.kind === 'operation') {
       if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
+      if (this.isReassigned(node)) return this.unknownPassed('written', node);
       const expr = this.text(node);
       return { kind: 'hoist', expr, hint: /^[\w$.]+$/.test(expr) ? expr.split('.').pop() : undefined, timely };
     }
@@ -1516,6 +1587,14 @@ export class ModuleAnalysis {
       const param = fn && this.slotOf(expression, fn);
       if (param) return this.valueArgument(root, param, expression, type);
       const owner = (fn && this.functionName(fn)) ?? 'this function';
+      const reference = this.skipOuter(expression);
+      if (fn && (reference.kind === this.kind.Identifier || reference.kind === this.kind.PropertyAccessExpression) &&
+          same(this.resolve(reference).param?.fn, fn)) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${this.text(expression)}" is a parameter of ${owner}, but ${owner} assigns to it or changes it through an alias, so it may not ` +
+          'hold what the caller passed when the query starts. Read the parameter without changing it, or compute the value in the parent and pass it in.');
+        return undefined;
+      }
       this.report('error', codes.dynamicInFragment, expression,
         `"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
         `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result.`);
