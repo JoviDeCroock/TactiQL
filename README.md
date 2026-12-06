@@ -213,9 +213,10 @@ query TodoPageQuery($status: Status, $limit: Int) {
 }
 ```
 
-Not allowed: function calls (`Number(x)`: convert where the value is made), query data
-(`todo.id` from the same query: start a second query in a child that takes the id), and
-bindings reassigned later. A mutation's arguments must be known when it is sent.
+Not allowed: function calls (`Number(x)`: convert where the value is made; a hook's
+parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from
+the same query: start a second query in a child that takes the id), and bindings
+reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
@@ -230,6 +231,11 @@ export function Limited({ limit }: { limit: string }) {
 
 Arguments and the conditions around a read are computed again where the query starts:
 they are assumed stable and free of effects until the read (see [Assumptions](#assumptions)).
+
+When an argument changes, the query starts again: the component suspends (the nearest
+`<Suspense>` shows its fallback) and a `startPages()` list starts over from its first page.
+With React, keep what is on screen until the new data is in: pass `useDeferredValue(value)`
+(pattern 8) or set the state in `startTransition` (pattern 6). Preact shows the fallback.
 
 ## Patterns
 
@@ -346,13 +352,10 @@ export function Inbox() {
 }
 ```
 
-```graphql
-query InboxQuery { todos_c05b16f7: todos(limit: 5) { id text } }
-```
-
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
-prop), keeps the data on screen and resolves when fresh data is in; it renders next, not in
-the closure that awaited. Lists already refresh after a mutation (pattern 4).
+prop), keeps the data on screen and resolves when fresh data is in, or rejects (the data
+stays). The fresh data shows in the next render: a variable read before the `await` keeps
+its old value. Lists already refresh after a mutation (pattern 4).
 
 **6. Page numbers**: the page is an argument; one page at a time.
 
@@ -396,39 +399,70 @@ export function TodoPages() {
 }
 ```
 
-```graphql
-query TodoPages_TodoPageQuery($after: String) {
-  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor } }
-}
-```
-
-**8. One list loaded page by page**: `startPages()`.
+**8. A filtered list loaded page by page, whose rows run a mutation**: a hook owns the
+`startPages()` feed and takes the filter; the parent hands each row a callback.
 
 ```tsx
-// src/Feed.tsx
-import { refetch, startPages } from './graphql';
-export function Feed() {
-  const feed = startPages(
-    (query, after: string | null = null) => query.todoPages({ first: 10, after }),
-    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+// src/useInbox.ts
+import { startPages, type Status } from './graphql';
+export function useInbox(status: Status | null) {
+  return startPages(
+    // One more than shown: a next page exists only when the extra item came back.
+    (query, offset = 0) => query.todos({ limit: 11, offset, status }),
+    (page, offset) => (page.length > 10 ? offset + 10 : undefined),
   );
-  const items = feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>);
-  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>;
-  return <div><ul>{items}</ul>{more}<button onClick={() => refetch(feed)}>Refresh</button></div>;
+}
+
+// src/InboxRow.tsx
+import type { Todo } from './graphql';
+export function InboxRow({ todo, onToggle }: { todo: Todo; onToggle: (todo: Todo) => void }) {
+  return <li><input type="checkbox" checked={todo.status === 'DONE'} onChange={() => onToggle(todo)} />{todo.text}</li>;
+}
+
+// src/InboxPage.tsx
+import { useDeferredValue, useState } from 'react';
+import { startMutation, type Status, type Todo } from './graphql';
+import { InboxRow } from './InboxRow';
+import { useInbox } from './useInbox';
+export function InboxPage() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const feed = useInbox(useDeferredValue(status)); // the old list stays until the new one is in
+  const mutation = startMutation();
+  const toggle = (todo: Todo) => {
+    const next = todo.status === 'DONE' ? 'OPEN' : 'DONE';
+    void mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: next } });
+  };
+  const rows = feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <InboxRow key={todo.id} todo={todo} onToggle={toggle} />);
+  const filter = <button onClick={() => setStatus(status ? null : 'OPEN')}>{status ? 'All' : 'Open only'}</button>;
+  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>{feed.error ? 'Retry' : 'More'}</button>;
+  return <div>{filter}<ul>{rows}</ul>{more}</div>;
 }
 ```
 
 ```graphql
-query Feed_feedPagesQuery($after: String) {
-  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor hasNextPage } }
+query useInboxPagesQuery($offset: Int, $status: Status) {
+  todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
+fragment InboxRow_todo on Todo { id status text }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the
-first page's), then the next parameter or `undefined`. Offsets: `(query, offset = 0) => ...`,
-`(page, offset) => (page.length === 10 ? offset + 10 : undefined)`. The first page suspends;
-`loadMore()` sets `loading`, then `error`, keeping `pages`. Pages stay current; a mutation
-returning a `Todo` refetches each.
+first page's), then the next parameter or `undefined`. With `page.length === 10` a list of
+exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors:
+`(query, after: string | null = null) => query.todoPages({ first: 10, after })`, then
+`(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined)` (see
+[Pagination](#pagination)).
+
+| `Pages` | |
+|---|---|
+| first page | suspends; its error goes to the error boundary |
+| `loadMore()` | sets `loading`; resolves when the page is in or failed, never rejects; calls while loading share it |
+| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
+| `error` clears | when `loadMore()` or `refetch(feed)` is called |
+| `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
+| a mutation returns a `Todo` | each page refetches; the list changes once all agree |
+| an argument changes | the list starts over from its first page, which suspends |
 
 ### Costs to know
 
@@ -613,9 +647,9 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   passed to a component, is not (NOGQL1066): a child that needs to refresh its parent's
   query takes an `onRefresh` prop. Refetching selects nothing more.
 - The data stays on screen: no Suspense fallback. The promise resolves once fresh data is
-  in, and two refetches at once share one request. The fresh data arrives with the next
-  render, not in the closure that awaited: after `await refetch(query)`, `query` is still
-  the old render's data.
+  in, and two refetches at once share one request. The fresh data shows in the next
+  render; a variable read before the `await` keeps its old value: after
+  `await refetch(query)`, `query` is still the data of the render that called it.
 - When it fails, the promise rejects with urql's `CombinedError` and the last good data
   stays. Only a query's first load throws to an error boundary.
 - A result with errors is a failure, also when it has partial data (a field's resolver
@@ -677,10 +711,11 @@ export function TodoRow({ todo }: { todo: Todo }) {
 import { startPages } from './graphql';
 export function RecentTodos() {
   const feed = startPages(
-    (query, offset = 0) => query.todos({ limit: 10, offset }),
-    (page, offset) => (page.length === 10 ? offset + 10 : undefined),
+    // One more than shown: a next page exists only when the 11th came back.
+    (query, offset = 0) => query.todos({ limit: 11, offset }),
+    (page, offset) => (page.length > 10 ? offset + 10 : undefined),
   );
-  return feed.pages.flat().map((todo) => <p key={todo.id}>{todo.text}</p>);
+  return feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <p key={todo.id}>{todo.text}</p>);
 }
 ```
 
@@ -688,7 +723,7 @@ export function RecentTodos() {
 query AllTodos_feedPagesQuery($after: String) {
   todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id ...TodoRow_todo } } pageInfo { endCursor hasNextPage } }
 }
-query RecentTodos_feedPagesQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $offset) { id text } }
+query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11, offset: $offset) { id text } }
 ```
 
 - The first function reads one page from its query; its second parameter is the page
@@ -821,9 +856,12 @@ inline document under it.
 ```
 nogql init [--agents]            config + codegen; --agents writes the agent guide into AGENTS.md
 nogql codegen                    generate the schema module
-nogql check [files...]           analyze the project, or the given modules and what their queries spread
-nogql print [files|names...]     the documents: variables, their source expressions, included fragments
-nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or which hop was lost
+nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
+                                 operations elsewhere their reads are part of (a hook's query)
+nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
+                                 each fragment as its operations send it
+nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
+                                 --brief: one row per read and operation (line, column, text, kind, operation, path)
 nogql persist [file]             write the persisted operations manifest
 nogql explain [code]             explain a diagnostic and how to fix it
 nogql agents                     print the guide for coding agents
@@ -861,23 +899,33 @@ with errors, 2 for a usage or config problem.
 `related` points at a second place involved (the first of two conflicting spreads, the
 component that needs an argument); `fix` is present only when the fix is certain.
 `print --json` adds `document`, `variables: [{ name, type, expression }]` and
-`fragments: [{ name, file, function, readsFrom? }]` to each operation: who contributes
-to it, down to the function (`readsFrom` names the hook whose query a caller's reads are
-merged into). `why --json` returns a `kind`, the `read`, its `landings` (fragment or
+`fragments: [{ name, file, function, readsFrom?, merged?, into? }]` to each operation: who
+contributes to it, down to the function (`readsFrom` names the hook whose query a caller's
+reads are merged into, `into` the operation or fragment a merged fragment's fields landed
+in). Its `fragments` list each fragment of the modules asked for as written (`document`)
+and as the operations that include it send it (`sent`). `check <files> --json` adds
+`feeds`: operations of other modules that the reads of those files are part of.
+
+`why --json` returns a `kind`, the `read`, its `landings` (fragment or
 operation, type, field, response key and path) and every operation that includes it
 with the fragments `via` which it does:
 
 - `read`: selected. At a call site that passes data to a structural type, the fields
   that type names are landings too, marked `structural`.
-- `untraced`: an error; `untraced` is the hop the compiler could not follow.
+- `untraced`: an error; `untraced` is the hop the compiler could not follow, and
+  `untraced.lost` the expression where the data was lost (a library call, an array
+  method it does not follow, a function), as NOGQL1001 names it.
 - `structural`: a read on a plain object type (`author.name` with
   `author: { name: string }`); `selectedAt` lists the call sites that pass schema data
   in, and the field each one selects.
 - `none`: nothing at the position; `nearest` is the closest read on the line.
 
 Without a column, `why` explains every read on the line, each with the column of its
-name. A position anywhere in a read (or in its arguments: inside `avatar({ size: 24 })`
-means `avatar`) explains that read.
+name; a line without reads lists its `calls` (array methods, functions) and what each
+does with schema data. A position anywhere in a read (or in its arguments: inside
+`avatar({ size: 24 })` means `avatar`) explains that read. `--brief` gives one row per
+read and operation that includes it: `{ line, column, text, kind, operation, path }`,
+with `lost` for an untraced read; agents should start there.
 
 ```
 $ nogql why src/TodoItem.tsx:5

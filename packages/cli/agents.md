@@ -31,9 +31,10 @@ Allowed: literals, props and parameters (of a component or a hook), state, modul
 constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`,
 `filter.status`. `null` or `undefined` for an optional argument is fine.
 
-Not allowed: function calls (`Number(x)`: convert where the value is made), query data
-(`todo.id` from the same query: start a second query in a child that takes the id), and
-bindings reassigned later. A mutation's arguments must be known when it is sent.
+Not allowed: function calls (`Number(x)`: convert where the value is made; a hook's
+parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from
+the same query: start a second query in a child that takes the id), and bindings
+reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
@@ -42,6 +43,11 @@ where the query starts: keep them stable and free of effects until the read (no 
 getters, no proxies). Library calls are assumed not to change their arguments. An argument
 that can throw (`a / b` on bigints, `key in obj`) must be guarded by values known at the start.
 In development, a read throws when such a value differs from what the query was started with.
+
+When an argument changes, the query starts again: the component suspends (the nearest
+`<Suspense>` shows its fallback) and a `startPages()` list starts over from its first page.
+With React, keep what is on screen until the new data is in: pass `useDeferredValue(value)`
+(pattern 8) or set the state in `startTransition` (pattern 6). Preact shows the fallback.
 
 ## Patterns
 
@@ -156,13 +162,10 @@ export function Inbox() {
 }
 ```
 
-```graphql
-query InboxQuery { todos_c05b16f7: todos(limit: 5) { id text } }
-```
-
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
-prop), keeps the data on screen and resolves when fresh data is in; it renders next, not in
-the closure that awaited. Lists already refresh after a mutation (pattern 4).
+prop), keeps the data on screen and resolves when fresh data is in, or rejects (the data
+stays). The fresh data shows in the next render: a variable read before the `await` keeps
+its old value. Lists already refresh after a mutation (pattern 4).
 
 **6. Page numbers**: the page is an argument; one page at a time.
 
@@ -206,39 +209,69 @@ export function TodoPages() {
 }
 ```
 
-```graphql
-query TodoPages_TodoPageQuery($after: String) {
-  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor } }
-}
-```
-
-**8. One list loaded page by page**: `startPages()`.
+**8. A filtered list loaded page by page, whose rows run a mutation**: a hook owns the
+`startPages()` feed and takes the filter; the parent hands each row a callback.
 
 ```tsx
-// src/Feed.tsx
-import { refetch, startPages } from './graphql';
-export function Feed() {
-  const feed = startPages(
-    (query, after: string | null = null) => query.todoPages({ first: 10, after }),
-    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+// src/useInbox.ts
+import { startPages, type Status } from './graphql';
+export function useInbox(status: Status | null) {
+  return startPages(
+    // One more than shown: a next page exists only when the extra item came back.
+    (query, offset = 0) => query.todos({ limit: 11, offset, status }),
+    (page, offset) => (page.length > 10 ? offset + 10 : undefined),
   );
-  const items = feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>);
-  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>;
-  return <div><ul>{items}</ul>{more}<button onClick={() => refetch(feed)}>Refresh</button></div>;
+}
+
+// src/InboxRow.tsx
+import type { Todo } from './graphql';
+export function InboxRow({ todo, onToggle }: { todo: Todo; onToggle: (todo: Todo) => void }) {
+  return <li><input type="checkbox" checked={todo.status === 'DONE'} onChange={() => onToggle(todo)} />{todo.text}</li>;
+}
+
+// src/InboxPage.tsx
+import { useDeferredValue, useState } from 'react';
+import { startMutation, type Status, type Todo } from './graphql';
+import { InboxRow } from './InboxRow';
+import { useInbox } from './useInbox';
+export function InboxPage() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const feed = useInbox(useDeferredValue(status)); // the old list stays until the new one is in
+  const mutation = startMutation();
+  const toggle = (todo: Todo) => {
+    const next = todo.status === 'DONE' ? 'OPEN' : 'DONE';
+    void mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: next } });
+  };
+  const rows = feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <InboxRow key={todo.id} todo={todo} onToggle={toggle} />);
+  const filter = <button onClick={() => setStatus(status ? null : 'OPEN')}>{status ? 'All' : 'Open only'}</button>;
+  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>{feed.error ? 'Retry' : 'More'}</button>;
+  return <div>{filter}<ul>{rows}</ul>{more}</div>;
 }
 ```
 
 ```graphql
-query Feed_feedPagesQuery($after: String) {
-  todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { cursor node { id text } } pageInfo { endCursor hasNextPage } }
+query useInboxPagesQuery($offset: Int, $status: Status) {
+  todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
+fragment InboxRow_todo on Todo { id status text }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the
-first page's), then the next parameter or `undefined`. Offsets: `(query, offset = 0) => ...`,
-`(page, offset) => (page.length === 10 ? offset + 10 : undefined)`. The first page suspends;
-`loadMore()` sets `loading`, then `error`, keeping `pages`. Pages stay current; a mutation
-returning a `Todo` refetches each, and the list changes only once all agree.
+first page's), then the next parameter or `undefined`. With `page.length === 10` a list of
+exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors:
+`(query, after: string | null = null) => query.todoPages({ first: 10, after })`, then
+`(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined)`.
+
+| `Pages` | |
+|---|---|
+| first page | suspends; its error goes to the error boundary |
+| `loadMore()` | sets `loading`; resolves when the page is in or failed, never rejects; calls while loading share it |
+| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
+| `error` clears | when `loadMore()` or `refetch(feed)` is called |
+| `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
+| a mutation returns a `Todo` | each page refetches; the list changes once all agree |
+| an argument changes | the list starts over from its first page, which suspends |
 
 ## Costs to know
 
@@ -262,9 +295,11 @@ returning a `Todo` refetches each, and the list changes only once all agree.
    diagnostic with `"severity": "error"` and run it again. 2: the command or config is wrong.
 2. When a diagnostic has `fix`, apply its `edits` as they are. Otherwise follow `help`, or
    run `nogql explain <code>` for every recipe.
-3. `nogql print <file> --json`: what a component fetches, and which functions contribute.
-4. `nogql why <file>:<line> --json`: every read on a line, with its column, and where it
-   goes. `nogql why <file>:<line>:<column>` explains one read.
+3. `nogql print <file>`: what a component fetches, which functions contribute, and where
+   merged reads landed (`# merges X ... into Y`).
+4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind,
+   operation and response path; an untraced read's `lost` is where the data was lost. Without
+   `--brief`, the fragments and paths in full; `<file>:<line>:<column>` explains one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not
    see: find the cast or `any` around it and type the value with the generated types.
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
@@ -275,12 +310,14 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 `durationMs`, and what is listed below) and nothing on stderr unless it failed (exit code 2).
 
 ```
-check [files...]           operations: [{ name, kind, id, file }]
+check [files...]           operations: [{ name, kind, id, file }], feeds (with files: other modules' operations their reads are in)
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
-                             fragments: [{ name, file, function, readsFrom? }] }], fragments: [{ name, on, file, document, mergedInto? }]
+                             fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
+                           fragments: [{ name, on, file, document (as written), sent: [{ document, operations }], into? }]
 why <file>:<line>[:<col>]  kind, read: { field, text, range }, landings: [{ root, on, field, key, path, structural? }],
                            operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?
-                           (without <col>: file, line, reads: [{ line, column, kind, ... }])
+                           (without <col>: file, line, reads: [{ line, column, kind, ... }], calls? on a line without reads)
+                           --brief: reads: [{ line, column, text, kind, operation, path, lost? }]
 explain [code]             codes: [{ code, title, explanation, recipes }]
 codegen | persist | init
 ```

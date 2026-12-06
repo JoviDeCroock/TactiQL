@@ -160,7 +160,10 @@ function compile({ files }: Pick<Snippets, 'files'>) {
   const tsc = run(dir, join(example, 'node_modules', '.bin', 'tsc'), '-p', '.');
   const printed = new Map<string, string>();
   for (const operation of print.operations) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
-  for (const fragment of print.fragments) for (const [name, text] of definitions(fragment.document)) printed.set(name, text);
+  // A fragment as its operations send it (what callbacks read merged in), or as written when none includes it.
+  for (const fragment of print.fragments) {
+    for (const [name, text] of definitions(fragment.sent[0]?.document ?? fragment.document)) printed.set(name, text);
+  }
   return { check, printed, tsc };
 }
 
