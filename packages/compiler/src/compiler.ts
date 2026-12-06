@@ -6,7 +6,6 @@ import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
   same,
-  VERIFY_BINDING,
   type AnalysisHost,
   type Binders,
   type Consumer,
@@ -22,7 +21,7 @@ import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields } from './optimistic.ts';
-import { artifactBinding, type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
+import { type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
 import { verifyInfo } from './verify.ts';
@@ -698,12 +697,10 @@ export class Compiler implements AnalysisHost {
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
-      declarations += `const ${artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
+      declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
-    if (verify && analysis.verifies) {
-      declarations = `import { verifyArguments as ${VERIFY_BINDING} } from ${JSON.stringify(this.config.runtime)};` + declarations;
-    }
+    if (verify) declarations = analysis.verifyDeclarations(this.config.runtime) + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);

@@ -78,10 +78,12 @@ export interface Edit {
 }
 
 /**
- * The name compiled modules call the runtime's `verifyArguments` by, in development
- * builds: see `ModuleAnalysis.rewrites`.
+ * The names compiled code introduces, before `ModuleAnalysis.binding` makes them unique
+ * in the module: the runtime's `verifyArguments` in development builds, and the
+ * variable that holds the receiver of a checked read (see `verifyEdit`).
  */
-export const VERIFY_BINDING = '$nogqlVerify';
+const VERIFY_BINDING = '$nogqlVerify';
+const RECEIVER_BINDING = '$nogqlReceiver';
 
 /**
  * A field read with arguments whose values are hoisted into variables. In development
@@ -730,6 +732,10 @@ export class ModuleAnalysis {
   private nextBound = new Set<PagesMeta>();
   private aliasEdits = new Map<string, Edit>();
   private checkedReads = new Map<string, CheckedRead>();
+  /** Names the transform introduces, made unique in this module (see `binding`). */
+  private bindings = new Map<string, string>();
+  /** Whether the last `rewrites(..., true)` holds a receiver in `RECEIVER_BINDING`. */
+  private holdsReceiver = false;
   private reported = new Set<string>();
   private functions: FnNode[] = [];
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
@@ -898,7 +904,7 @@ export class ModuleAnalysis {
     const receiver = this.types.get(keyOf(access.expression));
     if (!receiver) return undefined;
     let root: Ast.Node = access;
-    while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression || root.kind === k.ParenthesizedExpression || root.kind === k.NonNullExpression) {
+    while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression || this.isWrapper(root)) {
       root = (root as Ast.PropertyAccessExpression).expression;
     }
     // Off a call nothing is a reference; otherwise every use of the path counts.
@@ -1051,7 +1057,7 @@ export class ModuleAnalysis {
       if (outside.includes(parent.kind)) return undefined;
     }
     let outer = node;
-    while (outer.parent && (outer.parent.kind === k.ParenthesizedExpression || outer.parent.kind === k.NonNullExpression)) outer = outer.parent;
+    while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
     const at = outer.parent!;
     const is = (child: Ast.Node | undefined) => child === outer;
     switch (at.kind) {
@@ -1059,7 +1065,7 @@ export class ModuleAnalysis {
       case k.ElementAccessExpression: {
         if (!is((at as Ast.PropertyAccessExpression).expression)) return 'any';
         let call = at;
-        while (call.parent && (call.parent.kind === k.ParenthesizedExpression || call.parent.kind === k.NonNullExpression)) call = call.parent;
+        while (call.parent && this.isWrapper(call.parent)) call = call.parent;
         const callee = call.parent && (call.parent.kind === k.CallExpression || call.parent.kind === k.TaggedTemplateExpression) &&
           (call.parent as Ast.CallExpression).expression === call;
         return callee ? 'calls' : 'none';
@@ -1156,7 +1162,7 @@ export class ModuleAnalysis {
       case k.CallExpression: {
         // A field with arguments, called: `user.avatar({ size: 24 })`.
         let callee = (node as Ast.CallExpression).expression;
-        while (callee.kind === k.ParenthesizedExpression || callee.kind === k.NonNullExpression) callee = (callee as Ast.ParenthesizedExpression).expression;
+        while (this.isWrapper(callee)) callee = (callee as Ast.ParenthesizedExpression).expression;
         return this.primitiveField(callee, true);
       }
       case k.PropertyAccessExpression:
@@ -1246,6 +1252,13 @@ export class ModuleAnalysis {
   // Syntax helpers
   // ---------------------------------------------------------------------------
 
+  /** Parentheses, `!`, `as`, `satisfies` and `<T>`: nothing at runtime but the expression inside (see `skipOuter`). */
+  private isWrapper(node: Ast.Node): boolean {
+    const k = this.kind;
+    return node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.AsExpression ||
+      node.kind === k.SatisfiesExpression || node.kind === k.TypeAssertionExpression;
+  }
+
   private skipOuter(node: Ast.Node): Ast.Node {
     const k = this.kind;
     for (;;) {
@@ -1298,7 +1311,7 @@ export class ModuleAnalysis {
   private callOf(access: Ast.Node): Ast.CallExpression | undefined {
     let node = access;
     let parent = node.parent;
-    while (parent && (parent.kind === this.kind.ParenthesizedExpression || parent.kind === this.kind.NonNullExpression)) {
+    while (parent && this.isWrapper(parent)) {
       node = parent;
       parent = node.parent;
     }
@@ -2321,7 +2334,7 @@ export class ModuleAnalysis {
     // `executor?.field(...)` keeps its chain: when the executor is absent, nothing runs.
     const callee = call.expression.kind === this.kind.NonNullExpression ? (call.expression as Ast.NonNullExpression).expression : call.expression;
     const optional = !!(callee as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).questionDotToken;
-    const head = `${source(receiver)}${optional ? '?.' : ''}(${artifactBinding(operation)}, ${JSON.stringify(field.name)}`;
+    const head = `${source(receiver)}${optional ? '?.' : ''}(${this.artifactBinding(operation)}, ${JSON.stringify(field.name)}`;
     const first = call.arguments[0];
     if (!first) return [{ start, end: call.end, text: `${head}${variables ? `, ${variables}` : ''})` }];
     const firstStart = first.getStart(this.sourceFile);
@@ -2472,9 +2485,9 @@ export class ModuleAnalysis {
     if (!pages?.meta.param) return undefined;
     const own = pages.role === 0 ? pages.meta.param : pages.meta.next.parameters[1];
     if (!own || !same(own, parameter)) return undefined;
-    if (own.name.kind === k.Identifier) return PAGE_PARAM;
+    if (own.name.kind === k.Identifier) return this.binding(PAGE_PARAM);
     if (pages.role === 1) this.nextBound.add(pages.meta);
-    return `${pages.role === 0 ? '$nogql_p_' : '$nogql_n_'}${(identifier as Ast.Identifier).text}`;
+    return this.binding(`${pages.role === 0 ? '$nogql_p_' : '$nogql_n_'}${(identifier as Ast.Identifier).text}`);
   }
 
   /** Edits that rename the names a page parameter binds within a range (see `pageParamText`). */
@@ -3602,7 +3615,7 @@ export class ModuleAnalysis {
     // An async function's writes after its first `await` happen when it resumes, unless
     // the caller waits for it right here.
     let awaited: Ast.Node = call;
-    while (awaited.parent && (awaited.parent.kind === k.ParenthesizedExpression || awaited.parent.kind === k.NonNullExpression)) awaited = awaited.parent;
+    while (awaited.parent && this.isWrapper(awaited.parent)) awaited = awaited.parent;
     const waits = awaited.parent?.kind === k.AwaitExpression;
     for (const fn of callees) {
       const writes = this.host.functionWritesFor(fn);
@@ -4022,7 +4035,7 @@ export class ModuleAnalysis {
           if (!outer || !within(outer, expression)) break;
           const isBase = (outer.kind === k.PropertyAccessExpression || outer.kind === k.ElementAccessExpression) &&
             same((outer as Ast.PropertyAccessExpression).expression, chain);
-          if (!isBase && !(outer.kind === k.ParenthesizedExpression || outer.kind === k.NonNullExpression)) break;
+          if (!isBase && !this.isWrapper(outer)) break;
           chain = outer;
         }
         out.push(chain);
@@ -8401,59 +8414,118 @@ export class ModuleAnalysis {
    * linked, since linking adds those that fragment arguments need.
    */
   rewrites(variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables, verify = false): Edit[] {
-    const checks = verify ? this.verifyEdits() : undefined;
-    const edits: Edit[] = checks ? [...this.edits.filter((edit) => !checks.replaced.has(edit)), ...checks.edits] : [...this.edits];
+    const checked = verify ? this.checked() : [];
+    const replaced = new Set(checked.flatMap((read) => {
+      const id = keyOf(read.access);
+      return [this.aliasEdits.get(id), this.aliasEdits.get(`${id}:call`), this.aliasEdits.get(`${id}:close`)];
+    }));
+    const edits: Edit[] = this.edits.filter((edit) => !replaced.has(edit));
     for (const operation of this.operations) {
       if (operation.operation === 'query') edits.push(this.queryEdit(operation, variablesOf(operation)));
     }
-    // Inner calls first, so that an outer call's text includes theirs.
-    const executors = this.operations
-      .filter((operation) => operation.operation !== 'query')
-      .sort((a, b) => a.end - a.start - (b.end - b.start));
-    for (const operation of executors) edits.push(...this.executorEdits(operation, edits, variablesOf(operation)));
+    // Executor calls and checked reads take the text of what they contain: inner ones
+    // first, so that an outer one's text includes theirs, checks included.
+    this.holdsReceiver = false;
+    const composite = [
+      ...this.operations
+        .filter((operation) => operation.operation !== 'query')
+        .map((operation) => ({ size: operation.end - operation.start, apply: () => this.executorEdits(operation, edits, variablesOf(operation)) })),
+      ...checked.map((read) => ({ size: read.call.end - read.call.getStart(this.sourceFile), apply: () => [this.verifyEdit(read, edits)] })),
+    ].sort((a, b) => a.size - b.size);
+    for (const { apply } of composite) edits.push(...apply());
     return outermost(edits);
   }
 
-  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `VERIFY_BINDING`). */
+  /** The reads `rewrites(..., true)` checks: those with hoisted arguments that compile to a response key. */
+  private checked(): CheckedRead[] {
+    return [...this.checkedReads.values()].filter((read) => this.aliasEdits.has(keyOf(read.access)));
+  }
+
+  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `verifyEdit`). */
   get verifies(): boolean {
-    return this.checkedReads.size > 0;
+    return this.checked().length > 0;
+  }
+
+  /** What compiled code that `rewrites(..., true)` returned declares at the top of the module. */
+  verifyDeclarations(runtime: string): string {
+    if (!this.verifies) return '';
+    const imported = `import { verifyArguments as ${this.binding(VERIFY_BINDING)} } from ${JSON.stringify(runtime)};`;
+    return this.holdsReceiver ? `${imported}let ${this.binding(RECEIVER_BINDING)};` : imported;
   }
 
   /**
-   * The development check of hoisted arguments: `q.todos({ limit: p.n })` compiles to
-   * `q[$nogqlVerify("todos_ab12cd34", roots, paths, { limit: p.n })]` instead of
-   * `q.todos_ab12cd34`. The argument object is evaluated where the source evaluates it,
-   * after the receiver and only when an optional chain gets that far, and the runtime
-   * compares its values with the variables the operation was started with as the
-   * guarded receiver reads the key. A callee in parentheses keeps the plain read.
+   * A name compiled code introduces (`$nogqlVerify`, an artifact, a page parameter),
+   * unique in this module: the name itself, or with a `$1`, `$2` suffix when the source
+   * uses it (as a parameter, a declaration, anywhere), so it is never shadowed and never
+   * declared twice.
    */
-  private verifyEdits(): { edits: Edit[]; replaced: Set<Edit> } {
+  binding(base: string): string {
+    let name = this.bindings.get(base);
+    if (name) return name;
+    const taken = new Set(this.bindings.values());
+    const used = (candidate: string) =>
+      taken.has(candidate) || new RegExp(`(?<![\\w$])${candidate.replace(/\$/g, '\\$')}(?![\\w$])`).test(this.sourceFile.text);
+    name = base;
+    for (let index = 1; used(name); index++) name = `${base}$${index}`;
+    this.bindings.set(base, name);
+    return name;
+  }
+
+  /** The binding compiled code declares for an operation's artifact. */
+  artifactBinding(operation: OperationIR): string {
+    return this.binding(artifactBinding(operation));
+  }
+
+  /**
+   * The development check of a read whose arguments hoist values: `q.todos({ limit: p.n })`
+   * compiles to `q[$nogqlVerify(q, "todos_ab12cd34", roots, paths, { limit: p.n })]`
+   * instead of `q.todos_ab12cd34`. The argument object is evaluated where the source
+   * evaluates it, after the receiver and only when an optional chain gets that far, and
+   * the runtime compares its values with the variables the operation was started with,
+   * on the receiver itself: the check belongs to this read and no other. A receiver that
+   * is not a plain name is evaluated once, into `$nogqlReceiver`:
+   * `($nogqlReceiver = q.todo({ id }))[$nogqlVerify($nogqlReceiver, ...)]`. Parentheses
+   * and type assertions around the callee (`(q.todos as T)(...)`) only go away.
+   */
+  private verifyEdit(read: CheckedRead, inner: readonly Edit[]): Edit {
     const k = this.kind;
-    const edits: Edit[] = [];
-    const replaced = new Set<Edit>();
-    for (const [id, read] of this.checkedReads) {
-      const plain = [this.aliasEdits.get(id), this.aliasEdits.get(`${id}:call`), this.aliasEdits.get(`${id}:close`)].filter((edit) => !!edit);
-      if (!this.aliasEdits.has(id)) continue;
-      const { access, call, key } = read;
-      let callee: Ast.Node = call.expression;
-      while (callee.kind === k.NonNullExpression) callee = (callee as Ast.NonNullExpression).expression;
-      if (!same(callee, access)) continue;
-      const first = call.arguments[0];
-      const args = first ? this.textWithEdits(first.getStart(this.sourceFile), first.end, this.edits) : 'undefined';
-      const check = `${VERIFY_BINDING}(${JSON.stringify(key)}, ${JSON.stringify([...read.roots].sort())}, ${JSON.stringify(read.paths)}, ${args})`;
-      const chain = (access as Ast.PropertyAccessExpression).questionDotToken ? '?.' : '';
-      let index = check;
-      if (access.kind === k.ElementAccessExpression) {
-        const argument = (access as Ast.ElementAccessExpression).argumentExpression;
-        // A key with effects still runs first, as in the source.
-        if (!this.isPure(argument)) index = `(${this.textWithEdits(argument.getStart(this.sourceFile), argument.end, this.edits)}, ${check})`;
-      } else if (access.kind !== k.PropertyAccessExpression) {
-        continue;
-      }
-      for (const edit of plain) replaced.add(edit);
-      edits.push({ start: (access as Ast.PropertyAccessExpression).expression.end, end: call.end, text: `${chain}[${index}]` });
+    const { access, call, key } = read;
+    const text = (node: Ast.Node) => this.textWithEdits(node.getStart(this.sourceFile), node.end, inner);
+    const receiver = (access as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).expression;
+    const plain = this.skipOuter(receiver);
+    const named = plain.kind === k.Identifier || plain.kind === k.ThisKeyword;
+    const held = named ? this.text(plain) : this.binding(RECEIVER_BINDING);
+    const first = call.arguments[0];
+    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify([...read.roots].sort())}, ${JSON.stringify(read.paths)}, ${first ? text(first) : 'undefined'})`;
+    let index = check;
+    if (access.kind === k.ElementAccessExpression) {
+      const argument = (access as Ast.ElementAccessExpression).argumentExpression;
+      // A key with effects still runs first, as in the source.
+      if (!this.isPure(argument)) index = `(${text(argument)}, ${check})`;
     }
-    return { edits, replaced };
+    const optional = !!(access as Ast.PropertyAccessExpression).questionDotToken;
+    if (named && same(call.expression, access)) {
+      return { start: receiver.end, end: call.end, text: `${optional ? '?.' : ''}[${index}]` };
+    }
+    const start = call.expression.getStart(this.sourceFile);
+    if (named) return { start, end: call.end, text: `${text(receiver)}${optional ? '?.' : ''}[${index}]` };
+    // In parentheses the receiver ends an optional chain it is part of (`a?.b.todos()`):
+    // `?.` carries the short circuit on to the rest of the chain.
+    this.holdsReceiver = true;
+    const chained = optional || this.inOptionalChain(receiver);
+    return { start, end: call.end, text: `(${held} = ${text(receiver)})${chained ? '?.' : ''}[${index}]` };
+  }
+
+  /** Whether an expression is part of an optional chain: `a?.b`, `a?.b.c!`, `a?.()`. */
+  private inOptionalChain(expression: Ast.Node): boolean {
+    const k = this.kind;
+    for (let node = expression; ; ) {
+      if (node.kind === k.NonNullExpression) node = (node as Ast.NonNullExpression).expression;
+      else if (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.CallExpression) {
+        if ((node as Ast.PropertyAccessExpression).questionDotToken) return true;
+        node = (node as Ast.PropertyAccessExpression).expression;
+      } else return false;
+    }
   }
 
   /**
@@ -8465,13 +8537,14 @@ export class ModuleAnalysis {
    */
   private queryEdit(operation: OperationIR, variables: readonly VariableDef[]): Edit {
     const meta = this.operationMeta.get(operation)!;
-    const binding = artifactBinding(operation);
+    const binding = this.artifactBinding(operation);
+    const paramName = this.binding(PAGE_PARAM);
     const object = variables.length ? `{ ${variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }` : undefined;
     const next = meta.pages ? meta.call.arguments[0] : meta.options;
     if (!next) return { start: operation.argsStart, end: operation.end, text: `(${binding}${object ? `, ${object}` : ''})` };
     let text = object ?? 'undefined';
     if (meta.pages) {
-      // The page parameter is `$nogql_param` here, and the names it binds are renamed
+      // The page parameter is `$nogql_param` here (or a fresh name, see `binding`), and the names it binds are renamed
       // (see `pageParamText`), so the values the component captures keep their names.
       const param = meta.pages.param;
       const entries = object ?? '{}';
@@ -8479,17 +8552,17 @@ export class ModuleAnalysis {
       const bind = (parameter: Ast.ParameterDeclaration) => {
         const pattern = parameter.name;
         const renamed = this.textWithEdits(pattern.getStart(this.sourceFile), pattern.end, this.pageParamEdits(pattern));
-        bindings.push(`const ${renamed} = ${PAGE_PARAM};`);
+        bindings.push(`const ${renamed} = ${paramName};`);
       };
       if (param && param.name.kind !== this.kind.Identifier) bind(param);
       const nextParam = meta.pages.next.parameters[1];
       if (nextParam && this.nextBound.has(meta.pages)) bind(nextParam);
       if (!param) text = `() => [${entries}, undefined]`;
       else {
-        const head = `${PAGE_PARAM}${this.sourceFile.text.slice(param.name.end, param.end)}`;
+        const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}`;
         text = bindings.length
-          ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${PAGE_PARAM}]; }`
-          : `(${head}) => [${entries}, ${PAGE_PARAM}]`;
+          ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${paramName}]; }`
+          : `(${head}) => [${entries}, ${paramName}]`;
       }
     }
     return { start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` };

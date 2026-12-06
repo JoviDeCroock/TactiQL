@@ -118,20 +118,34 @@ function wrap(value: unknown, origin: Origin): unknown {
 
 const HANDLER: ProxyHandler<object> = {
   get(target, key, receiver) {
-    // A check `verifyArguments` left for this very read: nothing runs in between.
-    const check = pending;
-    pending = undefined;
     const value = Reflect.get(target, key, receiver);
     if (typeof key !== 'string') return value;
     if (value === undefined && !(key in target) && !isProbe(key)) throw new Error(message(key, origins.get(target)!));
     const origin = origins.get(target)!;
-    if (check && check.key === key) verify(check, origin);
     // A frozen property must be returned as it is (a proxy invariant).
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
     if (!descriptor || (descriptor.configurable === false && descriptor.writable === false)) return value;
     return wrap(value, { run: origin.run, path: [...origin.path, key] });
   },
 };
+
+/**
+ * Compiled code of development builds reads a field whose arguments were hoisted as
+ * `receiver[verifyArguments(receiver, key, roots, paths, args)]`, with the receiver
+ * evaluated once: `args` is the argument object the source computes at the read,
+ * `paths` pairs a path into it with the variable sent for it, and `roots` names the
+ * operations and fragments the read selects in. When the receiver is guarded data, its
+ * values are compared here with those the operation was started with, and a difference
+ * throws: the response belongs to other arguments. The check belongs to this one read
+ * and nothing is left behind for another. A receiver the guard does not wrap (a copy of
+ * the data), production, and `setRuntimeGuard(false)` make it a plain read of the key.
+ */
+export function verifyArguments(receiver: unknown, key: string, roots: readonly string[], paths: readonly string[], args: unknown): string {
+  if (process.env.NODE_ENV === 'production' || !enabled) return key;
+  const target = typeof receiver === 'object' && receiver !== null ? guarded.get(receiver) : undefined;
+  if (target) verify({ key, roots, paths, args }, origins.get(target)!);
+  return key;
+}
 
 interface Check {
   key: string;
@@ -140,39 +154,32 @@ interface Check {
   args: unknown;
 }
 
-let pending: Check | undefined;
-
 /**
- * Compiled code of development builds reads a field whose arguments were hoisted as
- * `data[verifyArguments(key, roots, paths, args)]`: `args` is the argument object the
- * source computes at the read, `paths` pairs a path into it with the variable sent for
- * it, and `roots` names the operations and fragments the read selects in. The guarded
- * `data` reads the key right after this returns, and throws when a value differs from
- * the one the operation was started with: the response belongs to other arguments.
- * Without the guard (production, `setRuntimeGuard(false)`, unguarded data) it is a
- * plain read of the key.
+ * Equal as variables: the same primitive, or plain objects and arrays with equal entries
+ * (undefined ones left out). Numbers compare as they are sent: `-0` is `0` in JSON, and
+ * `NaN` is the same `NaN`.
  */
-export function verifyArguments(key: string, roots: readonly string[], paths: readonly string[], args: unknown): string {
-  if (process.env.NODE_ENV === 'production' || !enabled) return key;
-  // A receiver that is not guarded (a copy of the data) leaves the check unclaimed: the
-  // next guarded read of any key drops it, and so does the end of this task.
-  const check: Check = { key, roots, paths, args };
-  pending = check;
-  queueMicrotask(() => {
-    if (pending === check) pending = undefined;
-  });
-  return key;
-}
-
-/** Equal as variables: the same primitive, or plain objects and arrays with equal entries (undefined ones left out). */
 function sameValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
+  if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true;
   if (!isPlain(a) || !isPlain(b) || Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a) && a.length !== (b as unknown[]).length) return false;
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
   for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) if (!sameValue(left[key], right[key])) return false;
   return true;
+}
+
+/**
+ * What an operation was started with: plain objects and arrays copied, so that a value
+ * changed in place afterwards (`filter.done = true`) is compared with what was sent,
+ * not with itself.
+ */
+function snapshot(value: unknown): unknown {
+  if (!isPlain(value)) return value;
+  if (Array.isArray(value)) return value.map(snapshot);
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) copy[key] = snapshot((value as Record<string, unknown>)[key]);
+  return copy;
 }
 
 function isPlain(value: unknown): value is object {
@@ -183,17 +190,20 @@ function isPlain(value: unknown): value is object {
 
 function verify(check: Check, origin: Origin): void {
   const { artifact, variables } = origin.run;
+  const defaults = artifact.verify?.defaults;
+  // A variable left out (or undefined) is the default of its definition in the document.
+  const sentValue = (name: string) => (variables?.[name] === undefined ? defaults?.[name] : variables[name]);
   for (let index = 0; index < check.paths.length; index += 2) {
     const path = check.paths[index]!;
     const name = check.paths[index + 1]!;
     let expected: { value: unknown; variable: string | undefined } | undefined;
     for (const root of check.roots) {
       if (root === artifact.name) {
-        if (variables && Object.hasOwn(variables, name)) expected = { value: variables[name], variable: name };
+        if ((variables && Object.hasOwn(variables, name)) || (defaults && Object.hasOwn(defaults, name))) expected = { value: sentValue(name), variable: name };
       } else {
         // A fragment argument: the value or variable the operation binds it to, when it binds one.
         const bound = artifact.verify?.fragments?.[root]?.[name];
-        if (bound) expected = 'variable' in bound ? { value: variables?.[bound.variable], variable: bound.variable } : { value: bound.value, variable: undefined };
+        if (bound) expected = 'variable' in bound ? { value: sentValue(bound.variable), variable: bound.variable } : { value: bound.value, variable: undefined };
       }
       if (expected) break;
     }
@@ -211,6 +221,15 @@ function verify(check: Check, origin: Origin): void {
         'or read the field in a child component that receives the value as a prop and starts its own query.',
     );
   }
+}
+
+/**
+ * The variables an operation is sent with, as the guard compares them later: a copy in
+ * development, taken when the operation starts (see `guardData`).
+ */
+export function sentVariables<T extends Readonly<Record<string, unknown>> | undefined>(variables: T): T {
+  if (process.env.NODE_ENV === 'production' || !enabled) return variables;
+  return snapshot(variables) as T;
 }
 
 /**
@@ -232,10 +251,11 @@ export function unguarded<T>(value: T): T {
 
 /**
  * Wraps response data in development; returns it as it is in production or when turned
- * off. `variables` are those the operation was started with, for `verifyArguments`.
+ * off. `variables` are those the operation was started with, for `verifyArguments`; they
+ * are copied here, so the caller hands them over when the operation starts.
  */
 export function guardData<T>(data: T, artifact: OperationArtifact, variables?: Readonly<Record<string, unknown>>): T {
   if (process.env.NODE_ENV === 'production' || !enabled) return data;
   installCloneSupport((value) => guarded.get(value));
-  return wrap(data, { run: { artifact, variables }, path: [] }) as T;
+  return wrap(data, { run: { artifact, variables: variables && (snapshot(variables) as Record<string, unknown>) }, path: [] }) as T;
 }

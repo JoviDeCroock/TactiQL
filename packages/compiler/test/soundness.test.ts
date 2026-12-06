@@ -122,13 +122,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       }
       return { pages, hasMore: false, loading: false, error: undefined, loadMore: async () => {} };
     };
+    // The check is imported under a name the module does not use otherwise.
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
     const source = stripTypeScriptTypes(
       code!
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
-        .replace(/import \{ verifyArguments as \$nogqlVerify \} from "[^"]*";/, '')
+        .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', '$nogqlVerify', `${source}\nreturn { ${fn} };`);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, `${source}\nreturn { ${fn} };`);
     const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments)[fn](...args);
     return { value, sent };
   };
@@ -242,9 +244,52 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('verify.ts', 'WrittenBefore', { n: 1 })).value).toBe(2);
     // Without the option the compiled read is the plain key, and the documents are the same.
     expect(compile('verify.ts').code).not.toContain('$nogqlVerify(');
-    expect(compile('verify.ts', true).code).toContain('q[$nogqlVerify("todos_');
+    expect(compile('verify.ts', true).code).toContain('q[$nogqlVerify(q, "todos_');
     expect(compile('verify.ts', true).operations.map((operation) => [operation.id, operation.document]))
       .toEqual(compile('verify.ts').operations.map((operation) => [operation.id, operation.document]));
+  });
+
+  it('checks each read with hoisted arguments against its own data, however it is written, and nothing else', async () => {
+    const touch = (o: Record<string, unknown>) => {
+      for (const key of Object.keys(o)) if (typeof o[key] === 'number') o[key] = (o[key] as number) + 1;
+    };
+    const stale = /the value changed after that/;
+    // A copy is not checked and leaves nothing behind for the next read of another result.
+    expect((await run('verifyExact.ts', 'CopyThenParenthesized', 1, 2)).value).toEqual([1, 2]);
+    expect((await run('verifyExact.ts', 'HookCopyThenParenthesized', 1, 2)).value).toEqual([1, 2]);
+    // Parentheses, `as`, `satisfies`, `!` and `<T>` around the callee: compiled and checked like a plain call.
+    for (const form of [0, 1, 2, 3, 4]) {
+      expect([form, (await run('verifyExact.ts', 'Wrapped', { n: 1 }, () => {}, form)).value]).toEqual([form, 1]);
+      await expect(run('verifyExact.ts', 'Wrapped', { n: 1 }, touch, form)).rejects.toThrow(stale);
+    }
+    // A receiver that is not a name runs once, and keeps the short circuit of its optional chain.
+    expect((await run('verifyExact.ts', 'Receivers', { id: null, first: 1 }, () => {})).value).toEqual([1, 1, null]);
+    expect((await run('verifyExact.ts', 'Receivers', { id: '1', first: 1 }, () => {})).value).toEqual([1, 1, 1]);
+    await expect(run('verifyExact.ts', 'Receivers', { id: null, first: 1 }, touch)).rejects.toThrow(stale);
+    // A read inside another read's computed key or callback keeps its check.
+    expect((await run('verifyExact.ts', 'NestedKey', { n: 1, m: 2 }, () => {}, [])).value).toBe(1);
+    await expect(run('verifyExact.ts', 'NestedKey', { n: 1, m: 2 }, (o: { n: number }) => void o.n++, [])).rejects.toThrow(
+      'with limit = 2, but verifyExact_NestedKeyQuery was started with $limit_2 = 1 for it',
+    );
+    await expect(run('verifyExact.ts', 'NestedCallback', { n: 1 }, touch)).rejects.toThrow(stale);
+    // An input object changed in place is compared with what was sent.
+    expect((await run('verifyExact.ts', 'InPlace', { done: false }, () => {})).value).toBe(3);
+    await expect(run('verifyExact.ts', 'InPlace', { done: false }, (filter: { done: boolean }) => void (filter.done = true))).rejects.toThrow(
+      'with filter = {"done":true}, but verifyExact_InPlaceQuery was started with $filter = {"done":false} for it',
+    );
+    // Values as they are sent.
+    expect((await run('verifyExact.ts', 'NegativeZero')).value).toBe(0);
+    expect((await run('verifyExact.ts', 'VariableDefault', {})).value).toBe(2);
+    expect((await run('verifyExact.ts', 'VariableDefault', { n: null })).value).toBe(2);
+    expect((await run('verifyExact.ts', 'VariableDefault', { n: 1 })).value).toBe(1);
+    // Names the transform introduces never meet the source's.
+    expect((await run('verifyExact.ts', 'Shadowed', 1, () => 'four', 10)).value).toBe(15);
+    expect((await run('verifyNames.ts', 'Collides')).value).toBe(1 + 40 + 1 + 1 + 8);
+    expect((await run('verifyNames.ts', 'Paged')).value).toEqual(['todo 1', 'todo 2', 'todo 3', '1']);
+    const names = compile('verifyNames.ts', true).code!;
+    expect(names).toContain('import { verifyArguments as $nogqlVerify$1 }');
+    expect(names).toContain('let $nogqlReceiver$1;const $nogql_verifyNames_CollidesQuery$1 = ');
+    expect(names).toContain('($nogql_param$1: string | null = null) => [{ after: $nogql_param$1 }, $nogql_param$1]');
   });
 
   it('rejects every stale argument of the last review, which the development check caught before', async () => {

@@ -12,7 +12,7 @@ import type { OperationArtifact, Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { createServer, until, type Bindings, type View } from './scenarios.ts';
 
-type Verify = (key: string, roots: readonly string[], paths: readonly string[], args: unknown) => string;
+type Verify = (receiver: unknown, key: string, roots: readonly string[], paths: readonly string[], args: unknown) => string;
 
 interface Todo {
   id: string;
@@ -76,7 +76,7 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
   function Changing(props: { settings: { limit: number }; change: (settings: { limit: number }) => void }) {
     const query = startQuery(todosQuery, { limit: props.settings.limit });
     props.change(props.settings);
-    const todos = query[verify('todos_10fafee0', ['TodosQuery'], ['limit', 'limit'], { limit: props.settings.limit })] as Todo[];
+    const todos = query[verify(query, 'todos_10fafee0', ['TodosQuery'], ['limit', 'limit'], { limit: props.settings.limit })] as Todo[];
     return h('p', null, todos.map((todo) => todo.text).join(','));
   }
 
@@ -127,7 +127,7 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
         (after = null) => [{ first: 2, after, prefix: props.prefix }, after],
         (query, after) =>
           (query as Record<string, Connection>)[
-            verify('todoPages_0c2d9e1a', ['FeedQuery'], ['first', 'first', 'after', 'after', 'prefix', 'prefix'], { first: 2, after, prefix: props.prefix })
+            verify(query, 'todoPages_0c2d9e1a', ['FeedQuery'], ['first', 'first', 'after', 'after', 'prefix', 'prefix'], { first: 2, after, prefix: props.prefix })
           ],
         (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
       );

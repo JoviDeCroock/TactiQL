@@ -2,8 +2,8 @@
  * What the artifact of a development build carries for the runtime's checks (the
  * `verify` option of the transform): how the operation binds each fragment's
  * arguments, so a read inside a fragment component can be compared with the value the
- * operation was started with, and which response keys are selected only under a
- * condition, so the guard can say why such a field is missing.
+ * operation was started with, the defaults of its variables, and which response keys
+ * are selected only under a condition, so the guard can say why such a field is missing.
  */
 import {
   Kind,
@@ -18,6 +18,7 @@ import type { ArgValue } from './ir.ts';
 
 export interface VerifyInfo {
   fragments?: Record<string, Record<string, { variable: string } | { value: unknown }>>;
+  defaults?: Record<string, unknown>;
   conditions?: Record<string, string[]>;
 }
 
@@ -65,6 +66,15 @@ export function verifyInfo(document: string, bindings: ReadonlyMap<string, Reado
   // A field is selected under a condition when it, or an inline fragment or fragment
   // spread between it and its parent field, has one.
   const ast = parse(document, { noLocation: true });
+  // A variable left out takes the default of its definition (`$n: Int = 2`, from a fragment argument's default).
+  const defaults: Record<string, unknown> = {};
+  for (const definition of ast.definitions) {
+    if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
+    for (const variable of definition.variableDefinitions ?? []) {
+      if (variable.defaultValue) defaults[variable.variable.name.value] = valueFromASTUntyped(variable.defaultValue);
+    }
+  }
+  if (Object.keys(defaults).length) info.defaults = defaults;
   const definitions = new Map<string, FragmentDefinitionNode>();
   for (const definition of ast.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) definitions.set(definition.name.value, definition);
   const conditions = new Map<string, Set<string>>();
@@ -91,5 +101,5 @@ export function verifyInfo(document: string, bindings: ReadonlyMap<string, Reado
   for (const definition of ast.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) visit(definition.selectionSet, [], new Set());
   if (conditions.size) info.conditions = Object.fromEntries([...conditions].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, names]) => [key, [...names].sort()]));
 
-  return info.fragments || info.conditions ? info : undefined;
+  return info.fragments || info.defaults || info.conditions ? info : undefined;
 }

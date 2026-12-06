@@ -144,8 +144,11 @@ Arguments get the same net. The compiler moves argument values to where the quer
 starts and proves that nothing changes them before the read; in development (the Vite
 plugin in `serve`, or `compiler.transform(file, code, { verify: true })`) the compiled
 read also computes them where you wrote them and throws when they differ from what the
-query was started with, naming the operation, the argument and both values. Inside a
-component that receives data it compares with the value the parent passed. A field
+query was started with, naming the operation, the argument and both values. It
+compares with the values as they were sent, so an input object changed in place
+afterwards counts as a change; a read off a copy of the data (`{ ...todo }`) is not
+checked. Inside a component that receives data it compares with the value the parent
+passed, or the default of its parameter when the parent left it out. A field
 behind a condition that changed after the start (`show && q.todos(...)` with `show`
 turned on later) is missing from the response, and the guard says so. Build output is
 unchanged (same documents and ids, plain reads), and `setRuntimeGuard(false)` turns the

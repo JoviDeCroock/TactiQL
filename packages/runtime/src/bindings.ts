@@ -19,7 +19,7 @@ import {
   type RefetchOptions,
   type SubscriptionOptions,
 } from './index.ts';
-import { guardData } from './guard.ts';
+import { guardData, sentVariables } from './guard.ts';
 import * as optimism from './optimistic.ts';
 import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
 
@@ -477,9 +477,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             );
           }
           const source = client.mutation(toDocument(artifact), variables, withTypenames(artifact, options?.context));
+          // The guard compares later reads with what is sent now, not with what the variables hold then.
+          const sent = sentVariables(variables);
           const unwrap = (result: OperationResult) => {
             if (result.error) throw result.error;
-            return guardData(result.data as Record<string, unknown>, artifact, variables)[field];
+            return guardData(result.data as Record<string, unknown>, artifact, sent)[field];
           };
           if (literal === undefined || !artifact.optimistic) return source.toPromise().then(unwrap);
           const pending = optimism.start(client, artifact, artifact.optimistic, literal);
