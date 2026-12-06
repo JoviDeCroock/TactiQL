@@ -28,4 +28,3 @@ export function AsyncBeforeAwait(p: Box) { void bumpNow(p); const q = startQuery
 export function CallbackBefore(p: Box) { visitHeld(p, { cb: (v) => v.n++ }); const q = startQuery(); return q.todos({ limit: p.n }).length; }
 // The overridden callback never runs.
 export function CallbackOverridden(p: Box) { const q = startQuery(); visitHeld(p, { ...{ cb: (v: Box) => void v.n++ }, cb: () => {} }); return q.todos({ limit: p.n }).length; }
-export function OtherObject(p: Box, r: Box) { const q = startQuery(); visitHeld(r, { cb: (v) => v.n++ }); return q.todos({ limit: p.n }).length; }

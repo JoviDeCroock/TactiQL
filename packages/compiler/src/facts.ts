@@ -7,6 +7,27 @@ export type ExecutorKind = 'mutation' | 'subscription';
 const NONE: readonly string[] = Object.freeze([]);
 
 /**
+ * Property names, as the compiler compares what a read depends on with what a write
+ * changes: names, `index` for any element of a list, `any` for any name at all.
+ */
+export interface PropertyNames {
+  readonly names: ReadonlySet<string>;
+  readonly index?: boolean;
+  readonly any?: boolean;
+}
+
+/** What one type holds directly: its property names, and the types of what they hold. */
+interface OwnNames {
+  readonly names: readonly string[];
+  readonly index: boolean;
+  readonly any: boolean;
+  readonly children: readonly Sync.Type[];
+}
+
+/** Types visited for one answer before the compiler gives up and says any name. */
+const MAX_NAMED_TYPES = 2000;
+
+/**
  * Maps TypeScript types back to the GraphQL object types they stand for. Everything is
  * memoized by type id, since each question is a round trip to the checker process.
  */
@@ -22,6 +43,8 @@ export class TypeFacts {
   private executorKinds = new Map<number, ExecutorKind | null>();
   private lists = new Map<number, boolean>();
   private aliases = new Map<number, Sync.Symbol>();
+  private ownNames = new Map<number, OwnNames>();
+  private deepNamesOf = new Map<number, PropertyNames>();
 
   constructor(backend: Backend, checker: Sync.Checker, schema: SchemaModel, generatedPath: string) {
     this.backend = backend;
@@ -165,5 +188,60 @@ export class TypeFacts {
       if (depth === 0) this.carriedNames.set(type.id, names);
     }
     return names;
+  }
+
+  /**
+   * Every property name a value of this type may hold, at any depth: what a write must
+   * not touch for the value to stay as it was. A list holds `index` and `length`; an
+   * index signature, `any`, `unknown` or a type parameter may hold any name.
+   */
+  deepNames(type: Sync.Type): PropertyNames {
+    const known = this.deepNamesOf.get(type.id);
+    if (known) return known;
+    const names = new Set<string>();
+    let index = false;
+    let any = false;
+    const seen = new Set<number>([type.id]);
+    const queue: Sync.Type[] = [type];
+    while (queue.length && !any) {
+      if (seen.size > MAX_NAMED_TYPES) {
+        any = true;
+        break;
+      }
+      const own = this.namesOf(queue.pop()!);
+      for (const name of own.names) names.add(name);
+      index ||= own.index;
+      any ||= own.any;
+      for (const child of own.children) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        queue.push(child);
+      }
+    }
+    const out: PropertyNames = { names, ...(index ? { index } : {}), ...(any ? { any } : {}) };
+    this.deepNamesOf.set(type.id, out);
+    return out;
+  }
+
+  private namesOf(type: Sync.Type): OwnNames {
+    let own = this.ownNames.get(type.id);
+    if (own) return own;
+    const { TypeFlags, ObjectFlags } = this.backend.sync;
+    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.NonPrimitive |
+      TypeFlags.IndexedAccess | TypeFlags.Conditional | TypeFlags.Substitution;
+    if (type.flags & loose) own = { names: [], index: false, any: true, children: [] };
+    else if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+      own = { names: [], index: false, any: false, children: (type as Sync.UnionOrIntersectionType).getTypes() };
+    } else if (!(type.flags & TypeFlags.Object)) own = { names: [], index: false, any: false, children: [] };
+    else if (this.isList(type)) {
+      const reference = (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference;
+      own = { names: ['length'], index: true, any: false, children: reference ? this.checker.getTypeArguments(type as Sync.TypeReference) : [] };
+    } else if (this.checker.getIndexInfosOfType(type).length) own = { names: [], index: false, any: true, children: [] };
+    else {
+      const properties = this.checker.getPropertiesOfType(type);
+      own = { names: properties.map((property) => property.name), index: false, any: false, children: properties.length ? this.checker.getTypeOfSymbol(properties) : [] };
+    }
+    this.ownNames.set(type.id, own);
+    return own;
   }
 }

@@ -407,7 +407,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, limit] of [['NewBefore', 2], ['AwaitedBefore', 2], ['AsyncBeforeAwait', 2], ['CallbackBefore', 2], ['CallbackOverridden', 1]] as const) {
       expect([fn, (await run('writeAxes.ts', fn, p())).sent[0]!.variables]).toEqual([fn, { limit }]);
     }
-    expect((await run('writeAxes.ts', 'OtherObject', p(), p())).sent[0]!.variables).toEqual({ limit: 1 });
   });
 
   it('does not hoist values that are changed after the operation starts', async () => {
@@ -435,18 +434,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '36:18 NOGQL2003',
     ]);
     const diagnostics = compile('writeErrors.ts').diagnostics;
-    expect(diagnostics[0]!.message).toContain('"p.limit" is changed at line 7 after that');
+    expect(diagnostics[0]!.message).toContain('`p.limit++` at line 7 may change "p.limit" after that');
     expect(diagnostics[3]!.message).toContain('"count" is a `let` its module can change at any time');
-    expect(diagnostics[7]!.message).toContain('"p.n" is changed at line 58 after that');
-    expect(diagnostics[12]!.message).toContain('"p.o.n" is changed at line 90 after that');
-    expect(diagnostics[14]!.message).toContain('"defaults.n" is changed at line 104 after that');
+    expect(diagnostics[7]!.message).toContain('`bumpOne(p)` at line 58 (it runs `o.n++` at writeErrors.ts:42:3) may change "p.n" after that');
+    expect(diagnostics[12]!.message).toContain('`o.n++` at line 90 may change "p.o.n" after that: it writes "n" on an object that may be the one read');
+    expect(diagnostics[14]!.message).toContain('`defaults.n++` at line 104 may change "defaults.n" after that');
     expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
     // Changes before the query starts are done by then, through calls and other names too.
     expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_CalledBeforeQuery', variables: { limit: 2 } }]);
-    expect((await run('writes.ts', 'OtherArgument', { n: 1 }, { n: 1 })).sent).toEqual([{ operation: 'writes_OtherArgumentQuery', variables: { limit: 1 } }]);
     expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'writes_DestructuredBeforeQuery', variables: { limit: 2 } }]);
     // A binding of the same name in an inner block is another object.
     expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
@@ -478,8 +476,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '150:27 NOGQL1004',
     ]);
     const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
-    expect(diagnostics[1]!.message).toContain('"p.n" is changed at line 25 after that');
-    expect(diagnostics[11]!.message).toContain('"limits.n" is changed at line 103 after that');
+    expect(diagnostics[1]!.message).toContain('`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) may change "p.n" after that');
+    expect(diagnostics[11]!.message).toContain('`bumpLimits()` at line 103 (it runs `limits.n++` at counter.ts:13:3) may change "limits.n" after that');
     expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'writes_MethodBeforeQuery', variables: { limit: 2 } }]);
     expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'writes_ForEachBeforeQuery', variables: { limit: 2 } }]);
     expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_RestBeforeQuery', variables: { limit: 2 } }]);
@@ -508,6 +506,51 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(await limit('ArrayCopyPushed', [{ n: 1 }])).toBe(1);
     expect(await limit('Reassigned', p())).toBe(2);
     expect(await limit('ReassignedInBlock', p(), true)).toBe(1);
+  });
+
+  it('sees a write of a name the read depends on, however the alias was made, and only on objects that may be the one read', async () => {
+    // Each mechanism makes another name for `p` (or its first element) and writes `n`
+    // through it after the query starts; the rule needs no table of them.
+    const mechanisms = [
+      // Not named by any table of built-ins.
+      'Generator', 'Closure', 'ClassField', 'WeakReference', 'GroupBy', 'MapGroupBy', 'PromiseThen', 'Iterator', 'Recursive',
+      'ArrayPattern', 'RestMember', 'Values', 'StoredThenRead', 'LetReplaced', 'FieldInitializer', 'CallMethod', 'ApplyMethod', 'HandedByName',
+      // Two parameters may be one object.
+      'OtherArgument', 'OtherObject',
+      // The review's programs.
+      'AliasConcat', 'AliasDefault', 'AliasFlat', 'AliasFrom', 'AliasFromEntries', 'AliasGetter', 'AliasMap', 'AliasObjectClone',
+      'AliasReduce', 'AliasReduceSeed', 'AliasReflect', 'AliasSet', 'AliasSpread', 'AliasWithExisting',
+    ];
+    const source = readFileSync(file('fieldWriteErrors.ts'), 'utf8').split('\n');
+    const functions = source.flatMap((line, index) => {
+      const name = /^export (?:async )?function (\w+)/.exec(line)?.[1];
+      const at = line.indexOf('q.todos({ limit: ');
+      return name ? [{ name, read: `${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004` }] : [];
+    });
+    expect(functions.map((fn) => fn.name)).toEqual(mechanisms);
+    const result = compile('fieldWriteErrors.ts');
+    expect(errors('fieldWriteErrors.ts')).toEqual(functions.map((fn) => fn.read));
+    // The message points at the write, and for a call at what it runs.
+    const message = (name: string) => result.diagnostics[mechanisms.indexOf(name)]!.message;
+    expect(message('Generator')).toContain('`a.n++` at line 34 may change "p.n" after that: it writes "n" on an object that may be the one read');
+    expect(message('OtherArgument')).toContain('`bump(r)` at line 54 (it runs `o.n++` at fieldWriteErrors.ts:23:3) may change "p.n"');
+    expect(message('FieldInitializer')).toContain('`new Counted()` at line 48 (it runs `Counted.last.n++` at fieldWriteErrors.ts:30:14)');
+    // New objects: copies, a deep copy, a JSON round trip, what `.with()` puts at the index it replaces, a local.
+    const list = () => [{ n: 1 }, { n: 2 }];
+    for (const [name, arg, value] of [
+      ['AliasAssignedCopy', list(), [1, 2]],
+      ['AliasWithNew', list(), [1, 8]],
+      ['AliasWithReplacement', list(), [1, 2]],
+      ['Cloned', list(), [1, 2]],
+      ['JsonRoundTrip', { n: 1 }, [1, 2]],
+      ['SpreadCopy', { n: 1 }, [1, 3]],
+      ['NewMembers', { n: 1 }, [1, 7]],
+      ['KeptLocal', { n: 1 }, [1, 5]],
+      ['MappedCopies', list(), [1, 6]],
+    ] as const) {
+      const { value: got, sent } = await run('fieldWrites.ts', name, arg);
+      expect([name, got, sent[0]!.variables]).toEqual([name, value, { limit: 1 }]);
+    }
   });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
