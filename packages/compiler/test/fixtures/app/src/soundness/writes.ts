@@ -32,13 +32,6 @@ export function CalledBefore(p: { n: number }) {
   return q.todos({ limit: p.n }).length;
 }
 
-// A call that changes another object.
-export function OtherArgument(p: { n: number }, r: { n: number }) {
-  const q = startQuery();
-  bump(r);
-  return q.todos({ limit: p.n }).length;
-}
-
 // Changed through a destructured binding before the query starts.
 export function DestructuredBefore(p: { o: { n: number } }) {
   const { o } = p;

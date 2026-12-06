@@ -3,7 +3,8 @@
  * cache. The same scenarios run in React and Preact (`react-pages.test.ts`,
  * `preact-pages.test.ts`); each provides a `View` that renders with its library.
  */
-import { Client, cacheExchange, fetchExchange, type CombinedError } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, mapExchange, type CombinedError, type Exchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
@@ -51,6 +52,8 @@ export function createServer(count = 7) {
     /** Every request, by operation name and variables. */
     requests: [] as { operation: string; variables: Record<string, unknown> }[],
     responses: 0,
+    /** Responses that were failures without data. */
+    failedResponses: 0,
     /** The next this many queries fail. */
     fail: 0,
     /** Queries with these variables fail. */
@@ -65,11 +68,13 @@ export function createServer(count = 7) {
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
     },
-    /** A client behind urql's document cache, or without a cache. */
-    client(cache = true): Client {
-      const exchanges = cache ? [cacheExchange, fetchExchange] : [fetchExchange];
+    /** A client behind urql's document cache, without a cache, or behind the cache exchange given (Graphcache). */
+    client(cache: boolean | Exchange = true): Client {
+      const exchanges = cache === false ? [fetchExchange] : [cache === true ? cacheExchange : cache, fetchExchange];
       return new Client({ url: 'http://localhost/graphql', exchanges, fetch, preferGetMethod: false });
     },
+    /** The server behind `fetch`, for a client with exchanges of its own. */
+    fetch: (...args: Parameters<typeof fetch>) => fetch(...args),
   };
   const rootValue = {
     todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined),
@@ -97,6 +102,7 @@ export function createServer(count = 7) {
     const mutation = body.query.trimStart().startsWith('mutation');
     if (!mutation && (server.fail > 0 || server.failIf(variables))) {
       if (server.fail > 0) server.fail--;
+      server.failedResponses++;
       return Response.json({ errors: [{ message: 'The server is down' }] });
     }
     const result = await execute({
@@ -1000,5 +1006,102 @@ export function scenarios(view: View, bindings: Bindings): void {
     }
     // Once the transition commits, its callback cuts the list after the first page.
     await until(() => expect(view.text()).toBe('t1!,t2!'));
+  });
+
+  const clients = [
+    ['document cache', (server: ReturnType<typeof createServer>) => server.client()],
+    ['Graphcache', (server: ReturnType<typeof createServer>) => server.client(graphcache())],
+    ['without a cache', (server: ReturnType<typeof createServer>) => server.client(false)],
+  ] as const;
+
+  // An error boundary that is reset, or a remount, is how an app recovers from a failed
+  // first load: it must ask again, not show the old error.
+  for (const [cacheName, makeClient] of clients) {
+    for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
+      it(`${cacheName}, ${name}: a remount after a failed first load asks again`, async () => {
+        const server = createServer();
+        const client = makeClient(server);
+        server.fail = 1;
+        view.render(app(client, h(Component, { limit: 2 })));
+        await until(() => expect(view.text()).toContain('The server is down'));
+        view.unmount();
+        view.render(app(client, h(Component, { limit: 2 })));
+        await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
+        await sleep(50);
+        expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +');
+        expect(server.failedResponses).toBe(1);
+      });
+    }
+  }
+
+  it('a loadMore queued behind a replacement page that fails settles, and the next loadMore asks again', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    // The refetched first page ends at t1 now: the second page is replaced by one after t1.
+    server.todos.unshift({ id: 't0', text: 't0' });
+    server.delay = (_, vars) => (vars.after === 't1' ? 60 : 5);
+    server.failIf = (vars) => vars.after === 't1';
+    const refreshing = refetch(seen.feed).then(() => 'ok', () => 'failed');
+    await until(() => expect(server.requests.some(({ variables }) => variables.after === 't1')).toBe(true));
+    const more = seen.feed!.loadMore();
+    expect(await refreshing).toBe('failed');
+    expect(await Promise.race([more.then(() => 'settled'), sleep(150).then(() => 'stuck')])).toBe('settled');
+    server.failIf = () => false;
+    const retry = seen.feed!.loadMore();
+    expect(await Promise.race([retry.then(() => 'settled'), sleep(300).then(() => 'stuck')])).toBe('settled');
+    await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
+    expect(seen.feed!.loading).toBe(false);
+    expect(server.requests.filter(({ variables }) => variables.after === 't1')).toHaveLength(2);
+  });
+
+  if (view.transition) it('a failed refetch of a query on screen while a transition renders other variables rejects and keeps the data', async () => {
+    const server = createServer();
+    const client = server.client();
+    const held = new Promise<void>(() => {});
+    function Sibling({ hold }: { hold: boolean }) {
+      if (hold) throw held;
+      return null;
+    }
+    const tree = (limit: number, hold = false) => app(client, [h(Todos, { key: 'query', limit }), h(Sibling, { key: 'sibling', hold })]);
+    view.render(tree(2));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    const committed = seen.query;
+    view.transition!(() => view.render(tree(3, true)));
+    await until(() => expect((seen.query as { todos: Todo[] }).todos).toHaveLength(3));
+    expect(view.text()).toBe('t1,t2');
+    server.failIf = (vars) => vars.limit === 2;
+    server.requests.length = 0;
+    const result = await refetch(committed).then(() => 'resolved', (error: CombinedError) => error.name);
+    await sleep(60);
+    expect({ result, text: view.text(), requests: server.requests.map(({ variables }) => variables.limit) }).toEqual({
+      result: 'CombinedError',
+      text: 't1,t2',
+      requests: [2],
+    });
+  });
+
+  it('refetch(feed) rejects on a result with an error even when it carries the data object the page has', async () => {
+    const server = createServer();
+    let last: unknown;
+    // An exchange that answers a failure with the data it handed out last, the same object.
+    const sameData = mapExchange({
+      onResult(result) {
+        if (result.operation.kind !== 'query') return result;
+        if (result.error) return { ...result, data: last };
+        last = result.data;
+        return result;
+      },
+    });
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [sameData, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    view.render(app(client, h(Feed, null)));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await sleep(30);
+    server.fail = 1;
+    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    expect(await Promise.race([refreshed, sleep(300).then(() => 'stuck')])).toBe('rejected');
+    expect(view.text()).toBe('t1,t2 +');
   });
 }

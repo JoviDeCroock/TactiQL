@@ -12,7 +12,7 @@ import {
   type Consumer,
   type Entry,
   type FnNode,
-  type FunctionWrites,
+  type FieldWrites,
   type Returned,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
@@ -372,8 +372,8 @@ export class Compiler implements AnalysisHost {
     return this.api.batch(...(requests as unknown as Parameters<Sync.API['batch']>)) as T[];
   }
 
-  functionWritesFor(fn: FnNode): FunctionWrites {
-    return this.analysisOf(fn.getSourceFile().fileName)?.functionWrites(fn) ?? { parameters: [], self: [], outer: [], callbacks: [] };
+  fieldWritesFor(fn: FnNode): FieldWrites {
+    return this.analysisOf(fn.getSourceFile().fileName)?.fieldWrites(fn) ?? { writes: [], callsNow: [] };
   }
 
   /**

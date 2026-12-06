@@ -114,7 +114,18 @@ export interface Bindings {
 interface Awaited {
   promise: Promise<void>;
   result: OperationResult | undefined;
+  /** A failure without data was handed out, and is let go once the renders of this moment are done. */
+  expiring?: boolean;
 }
+
+/**
+ * Whether a result answers a request sent to the network, rather than being read from a
+ * cache: urql's document cache and Graphcache mark what they hand out of the cache.
+ */
+const fromNetwork = (result: OperationResult): boolean => {
+  const outcome = result.operation.context.meta?.cacheOutcome;
+  return outcome !== 'hit' && outcome !== 'partial';
+};
 
 /**
  * One context per artifact, request policy and Suspense mode: urql restarts a query
@@ -152,8 +163,13 @@ interface QuerySite {
    * committed (a pending React transition) does not change it.
    */
   request: Fetch | undefined;
-  /** The data of the latest result that had some, and the request it belongs to. */
+  /**
+   * The data of the latest result that had some, and the request it belongs to. Set while
+   * rendering, so it may belong to a render that is not committed (a pending transition).
+   */
   good: { key: number; data: unknown } | undefined;
+  /** `good` as of the render committed last: what is on screen. */
+  shown: { key: number; data: unknown } | undefined;
   /** The latest result of the request on screen, and whether it is being refreshed. */
   last: object | undefined;
   loading: boolean;
@@ -258,6 +274,17 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // over and asks again, and so does every sibling under the same boundary. Handing
     // the result to the first one only would start the request over for the next one,
     // which suspends the boundary again, and so on without end.
+    if (entry.result.error && entry.result.data == null && !entry.expiring) {
+      // A failure goes to the error boundary, so nothing commits it. The renders of this
+      // moment (React retrying at once, siblings under one boundary) all see it; a render
+      // after that (the boundary was reset, or the tree mounted again) asks again. urql's
+      // own Suspense cache lets go of a failure the same way.
+      entry.expiring = true;
+      const failed = entry;
+      queueMicrotask(() => {
+        if (requests.get(key) === failed) requests.delete(key);
+      });
+    }
     return entry.result;
   };
 
@@ -309,18 +336,29 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const running = new WeakMap<Client, Map<number, Promise<void>>>();
 
   /**
-   * Runs a request again; resolves once the fresh (not stale) result is in. A refetch
-   * of a request that is being refetched already shares that one. urql drops a
-   * request whose key is in flight otherwise, and this one then gets that result.
+   * Runs a request again; resolves once the fresh (not stale) result from the network is
+   * in. A refetch of a request that is being refetched already shares that one. urql
+   * drops a request whose key is in flight otherwise, and this one then gets that result.
+   * urql hands every result for the key to everyone waiting for it, so a cache read that
+   * another render starts meanwhile reaches this one too: it is not the answer.
    */
   const execute = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
     let byKey = running.get(request.client);
     if (!byKey) running.set(request.client, (byKey = new Map()));
     const known = byKey.get(request.key);
     if (known) return known;
-    const promise = request.client
-      .query(request.query, request.variables, { ...request.context, requestPolicy })
-      .toPromise()
+    const promise = new Promise<OperationResult>((resolve) => {
+      let done = false;
+      const subscription = request.client
+        .query(request.query, request.variables, { ...request.context, requestPolicy })
+        .subscribe((result) => {
+          if (done || result.stale || result.hasNext || !fromNetwork(result)) return;
+          done = true;
+          resolve(result);
+          // Subscribing can deliver a result synchronously, before `subscription` is set.
+          queueMicrotask(() => subscription.unsubscribe());
+        });
+    })
       .then((result) => {
         // The hook that shows it may not be subscribed yet; the overlays learn it was answered.
         optimism.answered(request.client, request.key, result);
@@ -391,6 +429,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         live: false,
         request: undefined,
         good: undefined,
+        shown: undefined,
         last: undefined,
         loading: false,
         handed: undefined,
@@ -407,12 +446,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       useLayoutEffect(
         () =>
           optimism.watch(client, {
-            shown: () => (site.good ? [[site.good.key, site.good.data] as const] : []),
+            shown: () => (site.shown ? [[site.shown.key, site.shown.data] as const] : []),
             // A refetch of ours is on its way even when the binding did not render its stale result.
             loading: (key) => site.loading || !!running.get(client)?.has(key),
             changed: () => {
-              const good = site.good;
-              if (good && optimism.patch(client, good.key, good.data, artifact.nullable) !== site.handed) site.update();
+              const shown = site.shown;
+              if (shown && optimism.patch(client, shown.key, shown.data, artifact.nullable) !== site.handed) site.update();
             },
             reexecute: () => {
               const request = site.request;
@@ -437,24 +476,29 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         optimism.received(client, key, result);
       }
 
+      // What this call site received for these variables: the last render's, or what is on
+      // screen when a render for other variables (a pending transition) came in between.
+      const had = site.good?.key === key ? site.good : site.shown?.key === key ? site.shown : undefined;
       let data: unknown;
-      if (result.operation?.key !== key && site.good?.key === key) {
+      if (result.operation?.key !== key && had) {
         // Rendered again before the hook caught up (it does once the render commits): the
         // result this call site already received. `awaitResult` hands a result over once,
         // and another call site waiting for the same request may have taken it since; asking
         // again would start the request over, and then that call site the same.
-        data = site.good.data;
-      } else if (result.operation?.key !== key) {
+        data = had.data;
+      } else if (result.operation?.key !== key || (!had && result.stale && result.error && result.data == null)) {
         // A binding can hand back the previous result while new variables load. Its shape
         // belongs to those earlier variables (an @include may have been off), so the reads
         // this render makes could be missing from it: wait for the right result instead.
         // Outside Suspense mode the hook has no result at all until the request is in.
+        // A failure handed out again, marked stale, is the failure of an earlier mount (the
+        // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
         const awaitedResult = awaitResult(client, query, variables, key, context);
         if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
         data = awaitedResult.data;
-      } else if (result.error && site.good?.key === key) {
+      } else if (result.error && had) {
         // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is on screen.
-        data = site.good.data;
+        data = had.data;
       } else if (result.error && result.data == null) {
         // A first load that failed goes to the error boundary.
         throw result.error;
@@ -462,7 +506,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A first load with partial data shows it, as urql hands it out.
         data = result.data;
       }
-      site.good = { key, data };
+      const good = { key, data };
+      site.good = good;
+      useLayoutEffect(() => {
+        site.shown = good;
+        return () => {};
+      }, [site, good]);
       const patched = optimism.patch(client, key, data, artifact.nullable);
       site.handed = patched;
       const value = handOut(patched, artifact, variables);

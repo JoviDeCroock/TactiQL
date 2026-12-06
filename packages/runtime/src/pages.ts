@@ -308,16 +308,19 @@ export function createPages(host: PagesHost) {
       page.running ??= clock;
       return;
     }
+    // Whether it answers a request sent for the page, rather than handing out what the page has again.
+    const answers = page.running !== undefined;
     const sent = page.running ?? page.opened;
     page.running = undefined;
     clock++;
     if (page === feed.pages[0]) host.release(feed.client, page.key);
-    if (page.good && result.data === page.good.data) {
+    if (result.error && (answers || !page.good || result.data !== page.good.data)) {
+      // A result with an error never replaces what a page has, and never adds a page,
+      // whatever data comes with it: an exchange may hand the page's own data back.
+      fail(feed, page, result.error);
+    } else if (page.good && result.data === page.good.data) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
-    } else if (result.error) {
-      // A result with an error never replaces what a page has, and never adds a page.
-      fail(feed, page, result.error);
     } else if (result.data != null) {
       page.good = result;
       page.sent = stamp(result.data, sent);
@@ -362,6 +365,13 @@ export function createPages(host: PagesHost) {
    * `loadMore()` or `refetch(feed)` asks for again), is done.
    */
   const deliver = (feed: Feed) => {
+    const failed = feed.pages.some((page) => page.failed);
+    if (feed.wanted && failed) {
+      // The page after the last waits behind a page that failed, which only the next
+      // `loadMore()` asks for again: this one is done.
+      feed.wanted.resolve();
+      feed.wanted = undefined;
+    }
     if (!feed.pages.some((page) => page.more)) return;
     const shown = consistent(feed, feed.callbacks)?.values.length ?? 0;
     let blocked = false;

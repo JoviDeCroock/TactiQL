@@ -35,6 +35,8 @@ Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQue
 hook's parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id`
 from the same query: start a second query in a child that takes the id), and bindings
 reassigned later. A mutation's arguments must be known when it is sent.
+Nothing may write a property of the same name between the start of the query and the read,
+unless it is clearly another object (a literal, a copy, a local): `x.n++` makes `p.n` stale.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 

@@ -96,6 +96,18 @@ export function FragmentTwice(p: { a: number; b: number }, touch: (o: { a: numbe
   return [countComments(q.todo({ id: '1' })!, p.a), countComments(q.todo({ id: '2' })!, p.b)];
 }
 
+// Spread on a todo and on a todo inside it, reading below both: the response path of the
+// inner spread is a prefix of where the outer spread's read is made.
+function nestedComments(todo: Todo, first: number) {
+  return todo.author!.todos[0]!.comments({ first }).length;
+}
+
+export function FragmentNested(p: { a: number; b: number }, touch: (o: { a: number; b: number }) => void) {
+  const todo = startQuery().todo({ id: '1' })!;
+  touch(p);
+  return [nestedComments(todo, p.a), nestedComments(todo.author!.todos[0]!, p.b)];
+}
+
 export function FragmentLiteral() {
   const todo = startQuery().todo({ id: '1' })!;
   return countComments(todo, 2);
