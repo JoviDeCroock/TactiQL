@@ -650,8 +650,14 @@ export class ModuleAnalysis {
     return this.facts.carried(this.typeAt(node));
   }
 
+  /** A cache key for a node, which may be in another module (a declaration followed there). */
+  private symbolKey(node: Ast.Node): string {
+    const file = node.getSourceFile();
+    return file === this.sourceFile ? keyOf(node) : `${file.fileName}:${keyOf(node)}`;
+  }
+
   private symbolAt(node: Ast.Node): Sync.Symbol | undefined {
-    const key = keyOf(node);
+    const key = this.symbolKey(node);
     let symbol = this.symbols.get(key);
     if (symbol === undefined) {
       symbol =
@@ -2271,10 +2277,10 @@ export class ModuleAnalysis {
   }
 
   private prefetchSymbols(nodes: readonly Ast.Node[]): void {
-    const missing = nodes.filter((node) => !this.symbols.has(keyOf(node)));
+    const missing = nodes.filter((node) => !this.symbols.has(this.symbolKey(node)));
     if (!missing.length) return;
     const symbols = this.checker.getSymbolAtLocation(missing);
-    missing.forEach((node, index) => this.symbols.set(keyOf(node), symbols[index] ?? null));
+    missing.forEach((node, index) => this.symbols.set(this.symbolKey(node), symbols[index] ?? null));
   }
 
   /** The name a call's callee is known by: `f` in `f()`, `m` in `o.m()`. */
