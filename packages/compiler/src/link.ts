@@ -128,6 +128,8 @@ function lookup(spread: SpreadNode, slot: ArgSlot): PassedValue | undefined {
     return passed.open.has(slot.index) ? unknown('spread') : undefined;
   }
   const whole = passed.values.get(String(slot.index));
+  // JSX props as a whole are an object the compiler never sees as one value.
+  if (!whole && first === undefined && passed.literal.has(slot.index)) return unknown('opaque');
   return whole && dig(whole, slot.path);
 }
 
@@ -561,16 +563,21 @@ class OperationLink {
         }
       }
       if (!this.nativeFragments.has(child.name)) {
-        const copy: FragmentIR = { ...child, arguments: [...this.linker.argumentsOf(child)], set: createSelectionSet(child.on) };
+        const copy: FragmentIR = { ...child, arguments: [], set: createSelectionSet(child.on) };
         this.nativeFragments.set(child.name, copy);
         copy.set = this.native(child.set, child, [...stack, child.name]);
+        // A guard widened above can leave an argument passed through unused, and
+        // GraphQL rejects unused variables: declare only the ones the body uses.
+        const used = usedVariables(copy.set);
+        copy.arguments = this.linker.argumentsOf(child).filter((arg) => used.has(arg.name));
       }
     }
     for (const { child, bindings, spreads } of groups.values()) {
+      const declared = new Set(this.nativeFragments.get(child.name)!.arguments.map((arg) => arg.name));
       const args: Argument[] = [];
       for (const arg of this.linker.argumentsOf(child)) {
         const value = bindings.get(arg.name);
-        if (value) args.push({ name: arg.name, value });
+        if (value && declared.has(arg.name)) args.push({ name: arg.name, value });
       }
       for (const spread of spreads) {
         const node: SpreadNode = { ...spread, bindings: args };

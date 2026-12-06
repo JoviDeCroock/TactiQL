@@ -198,6 +198,7 @@ export class ModuleAnalysis {
   private fragmentFns = new Map<FragmentIR, FnNode>();
   private guards = new Map<FragmentIR, Map<string, Guard>>();
   private passedCache = new Map<string, PassedValues>();
+  private assignments = new Map<string, Set<string>>();
 
   constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
     this.host = host;
@@ -750,7 +751,64 @@ export class ModuleAnalysis {
     const node = this.skipOuter(expression);
     if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression) return undefined;
     const param = this.resolve(node).param;
-    return param && same(param.fn, fn) ? param : undefined;
+    if (!param || !same(param.fn, fn)) return undefined;
+    // A slot the function assigns to no longer holds what the caller passed.
+    return this.reassignedIn(fn, node) ? undefined : param;
+  }
+
+  /** `props.x` as written, without whitespace, comments or optional chaining. */
+  private referenceText(node: Ast.Node): string {
+    return this.text(node).replace(/\/\*[\s\S]*?\*\/|\/\/.*$|\s+/gm, '').replace(/\?\./g, '.');
+  }
+
+  /**
+   * Whether `fn` assigns to `reference` (`x`, `props.x`) or to any object it is read
+   * from (`props`). Compared by name, so shadowing can only make this answer yes.
+   */
+  private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
+    const key = keyOf(fn);
+    let assigned = this.assignments.get(key);
+    if (!assigned) {
+      const k = this.kind;
+      const found = new Set<string>();
+      const target = (node: Ast.Node) => {
+        node = this.skipOuter(node);
+        if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+          let chain: Ast.Node = node;
+          for (;;) {
+            if (chain.kind === k.PropertyAccessExpression || chain.kind === k.Identifier) found.add(this.referenceText(chain));
+            if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
+            chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
+          }
+        } else {
+          // Destructuring assignment: every name in the pattern may be written.
+          const names = (inner: Ast.Node) => {
+            if (inner.kind === k.Identifier) found.add((inner as Ast.Identifier).text);
+            inner.forEachChild(names);
+          };
+          names(node);
+        }
+      };
+      const visit = (node: Ast.Node) => {
+        if (node.kind === k.BinaryExpression) {
+          const binary = node as Ast.BinaryExpression;
+          const operator = binary.operatorToken.kind;
+          if (operator >= k.FirstAssignment && operator <= k.LastAssignment) target(binary.left);
+        } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+          const unary = node as Ast.PrefixUnaryExpression;
+          if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand);
+        }
+        node.forEachChild(visit);
+      };
+      if (fn.body) visit(fn.body);
+      assigned = found;
+      this.assignments.set(key, assigned);
+    }
+    if (!assigned.size) return false;
+    for (let node = reference; ; node = (node as Ast.PropertyAccessExpression).expression) {
+      if (assigned.has(this.referenceText(node))) return true;
+      if (node.kind !== this.kind.PropertyAccessExpression) return false;
+    }
   }
 
   /** The name callers know a slot by, which also names its fragment argument. */

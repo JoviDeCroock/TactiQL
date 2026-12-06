@@ -374,6 +374,79 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8']);
   });
 
+  it('widens guards that do not hold what the caller passed', () => {
+    expect(documents('ArgEdge.tsx')).toMatchInlineSnapshot(`
+      "query ArgEdge_EdgeQuery($expanded: Boolean!) {
+        todo_8d3818bc: todo(id: "3") {
+          __typename
+          ...ArgEdge_Flipped_todo
+          ...ArgEdge_Pair_todo_2ef7cf02
+          ...ArgEdge_Whole_todo_7742b8c9
+        }
+      }
+
+      fragment ArgEdge_Flag_todo_965de1fe on Todo {
+        __typename
+      }
+
+      fragment ArgEdge_Flag_todo_f8569208 on Todo {
+        __typename
+        done @include(if: $expanded)
+      }
+
+      fragment ArgEdge_Flipped_todo on Todo {
+        __typename
+        text
+      }
+
+      fragment ArgEdge_Pair_todo_2ef7cf02 on Todo {
+        __typename
+        ...ArgEdge_Flag_todo_965de1fe
+        ...ArgEdge_Flag_todo_f8569208
+      }
+
+      fragment ArgEdge_Whole_todo_7742b8c9 on Todo {
+        __typename
+        id
+      }
+      "
+    `);
+    const edge = native.transform(file('ArgEdge.tsx'))!.operations[0]!;
+    expect(edge.diagnostics).toEqual([]);
+    expect(edge.persistedDocument).toMatchInlineSnapshot(`
+      "query ArgEdge_EdgeQuery {
+        todo_8d3818bc: todo(id: "3") {
+          __typename
+          ...ArgEdge_Flipped_todo
+          ...ArgEdge_Pair_todo
+          ...ArgEdge_Whole_todo(props: true)
+        }
+      }
+
+      fragment ArgEdge_Flag_todo($on: Boolean! = false) on Todo {
+        __typename
+        done @include(if: $on)
+      }
+
+      fragment ArgEdge_Flipped_todo on Todo {
+        __typename
+        text
+      }
+
+      fragment ArgEdge_Pair_todo on Todo {
+        __typename
+        ...ArgEdge_Flag_todo(on: true)
+      }
+
+      fragment ArgEdge_Whole_todo($props: Boolean! = false) on Todo {
+        __typename
+        id @include(if: $props)
+      }
+      "
+    `);
+    expect(edge.variables.map((variable) => variable.name)).toEqual(['expanded']);
+  });
+
   it('describes fragment arguments in the IR', () => {
     const fragment = compiler.analyze(file('ArgItem.tsx'))!.fragments.get('ArgItem_todo')!;
     expect(fragment.arguments.map((arg) => `${arg.name}: ${arg.use} ${arg.type} = ${arg.default?.kind === 'constant' ? arg.default.text : '-'}`)).toEqual([
@@ -516,6 +589,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
+      'ArgEdge_EdgeQuery',
       'ArgListQuery',
       'ArgList_ArgPageQuery',
       'ArgList_ArgRowsQuery',
