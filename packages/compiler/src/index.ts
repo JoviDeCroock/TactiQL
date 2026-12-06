@@ -5,6 +5,8 @@ export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, U
 export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { generateSchemaModule } from './codegen.ts';
+export { skipCondition } from './skip.ts';
+export type { SkipInfo } from './skip.ts';
 export type { CodegenOptions } from './codegen.ts';
 export { SchemaModel } from './schema.ts';
 export {

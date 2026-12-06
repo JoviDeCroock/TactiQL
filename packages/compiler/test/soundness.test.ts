@@ -74,15 +74,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   afterAll(() => compiler.close());
 
   const compile = (name: string, verify = false) => compiler.transform(file(name), undefined, { verify })!;
+  /** Errors only: a warning (a request sent when it need not be) says nothing about soundness. */
+  const failures = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
 
   /** Diagnostics as `line:column CODE`, for fixtures that must be rejected. */
   const errors = (name: string) =>
-    compile(name).diagnostics.map((diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
+    failures(compile(name).diagnostics).map((diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
 
   /** The documents of a module that must compile cleanly, by operation name. */
   const documents = (name: string): Record<string, string> => {
     const result = compile(name);
-    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`)).toEqual([]);
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`)).toEqual([]);
     return Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
   };
 
@@ -94,7 +96,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
    */
   const run = async (name: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const { code, diagnostics } = compile(name, true);
-    expect(diagnostics).toEqual([]);
+    expect(failures(diagnostics)).toEqual([]);
     const sent: Run['sent'] = [];
     const execute = (artifact: Artifact, variables: Record<string, unknown> | undefined) => {
       // As urql serializes them: undefined values are left out.

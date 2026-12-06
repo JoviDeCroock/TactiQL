@@ -14,7 +14,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
+import { ERRORS_OF, IS_STALE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { optimisticShape, optimisticValue, type OptimisticHost } from './optimistic.ts';
@@ -2119,9 +2119,13 @@ export class ModuleAnalysis {
     if (entry === START_QUERY && call.arguments.length <= 1 && call.arguments[0]?.kind !== this.kind.SpreadElement) {
       operation = this.createOperation(call, 'query', 'Query', this.schema.queryType!);
       this.operationMeta.get(operation)!.options = call.arguments[0];
+      this.checkHookPlace(call, entry);
       return operation;
     }
-    if (entry === START_PAGES) return this.pagesOperation(call);
+    if (entry === START_PAGES) {
+      this.checkHookPlace(call, entry);
+      return this.pagesOperation(call);
+    }
     const executor = this.executorCall(call);
     return executor && this.executorOperation(call, executor);
   }
@@ -2165,6 +2169,87 @@ export class ModuleAnalysis {
     return operation;
   }
 
+  /** The name a function has of its own (a declaration's, or the variable it initializes); undefined for a callback. */
+  private ownName(fn: Ast.Node): string | undefined {
+    const k = this.kind;
+    let name: string | undefined;
+    if ((fn.kind === k.FunctionDeclaration || fn.kind === k.FunctionExpression) && (fn as Ast.FunctionDeclaration).name) {
+      name = (fn as Ast.FunctionDeclaration).name!.text;
+    } else if (fn.kind === k.MethodDeclaration) {
+      name = this.nameOfProperty((fn as Ast.MethodDeclaration).name);
+    } else if (fn.kind === k.ArrowFunction || fn.kind === k.FunctionExpression) {
+      let holder: Ast.Node = fn;
+      while (holder.parent && (holder.parent.kind === k.ParenthesizedExpression || holder.parent.kind === k.AsExpression ||
+        holder.parent.kind === k.SatisfiesExpression)) holder = holder.parent;
+      const declaration = holder.parent?.kind === k.VariableDeclaration ? (holder.parent as Ast.VariableDeclaration) : undefined;
+      if (declaration?.name.kind === k.Identifier) name = (declaration.name as Ast.Identifier).text;
+    }
+    return name;
+  }
+
+  /** Whether a function's own name says it runs while rendering: a component's, or a hook's. */
+  private rendersByName(name: string): boolean {
+    return /^[A-Z]/.test(name) || /^use([A-Z0-9_$]|$)/.test(name);
+  }
+
+  /**
+   * `startQuery()` and `startPages()` are hooks. In a named function that is neither a
+   * component (a capitalized name) nor a hook (`use...`) and that this module calls
+   * outside of rendering (in an event handler, an effect, at the top level), the call
+   * compiles and then fails at runtime with an invalid hook call: said as a warning,
+   * with what to use instead. Such a function called while rendering works, so it is
+   * left alone, and so are callbacks.
+   */
+  private checkHookPlace(call: Ast.CallExpression, entry: string): void {
+    const k = this.kind;
+    let fn: Ast.Node | undefined = call.parent;
+    while (fn && !this.isFunctionBoundary(fn)) fn = fn.parent;
+    if (!fn) return;
+    const name = this.ownName(fn);
+    if (!name || this.rendersByName(name)) return;
+    // Where this module calls it: outside of rendering when the call is at the top level, or
+    // in a function without a name of its own (a handler) inside a component or hook.
+    let outside: Ast.Node | undefined;
+    const visit = (node: Ast.Node) => {
+      if (outside) return;
+      if (node.kind === k.CallExpression) {
+        const callee = this.skipOuter((node as Ast.CallExpression).expression);
+        if (callee.kind === k.Identifier && (callee as Ast.Identifier).text === name && same(this.declarationOf(callee) ?? callee, this.declaringNode(fn!))) {
+          let around: Ast.Node | undefined = node.parent;
+          while (around && !this.isFunctionBoundary(around)) around = around.parent;
+          const caller = around && this.ownName(around);
+          if (!around || (!caller && this.insideRendering(around))) outside = node;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    if (!outside) return;
+    this.report('warning', codes.queryOutsideComponent, call,
+      `${entry}() is a hook, and "${name}" is neither a component (a capitalized name) nor a hook (a name that starts with use), ` +
+      `and it is called outside of rendering (${this.host.position(outside)}), where it fails at runtime with an invalid hook call. ` +
+      `Rename it to use${name[0]!.toUpperCase()}${name.slice(1)} and call it while rendering; to load data outside of rendering, use ` +
+      'defineQuery() and connect(), or fetchQuery() from @nogql/runtime.');
+  }
+
+  /** The node a function's name is declared by: the variable for `const f = () => ...`. */
+  private declaringNode(fn: Ast.Node): Ast.Node {
+    let holder: Ast.Node = fn;
+    while (holder.parent && (holder.parent.kind === this.kind.ParenthesizedExpression || holder.parent.kind === this.kind.AsExpression ||
+      holder.parent.kind === this.kind.SatisfiesExpression)) holder = holder.parent;
+    return holder.parent?.kind === this.kind.VariableDeclaration ? holder.parent : fn;
+  }
+
+  /** Whether a function without a name of its own is nested in a component or a hook (an event handler, an effect). */
+  private insideRendering(fn: Ast.Node): boolean {
+    for (let node = fn.parent; node; node = node.parent) {
+      if (!this.isFunctionBoundary(node)) continue;
+      const name = this.ownName(node);
+      if (name) return this.rendersByName(name);
+    }
+    return false;
+  }
+
   /**
    * `startPages(page, next)`: one query operation, run once per page. Named after the
    * binding it is assigned to (`const feed = ...` in `Feed` is `Feed_feedPagesQuery`),
@@ -2172,8 +2257,9 @@ export class ModuleAnalysis {
    */
   private pagesOperation(call: Ast.CallExpression): OperationIR | undefined {
     const k = this.kind;
-    const [page, next] = call.arguments.map((arg) => this.skipOuter(arg));
-    if (call.arguments.length !== 2 || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
+    const [page, next, options] = call.arguments.map((arg) => this.skipOuter(arg));
+    const plain = !options || (options.kind !== this.kind.SpreadElement && !this.isFunctionLiteral(options));
+    if (call.arguments.length > 3 || !plain || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
       this.report('error', codes.pagesCallbacks, call,
         `${START_PAGES}() takes two functions written inline: the page, (query, after = null) => query.field({ ..., after }), ` +
         'and the parameter of the page after one, (page, after) => ... or undefined. The compiler builds the query from the first one ' +
@@ -2709,6 +2795,41 @@ export class ModuleAnalysis {
     const condition = parts.join(' && ');
     this.conjuncts.set(condition, parts);
     return new Set([condition]);
+  }
+
+  /**
+   * A root field read under a guard that cannot be evaluated where the query starts is
+   * fetched regardless (see `conditionOf`): the query is sent even when the guard is
+   * false. Said as a warning when the guard could be computed before the query starts
+   * (it uses nothing that exists only after: a call, say), with how.
+   */
+  private checkRootGuard(access: Ast.Node, operation: OperationIR, field: string): void {
+    if (operation.operation !== 'query' || field === '__typename') return;
+    const blocked = this.guardsOnPath(access, operation, false)?.blocked;
+    if (!blocked) return;
+    const meta = this.operationMeta.get(operation)!;
+    // A guard on query data, or on values computed after the query starts, cannot move before it;
+    // one that is written after the start must not (its value at the read is what counts). What
+    // can move is a call of values that exist when the query starts.
+    let movable = true;
+    let call = false;
+    const visit = (node: Ast.Node) => {
+      if (!movable) return;
+      if (node.kind === this.kind.CallExpression || node.kind === this.kind.NewExpression) call = true;
+      if (node.kind === this.kind.Identifier) {
+        const declaration = this.declarationOf(node);
+        if (declaration && declaration.getSourceFile().fileName === this.file && meta.boundary && within(declaration, meta.boundary) &&
+          declaration.end > meta.callStart) movable = false;
+      }
+      if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
+    };
+    visit(blocked);
+    if (!movable || !call) return;
+    const guard = this.text(blocked);
+    this.report('warning', codes.rootGuardNotDecided, blocked,
+      `"${guard}" cannot be decided when the query starts, so "${field}" is fetched regardless: ${operation.name} is sent even when ` +
+      `it is false. Assign it to a const before ${START_QUERY}() (const ok = ${guard};) and test that, so the query sends nothing ` +
+      'when no root field is read.');
   }
 
   /**
@@ -5579,6 +5700,7 @@ export class ModuleAnalysis {
     const call = known ? undefined : this.callOf(access);
     for (const target of targets) {
       const cond = target.late ? null : this.conditionOf(access, target.root);
+      if (!target.late && target.set === target.root.set && target.root.kind === 'operation') this.checkRootGuard(access, target.root, fieldName);
       if (fieldName === '__typename') {
         const existing = target.set.fields.get(fieldName);
         if (existing) existing.cond = mergeCondition(existing.cond, cond);
@@ -7851,7 +7973,7 @@ export class ModuleAnalysis {
     // The generated entry points take no schema data, except `refetch()`, which only
     // needs to know which query to run again.
     const generated = node.kind === this.kind.CallExpression ? this.generatedEntry(node as Ast.CallExpression) : undefined;
-    if (generated === REFETCH) return this.checkRefetch(node as Ast.CallExpression);
+    if (generated === REFETCH || generated === ERRORS_OF || generated === IS_STALE) return this.checkRefetch(node as Ast.CallExpression, generated);
     if (generated === START_QUERY || generated === START_PAGES) return;
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
@@ -7900,20 +8022,64 @@ export class ModuleAnalysis {
    * `startQuery()` or `startPages()` returned, which the runtime knows. Data read from
    * it, or handed to a component, is not, and selects nothing here either way.
    */
-  private checkRefetch(call: Ast.CallExpression): void {
+  private checkRefetch(call: Ast.CallExpression, entry: string): void {
     const target = call.arguments[0];
     if (!target || target.kind === this.kind.SpreadElement) return;
     const value = this.resolve(target);
     const root = (t: Target) =>
       (t.root.kind === 'operation' && t.root.operation === 'query') || (t.root.kind === 'fragment' && this.consumers.has(t.root));
-    if (value.feed || (value.targets.length && value.targets.every((t) => root(t) && t.set === t.root.set && t.set.type === this.schema.queryType))) return;
+    if (value.feed || (value.targets.length && value.targets.every((t) => root(t) && t.set === t.root.set && t.set.type === this.schema.queryType))) {
+      if (entry === ERRORS_OF) this.checkPartial(target, value.feed ? [value.feed] : value.targets.map((t) => t.root));
+      return;
+    }
     // A hook's feed, returned to its caller.
     if (!value.targets.length && value.lazy?.has('pages') && this.facts.carried(this.typeAt(target)).length) return;
+    const does = entry === REFETCH ? 'which query to run again' : entry === ERRORS_OF ? 'which result\'s errors to return' : 'which query\'s data it asks about';
     this.report('error', codes.refetchTarget, target,
-      `refetch() takes what ${START_QUERY}() or ${START_PAGES}() returned (or a hook returned of it), so that it knows which query ` +
-      `to run again, and "${this.text(target)}" is something else: data read from a query, or data a component received. ` +
-      'Pass the query itself; a child component that needs to refresh its parent\'s query takes an onRefresh prop: ' +
-      '<TodoList todos={todos} onRefresh={() => refetch(query)} />.');
+      `${entry}() takes what ${START_QUERY}() or ${START_PAGES}() returned (or a hook returned of it), so that it knows ${does}, ` +
+      `and "${this.text(target)}" is something else: data read from a query, or data a component received. ` +
+      (entry === REFETCH
+        ? 'Pass the query itself; a child component that needs to refresh its parent\'s query takes an onRefresh prop: ' +
+          '<TodoList todos={todos} onRefresh={() => refetch(query)} />.'
+        : `Pass the query itself, where it starts; a child component that needs to know takes it as a prop computed there.`));
+  }
+
+  /**
+   * `errorsOf(query)` returns the errors of data shown despite them, which only a query
+   * started with `{ partial: true }` hands out: any other query throws its errors to the
+   * error boundary, so asking would always return nothing.
+   */
+  private checkPartial(target: Ast.Node, roots: readonly RootIR[]): void {
+    for (const root of roots) {
+      if (root.kind !== 'operation') continue; // a hook's query: its options are in its own module
+      const meta = this.operationMeta.get(root);
+      if (!meta) continue;
+      const options = meta.pages ? meta.call.arguments[2] : meta.options;
+      if (options && this.partialOption(options)) continue;
+      const call = meta.pages ? `${START_PAGES}(page, next, { partial: true })` : `${START_QUERY}({ partial: true })`;
+      this.report('error', codes.errorsWithoutPartial, target,
+        `errorsOf() returns the errors of data shown in spite of them, and ${root.name} is not started with { partial: true }: ` +
+        'a result with errors throws to the error boundary, so there is never data with errors to ask about. ' +
+        `Start it with ${call} to show partial data, or drop errorsOf() and handle the error in the boundary.`,
+        { related: [this.host.locate(this.file, meta.call.getStart(this.sourceFile), meta.call.end, `${root.name} starts here`)] });
+    }
+  }
+
+  /** Whether query options written in the source set `partial` to `true`. */
+  private partialOption(options: Ast.Node): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(options);
+    if (node.kind !== k.ObjectLiteralExpression) {
+      // Options from elsewhere: their type says whether `partial` is always true.
+      const type = this.checker.getTypeOfPropertyOfType(this.typeAt(node), 'partial');
+      return !!type && this.checker.typeToString(type) === 'true';
+    }
+    for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.ShorthandPropertyAssignment && this.nameOfProperty((property as Ast.ShorthandPropertyAssignment).name) === 'partial') return true;
+      if (property.kind !== k.PropertyAssignment || this.nameOfProperty((property as Ast.PropertyAssignment).name) !== 'partial') continue;
+      return this.skipOuter((property as Ast.PropertyAssignment).initializer).kind === k.TrueKeyword;
+    }
+    return false;
   }
 
   /**

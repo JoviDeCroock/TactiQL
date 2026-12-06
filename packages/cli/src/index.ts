@@ -9,6 +9,7 @@ import {
   printFragment,
   registry,
   rootFieldsOf,
+  skipCondition,
   useColor,
   callsOnLine,
   why,
@@ -267,6 +268,8 @@ class Context {
       rootFields: rootFieldsOf(operation.document).map((field) => ({ responseKey: field.key, field: field.field })),
       // The object types its response can contain: what mutations returning them refetch.
       typenames: operation.typenames,
+      // A query whose every root field is conditional sends nothing when this holds.
+      ...(operation.skip ? { notSentWhen: skipCondition(operation.skip, expressionsOf(operation)) } : {}),
       fragments: operation.fragments.map((fragment) => ({
         name: fragment.name,
         file: this.display(fragment.file),
@@ -575,6 +578,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
     for (const variable of operation.variables) lines.push(`# $${variable.name}: ${variable.type} = ${variable.expr}`);
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
+    if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
@@ -799,3 +803,8 @@ function formatWhy(context: Context, result: WhyResult): string {
 }
 
 export type { Context };
+
+/** The source expression of each variable of an operation, by name. */
+function expressionsOf(operation: LinkedOperation): Map<string, string> {
+  return new Map(operation.variables.map((variable) => [variable.name, variable.expr]));
+}

@@ -41,12 +41,16 @@ describe('runtime setting', () => {
   it('rejects a module of your own that lacks what the generated module imports', async () => {
     const partial = project('partial', 'export function startQuery(): never { throw new Error(); }\n');
     await expect(Compiler.create(resolveConfig({ root: partial, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }))).rejects.toThrow(
-      'nogql: the runtime "./runtime" does not export startPages, refetch, Pages, QueryOptions, RefetchOptions, which the generated module imports.',
+      'nogql: the runtime "./runtime" does not export useAction, startPages, refetch, errorsOf, isStale, Pages, PagesOptions, QueryErrorEntry, ' +
+        'QueryOptions, RefetchOptions, QueryBoundary, which the generated module imports.',
     );
     const complete = project('complete', [
       'export function startQuery(): never { throw new Error(); }',
-      'export const startPages = startQuery, refetch = startQuery;',
+      'export const startPages = startQuery, refetch = startQuery, errorsOf = startQuery, isStale = startQuery, useAction = startQuery;',
+      'export const QueryBoundary = startQuery;',
       'export type Pages<T> = { pages: T[] };',
+      'export type PagesOptions = {};',
+      'export type QueryErrorEntry = {};',
       'export type QueryOptions = {};',
       'export type RefetchOptions = {};',
     ].join('\n'));

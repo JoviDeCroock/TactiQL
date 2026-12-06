@@ -271,6 +271,112 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     );
   });
 
+  it('tells the runtime when a query is not sent, which variables are guards, and checks errorsOf()', () => {
+    const result = compiler.transform(file('policy.tsx'))!;
+    const artifacts = Object.fromEntries(
+      result.operations.map((operation) => [operation.name.replace(/^policy_/, ''), { skip: operation.skip, guards: operation.guards }]),
+    );
+    expect(artifacts).toMatchInlineSnapshot(`
+      {
+        "AlwaysQuery": {
+          "guards": [
+            "a",
+          ],
+          "skip": undefined,
+        },
+        "EitherQuery": {
+          "guards": [
+            "a",
+            "b",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "a",
+              ],
+              [
+                "b",
+              ],
+            ],
+          },
+        },
+        "Feed_feedPagesQuery": {
+          "guards": [
+            "enabled",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "enabled",
+              ],
+            ],
+          },
+        },
+        "NotPartialQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "OfDataQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "PartialQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "SignedQuery": {
+          "guards": [
+            "signedIn",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "signedIn",
+              ],
+            ],
+          },
+        },
+        "SpreadQuery": {
+          "guards": [
+            "show",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "show",
+              ],
+            ],
+          },
+        },
+        "UndecidedQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "loadViewerQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "viewerNameQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+      }
+    `);
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "67:10 warning NOGQL1102 startQuery() is a hook, and "loadViewer" is neither a component (a capitalized name) nor a hook (a name that starts with use), and it is called outside of rendering (policy.tsx:70:33), where it fails at runtime with an invalid hook call. Rename it to useLoadViewer and call it while rendering; to load data outside of rendering, use defineQuery() and connect(), or fetchQuery() from @nogql/runtime.",
+          "36:10 warning NOGQL1101 "isTokenValid()" cannot be decided when the query starts, so "viewer" is fetched regardless: policy_UndecidedQuery is sent even when it is false. Assign it to a const before startQuery() (const ok = isTokenValid();) and test that, so the query sends nothing when no root field is read.",
+          "56:40 error NOGQL1100 errorsOf() returns the errors of data shown in spite of them, and policy_NotPartialQuery is not started with { partial: true }: a result with errors throws to the error boundary, so there is never data with errors to ask about. Start it with startQuery({ partial: true }) to show partial data, or drop errorsOf() and handle the error in the boundary.",
+          "62:33 error NOGQL1066 isStale() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query's data it asks about, and "viewer as never" is something else: data read from a query, or data a component received. Pass the query itself, where it starts; a child component that needs to know takes it as a prop computed there.",
+        ]
+      `);
+  });
+
   it('reports reads it cannot attribute to a query', () => {
     const { diagnostics } = compiler.transform(file('errors.ts'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
@@ -2708,6 +2814,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'pagesErrors_RefetchDataQuery',
       'pagesErrors_StartsInside_feedPagesQuery',
       'pagesErrors_feedQuery',
+      'policy_AlwaysQuery',
+      'policy_EitherQuery',
+      'policy_Feed_feedPagesQuery',
+      'policy_NotPartialQuery',
+      'policy_OfDataQuery',
+      'policy_PartialQuery',
+      'policy_SignedQuery',
+      'policy_SpreadQuery',
+      'policy_UndecidedQuery',
+      'policy_loadViewerQuery',
+      'policy_viewerNameQuery',
       'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
@@ -2751,7 +2868,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([120, 6, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([131, 6, 4]);
   });
 });
 
@@ -2762,8 +2879,8 @@ describe('schema module', () => {
     const code = generate('type Query { hello: String }');
     expect(code).not.toMatch(/Mutation|Subscription/);
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch } from "@nogql/runtime/react";
-      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions } from "@nogql/runtime/react";"
+      "import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@nogql/runtime/react";
+      import type { Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions } from "@nogql/runtime/react";"
     `);
   });
 
@@ -2785,15 +2902,24 @@ describe('schema module', () => {
       /**
        * Reads one list page by page. \`page\` reads one page from its query, given the page
        * parameter (the first page gets the parameter's default); \`next\` returns the parameter
-       * of the page after a page, or \`undefined\` when there is none. Write both inline.
+       * of the page after a page, or \`null\` or \`undefined\` when there is none. Write both inline.
        */
-      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | undefined) => Pages<ReturnType<F>> = $startPages as never;
+      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions) => Pages<ReturnType<F>> = $startPages as never;
 
       /**
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
        * until the fresh data is in. Call it from an event handler or an effect.
        */
       export const refetch: (target: Query | Pages<unknown>, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+
+      /**
+       * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field
+       * names. Only for a query started with \`{ partial: true }\`: without it, a result with errors throws.
+       */
+      export const errorsOf: (target: Query | Pages<unknown>) => readonly $QueryErrorEntry[] = $errorsOf as never;
+
+      /** Whether a query started with \`{ keepPrevious: true }\` shows the data of earlier arguments while new data loads. */
+      export const isStale: (target: Query | Pages<unknown>) => boolean = $isStale as never;
       "
     `);
     // A schema type called `Pages` keeps its name.
@@ -2819,8 +2945,8 @@ describe('schema module', () => {
       }
     `);
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions } from "@nogql/runtime/react";"
+      "import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
+      import type { Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
