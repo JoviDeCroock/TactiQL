@@ -172,6 +172,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     );
   });
 
+  it('fetches a field read on both sides of a condition unconditionally', () => {
+    const [operation] = compiler.transform(file('soundness/bothBranches.ts'))!.operations;
+    expect(operation!.document).not.toContain('@include');
+    expect(operation!.document).toContain('text');
+    expect(operation!.variables).toEqual([]);
+  });
+
   it('turns conditional reads into @include', () => {
     expect(documents('conditions.tsx')).toMatchInlineSnapshot(`
       "query conditions_ConditionalQuery($showAuthor: Boolean!, $not_details: Boolean!, $details: Boolean!) {

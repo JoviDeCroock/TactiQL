@@ -5308,6 +5308,8 @@ export class ModuleAnalysis {
     const variable = (cond: Condition): string | undefined => {
       if (!cond) return undefined;
       const parts = [...cond].sort();
+      // Read on both sides of a condition (`b ? a.x : c.x`): always needed.
+      if (parts.some((part) => part.startsWith('!!(') && cond.has(`!${part.slice(2)}`))) return undefined;
       const expr = parts.length === 1 ? parts[0]! : parts.map((part) => `(${part})`).join(' || ');
       // `!!(props.showAuthor)` reads best as `$showAuthor`.
       const simple = /^(!!?)\(([\w$.]+)\)$/.exec(expr);
