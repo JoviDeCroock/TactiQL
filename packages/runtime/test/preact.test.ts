@@ -1,9 +1,14 @@
-import { Client, cacheExchange, subscriptionExchange } from '@urql/core';
-import { h } from 'preact';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Window } from 'happy-dom';
+import { Client, CombinedError, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { h, render } from 'preact';
+import { act } from 'preact/test-utils';
 import { renderToStringAsync } from 'preact-render-to-string';
-import { expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import type { OperationArtifact } from '../src/index.ts';
-import { Provider, startQuery } from '../src/preact.ts';
+import { Provider, startMutation, startQuery, startSubscription } from '../src/preact.ts';
 
 // What the compiler turns `const query = startQuery(); query.viewer.name` into.
 const $nogql_ViewerQuery: OperationArtifact = {
@@ -46,4 +51,185 @@ it('renders a compiled startQuery with @nogql/runtime/preact', { timeout: 5000 }
   // The markers are where the component suspended until the data arrived.
   expect(html).toBe('<!--$s--><p>Signed in as Ada</p><!--/$s-->');
   expect(requests).toEqual([expect.objectContaining({ documentId: undefined, query: expect.stringContaining('query ViewerQuery') })]);
+});
+
+describe('executors in the browser (Preact)', () => {
+  const window = new Window({ url: 'http://localhost/' });
+  const document = window.document as unknown as Document;
+
+  // Artifacts the compiler produces for the call sites in its own test fixtures.
+  const artifacts = new Map<string, OperationArtifact>();
+  beforeAll(async () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+    try {
+      for (const file of ['subscriptions.tsx', 'mutations.tsx']) {
+        for (const { kind, name, id, document } of compiler.transform(join(root, 'src', file))!.operations) {
+          artifacts.set(name, { kind, name, id, document });
+        }
+      }
+    } finally {
+      compiler.close();
+    }
+  }, 30_000);
+  afterAll(() => window.close());
+
+  interface Stream {
+    kind: string;
+    query: string | undefined;
+    variables: Record<string, unknown> | undefined;
+    next(result: ExecutionResult): void;
+    closed: boolean;
+  }
+
+  function createTestClient(respond: (variables: Record<string, unknown>) => ExecutionResult = () => ({ data: {} })) {
+    const streams: Stream[] = [];
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [
+        subscriptionExchange({
+          enableAllOperations: true,
+          forwardSubscription: (request, operation) => ({
+            subscribe(sink) {
+              const stream: Stream = {
+                kind: operation.kind,
+                query: request.query,
+                variables: request.variables as Record<string, unknown> | undefined,
+                next: (result) => sink.next(result),
+                closed: false,
+              };
+              streams.push(stream);
+              if (operation.kind === 'mutation') {
+                Promise.resolve().then(() => {
+                  sink.next(respond(stream.variables ?? {}));
+                  sink.complete();
+                });
+              }
+              return {
+                unsubscribe() {
+                  stream.closed = true;
+                },
+              };
+            },
+          }),
+        }),
+      ],
+    });
+    const open = () => streams.filter((stream) => stream.kind === 'subscription' && !stream.closed);
+    return { client, streams, open };
+  }
+
+  let container: Element | undefined;
+  afterEach(() => {
+    if (container) act(() => render(null, container!));
+    container = undefined;
+  });
+
+  async function mount<P>(client: Client, view: (props: P) => unknown, props: P) {
+    container = document.createElement('div');
+    const Probe = (props: P) => (view(props), null);
+    const update = async (next: P) => {
+      await act(() => render(h(Provider, { value: client }, h(Probe as never, next as never)), container!));
+    };
+    await update(props);
+    return update;
+  }
+
+  const event = (id: string, text = id) => ({ data: { todoAdded: { __typename: 'Todo', id, text } } });
+
+  /** Calls the compiled `Feed` subscriptions: the latest todo, or the texts folded by a reducer. */
+  const subscribeTo = async (reducer: boolean) => {
+    const { client, open, streams } = createTestClient();
+    const seen: unknown[] = [];
+    const update = await mount(client, ({ authorId, pause }: { authorId: string; pause?: boolean }) => {
+      const subscription = startSubscription() as (...args: unknown[]) => unknown;
+      seen.push(
+        reducer
+          ? subscription(artifacts.get('subscriptions_Feed_todoAddedSubscription2'), 'todoAdded', { authorId },
+              (all: string[] = [], todo: { text: string }) => [...all, todo.text], { pause })
+          : subscription(artifacts.get('subscriptions_Feed_todoAddedSubscription'), 'todoAdded', { authorId }, { pause }),
+      );
+    }, { authorId: 'a' });
+    const latest = () => (reducer ? seen.at(-1) : (seen.at(-1) as { text: string } | undefined)?.text);
+    return { update, open, streams, latest };
+  };
+
+  for (const reducer of [false, true]) {
+    const expected = (texts: string[]) => (reducer ? texts : texts.at(-1));
+    const suffix = reducer ? ', with a reducer' : '';
+
+    it(`subscribes with the compiled document, and starts over on earlier variables${suffix}`, async () => {
+      const { update, open, latest } = await subscribeTo(reducer);
+      expect(latest()).toBeUndefined();
+      expect(open()).toHaveLength(1);
+      expect(open()[0]!.query).toContain(reducer ? 'subscription subscriptions_Feed_todoAddedSubscription2' : 'subscription subscriptions_Feed_todoAddedSubscription(');
+      expect(open()[0]!.variables).toEqual({ authorId: 'a' });
+      await act(() => open()[0]!.next(event('old')));
+      expect(latest()).toEqual(expected(['old']));
+
+      await update({ authorId: 'b' });
+      expect(latest()).toBeUndefined();
+      expect(open()[0]!.variables).toEqual({ authorId: 'b' });
+      await update({ authorId: 'a' });
+      expect(latest()).toBeUndefined();
+      await act(() => open()[0]!.next(event('new')));
+      expect(latest()).toEqual(expected(['new']));
+    });
+
+    it(`never folds an event of a closed stream into the next one${suffix}`, async () => {
+      const { update, open, latest } = await subscribeTo(reducer);
+      const first = open()[0]!;
+      await act(async () => {
+        first.next(event('a1'));
+        await update({ authorId: 'b' });
+      });
+      expect(first.closed).toBe(true);
+      expect(latest()).toBeUndefined();
+      await act(() => first.next(event('late')));
+      expect(latest()).toBeUndefined();
+      await act(() => open()[0]!.next(event('b1')));
+      expect(latest()).toEqual(expected(['b1']));
+    });
+
+    it(`returns nothing while paused and starts over when resumed${suffix}`, async () => {
+      const { update, open, latest } = await subscribeTo(reducer);
+      await act(() => open()[0]!.next(event('1')));
+      await act(() => open()[0]!.next(event('2')));
+      expect(latest()).toEqual(expected(['1', '2']));
+      await update({ authorId: 'a', pause: true });
+      expect(open()).toHaveLength(0);
+      expect(latest()).toBeUndefined();
+      await update({ authorId: 'a', pause: false });
+      expect(latest()).toBeUndefined();
+      await act(() => open()[0]!.next(event('3')));
+      expect(latest()).toEqual(expected(['3']));
+    });
+  }
+
+  it('throws subscription errors while rendering', async () => {
+    const { client, open } = createTestClient();
+    const caught: unknown[] = [];
+    const update = await mount(client, () => {
+      const subscription = startSubscription() as (...args: unknown[]) => unknown;
+      try {
+        subscription(artifacts.get('subscriptions_Feed_todoAddedSubscription'), 'todoAdded', { authorId: 'a' });
+      } catch (error) {
+        caught.push(error);
+      }
+    }, {});
+    await act(() => open()[0]!.next({ errors: [{ message: 'Nope' }] } as never));
+    await update({});
+    expect(caught[0]).toBeInstanceOf(CombinedError);
+  });
+
+  it('runs a compiled mutation', async () => {
+    const { client, streams } = createTestClient((variables) => ({
+      data: { addTodo: { __typename: 'Todo', id: 'new', text: variables.text } },
+    }));
+    let mutation: ((...args: unknown[]) => Promise<unknown>) | undefined;
+    await mount(client, () => (mutation = startMutation() as never), {});
+    const todo = await mutation!(artifacts.get('mutations_save_addTodoMutation'), 'addTodo', { text: 'milk', done: undefined });
+    expect(todo).toEqual({ __typename: 'Todo', id: 'new', text: 'milk' });
+    expect(streams.at(-1)!.query).toContain('mutation mutations_save_addTodoMutation($text: String!, $done: Boolean! = true)');
+  });
 });
