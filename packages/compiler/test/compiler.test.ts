@@ -631,6 +631,69 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(document).toContain('fragment argBindings_Page_todo_344429bea on Todo {\n  __typename\n  comments_193cb8ad: comments(first: 61908)');
   });
 
+  /**
+   * Runs an operation's inline and native documents with the variables compiled code
+   * sends for `props` (as JSON, so `undefined` is left out) and returns the data of
+   * `todo(id: "1")`, which both documents must agree on.
+   */
+  const executeTodo = (operation: LinkedOperation, props: Record<string, unknown>) => {
+    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+    const todo = {
+      id: '1',
+      text: 'todo 1',
+      done: false,
+      author: { id: 'u1', name: 'user 1', avatar: ({ size }: { size: number }) => `avatar-${size}`, todos: [] },
+      comments: ({ first }: { first?: number | null }) =>
+        Array.from({ length: first ?? 5 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}` })),
+    };
+    const variableValues = JSON.parse(JSON.stringify(Object.fromEntries(
+      operation.variables.map((variable) => [variable.name, new Function('props', `return ${variable.expr}`)(props)]),
+    )));
+    const results = [
+      parse(operation.document),
+      parse(operation.persistedDocument, { experimentalFragmentArguments: true }),
+    ].map((document) => executeSync({ schema, document, rootValue: { todo: () => todo }, variableValues }));
+    for (const result of results) expect(result.errors).toBeUndefined();
+    const [inline, persisted] = results.map((result) => JSON.parse(JSON.stringify(result.data)));
+    expect(persisted).toEqual(inline);
+    return Object.values(inline as Record<string, Record<string, unknown>>)[0]!;
+  };
+
+  it('lets undefined take the receiving default before a guard is tested', () => {
+    for (const name of ['argDefaults_GuardDefaultQuery', 'argDefaults_GuardForwardQuery']) {
+      const guard = operation('argDefaults.tsx', name, 'native');
+      expect(executeTodo(guard, {}).text).toBe('todo 1');
+      expect(executeTodo(guard, { show: true }).text).toBe('todo 1');
+      expect(executeTodo(guard, { show: false }).text).toBeUndefined();
+      expect(executeTodo(guard, { show: null }).text).toBeUndefined();
+    }
+  });
+
+  it('gives value arguments passed through the default of the child they reach', () => {
+    const value = operation('argDefaults.tsx', 'argDefaults_ValueDefaultQuery', 'native');
+    const comments = (data: Record<string, unknown>) =>
+      Object.entries(data).find(([key]) => key.startsWith('comments_'))?.[1] as unknown[] | undefined;
+    const avatar = (data: Record<string, unknown>) =>
+      Object.entries(data.author as Record<string, unknown>).find(([key]) => key.startsWith('avatar_'))?.[1];
+    const defaults = executeTodo(value, {});
+    expect(comments(defaults)).toHaveLength(3);
+    expect(avatar(defaults)).toBe('avatar-32');
+    const given = executeTodo(value, { first: 1, size: 8 });
+    expect(comments(given)).toHaveLength(1);
+    expect(avatar(given)).toBe('avatar-8');
+  });
+
+  it('applies defaults of enclosing parameters and of aliased props', () => {
+    const enclosing = operation('argDefaults.tsx', 'argDefaults_EnclosingDefaultQuery', 'native');
+    const data = executeTodo(enclosing, {});
+    expect(data).toMatchObject({ text: 'todo 1', done: false, id: '1' });
+    expect(enclosing.persistedDocument).toContain('...argDefaults_Enclosing_todo(show: true)');
+    // Passed explicitly, the parameter's default no longer applies.
+    expect(enclosing.variables.map((variable) => variable.expr)).toContain(
+      '!!((props.options === undefined ? {"show":true} : props.options)?.show)',
+    );
+  });
+
   it('picks up edited files', () => {
     const source = compiler.analyze(file('basic.ts'))!.sourceText;
     const edited = source.replace('x.id', 'x.text');
@@ -846,6 +909,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argBindings_DottedKeysQuery',
       'argBindings_HashClashQuery',
       'argBindings_ReadOrderQuery',
+      'argDefaults_EnclosingDefaultQuery',
+      'argDefaults_GuardDefaultQuery',
+      'argDefaults_GuardForwardQuery',
+      'argDefaults_ValueDefaultQuery',
       'argErrors_ConflictQuery',
       'argErrors_MissingSizeQuery',
       'argErrors_RowSizeQuery',
@@ -871,7 +938,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([26, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([30, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

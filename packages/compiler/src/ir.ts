@@ -97,8 +97,16 @@ export interface FragmentArgument {
   readonly use: ArgUse;
   /** Printed GraphQL input type; `Boolean!` for guards. */
   readonly type: string;
-  /** GraphQL default, from a literal default in the function's destructuring. */
+  /** GraphQL default: the value when a caller passes everything but the slot itself. */
   readonly default: ArgValue | undefined;
+  /**
+   * The slot's defaults, one per level of its path: the parameter's first. What the
+   * fragment gets when a caller leaves out a whole level (the parameter, an enclosing
+   * object) depends on all of them; `default` is the last one's GraphQL value. For an
+   * argument passed through to a child, levels the function itself leaves without a
+   * default take the child's (see `link.ts`).
+   */
+  readonly defaults: SlotDefaults;
 }
 
 /** A JavaScript value known at compile time. */
@@ -110,6 +118,11 @@ export type SlotDefault =
   | { readonly kind: 'literal'; readonly value: JsLiteral }
   | { readonly kind: 'dynamic'; readonly text: string };
 
+/** Defaults along a slot's path, one per level: `path.length + 1` of them. */
+export type SlotDefaults = readonly SlotDefault[];
+
+export const defaultsKey = (defaults: SlotDefaults): string => JSON.stringify(defaults);
+
 /**
  * What a caller passes for one parameter slot, classified in the caller's own root: a
  * literal, an expression the operation can hoist into a variable, one of the calling
@@ -120,10 +133,11 @@ export type SlotDefault =
 export type PassedValue =
   | { readonly kind: 'literal'; readonly value: JsLiteral }
   | { readonly kind: 'hoist'; readonly expr: string; readonly hint: string | undefined; readonly timely: boolean }
-  | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly default: SlotDefault; readonly timely: boolean }
+  | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly defaults: SlotDefaults; readonly timely: boolean }
   | {
       readonly kind: 'unknown';
-      readonly reason: 'late' | 'local' | 'spread' | 'opaque';
+      /** `default`: nothing is passed, and the default that applies is not a literal. */
+      readonly reason: 'late' | 'local' | 'spread' | 'opaque' | 'default';
       readonly text: string;
       readonly start: number;
       readonly end: number;

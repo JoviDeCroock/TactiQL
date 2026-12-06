@@ -18,6 +18,7 @@ import {
   createSelectionSet,
   mergeCondition,
   passedValueKey,
+  defaultsKey,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -33,6 +34,7 @@ import {
   type RootIR,
   type SelectionSet,
   type SlotDefault,
+  type SlotDefaults,
   type VariableDef,
 } from './ir.ts';
 import { literalToValue, truthy } from './literal.ts';
@@ -132,9 +134,11 @@ interface Guard {
   slot: ArgSlot;
   use: ArgUse;
   label: string;
-  /** Default of the slot's truthiness; `undefined` once two reads disagree on it. */
-  default: boolean | undefined;
+  /** The slot's defaults; `undefined` once two reads disagree on them. */
+  defaults: SlotDefaults | undefined;
 }
+
+const NO_DEFAULT: SlotDefault = Object.freeze({ kind: 'none' });
 
 const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
 
@@ -1050,18 +1054,59 @@ export class ModuleAnalysis {
     return name && name.kind === this.kind.Identifier ? graphqlName((name as Ast.Identifier).text) : `arg${param.index}`;
   }
 
-  /** The default a slot reference gets from its destructuring (`{ comments = 3 }`). */
-  private slotDefault(expression: Ast.Node): SlotDefault {
+  /**
+   * The defaults a slot reference gets on its way from the parameter, one per level of
+   * its path: `function f({ a: { b = 1 } = {} })` gives `b` none, `{}` and 1. Followed
+   * through `const` aliases (`const c = b`). Undefined when the way cannot be followed.
+   */
+  private slotDefaults(expression: Ast.Node, depth = 0): SlotDefault[] | undefined {
+    if (depth > 16) return undefined;
     const k = this.kind;
     const node = this.skipOuter(expression);
-    if (node.kind !== k.Identifier) return { kind: 'none' };
+    if (node.kind === k.PropertyAccessExpression) {
+      const base = this.slotDefaults((node as Ast.PropertyAccessExpression).expression, depth + 1);
+      return base && [...base, NO_DEFAULT];
+    }
+    if (node.kind !== k.Identifier) return undefined;
     const declaration = this.declarationOf(node);
-    if (!declaration || (declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter)) return { kind: 'none' };
-    const initializer = (declaration as Ast.BindingElement).initializer;
-    if (!initializer) return { kind: 'none' };
+    if (!declaration) return undefined;
+    if (declaration.kind === k.Parameter) return [this.defaultOf((declaration as Ast.ParameterDeclaration).initializer)];
+    if (declaration.kind === k.BindingElement) return this.elementDefaults(declaration as Ast.BindingElement, depth + 1);
+    if (declaration.kind === k.VariableDeclaration) {
+      const initializer = (declaration as Ast.VariableDeclaration).initializer;
+      return initializer && this.slotDefaults(initializer, depth + 1);
+    }
+    return undefined;
+  }
+
+  private elementDefaults(element: Ast.BindingElement, depth: number): SlotDefault[] | undefined {
+    const k = this.kind;
+    const pattern = element.parent;
+    const owner = pattern.parent;
+    if (pattern.kind !== k.ObjectBindingPattern || element.dotDotDotToken || depth > 16) return undefined;
+    let base: SlotDefault[] | undefined;
+    if (owner.kind === k.Parameter) base = [this.defaultOf((owner as Ast.ParameterDeclaration).initializer)];
+    else if (owner.kind === k.BindingElement) base = this.elementDefaults(owner as Ast.BindingElement, depth + 1);
+    else if (owner.kind === k.VariableDeclaration) {
+      const initializer = (owner as Ast.VariableDeclaration).initializer;
+      base = initializer && this.slotDefaults(initializer, depth + 1);
+    }
+    return base && [...base, this.defaultOf(element.initializer)];
+  }
+
+  private defaultOf(initializer: Ast.Node | undefined): SlotDefault {
+    if (!initializer) return NO_DEFAULT;
     const literal = this.literalOf(initializer);
     if (!literal) return { kind: 'dynamic', text: this.text(initializer) };
-    return literal.value === undefined ? { kind: 'none' } : { kind: 'literal', value: literal.value };
+    return literal.value === undefined ? NO_DEFAULT : { kind: 'literal', value: literal.value };
+  }
+
+  /** `slotDefaults`, or a default nobody can know where the way cannot be followed. */
+  private defaultsOf(expression: Ast.Node, param: ParamPath): SlotDefaults {
+    const defaults = this.slotDefaults(expression);
+    if (defaults && defaults.length === param.path.length + 1) return defaults;
+    const unknown: SlotDefault = { kind: 'dynamic', text: this.text(expression) };
+    return Array.from({ length: param.path.length + 1 }, () => unknown);
   }
 
   /**
@@ -1138,7 +1183,8 @@ export class ModuleAnalysis {
   /** A slot used inside field arguments: `todo.comments({ first: comments })`. */
   private valueArgument(fragment: FragmentIR, param: ParamPath, expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
     const label = this.slotLabel(param);
-    const fallback = this.slotDefault(expression);
+    const defaults = this.defaultsOf(expression, param);
+    const fallback = defaults.at(-1)!;
     if (fallback.kind === 'dynamic') {
       this.report('error', codes.dynamicInFragment, expression,
         `"${label}" cannot be a fragment argument because its default value (${fallback.text}) is not a literal. ` +
@@ -1162,8 +1208,7 @@ export class ModuleAnalysis {
       (arg) => arg.use === 'value' && arg.type === printedType && slotKey(arg.slot) === key,
     );
     if (existing) {
-      const printed = (value: ArgValue | undefined) => (value ? printArguments([{ name: 'v', value }]) : '');
-      if (printed(existing.default) !== printed(defaultValue)) {
+      if (defaultsKey(existing.defaults) !== defaultsKey(defaults)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${label}" is read with different default values in ${fragment.name}. Give it one default.`);
         return undefined;
@@ -1171,7 +1216,7 @@ export class ModuleAnalysis {
       return { kind: 'variable', name: existing.name };
     }
     const name = this.argumentName(fragment, label);
-    fragment.arguments.push({ name, slot, use: 'value', type: printedType, default: defaultValue });
+    fragment.arguments.push({ name, slot, use: 'value', type: printedType, default: defaultValue, defaults });
     return { kind: 'variable', name };
   }
 
@@ -1227,29 +1272,30 @@ export class ModuleAnalysis {
     }
     const param = this.slotOf(node, fn);
     if (!param) return undefined;
-    const fallback = this.slotDefault(node);
-    if (fallback.kind === 'dynamic') return undefined;
+    const defaults = this.defaultsOf(node, param);
+    if (defaults.at(-1)!.kind === 'dynamic') return undefined;
     const use: ArgUse = positive ? 'guard' : 'not';
     const slot: ArgSlot = { index: param.index, path: param.path };
     const key = `${use}:${slotKey(slot)}`;
-    const value = fallback.kind === 'literal' && truthy(fallback.value);
-    const defaultValue = positive ? value : !value;
     let guards = this.guards.get(fragment);
     if (!guards) this.guards.set(fragment, (guards = new Map()));
     const existing = guards.get(key);
-    if (!existing) guards.set(key, { slot, use, label: this.slotLabel(param), default: defaultValue });
-    else if (existing.default !== defaultValue) existing.default = undefined;
+    if (!existing) guards.set(key, { slot, use, label: this.slotLabel(param), defaults });
+    else if (existing.defaults && defaultsKey(existing.defaults) !== defaultsKey(defaults)) existing.defaults = undefined;
     return key;
   }
 
-  private guardArgument(fragment: FragmentIR, guard: Guard, value: boolean): string {
+  private guardArgument(fragment: FragmentIR, guard: Guard, defaults: SlotDefaults): string {
     const key = slotKey(guard.slot);
     const existing = fragment.arguments.find((arg) => arg.use === guard.use && slotKey(arg.slot) === key);
     if (existing) return existing.name;
     const hasValue = fragment.arguments.some((arg) => arg.use === 'value' && slotKey(arg.slot) === key);
     const base = guard.use === 'not' ? `not_${guard.label}` : hasValue ? `has_${guard.label}` : guard.label;
     const name = this.argumentName(fragment, base);
-    fragment.arguments.push({ name, slot: guard.slot, use: guard.use, type: 'Boolean!', default: constant(String(value)) });
+    const leaf = defaults.at(-1)!;
+    const value = leaf.kind === 'literal' && truthy(leaf.value);
+    const fallback = constant(String(guard.use === 'guard' ? value : !value));
+    fragment.arguments.push({ name, slot: guard.slot, use: guard.use, type: 'Boolean!', default: fallback, defaults });
     return name;
   }
 
@@ -1260,8 +1306,8 @@ export class ModuleAnalysis {
       // A field carries one guard argument; reads behind different guards widen.
       if (!cond || cond.size !== 1 || !guards) return undefined;
       const guard = guards.get([...cond][0]!);
-      if (!guard || guard.default === undefined) return undefined;
-      return this.guardArgument(fragment, guard, guard.default);
+      if (!guard || !guard.defaults) return undefined;
+      return this.guardArgument(fragment, guard, guard.defaults);
     };
     walkSelectionSets(fragment.set, (set) => {
       for (const field of set.fields.values()) field.include = argument(field.cond);
@@ -1301,7 +1347,7 @@ export class ModuleAnalysis {
     const param = fn && this.slotOf(node, fn);
     if (!param) return this.unknownPassed('local', node);
     const slot: ArgSlot = { index: param.index, path: param.path };
-    return { kind: 'slot', slot, label: this.slotLabel(param), default: this.slotDefault(node), timely };
+    return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
   }
 
   /**

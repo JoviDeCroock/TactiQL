@@ -17,6 +17,7 @@ import { START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import {
   createSelectionSet,
+  defaultsKey,
   passedValueKey,
   slotKey,
   walkSelectionSets,
@@ -30,6 +31,7 @@ import {
   type PassedValue,
   type RootIR,
   type SelectionSet,
+  type SlotDefault,
   type SpreadNode,
   type VariableDef,
 } from './ir.ts';
@@ -100,47 +102,106 @@ interface Specialization {
   readonly uses: { set: SelectionSet; node: SpreadNode }[];
 }
 
-/** Follows a slot's property path into what was passed for an enclosing value. */
-function dig(value: PassedValue, path: readonly string[]): PassedValue | undefined {
-  if (!path.length) return value;
-  switch (value.kind) {
-    case 'literal': {
-      let inner: JsLiteral | undefined = value.value;
-      for (const segment of path) {
-        inner = inner && typeof inner === 'object' && !Array.isArray(inner) ? (inner as Record<string, JsLiteral>)[segment] : undefined;
-      }
-      return inner === undefined ? undefined : { kind: 'literal', value: inner };
+const isRecord = (value: JsLiteral | undefined): value is { readonly [key: string]: JsLiteral } =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** `expr?.segment`, as JavaScript source; `atomic` when `expr` needs no parentheses. */
+const member = (expr: string, atomic: boolean, segment: string): string =>
+  (atomic ? expr : `(${expr})`) + (/^[A-Za-z_$][\w$]*$/.test(segment) ? `?.${segment}` : `?.[${JSON.stringify(segment)}]`);
+
+/**
+ * What a child's argument gets when a caller passes `value` for the level `level` of
+ * its slot's path (`undefined`: nothing): JavaScript reads the rest of the path from
+ * it, taking each level's default where a value is `undefined`. Undefined when the
+ * last level is not passed either, which leaves the argument to its own default.
+ */
+function fromLevel(spread: SpreadNode, arg: FragmentArgument, level: number, value: JsLiteral | undefined): PassedValue | undefined {
+  const { path } = arg.slot;
+  for (let at = level; at <= path.length; at++) {
+    if (at > level) value = isRecord(value) ? value[path[at - 1]!] : undefined;
+    if (value !== undefined) continue;
+    if (at === path.length) return undefined;
+    const fallback = arg.defaults[at]!;
+    if (fallback.kind === 'dynamic') {
+      return { kind: 'unknown', reason: 'default', text: fallback.text, start: spread.start, end: spread.end };
     }
+    if (fallback.kind === 'literal') value = fallback.value;
+  }
+  return { kind: 'literal', value: value! };
+}
+
+/**
+ * Follows the rest of a child's slot path from what a caller passes for level `level`
+ * of it, in the caller's terms. Defaults of the levels in between are applied as
+ * JavaScript applies them; the last level's is left to the argument.
+ */
+function follow(spread: SpreadNode, arg: FragmentArgument, level: number, value: PassedValue): PassedValue | undefined {
+  const { path } = arg.slot;
+  const rest = path.slice(level);
+  switch (value.kind) {
+    case 'literal':
+      return fromLevel(spread, arg, level, value.value);
     case 'hoist': {
-      const base = /^[\w$.]+$/.test(value.expr) ? value.expr : `(${value.expr})`;
-      const access = path.map((segment) => (/^[A-Za-z_$][\w$]*$/.test(segment) ? `?.${segment}` : `?.[${JSON.stringify(segment)}]`));
-      return { ...value, expr: base + access.join(''), hint: path.at(-1) };
+      let expr = value.expr;
+      let atomic = /^[\w$.?]+$/.test(expr);
+      for (let at = level; at < path.length; at++) {
+        const fallback = arg.defaults[at]!;
+        if (fallback.kind === 'dynamic') {
+          return { kind: 'unknown', reason: 'default', text: fallback.text, start: spread.start, end: spread.end };
+        }
+        if (fallback.kind === 'literal') {
+          const operand = atomic ? expr : `(${expr})`;
+          expr = `(${operand} === undefined ? ${JSON.stringify(fallback.value)} : ${operand})`;
+          atomic = true;
+        }
+        expr = member(expr, atomic, path[at]!);
+        atomic = true;
+      }
+      return { ...value, expr, hint: rest.at(-1) ?? value.hint };
     }
     case 'slot': {
-      const slot: ArgSlot = { index: value.slot.index, path: [...value.slot.path, ...path] };
-      return { ...value, slot, label: graphqlName(slot.path.join('_')), default: { kind: 'none' } };
+      // The caller's own slot, one level per segment deeper. The caller's defaults
+      // apply first; where it has none at the level it passes, the child's does, and
+      // below that level only the child's can.
+      const slot: ArgSlot = { index: value.slot.index, path: [...value.slot.path, ...rest] };
+      const own = value.defaults;
+      const defaults: SlotDefault[] = own.slice(0, -1);
+      defaults.push(own.at(-1)!.kind === 'none' ? arg.defaults[level]! : own.at(-1)!);
+      defaults.push(...arg.defaults.slice(level + 1));
+      const label = rest.length ? graphqlName(slot.path.join('_')) : value.label;
+      return { ...value, slot, label, defaults };
     }
     case 'unknown':
       return value;
   }
 }
 
-/** What a spread passes for a slot; `undefined` when it is not passed at all. */
-function lookup(spread: SpreadNode, slot: ArgSlot): PassedValue | undefined {
+/** Whether `arg` is the argument a caller's slot passed on as `passed` becomes. */
+function sameArgument(arg: FragmentArgument, use: FragmentArgument['use'], type: string, passed: { slot: ArgSlot; defaults: readonly SlotDefault[] }): boolean {
+  return arg.use === use && arg.type === type && slotKey(arg.slot) === slotKey(passed.slot) &&
+    defaultsKey(arg.defaults) === defaultsKey(passed.defaults);
+}
+
+/**
+ * What a spread passes for a child's argument, in the spreading root's terms;
+ * `undefined` when the slot itself is not passed and the argument's default applies.
+ */
+function lookup(spread: SpreadNode, arg: FragmentArgument): PassedValue | undefined {
   const { passed } = spread;
+  const { slot } = arg;
   const unknown = (reason: 'spread' | 'opaque'): PassedValue =>
     ({ kind: 'unknown', reason, text: '', start: spread.start, end: spread.end });
   if (passed.restFrom !== undefined && slot.index >= passed.restFrom) return unknown('opaque');
-  const [first, ...rest] = slot.path;
+  const [first] = slot.path;
   if (first !== undefined && passed.literal.has(slot.index)) {
     const property = passed.values.get(passedValueKey(slot.index, first));
-    if (property) return dig(property, rest);
-    return passed.open.has(slot.index) ? unknown('spread') : undefined;
+    if (property) return follow(spread, arg, 1, property);
+    return passed.open.has(slot.index) ? unknown('spread') : fromLevel(spread, arg, 1, undefined);
   }
   const whole = passed.values.get(passedValueKey(slot.index));
   // JSX props as a whole are an object the compiler never sees as one value.
   if (!whole && first === undefined && passed.literal.has(slot.index)) return unknown('opaque');
-  return whole && dig(whole, slot.path);
+  return whole ? follow(spread, arg, 0, whole) : fromLevel(spread, arg, 0, undefined);
 }
 
 function substitute(value: ArgValue, env: Env | undefined): ArgValue | undefined {
@@ -233,31 +294,33 @@ export class Linker {
       const child = this.host.fragmentOf(spread);
       if (!child) continue;
       for (const arg of this.argumentsOf(child)) {
-        const passed = lookup(spread, arg.slot);
+        const passed = lookup(spread, arg);
         // Anything else is bound to a constant, or is an error at the spread site.
-        if (passed?.kind !== 'slot' || passed.default.kind === 'dynamic') continue;
+        if (passed?.kind !== 'slot') continue;
+        const leaf = passed.defaults.at(-1)!;
+        if (leaf.kind === 'dynamic') continue;
         if (arg.use !== 'value' && !passed.timely) continue;
-        const key = slotKey(passed.slot);
-        const same = (other: FragmentArgument) =>
-          other.use === arg.use && other.type === arg.type && slotKey(other.slot) === key;
-        if (args.some(same)) continue;
+        // One argument per slot, use, type and defaults: a slot this fragment reads
+        // without a default and passes on to a child that has one is two arguments.
+        if (args.some((other) => sameArgument(other, arg.use, arg.type, passed))) continue;
 
         let fallback: ArgValue | undefined;
         if (arg.use === 'value') {
-          if (passed.default.kind === 'literal') {
-            fallback = literalToValue(passed.default.value, this.inputType(arg.type));
+          if (leaf.kind === 'literal') {
+            fallback = literalToValue(leaf.value, this.inputType(arg.type));
             if (!fallback) continue;
           }
         } else {
-          const value = passed.default.kind === 'literal' && truthy(passed.default.value);
+          const value = leaf.kind === 'literal' && truthy(leaf.value);
           fallback = constant(String(arg.use === 'guard' ? value : !value));
         }
+        const key = slotKey(passed.slot);
         const hasValue = args.some((other) => other.use === 'value' && slotKey(other.slot) === key);
         const base =
           arg.use === 'value' ? passed.label : arg.use === 'not' ? `not_${passed.label}` : hasValue ? `has_${passed.label}` : passed.label;
         let name = base;
         for (let suffix = 2; args.some((other) => other.name === name); suffix++) name = `${base}_${suffix}`;
-        args.push({ name, slot: passed.slot, use: arg.use, type: arg.type, default: fallback });
+        args.push({ name, slot: passed.slot, use: arg.use, type: arg.type, default: fallback, defaults: passed.defaults });
       }
     }
 
@@ -390,7 +453,7 @@ class OperationLink {
     this.bindings.set(spread, out);
     const rootArgs = root.kind === 'fragment' ? this.linker.argumentsOf(root) : [];
     for (const arg of this.linker.argumentsOf(child)) {
-      const passed = lookup(spread, arg.slot);
+      const passed = lookup(spread, arg);
       out.set(arg.name, arg.use === 'value'
         ? this.valueBinding(arg, passed, rootArgs, spread, child, root)
         : this.guardBinding(arg, passed, rootArgs));
@@ -409,12 +472,17 @@ class OperationLink {
         if (!passed.timely) return TRUE;
         const prefix = negate ? 'not_' : arg.name.startsWith('has_') ? 'has_' : '';
         const hint = passed.hint ? prefix + passed.hint : arg.name;
-        return variable(this.addVariable(hint, 'Boolean!', `${negate ? '!' : '!!'}(${passed.expr})`));
+        // `undefined` takes the child's default before it is tested, as in JavaScript;
+        // `null` does not.
+        const leaf = arg.defaults.at(-1)!;
+        const expr = leaf.kind === 'literal' && truthy(leaf.value)
+          ? negate ? `(${passed.expr}) !== undefined && !(${passed.expr})` : `(${passed.expr}) === undefined || !!(${passed.expr})`
+          : `${negate ? '!' : '!!'}(${passed.expr})`;
+        return variable(this.addVariable(hint, 'Boolean!', expr));
       }
       case 'slot': {
         if (!passed.timely) return TRUE;
-        const key = slotKey(passed.slot);
-        const own = rootArgs.find((other) => other.use === arg.use && slotKey(other.slot) === key);
+        const own = rootArgs.find((other) => sameArgument(other, arg.use, arg.type, passed));
         return own ? variable(own.name) : TRUE;
       }
       case 'unknown':
@@ -452,11 +520,11 @@ class OperationLink {
       case 'hoist':
         return variable(this.addVariable(passed.hint ?? arg.name, arg.type, passed.expr, arg.default && printValue(arg.default)));
       case 'slot': {
-        const key = slotKey(passed.slot);
-        const own = rootArgs.find((other) => other.use === 'value' && other.type === arg.type && slotKey(other.slot) === key);
+        const own = rootArgs.find((other) => sameArgument(other, 'value', arg.type, passed));
         if (own) return variable(own.name);
-        const reason = passed.default.kind === 'dynamic'
-          ? `its default value (${passed.default.text}) is not a literal. Use a literal default, or compute the value in the component that starts the query`
+        const leaf = passed.defaults.at(-1)!;
+        const reason = leaf.kind === 'dynamic'
+          ? `its default value (${leaf.text}) is not a literal. Use a literal default, or compute the value in the component that starts the query`
           : 'it is not known when the query starts';
         this.problem(codes.unknownArgument, `"${passed.label}" is passed on as "${prop}" of ${child.name}, but ${reason}.`, site);
         return undefined;
@@ -469,6 +537,7 @@ class OperationLink {
           local: `${what}, but "${passed.text}" is not. Pass a literal or one of this component's own props, or compute the value in the component that starts the query.`,
           spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,
           opaque: `${what}, but the compiler cannot see what is passed as "${prop}" here. Call it directly with "${prop}" as a literal or a prop.`,
+          default: `${what}, but nothing is passed for it here and the default that applies (${passed.text}) is not a literal. Pass "${prop}", or use a literal default.`,
         };
         this.problem(codes.unknownArgument, messages[passed.reason], at);
         return undefined;
