@@ -10,7 +10,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { Component, act, createElement } = await import('react');
+const { Component, StrictMode, act, createElement } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Provider, startMutation, startSubscription } = await import('../src/react.ts');
 
@@ -79,12 +79,13 @@ afterEach(() => {
 });
 
 /** Renders `render` under a Provider; returns a function to render it again with new props. */
-async function mount<P>(client: Client, render: (props: P) => unknown, props: P) {
+async function mount<P>(client: Client, render: (props: P) => unknown, props: P, strict = false) {
   const container = document.createElement('div');
   const root = createRoot(container as unknown as Element);
   const Probe = (props: P) => (render(props), null);
   const update = async (next: P) => {
-    await act(async () => root.render(createElement(Provider, { value: client }, createElement(Probe as never, next as never))));
+    const tree = createElement(Provider, { value: client }, createElement(Probe as never, next as never));
+    await act(async () => root.render(strict ? createElement(StrictMode, null, tree) : tree));
   };
   cleanup = () => root.unmount();
   await update(props);
@@ -134,6 +135,82 @@ describe('startSubscription (React)', () => {
     await act(async () => open()[0]!.next(event('3')));
     expect(seen.at(-1)).toEqual(['3']);
   });
+
+  /** Subscribes with `listId`, latest event or folded ids; `seen` holds every rendered value. */
+  const subscribeTo = async (reducer: boolean, strict = false) => {
+    const { client, open, streams } = createTestClient();
+    const seen: unknown[] = [];
+    const fold = (ids: string[] = [], todo: { id: string }) => [...ids, todo.id];
+    const update = await mount(client, ({ listId, pause }: { listId: string; pause?: boolean }) => {
+      const executor = startSubscription() as (...args: unknown[]) => unknown;
+      seen.push(reducer ? executor(subscription, 'todoAdded', { listId }, fold, { pause }) : executor(subscription, 'todoAdded', { listId }, { pause }));
+    }, { listId: 'a' }, strict);
+    const latest = () => (reducer ? seen.at(-1) : (seen.at(-1) as { id: string } | undefined)?.id);
+    return { update, open, streams, seen, latest };
+  };
+
+  for (const reducer of [false, true]) {
+    const expected = (ids: string[]) => (reducer ? ids : ids.at(-1));
+
+    it(`starts over when it goes back to earlier variables${reducer ? ', with a reducer' : ''}`, async () => {
+      const { update, open, latest } = await subscribeTo(reducer);
+      await act(async () => open()[0]!.next(event('old')));
+      expect(latest()).toEqual(expected(['old']));
+
+      await update({ listId: 'b' });
+      expect(latest()).toBeUndefined();
+      await update({ listId: 'a' });
+      // A new stream for the same variables: nothing until its first event.
+      expect(latest()).toBeUndefined();
+      expect(open()).toHaveLength(1);
+      await act(async () => open()[0]!.next(event('new')));
+      expect(latest()).toEqual(expected(['new']));
+    });
+
+    it(`never folds an event of a closed stream into the next one${reducer ? ', with a reducer' : ''}`, async () => {
+      const { update, open, streams, latest } = await subscribeTo(reducer);
+      const first = open()[0]!;
+      // Delivered as the variables change, and again after the stream closed.
+      await act(async () => {
+        first.next(event('a1'));
+        update({ listId: 'b' });
+      });
+      expect(first.closed).toBe(true);
+      expect(latest()).toBeUndefined();
+      await act(async () => first.next(event('late')));
+      expect(latest()).toBeUndefined();
+      await act(async () => open()[0]!.next(event('b1')));
+      expect(latest()).toEqual(expected(['b1']));
+      expect(streams.filter((stream) => stream.kind === 'subscription')).toHaveLength(2);
+    });
+
+    it(`returns nothing while paused and starts over when resumed${reducer ? ', with a reducer' : ''}`, async () => {
+      const { update, open, latest } = await subscribeTo(reducer);
+      await act(async () => open()[0]!.next(event('1')));
+      expect(latest()).toEqual(expected(['1']));
+      await update({ listId: 'a', pause: true });
+      expect(open()).toHaveLength(0);
+      expect(latest()).toBeUndefined();
+      await update({ listId: 'a', pause: false });
+      expect(latest()).toBeUndefined();
+      await act(async () => open()[0]!.next(event('2')));
+      expect(latest()).toEqual(expected(['2']));
+    });
+
+    it(`works in StrictMode${reducer ? ', with a reducer' : ''}`, async () => {
+      const { update, open, latest } = await subscribeTo(reducer, true);
+      expect(open()).toHaveLength(1);
+      await act(async () => open()[0]!.next(event('1')));
+      await act(async () => open()[0]!.next(event('2')));
+      expect(latest()).toEqual(expected(['1', '2']));
+      await update({ listId: 'b' });
+      await update({ listId: 'a' });
+      expect(latest()).toBeUndefined();
+      expect(open()).toHaveLength(1);
+      await act(async () => open()[0]!.next(event('3')));
+      expect(latest()).toEqual(expected(['3']));
+    });
+  }
 
   it('does not subscribe while paused', async () => {
     const { client, open } = createTestClient();
