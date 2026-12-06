@@ -455,7 +455,24 @@ function memo<T>(get: () => T): () => T {
   };
 }
 
-const keyOf = (node: Ast.Node): string => `${node.pos}:${node.end}:${node.kind}`;
+/**
+ * Identity of a node across the program. An analysis also looks at nodes of other
+ * modules (declarations it follows), and nodes of two files can share a span.
+ */
+const fileIds = new Map<string, number>();
+/** By source file object: reading `fileName` decodes it from the file's buffer each time. */
+const fileIdOf = new WeakMap<Ast.SourceFile, number>();
+const keyOf = (node: Ast.Node): string => {
+  const file = node.getSourceFile();
+  let id = fileIdOf.get(file);
+  if (id === undefined) {
+    const name = file.fileName;
+    id = fileIds.get(name);
+    if (id === undefined) fileIds.set(name, (id = fileIds.size));
+    fileIdOf.set(file, id);
+  }
+  return `${id}:${node.pos}:${node.end}:${node.kind}`;
+};
 
 /** Identities of a symbol's declarations, comparable between modules of one program. */
 const declarationKeys = (symbol: Sync.Symbol): string[] =>
@@ -727,14 +744,8 @@ export class ModuleAnalysis {
     return this.facts.carried(this.typeAt(node));
   }
 
-  /** A cache key for a node, which may be in another module (a declaration followed there). */
-  private symbolKey(node: Ast.Node): string {
-    const file = node.getSourceFile();
-    return file === this.sourceFile ? keyOf(node) : `${file.fileName}:${keyOf(node)}`;
-  }
-
   private symbolAt(node: Ast.Node): Sync.Symbol | undefined {
-    const key = this.symbolKey(node);
+    const key = keyOf(node);
     let symbol = this.symbols.get(key);
     if (symbol === undefined) {
       symbol =
@@ -750,7 +761,7 @@ export class ModuleAnalysis {
   private prefetchSymbols(nodes: readonly Ast.Node[]): void {
     const k = this.kind;
     const missing = nodes.filter((node) =>
-      node.kind === k.Identifier && !(node.parent && node.parent.kind === k.ShorthandPropertyAssignment) && !this.symbols.has(this.symbolKey(node)));
+      node.kind === k.Identifier && !(node.parent && node.parent.kind === k.ShorthandPropertyAssignment) && !this.symbols.has(keyOf(node)));
     if (!missing.length) return;
     let symbols: (Sync.Symbol | undefined)[];
     try {
@@ -758,7 +769,7 @@ export class ModuleAnalysis {
     } catch {
       return; // looked up one by one when needed
     }
-    missing.forEach((node, index) => this.symbols.set(this.symbolKey(node), symbols[index] ?? null));
+    missing.forEach((node, index) => this.symbols.set(keyOf(node), symbols[index] ?? null));
   }
 
   /** The name a callee or a value passed by reference is looked up by: `f` in `f`, `g` in `a.g`. */
@@ -5431,10 +5442,14 @@ export class ModuleAnalysis {
 
   /** Types of everything calls hand over, in one round trip (see `spreadsFor`). */
   private prefetchInputs(calls: readonly CallLike[]): void {
-    this.prefetchTypes(calls.flatMap((node) => {
-      const { inputs, receiver } = this.callInputs(node);
-      return [...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])];
-    }));
+    try {
+      this.prefetchTypes(calls.flatMap((node) => {
+        const { inputs, receiver } = this.callInputs(node);
+        return [...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])];
+      }));
+    } catch {
+      // Asked call by call in `spreadsFor`, as before this prefetch.
+    }
   }
 
   private spreadsFor(node: CallLike): void {

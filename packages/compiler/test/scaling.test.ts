@@ -83,6 +83,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     }
   });
 
+  it('keeps nodes of two modules apart when their spans coincide', async () => {
+    // Answers are cached by node. The padding gives a node of Page.ts the span of the
+    // node of Row.ts the analysis follows the callback into; mixing them up dropped the
+    // callback's fragment from the query.
+    const pad = (n: number) => ' '.repeat(n);
+    const cases: Record<string, string>[] = [
+      {
+        'wrapper.d.ts': 'export function memo<T>(value: T): T;\n',
+        'Row.ts': `import type { Todo } from './graphql';\nimport { memo } from './wrapper';\n${pad(109)}export const Row =memo(function Render(todo: Todo) { return todo.text; });\n`,
+        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nfunction local(_text: string) {}\n${pad(85)}const noise =local("${'x'.repeat(46)}");\n` +
+          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n`,
+      },
+      {
+        'external.d.ts': 'export function ignore(value: unknown): void;\n',
+        'Row.ts': `import type { Todo } from './graphql';\nfunction Render(todo: Todo) { return todo.text; }\n${pad(183)}export const Row =Render;\n`,
+        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nimport { ignore } from './external';\nconst localX = 0;\n` +
+          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n${pad(57)}ignore(localX);\n`,
+      },
+    ];
+    for (const files of cases) {
+      const { root, compiler } = await compilerFor(files);
+      try {
+        const page = compiler.transform(join(root, 'src', 'Page.ts'))!;
+        expect(page.diagnostics).toEqual([]);
+        expect(page.operations[0]!.document).toMatch(/\btext\b/);
+        expect(page.dependencies).toEqual([join(root, 'src', 'Row.ts')]);
+      } finally {
+        compiler.close();
+      }
+    }
+  });
+
   it('compiles hundreds of optional reads in one expression without asking for the type of each value', async () => {
     // Each type the checker computes here walks the control flow of every `?.` before it.
     const reads = Array.from({ length: 800 }, () => 'q.viewer?.name').join(', ');
