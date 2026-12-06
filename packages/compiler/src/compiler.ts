@@ -82,6 +82,12 @@ export interface TransformOptions {
 export interface CheckResult {
   diagnostics: Diagnostic[];
   operations: LinkedOperation[];
+  /**
+   * When only some modules are checked: operations of other modules that their reads
+   * are part of (the query of a hook a component reads from). They are linked, and the
+   * problems they have are among `diagnostics`.
+   */
+  fed: LinkedOperation[];
   /** Persisted operation manifest: document text by id. */
   manifest: Record<string, string>;
 }
@@ -783,8 +789,30 @@ export class Compiler implements AnalysisHost {
       }
     }
 
+    const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
+    for (const operation of fed) diagnostics.push(...operation.diagnostics);
+
     const manifest: Record<string, string> = {};
     for (const operation of operations) manifest[operation.id] = operation.persistedDocument;
-    return { diagnostics: unique(diagnostics), operations, manifest };
+    return { diagnostics: unique(diagnostics), operations, fed, manifest };
+  }
+
+  /**
+   * The operations of other modules that reads of these modules are part of: the query
+   * of a hook whose data they read, and so on (see `dependentsOf`).
+   */
+  operationsFedBy(files: readonly string[]): LinkedOperation[] {
+    const canonical = new Set(files.map((file) => this.analyze(file)?.file ?? file));
+    const out = new Set<LinkedOperation>();
+    for (const file of canonical) {
+      for (const dependent of this.dependentsOf(file)) {
+        if (canonical.has(dependent)) continue;
+        for (const operation of this.analyze(dependent)?.operations ?? []) {
+          const linked = this.link(operation);
+          if (linked.fragments.some((fragment) => canonical.has(fragment.file))) out.add(linked);
+        }
+      }
+    }
+    return [...out];
   }
 }

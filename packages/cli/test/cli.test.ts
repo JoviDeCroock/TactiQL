@@ -65,6 +65,23 @@ describe('nogql CLI', () => {
     expect(nogql('check', 'src/TodoList.tsx').stderr).toMatch(/Checked 1 module\(s\) in \d+ms/);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['TodoListQuery']);
+    expect(json.feeds).toEqual([]);
+  });
+
+  it('check <file>: also lists the operations elsewhere its reads are part of, a hook\'s query', () => {
+    const { status, json } = nogql('check', 'src/hooks/callers.tsx', '--json');
+    expect(status).toBe(0);
+    expect(json.operations).toEqual([]);
+    expect(json.feeds.map((operation: { name: string; file: string }) => `${operation.name} ${operation.file}`)).toEqual([
+      'useTodosQuery src/hooks/useTodos.ts',
+      'useTodos_useViewerQuery src/hooks/useTodos.ts',
+      'useTodos_useDashboardQuery src/hooks/useTodos.ts',
+    ]);
+    expect(nogql('check', 'src/hooks/callers.tsx').stdout).toBe(
+      '0 operation(s) OK\nReads here are fetched by query useTodosQuery in src/hooks/useTodos.ts\n' +
+        'Reads here are fetched by query useTodos_useViewerQuery in src/hooks/useTodos.ts\n' +
+        'Reads here are fetched by query useTodos_useDashboardQuery in src/hooks/useTodos.ts\n',
+    );
   });
 
   it('print --json: documents, variables with their source expressions, and included fragments', () => {

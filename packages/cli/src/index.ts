@@ -53,7 +53,8 @@ const COMMANDS: Record<string, Command> = {
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
       'Checking a module that only has fragments reports its own problems; problems of a fragment inside a query\n' +
-      '(arguments, conflicts) are reported for the module that starts the query.',
+      '(arguments, conflicts) are reported for the module that starts the query. The operations of other modules\n' +
+      'that its reads are part of (the query of a hook it reads from) are checked too and listed (--json: feeds).',
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
@@ -375,9 +376,21 @@ async function run(
               id: operation.id,
               file: context.display(operation.file),
             })),
+            // Operations elsewhere that the modules' reads are part of.
+            ...(files ? {
+              feeds: result.fed.map((operation) => ({
+                name: operation.name,
+                kind: operation.kind,
+                id: operation.id,
+                file: context.display(operation.file),
+              })),
+            } : {}),
           });
         } else {
           if (ok) console.log(`${result.operations.length} operation(s) OK`);
+          for (const operation of result.fed) {
+            console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
+          }
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
         }
         return ok ? 0 : 1;
