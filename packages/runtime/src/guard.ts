@@ -8,6 +8,7 @@
  * Bundlers replace `process.env.NODE_ENV`, so in production builds the guard and
  * everything it references are dead code.
  */
+import { installCloneSupport } from './clone.ts';
 import type { OperationArtifact } from './index.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -95,10 +96,17 @@ const HANDLER: ProxyHandler<object> = {
 };
 
 /**
- * The response data a guarded value wraps, for APIs that copy values with the
- * structured clone algorithm (`structuredClone`, `postMessage`, IndexedDB,
- * `history.pushState`), which cannot copy the development guard's proxies. Anything
- * else, and every value in production, is returned as it is.
+ * The response data a guarded value wraps. Anything else, and every value in
+ * production, is returned as it is.
+ *
+ * The structured clone algorithm cannot copy the guard's proxies. The guard wraps
+ * `structuredClone`, `postMessage` (of workers, ports, broadcast channels, service
+ * workers and the current window), `history.pushState`/`replaceState` and IndexedDB's
+ * `put`/`add`/`update` so they copy guarded data like the plain data. Two places it
+ * cannot reach still throw `DataCloneError` in development only: `postMessage` on
+ * another window (`parent`, `opener`, an iframe's `contentWindow`), and a reference to
+ * one of those functions taken before the first query returned data. Pass
+ * `unguarded(value)` there.
  */
 export function unguarded<T>(value: T): T {
   return ((typeof value === 'object' && value !== null && guarded.get(value)) || value) as T;
@@ -107,5 +115,6 @@ export function unguarded<T>(value: T): T {
 /** Wraps response data in development; returns it as it is in production or when turned off. */
 export function guardData<T>(data: T, artifact: OperationArtifact): T {
   if (process.env.NODE_ENV === 'production' || !enabled) return data;
+  installCloneSupport((value) => guarded.get(value));
   return wrap(data, { operation: artifact.name, path: [] }) as T;
 }

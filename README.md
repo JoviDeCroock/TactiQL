@@ -66,6 +66,8 @@ export default defineConfig({
 ```ts
 // vite.config.ts
 import nogql from '@nogql/vite-plugin';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
 
 export default defineConfig({ plugins: [nogql(), react()] });
 ```
@@ -129,10 +131,14 @@ is not in the response throws (naming the operation, the field and the path) ins
 of returning `undefined`. That catches what static analysis cannot see, such as a
 cast through `any` or code outside the TypeScript project. It is off when
 `NODE_ENV` is `production`, so bundlers remove it; `setRuntimeGuard(false)` from
-`@nogql/runtime` turns it off. The wrapped data cannot be copied by the structured
-clone algorithm (`structuredClone`, `postMessage`, IndexedDB), which throws
-`DataCloneError: #<Object> could not be cloned` in development only: pass
-`unguarded(todo)` from `@nogql/runtime` to those, which is the data itself.
+`@nogql/runtime` turns it off. The structured clone algorithm cannot copy the wrapped
+data, so the guard also wraps `structuredClone`, `postMessage`, `history.pushState` /
+`replaceState` and IndexedDB's `put` / `add` / `update`: when one of them throws
+`DataCloneError` for a value that holds query data, it is called again with the plain
+data. Two places it cannot reach still throw `DataCloneError: #<Object> could not be
+cloned` in development only: `postMessage` to another window (`parent`, an iframe), and
+a reference to one of those functions taken before the first query returned. Pass
+`unguarded(todo)` from `@nogql/runtime` there, which is the data itself.
 
 ## Queries
 
@@ -175,11 +181,38 @@ Allowed: literals, props and parameters (of a component or a hook), state, modul
 constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`,
 `filter.status`. `null` or `undefined` for an optional argument is fine.
 
+```tsx
+// src/TodoPage.tsx
+import { startQuery } from './graphql';
+
+const PAGE_SIZE = 20;
+
+export function TodoPage({ onlyOpen, page }: { onlyOpen: boolean; page: number }) {
+  const todos = startQuery().todos({ status: onlyOpen ? 'OPEN' : null, limit: page * PAGE_SIZE });
+  return todos.map((todo) => <p key={todo.id}>{todo.text}</p>);
+}
+```
+
+```graphql
+query TodoPageQuery($status: Status, $limit: Int) {
+  todos_69f11702: todos(limit: $limit, status: $status) { id text }
+}
+```
+
 Not allowed: function calls (`Number(x)`: convert where the value is made), query data
 (`todo.id` from the same query: start a second query in a child that takes the id), and
 bindings reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
+
+```tsx error NOGQL1004
+// src/Limited.tsx
+import { startQuery } from './graphql';
+
+export function Limited({ limit }: { limit: string }) {
+  return startQuery().todos({ limit: Number(limit) }).length; // NOGQL1004: take a number prop
+}
+```
 
 Arguments and the conditions around a read are computed again where the query starts:
 they are assumed stable and free of effects until the read (see [Assumptions](#assumptions)).
@@ -317,9 +350,10 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
 ## Mutations and subscriptions
 
 ```tsx
-import { startMutation, startSubscription } from './graphql';
+// src/AddTodo.tsx
+import { startMutation } from './graphql';
 
-function AddTodo() {
+export function AddTodo() {
   const mutation = startMutation(); // while rendering; returns a stable executor
 
   async function onSubmit(text: string) {
@@ -329,7 +363,10 @@ function AddTodo() {
   // ...
 }
 
-function Feed({ listId }: { listId: string }) {
+// src/Feed.tsx
+import { startSubscription } from './graphql';
+
+export function Feed({ listId }: { listId: string }) {
   const subscription = startSubscription();
   // The latest event, `undefined` until the first one arrives.
   const latest = subscription.todoAdded({ listId });
@@ -392,18 +429,37 @@ field's arguments, or as a condition, becomes a fragment argument that whoever r
 the component supplies:
 
 ```tsx
+// src/TodoItem.tsx
+import type { Todo } from './graphql';
+
 export function TodoItem({ todo, showAuthor, comments = 3 }: { todo: Todo; showAuthor?: boolean; comments?: number }) {
   return (
     <li>
       {todo.text}
-      {showAuthor && todo.author?.name}
+      {showAuthor && todo.author.name}
       {todo.comments({ first: comments }).length}
     </li>
   );
 }
 
-// in the component that calls startQuery()
-<TodoItem todo={todo} showAuthor={props.detailed} comments={5} />
+// src/TodoList.tsx
+import { startQuery } from './graphql';
+import { TodoItem } from './TodoItem';
+
+export function TodoList(props: { detailed: boolean }) {
+  return startQuery().todos({ limit: 10 }).map((todo) => (
+    <TodoItem key={todo.id} todo={todo} showAuthor={props.detailed} comments={5} />
+  ));
+}
+```
+
+```graphql
+query TodoListQuery($detailed: Boolean!) {
+  todos_40b2a072: todos(limit: 10) { id ...TodoItem_todo_0dd82ab3 }
+}
+fragment TodoItem_todo_0dd82ab3 on Todo {
+  author @include(if: $detailed) { id name } comments_6f3bf6b4: comments(first: 5) { id } id text
+}
 ```
 
 - **Values** (`first: comments`) take a literal default from the destructuring. The
@@ -416,14 +472,18 @@ export function TodoItem({ todo, showAuthor, comments = 3 }: { todo: Todo; showA
   regardless.
 
 By default the compiler compiles fragment arguments away: each fragment is specialized
-per distinct set of argument values (`TodoItem_todo_1a2b3c4d`), so documents are plain
+per distinct set of argument values (`TodoItem_todo_0dd82ab3` above), so documents are plain
 GraphQL any server accepts, and response keys don't depend on who renders the
 component. Set `fragmentArguments: 'native'` to also produce the
 [fragment arguments](https://github.com/graphql/graphql-spec/pull/1081) syntax
-(`...TodoItem_todo(showAuthor: $detailed, comments: 5)`) for servers that support it
+(`...TodoItem_todo(comments: 5, showAuthor: $detailed)`) for servers that support it
 (such as graphql-js 17 with `experimentalFragmentArguments`). That document goes into
-the persisted manifest and sets the operation id; the client still sends the inline
-one, because urql's parser does not accept spread arguments yet.
+the persisted manifest and sets the operation id. Its text is never sent: urql's parser
+does not accept spread arguments yet, so the client sends the inline document, or only
+the id when documents are stripped. Where one value reaches the same object through
+spreads of different fragments (`<Child first={n} />` next to a `<Wrapper first={n} />`
+that renders `<Child first={first} />`), GraphQL cannot tell the fragments' variables
+are equal, so the native document uses the inline specializations there.
 
 ## Persisted operations
 
@@ -436,7 +496,10 @@ subscriptions alike (urql sends a `documentId` and no `query`). urql's developme
 build checks the type of each operation against its document, which a stripped
 document does not have, so strip documents in production builds only; the Vite plugin
 keeps them in dev. To send ids while keeping documents for a normalized cache, use
-`@urql/exchange-persisted` with `generateHash: persistedHash`.
+`@urql/exchange-persisted` with `generateHash: persistedHash`. With
+`fragmentArguments: 'native'` the id is the native document's, so a server must serve it
+from the manifest: one that registers the text a client sends on a miss would get the
+inline document under it.
 
 ## The CLI
 

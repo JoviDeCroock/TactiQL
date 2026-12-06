@@ -9,7 +9,8 @@
  *
  * Two documents come out of it. The inline one, which the client sends, compiles
  * fragment arguments away by specializing each fragment per distinct set of argument
- * values. The native one keeps them in the syntax of the fragment arguments RFC.
+ * values. The native one keeps them in the syntax of the fragment arguments RFC, except
+ * where GraphQL could not tell that two fragments' arguments agree (`specializeNative`).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -486,6 +487,10 @@ class OperationLink {
   /** The root whose selections each spread (of either document) was written in. */
   private readonly spreadRoots = new Map<SpreadNode, RootIR>();
   private readonly nativeFragments = new Map<string, FragmentIR>();
+  /** Names in `nativeFragments` whose entry is a specialization of the inline document. */
+  private readonly nativeInlined = new Set<string>();
+  /** Each spread of the native document, with the spread it was made from and its fragment. */
+  private readonly nativeOrigins = new Map<SpreadNode, { spread: SpreadNode; child: FragmentIR }>();
   private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
   /** Fragments merged into a set at some spread, and those printed at another. */
   private readonly mergedNames = new Set<string>();
@@ -508,12 +513,15 @@ class OperationLink {
     if (this.mode === 'native') {
       nativeSet = this.native(operation.set, operation, []);
       this.widenNative(nativeSet);
+      this.pruneNative(nativeSet);
     }
 
     // Folding constant guards can leave a variable unused, which GraphQL rejects.
     const inlineUsed = usedVariables(inlineSet);
     for (const fragment of this.inlineFragments.values()) usedVariables(fragment.set, inlineUsed);
     const nativeUsed = nativeSet && usedVariables(nativeSet);
+    // Specializations in the native document use the operation's variables directly.
+    for (const name of this.nativeInlined) usedVariables(this.nativeFragments.get(name)!.set, nativeUsed);
     const variables = this.variables.filter((v) => inlineUsed.has(v.name) || nativeUsed?.has(v.name));
 
     const options = { keyFields: this.host.keyFields?.bind(this.host) };
@@ -982,6 +990,7 @@ class OperationLink {
       }
       const node: SpreadNode = { ...spread, bindings: args };
       this.spreadRoots.set(node, root);
+      this.nativeOrigins.set(node, { spread, child });
       out.spreads.set(`${spreadKey(node)} ${out.spreads.size}`, node);
       if (!this.nativeFragments.has(child.name)) {
         const copy: FragmentIR = { ...child, arguments: [], set: createSelectionSet(child.on) };
@@ -1041,12 +1050,16 @@ class OperationLink {
       });
     }
 
+    this.specializeNative(nativeSet);
+
     // A guard widened can leave an argument a fragment passes on unused, and GraphQL
     // rejects unused variables: declare only what the body uses, until that settles.
-    const sets: SelectionSet[] = [nativeSet, ...[...this.nativeFragments.values()].map((fragment) => fragment.set)];
+    // Specializations are the inline document's, which has no fragment arguments.
+    const copies = [...this.nativeFragments].filter(([name]) => !this.nativeInlined.has(name));
+    const sets: SelectionSet[] = [nativeSet, ...copies.map(([, fragment]) => fragment.set)];
     for (let changed = true; changed; ) {
       changed = false;
-      for (const [name, copy] of this.nativeFragments) {
+      for (const [name, copy] of copies) {
         const used = usedVariables(copy.set);
         const declared = this.linker.argumentsOf(this.fragments.get(name)!).filter((arg) => used.has(arg.name));
         if (declared.length !== copy.arguments.length) changed = true;
@@ -1055,6 +1068,7 @@ class OperationLink {
       for (const set of sets) {
         walkSelectionSets(set, (inner) => {
           for (const node of inner.spreads.values()) {
+            if (this.nativeInlined.has(node.name)) continue;
             const declared = new Set(this.nativeFragments.get(node.name)?.arguments.map((arg) => arg.name));
             const kept = (node.bindings ?? []).filter((binding) => declared.has(binding.name));
             if (kept.length !== node.bindings?.length) {
@@ -1072,6 +1086,130 @@ class OperationLink {
         inner.spreads.clear();
         for (const node of nodes) inner.spreads.set(spreadKey(node) + printArguments(node.bindings ?? []), node);
       });
+    }
+  }
+  /**
+   * GraphQL compares the arguments of a field, or of a fragment's spreads, that meet in
+   * one response object as text, and cannot compare variables of different fragments:
+   * `...Child(first: $n)` next to a `...Wrapper(first: $n)` that spreads
+   * `...Child(first: $first)` is rejected, although both are `$n`. Values cannot widen
+   * like guards, so where they meet like that, the spreads of the operation they came
+   * through use the inline document's specializations instead, whose values
+   * `checkMerged` has found to agree, until nothing meets like that any more.
+   */
+  private specializeNative(nativeSet: SelectionSet): void {
+    if (this.problems.size) return;
+    for (let changed = true; changed; ) {
+      changed = false;
+      const owners = this.nativeOwners(nativeSet);
+      const local = (node: FieldNode | SpreadNode, args: readonly Argument[]) => {
+        const owner = owners.get(node);
+        if (owner === undefined || this.nativeInlined.has(owner)) return false;
+        const names = new Set(this.linker.argumentsOf(this.fragments.get(owner)!).map((arg) => arg.name));
+        const used = new Set<string>();
+        for (const arg of args) collectVariables(arg.value, used);
+        return [...used].some((name) => names.has(name));
+      };
+      const conflict = (a: FieldNode | SpreadNode, aArgs: readonly Argument[], b: FieldNode | SpreadNode, bArgs: readonly Argument[]) =>
+        printArguments(aArgs) !== printArguments(bArgs) || ((local(a, aArgs) || local(b, bArgs)) && owners.get(a) !== owners.get(b));
+
+      const replace = new Set<SpreadNode>();
+      visitObjects([{ set: nativeSet, via: undefined }], this.nativeFragments, new Map(), (object) => {
+        for (const list of object.fields.values()) {
+          for (let i = 0; i < list.length; i++) {
+            for (let j = i + 1; j < list.length; j++) {
+              const [a, b] = [list[i]!, list[j]!];
+              if (this.exclusive(a.parent, b.parent) || !conflict(a.field, a.field.args, b.field, b.field.args)) continue;
+              if (a.via) replace.add(a.via);
+              if (b.via) replace.add(b.via);
+            }
+          }
+        }
+        const byFragment = new Map<string, { node: SpreadNode; via: SpreadNode | undefined }[]>();
+        for (const entry of object.spreads) {
+          const list = byFragment.get(entry.node.name) ?? [];
+          if (!list.some((other) => other.node === entry.node)) list.push(entry);
+          byFragment.set(entry.node.name, list);
+        }
+        for (const list of byFragment.values()) {
+          for (let i = 0; i < list.length; i++) {
+            for (let j = i + 1; j < list.length; j++) {
+              const [a, b] = [list[i]!, list[j]!];
+              if (!conflict(a.node, a.node.bindings ?? [], b.node, b.node.bindings ?? [])) continue;
+              replace.add(a.via ?? a.node);
+              replace.add(b.via ?? b.node);
+            }
+          }
+        }
+      });
+      for (const node of replace) if (this.specializeSpread(node)) changed = true;
+    }
+  }
+
+  /** The fragment of the native document each field and spread is written in; `undefined` for the operation. */
+  private nativeOwners(nativeSet: SelectionSet): Map<FieldNode | SpreadNode, string | undefined> {
+    const owners = new Map<FieldNode | SpreadNode, string | undefined>();
+    const own = (set: SelectionSet, owner: string | undefined) =>
+      walkSelectionSets(set, (inner) => {
+        for (const field of inner.fields.values()) owners.set(field, owner);
+        for (const node of inner.spreads.values()) owners.set(node, owner);
+      });
+    own(nativeSet, undefined);
+    for (const [name, fragment] of this.nativeFragments) own(fragment.set, name);
+    return owners;
+  }
+
+  /**
+   * Points a spread of the operation (in the native document) at the specialization the
+   * inline document has for it, which brings in the specializations it spreads. A
+   * fragment without arguments has one specialization under its own name: its body
+   * replaces the native one, which, without arguments, selects the same.
+   */
+  private specializeSpread(node: SpreadNode): boolean {
+    const origin = this.nativeOrigins.get(node);
+    if (!origin) return false;
+    const { spread, child } = origin;
+    const bindings = this.bindings.get(spread)!;
+    const args = this.linker.argumentsOf(child);
+    const signature = JSON.stringify(args.map((arg) => [arg.name, printed(bindings.get(arg.name) ?? arg.default)]));
+    const specialization = this.specializations.get(`${child.name} ${signature}`);
+    if (!specialization) return false;
+    this.nativeOrigins.delete(node);
+    node.name = specialization.fragment.name;
+    node.bindings = undefined;
+    this.useInlined(specialization.fragment);
+    return true;
+  }
+
+  private useInlined(fragment: FragmentIR): void {
+    if (this.nativeFragments.get(fragment.name) === fragment) return;
+    this.nativeFragments.set(fragment.name, fragment);
+    this.nativeInlined.add(fragment.name);
+    walkSelectionSets(fragment.set, (inner) => {
+      for (const node of inner.spreads.values()) {
+        const inlined = this.inlineFragments.get(node.name);
+        if (inlined) this.useInlined(inlined);
+      }
+    });
+  }
+
+  /** Leaves out the fragments the native document no longer spreads: GraphQL rejects unused ones. */
+  private pruneNative(nativeSet: SelectionSet): void {
+    const reached = new Set<string>();
+    const visit = (set: SelectionSet) =>
+      walkSelectionSets(set, (inner) => {
+        for (const node of inner.spreads.values()) {
+          if (reached.has(node.name)) continue;
+          reached.add(node.name);
+          const fragment = this.nativeFragments.get(node.name);
+          if (fragment) visit(fragment.set);
+        }
+      });
+    visit(nativeSet);
+    for (const name of [...this.nativeFragments.keys()]) {
+      if (reached.has(name)) continue;
+      this.nativeFragments.delete(name);
+      this.nativeInlined.delete(name);
     }
   }
 }
