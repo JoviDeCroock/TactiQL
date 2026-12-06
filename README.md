@@ -140,6 +140,17 @@ cloned` in development only: `postMessage` to another window (`parent`, an ifram
 a reference to one of those functions taken before the first query returned. Pass
 `unguarded(todo)` from `@nogql/runtime` there, which is the data itself.
 
+Arguments get the same net. The compiler moves argument values to where the query
+starts and proves that nothing changes them before the read; in development (the Vite
+plugin in `serve`, or `compiler.transform(file, code, { verify: true })`) the compiled
+read also computes them where you wrote them and throws when they differ from what the
+query was started with, naming the operation, the argument and both values. Inside a
+component that receives data it compares with the value the parent passed. A field
+behind a condition that changed after the start (`show && q.todos(...)` with `show`
+turned on later) is missing from the response, and the guard says so. Build output is
+unchanged (same documents and ids, plain reads), and `setRuntimeGuard(false)` turns the
+check off too.
+
 ## Queries
 
 `startQuery()` runs while rendering, follows the rules of hooks and suspends until the
@@ -426,6 +437,7 @@ returning a `Todo` refetches each.
 Schema data can move through your code; the compiler follows it back to the query that fetches it:
 
 - **Reassignments and destructuring:** `let todo = a; todo = b` selects on both. A variable that changes after the query starts can't be used as a query argument.
+- **Narrowing:** `node.__typename === 'User'`, a type predicate (`function isUser(x: unknown): x is User`) or an assertion function narrowing an interface or union to one of its types selects through an inline fragment (`... on User { name }`). Narrowing data to a type it cannot be (`isUser(todo)` with a `Todo`, or `Todo & { name: string }`) is an error (NOGQL1085), since the read would select nothing.
 - **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names.
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property.
@@ -439,7 +451,7 @@ Values that live across renders (`useState`, `useRef`, `useContext`, store hooks
 
 What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
 
-- **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, apart from the writes the compiler sees, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies.
+- **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, apart from the writes the compiler sees, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies. In development a broken assumption throws at the read instead of fetching with stale values (see [the rules](#the-rules)).
 - **Code out of sight does not change what it is given.** The compiler sees assignments, `++`, `Object.assign`, `Object.defineProperty`, `Reflect.set`, array methods such as `push`, and what each call of a project function writes: under its parameters (rest parameters and `arguments` too), under `this` (the object a method is called on), and in bindings it reaches otherwise (a module-level object, a variable it captures), at the call. A write to an element (`items.forEach((item) => item.n++)`, `for (const item of items)`) is a write to the list. A function passed to a call runs as the callee runs it: an array method and a project function that calls it, right away; code out of sight, at any time. A function that is only defined or handed to a component (`onClick={() => { o.n++ }}`) has not run yet, but a value it changes cannot be an argument of a query in the same scope. A call into a function whose body the compiler cannot see (a library, a declaration) is assumed not to change its arguments.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
@@ -874,6 +886,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1064 | The page function reads nothing from its query | Return what the page reads: `query.todos({ limit: 10, offset })` |
 | NOGQL1065 | The page parameter holds schema data | Make it a cursor, an offset or an id |
 | NOGQL1066 | `refetch()` is not given what `startQuery()` or `startPages()` returned | Refetch where the query starts; pass an `onRefresh` callback to children |
+| NOGQL1085 | A field is read on schema data that cannot have it | Check `__typename` on a value that can be several types; read the field where the schema has it |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |
@@ -891,7 +904,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | --- | --- |
 | `@nogql/compiler` | Schema codegen, analysis, linking and code transform |
 | `@nogql/cli` | `nogql init`, `codegen`, `check`, `print`, `why`, `persist`, `explain`, `agents` |
-| `@nogql/vite-plugin` | Compiles modules in dev (with HMR across fragments) and build |
+| `@nogql/vite-plugin` | Compiles modules in dev (with HMR across fragments and the argument check) and build |
 | `@nogql/runtime` | Runs compiled operations on urql: `@nogql/runtime/react` for React, `@nogql/runtime/preact` for Preact |
 
 ## Development

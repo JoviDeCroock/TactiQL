@@ -4,6 +4,7 @@ import { useClient, useQuery } from 'urql';
 import { createBindings } from './bindings.ts';
 
 export { Provider } from 'urql';
+export { verifyArguments } from './guard.ts';
 export type { MutationOptions, OperationArtifact, Pages, QueryOptions, RefetchOptions, SubscriptionOptions } from './index.ts';
 
 interface Dispatcher {

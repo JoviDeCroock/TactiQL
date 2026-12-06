@@ -6,6 +6,7 @@ import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
   same,
+  VERIFY_BINDING,
   type AnalysisHost,
   type Binders,
   type Consumer,
@@ -21,8 +22,9 @@ import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { artifactBinding, type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
-import { Linker } from './link.ts';
+import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
+import { verifyInfo } from './verify.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
@@ -64,6 +66,16 @@ export interface TransformResult {
   /** Modules this output depends on: when they change, this module must be recompiled. */
   dependencies: readonly string[];
   diagnostics: readonly Diagnostic[];
+}
+
+export interface TransformOptions {
+  /**
+   * Development builds: compiled reads of fields whose arguments were hoisted check,
+   * where they run, that the values the source computes there are the ones the
+   * operation was started with (`verifyArguments` of the runtime). Documents and ids
+   * are the same either way. The Vite plugin turns it on in `serve`.
+   */
+  verify?: boolean;
 }
 
 export interface CheckResult {
@@ -117,6 +129,8 @@ export class Compiler implements AnalysisHost {
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   private links = new Map<OperationIR, LinkedOperation>();
+  /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
+  private linkBindings = new WeakMap<LinkedOperation, LinkResult['bindings']>();
   private linker!: Linker;
   private overlay = new Map<string, string>();
   private binders = new Map<string, Binders>();
@@ -624,6 +638,7 @@ export class Compiler implements AnalysisHost {
       diagnostics,
     };
     this.links.set(operation, linked);
+    this.linkBindings.set(linked, result.bindings);
     return linked;
   }
 
@@ -633,7 +648,7 @@ export class Compiler implements AnalysisHost {
    * variables)`, and calls of fields with arguments become reads of the aliased
    * response key.
    */
-  transform(file: string, code?: string): TransformResult | undefined {
+  transform(file: string, code?: string, options: TransformOptions = {}): TransformResult | undefined {
     let analysis = this.analyze(file);
     if (!analysis && code !== undefined && this.isProjectSource(file) && existsSync(file)) {
       // A file the checker has not heard of yet, typically one that was just created.
@@ -661,6 +676,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const strip = this.config.persisted?.stripDocuments ?? false;
+    const verify = !!options.verify;
     let declarations = '';
     const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));
     for (const operation of analysis.operations) {
@@ -668,9 +684,16 @@ export class Compiler implements AnalysisHost {
       const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.document;
       if (linked.typenames.length) artifact.typenames = linked.typenames;
+      if (verify) {
+        const info = verifyInfo(linked.document, this.linkBindings.get(linked) ?? new Map());
+        if (info) artifact.verify = info;
+      }
       declarations += `const ${artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
-    const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables);
+    const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
+    if (verify && analysis.verifies) {
+      declarations = `import { verifyArguments as ${VERIFY_BINDING} } from ${JSON.stringify(this.config.runtime)};` + declarations;
+    }
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);

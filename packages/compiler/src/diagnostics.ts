@@ -74,6 +74,7 @@ export const codes = {
   pageReadsNothing: 'NOGQL1064',
   pageParameterData: 'NOGQL1065',
   refetchTarget: 'NOGQL1066',
+  impossibleType: 'NOGQL1085',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -630,6 +631,28 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         after:
           'function TodoList({ todos, onRefresh }: { todos: Todo[]; onRefresh: () => void }) {\n' +
           '  return <button onClick={onRefresh}>Refresh</button>;\n}\n// in the parent: <TodoList todos={query.todos()} onRefresh={() => refetch(query)} />',
+      },
+    ],
+  },
+  NOGQL1085: {
+    title: 'A field is read on schema data that cannot have it',
+    explanation:
+      'The compiler selects a field on the schema types the value can be. A type predicate or assertion ' +
+      '(`function isUser(x: unknown): x is User`), a cast or an intersection can give schema data a type it cannot be: ' +
+      'a Todo is never a User, so `todo.name` after `if (isUser(todo))` reads a field no selection of a Todo can ' +
+      'hold. The value would be undefined at runtime, so the read is an error rather than a field fetched for nothing. ' +
+      'Narrowing a value of an abstract type to one of its members (`node` of type Node to User) is selected through an ' +
+      'inline fragment and is fine.',
+    recipes: [
+      {
+        title: 'Check the __typename of a value that can be several types',
+        before: 'const todo = query.todos()[0];\nif (isUser(todo)) return todo.name;',
+        after: 'const result = query.search({ text })[0];\nif (result.__typename === \'User\') return result.name;',
+      },
+      {
+        title: 'Read the other type where it is in the schema',
+        before: 'if (isUser(todo)) return todo.name;',
+        after: 'return todo.author?.name;',
       },
     ],
   },

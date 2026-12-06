@@ -17,9 +17,19 @@ export interface OperationArtifact {
    * list of todos came back empty (and so had no `Todo` in it to go by).
    */
   typenames?: readonly string[];
+  /**
+   * Development builds only (the compiler's `verify` option): what the guard needs to
+   * explain a read that does not match how the operation was started.
+   */
+  verify?: {
+    /** Fragment arguments by fragment, bound to an operation variable or a value; absent when spreads disagree. */
+    fragments?: Readonly<Record<string, Readonly<Record<string, { variable: string } | { value: unknown }>>>>;
+    /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */
+    conditions?: Readonly<Record<string, readonly string[]>>;
+  };
 }
 
-export { setRuntimeGuard, unguarded } from './guard.ts';
+export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 

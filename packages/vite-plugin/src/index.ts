@@ -14,6 +14,12 @@ import type { EnvironmentModuleNode, Plugin } from 'vite';
 export interface NogqlPluginOptions {
   /** Inline config, or the path of a config file. Defaults to `nogql.config.*` in the Vite root. */
   config?: NogqlConfig | string;
+  /**
+   * Compile reads of hoisted arguments with the development check (the transform's
+   * `verify`). Defaults to on in `serve` and off in `build`; documents and ids are the
+   * same either way.
+   */
+  verify?: boolean;
 }
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
@@ -59,7 +65,7 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     transform(code, id) {
       if (!compiler || id.includes('?') || !SOURCE.test(id) || id.includes('/node_modules/')) return;
       if (id === config.output) return;
-      const result = compiler.transform(id, code);
+      const result = compiler.transform(id, code, { verify: options.verify ?? !build });
       if (!result) return;
 
       for (const diagnostic of result.diagnostics) {

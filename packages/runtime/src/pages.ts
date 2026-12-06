@@ -27,7 +27,7 @@ export interface PagesHost {
   /** The result for a request, suspending (throwing a promise) until there is one. */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>): OperationResult;
   /** Every piece of data handed out passes here. */
-  handOut(data: unknown, artifact: OperationArtifact): unknown;
+  handOut(data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown;
   queryContext(artifact: OperationArtifact): Partial<OperationContext>;
   toDocument(artifact: OperationArtifact): DocumentInput;
 }
@@ -167,7 +167,7 @@ export function createPages(host: PagesHost) {
   const valueOf = (feed: Feed, page: Page, callbacks: Callbacks): unknown => {
     const good = page.good!;
     if (page.memo?.good === good && page.memo.page === callbacks.page) return page.memo.value;
-    const value = callbacks.page(host.handOut(good.data, feed.artifact), page.param);
+    const value = callbacks.page(host.handOut(good.data, feed.artifact, page.variables), page.param);
     page.memo = { good, page: callbacks.page, value };
     return value;
   };
