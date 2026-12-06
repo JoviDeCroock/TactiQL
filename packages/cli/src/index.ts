@@ -244,7 +244,10 @@ class Context {
  * The function a fragment holds the reads of, and for the fragment of a call that returns
  * another function's query data (a hook), that function: who contributes to an operation.
  */
-function ownerOf(compiler: Compiler, fragment: { name: string; file: string }): { function?: string; readsFrom?: string } {
+function ownerOf(
+  compiler: Compiler,
+  fragment: { name: string; file: string },
+): { function?: string; readsFrom?: string; calledBy?: { function: string; as: string } } {
   const analysis = compiler.analyze(fragment.file);
   const ir = analysis?.fragments.get(fragment.name);
   if (!analysis || !ir) return {};
@@ -252,6 +255,7 @@ function ownerOf(compiler: Compiler, fragment: { name: string; file: string }): 
   return {
     ...(owner.function ? { function: owner.function } : {}),
     ...(owner.readsFrom ? { readsFrom: owner.readsFrom } : {}),
+    ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
   };
 }
 
@@ -428,15 +432,20 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
   // What a module fetches without starting a query is its fragments.
   const fragments = [...canonical]
     .flatMap((file) => [...compiler.analyze(file)!.fragments.values()])
-    .map((fragment) => ({
-      name: fragment.name,
-      on: fragment.on,
-      file: context.display(fragment.file),
-      arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
-      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
-      // What a call reads of a hook's data: merged into the hook's query, not spread.
-      ...(fragment.consumer ? { mergedInto: ownerOf(compiler, fragment).readsFrom ?? fragment.consumer } : {}),
-    }));
+    .map((fragment) => {
+      const owner = ownerOf(compiler, fragment);
+      return {
+        name: fragment.name,
+        on: fragment.on,
+        file: context.display(fragment.file),
+        arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
+        document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
+        // What a call reads of a hook's data: merged into the hook's query, not spread.
+        ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
+        // What a callback reads of the data it is called with: merged where it is called.
+        ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
+      };
+    });
 
   if (context.json) {
     context.emit({
@@ -452,11 +461,13 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     for (const variable of operation.variables) lines.push(`# $${variable.name}: ${variable.type} = ${variable.expr}`);
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
-      const who = owner.function
-        ? ` (${owner.function}${owner.readsFrom ? `, what it reads from ${owner.readsFrom}()` : ''})`
-        : '';
-      // A caller's reads of a hook's data are merged into the selection, not spread.
-      const verb = compiler.analyze(fragment.file)?.fragments.get(fragment.name)?.consumer ? 'merges' : 'includes';
+      const via = owner.readsFrom
+        ? `, what it reads from ${owner.readsFrom}()`
+        : owner.calledBy ? `, what ${owner.calledBy.function} passes to ${owner.calledBy.as}` : '';
+      const who = owner.function ? ` (${owner.function}${via})` : '';
+      // A caller's reads of a hook's data, and a callback's reads of what it is called
+      // with, are merged into the selection, not spread.
+      const verb = fragment.merged ? 'merges' : 'includes';
       lines.push(`# ${verb} ${fragment.name} from ${context.display(fragment.file)}${who}`);
     }
     console.log(`${lines.join('\n')}\n${operation.document}`);
@@ -466,7 +477,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     }
   }
   for (const fragment of fragments) {
-    const merged = fragment.mergedInto ? ` (merged into the query of ${fragment.mergedInto}(), not sent as a fragment)` : '';
+    const merged = fragment.mergedInto
+      ? ` (merged into the query of ${fragment.mergedInto}(), not sent as a fragment)`
+      : fragment.calledBy ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}, not sent as a fragment)` : '';
     console.log(`# ${fragment.name} in ${fragment.file}${merged}\n${fragment.document}\n`);
   }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
