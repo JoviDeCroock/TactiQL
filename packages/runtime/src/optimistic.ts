@@ -545,7 +545,11 @@ export function received(client: Client, key: number, result: Received): void {
   const state = keyState(store, key);
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
   let at = -1;
-  if (stamp?.run === store.run) {
+  if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') {
+    // The cache answered, not the network: the result says nothing about the requests
+    // on their way, and its data is not newer than a request (a binding that subscribes
+    // again gets one, for an operation from before as well).
+  } else if (stamp?.run === store.run) {
     // A cache answers some requests while they are being sent, before they pass the
     // exchanges' listener: numbered here, as they are answered.
     if (stamp.at < 0) stamp.at = ++store.clock;

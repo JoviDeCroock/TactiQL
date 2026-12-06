@@ -573,6 +573,31 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     expect(text()).toContain('t1:x');
   });
 
+  it('keeps the newest confirmed value when a refetch sent before the mutation fails, and lets the client go', async () => {
+    const server = createServer();
+    const older = gate();
+    let failing = false;
+    server.fail = ({ operation }) => failing && operation === 'TodosQuery';
+    server.hold = ({ operation, after }) => (failing && operation === 'TodosQuery' && after === 0 ? older.promise : undefined);
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    const execute = client.executeRequestOperation;
+    const reexecute = client.reexecuteOperation;
+    await until(() => expect(text()).toContain('t1:o'));
+    const requests = server.requests.length;
+    failing = true;
+    const refreshed = refetch(seen.query).catch((error: Error) => error);
+    await until(() => expect(server.requests).toHaveLength(requests + 1));
+    await toggle('t1', true);
+    failing = false;
+    older.release();
+    expect(await refreshed).toBeInstanceOf(Error);
+    await until(() => expect(text()).toContain('t1:x'));
+    await until(() => expect(todosAfter(server, 1)).toHaveLength(1), 250);
+    await until(() => expect(plain(client)).toBe(true), 250);
+    expect(client.executeRequestOperation).toBe(execute);
+    expect(client.reexecuteOperation).toBe(reexecute);
+  });
+
   it('keeps a confirmed value that the screen agrees with when an older request answers after it', async () => {
     const server = createServer();
     const older = gate();
@@ -601,6 +626,34 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     } finally {
       older.release();
       await refetched;
+    }
+  });
+
+  it('lets a confirmed overlay go when the last query that showed it changes variables', async () => {
+    const server = createServer();
+    const old = gate();
+    let oldLimit: number | undefined;
+    server.hold = ({ operation, variables, after }) =>
+      operation === 'TodosQuery' && variables.limit === oldLimit && after >= 1 ? old.promise : undefined;
+    const client = server.client();
+    const execute = client.executeRequestOperation;
+    const reexecute = client.reexecuteOperation;
+    start(client, h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toContain('t1:o'));
+    oldLimit = run;
+    await client.query(toDocument(todosQuery), { limit: run + 1 }).toPromise();
+    await toggle('t1', true);
+    await until(() => expect(todosAfter(server, 1)).toHaveLength(1));
+    try {
+      run++;
+      view.render(app(client, [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })]));
+      await until(() => expect(server.requests.some(({ variables }) => variables.limit === run)).toBe(true));
+      await until(() => expect(text()).toContain('t1:x'));
+      await until(() => expect(plain(client)).toBe(true), 500);
+      expect(client.executeRequestOperation).toBe(execute);
+      expect(client.reexecuteOperation).toBe(reexecute);
+    } finally {
+      old.release();
     }
   });
 
