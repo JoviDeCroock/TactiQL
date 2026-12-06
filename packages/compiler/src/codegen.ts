@@ -283,8 +283,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += 'type $Listen<P extends $Params, L> = P extends [] ? [listener: L] : [arg: P[0], listener: L];\n';
     out += '\n/**\n';
     out += ' * A query defined outside components with `defineQuery()`: `R` is what its callback\n';
-    out += ' * returns, `P` the argument it takes. Run it with `startQuery(definition, arg)` or\n';
-    out += ' * `connect(client)`; every reader of its result adds to the one operation.\n';
+    out += ' * returns, `P` the argument it takes. Run it with ' +
+      (hooks ? '`startQuery(definition, arg)` or\n * `connect(client)`' : '`connect(client)`') + '; every reader of its result adds to the one operation.\n';
     out += ' */\n';
     out += `export interface ${QUERY_DEFINITION}<R, P extends $Params = []> {\n  readonly $result?: R;\n  readonly $params?: P;\n}\n`;
     if (free('QueryDefinition')) out += `export type QueryDefinition<R, P extends $Params = []> = ${QUERY_DEFINITION}<R, P>;\n`;

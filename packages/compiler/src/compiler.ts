@@ -824,13 +824,15 @@ export class Compiler implements AnalysisHost {
     for (const linked of operations) {
       const operation = this.analyze(linked.file)?.operations.find((candidate) => candidate.name === linked.name);
       if (!operation?.definition || !operation.set.fields.size) continue;
+      const analysis = this.analyze(operation.file)!;
+      // A definition with an error is reported for that first.
+      if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= operation.start && diagnostic.end <= operation.end)) continue;
       const key = shape(operation.set);
       const other = seen.get(key);
       if (!other) {
         seen.set(key, operation);
         continue;
       }
-      const analysis = this.analyze(operation.file)!;
       diagnostics.push(Object.assign(analysis.diagnostic('warning', codes.duplicateDefinition, operation.start, operation.end,
         `The definition "${operation.definition}" reads the same fields as "${other.definition}": the same query written twice is two ` +
         `requests and two cache entries. Import "${other.definition}" and run it instead (startQuery(${other.definition}, arg), ` +

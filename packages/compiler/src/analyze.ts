@@ -5448,11 +5448,12 @@ export class ModuleAnalysis {
       else if (pages?.kind === 'definition') {
         const named = this.foreignName(expression, pages);
         const arg = pages.param ? `its argument ("${this.text(pages.param.name)}")` : 'an argument';
+        const key = /[A-Za-z_$][\w$]*$/.exec(named ?? '')?.[0] ?? 'value';
         this.report('error', codes.definitionReads, expression,
           `"${this.text(expression)}" must be known when the definition "${pages.name ?? DEFINE_QUERY}" runs, from ${arg} and module constants alone` +
           (named ? `, and "${named}" is neither` : '') + '. A definition runs outside components, so state, signals and stores are not ' +
-          `there to read: pass the value as the argument, (query, { status }: { status: Status }) => ..., and give it where the ` +
-          'definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Without function calls.');
+          `there to read: pass the value as the argument, (query, { ${key} }) => ..., and give it where the ` +
+          `definition is run: startQuery(definition, { ${key} }), api.preload(definition, { ${key} }). Without function calls.`);
       } else if (pages?.kind === 'adhoc') {
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when api.query() is called: use values from around the call, and property reads ` +
@@ -8710,6 +8711,13 @@ export class ModuleAnalysis {
     for (const { expression, targets } of this.serialized) {
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
       if (!empty) continue;
+      const call = this.callAround(expression);
+      // A type guard or assertion (`asserts x is User`) looks at the value, it does not copy it.
+      const declaration = call && !this.checker.isUnknownSignature(this.signatureOf(call)) ? this.signatureOf(call).declaration?.resolve() : undefined;
+      if ((declaration as { type?: Ast.Node } | undefined)?.type?.kind === this.kind.TypePredicate) continue;
+      // An error already says this data is lost there (a cast of what comes back).
+      const start = (call ?? expression).getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= start && diagnostic.end >= (call ?? expression).end)) continue;
       const name = this.text(expression);
       // A field of the type to show in the fix: the first scalar without arguments that is not a key.
       const type = this.schema.schema.getType(targets[0]!.set.type);
@@ -8724,12 +8732,19 @@ export class ModuleAnalysis {
     }
   }
 
+  /** The call an argument is passed to. */
+  private callAround(expression: Ast.Node): Ast.CallExpression | Ast.NewExpression | undefined {
+    for (let node = expression.parent; node; node = node.parent) {
+      if (node.kind === this.kind.CallExpression || node.kind === this.kind.NewExpression) return node as Ast.CallExpression;
+      if (this.isFunctionBoundary(node)) return undefined;
+    }
+    return undefined;
+  }
+
   /** The callee of the call an argument is passed to, for messages. */
   private calleeTextOf(expression: Ast.Node): string {
-    for (let node = expression.parent; node; node = node.parent) {
-      if (node.kind === this.kind.CallExpression || node.kind === this.kind.NewExpression) return this.text((node as Ast.CallExpression).expression);
-    }
-    return 'a library';
+    const call = this.callAround(expression);
+    return call ? this.text(call.expression) : 'a library';
   }
 
   /** `sink` for an already resolved value: schema data, an object literal or a props object. */
@@ -9556,6 +9571,8 @@ export class ModuleAnalysis {
   ownerOf(fragment: FragmentIR): {
     function: string | undefined;
     readsFrom: string | undefined;
+    /** `readsFrom` is a definition (`defineQuery()`), not a function. */
+    definition?: true;
     calledBy?: { function: string; as: string } | undefined;
   } {
     const readsFrom = this.consumers.get(fragment);
@@ -9575,7 +9592,7 @@ export class ModuleAnalysis {
       };
       for (let node = find(this.sourceFile)?.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
     }
-    return { function: fn && (this.functionName(fn) ?? '(anonymous)'), readsFrom };
+    return { function: fn && (this.functionName(fn) ?? '(anonymous)'), readsFrom, ...(this.definitionConsumers.has(fragment) ? { definition: true as const } : {}) };
   }
 
   /** Every read that starts in a range of this module (a line), in source order. */

@@ -259,7 +259,7 @@ class Context {
 function ownerOf(
   compiler: Compiler,
   fragment: { name: string; file: string },
-): { function?: string; readsFrom?: string; calledBy?: { function: string; as: string } } {
+): { function?: string; readsFrom?: string; definition?: true; calledBy?: { function: string; as: string } } {
   const analysis = compiler.analyze(fragment.file);
   const ir = analysis?.fragments.get(fragment.name);
   if (!analysis || !ir) return {};
@@ -267,6 +267,7 @@ function ownerOf(
   return {
     ...(owner.function ? { function: owner.function } : {}),
     ...(owner.readsFrom ? { readsFrom: owner.readsFrom } : {}),
+    ...(owner.definition ? { definition: owner.definition } : {}),
     ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
   };
 }
@@ -508,7 +509,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
-        ? `, what it reads from ${owner.readsFrom}()`
+        ? `, what it reads from ${owner.definition ? `the definition ${owner.readsFrom}` : `${owner.readsFrom}()`}`
         : owner.calledBy ? `, what ${owner.calledBy.function} passes to ${owner.calledBy.as}` : '';
       const who = owner.function ? ` (${owner.function}${via})` : '';
       // A caller's reads of a hook's data, and a callback's reads of what it is called
