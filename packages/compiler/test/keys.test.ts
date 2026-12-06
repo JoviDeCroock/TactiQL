@@ -60,12 +60,15 @@ describe('key fields and typenames', () => {
           __typename
           id
           ... on Comment {
+            __typename
             id
           }
           ... on Todo {
+            __typename
             text
           }
           ... on User {
+            __typename
             name
           }
         }
@@ -75,10 +78,12 @@ describe('key fields and typenames', () => {
         search_1a8b33e9: search(text: $text) {
           __typename
           ... on Todo {
+            __typename
             id
             text
           }
           ... on User {
+            __typename
             id
             name
           }

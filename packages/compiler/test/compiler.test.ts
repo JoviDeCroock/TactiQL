@@ -134,12 +134,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         node_ddac779b: node(id: $id) {
           __typename
           ... on Comment {
+            __typename
             id
           }
           ... on Todo {
+            __typename
             text
           }
           ... on User {
+            __typename
             name
           }
         }
@@ -149,9 +152,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         search_1a8b33e9: search(text: $text) {
           __typename
           ... on Todo {
+            __typename
             text
           }
           ... on User {
+            __typename
             name
           }
         }
@@ -1282,6 +1287,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         pin(id: $id) {
           __typename
           ... on Todo {
+            __typename
             done
             id
           }
