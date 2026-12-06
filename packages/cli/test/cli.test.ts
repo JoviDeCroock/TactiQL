@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'nogql.js');
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
-const scratch = mkdtempSync(join(tmpdir(), 'nogql-cli-'));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-cli-')));
 const config = join(scratch, 'nogql.config.json');
 writeFileSync(config, JSON.stringify({ root: fixture, schema: 'schema.graphql', backend: 'typescript' }));
 
@@ -295,7 +295,23 @@ describe('nogql CLI', () => {
 
     const usage = nogql('why', 'src/errors.ts', '--json');
     expect(usage.status).toBe(2);
-    expect(usage.json).toMatchObject({ version: 1, ok: false, error: expect.stringContaining('<file>:<line>:<column>') });
+    // The envelope of every answer, with the problem as a diagnostic.
+    expect(usage.json).toEqual({
+      version: 1,
+      ok: false,
+      error: expect.stringContaining('<file>:<line>:<column>'),
+      diagnostics: [{
+        code: 'usage',
+        severity: 'error',
+        title: 'Usage problem',
+        message: expect.stringContaining('<file>:<line>:<column>'),
+        help: 'Run "nogql <command> --help" for the options.',
+        file: null,
+        range: null,
+        related: [],
+      }],
+      operations: [],
+    });
     expect(nogql('check', 'src/nope.ts').status).toBe(2);
     expect(nogql('frobnicate').status).toBe(2);
   });
@@ -304,6 +320,117 @@ describe('nogql CLI', () => {
     const { stdout, status } = nogql('why', '--help');
     expect(status).toBe(0);
     expect(stdout).toContain('Example:\n  nogql why src/TodoItem.tsx:5');
+  });
+});
+
+/** Runs the built CLI in a directory, without the fixture's config. */
+function nogqlIn(cwd: string, ...args: string[]) {
+  const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
+}
+
+/** A copy of the project the bundler plugins are tested with, with a config; without its module with an error unless asked. */
+function project(name: string, config: object = { schema: 'schema.graphql' }, broken = false): string {
+  const root = join(scratch, name);
+  cpSync(join(here, '..', '..', 'unplugin', 'test', 'fixture'), root, { recursive: true, filter: (file) => broken || !file.endsWith('broken.ts') });
+  writeFileSync(join(root, 'nogql.config.json'), JSON.stringify(config));
+  return root;
+}
+
+describe('nogql print', () => {
+  it('lists the response key of each root field and the typenames; no fragment that nothing can include', () => {
+    const { status, json } = nogql('print', 'src/print/flatPages.ts', '--json');
+    expect(status).toBe(0);
+    const [operation] = json.operations;
+    expect(operation).toMatchObject({
+      name: 'flatPages_Feed_feedPagesQuery',
+      variables: [{ name: 'after', type: 'String', expression: expect.any(String) }],
+      rootFields: [{ responseKey: 'todoPages_adc87858', field: 'todoPages' }, { responseKey: 'viewer', field: 'viewer' }],
+      typenames: ['PageInfo', 'Todo', 'TodoConnection', 'TodoEdge', 'User'],
+    });
+    // `feed.pages.flatMap((page) => page.connection.edges)` reads in the page query: not a fragment of its own.
+    expect(json.fragments).toEqual([]);
+    const text = nogql('print', 'src/print/flatPages.ts').stdout;
+    expect(text).toContain('# typenames: PageInfo, Todo, TodoConnection, TodoEdge, User\n');
+    expect(text).not.toContain('no operation includes it');
+  });
+});
+
+describe('nogql transform', () => {
+  it('writes the compiled project with source maps, which tsc compiles', () => {
+    const root = project('transform');
+    const { status, json } = nogqlIn(root, 'transform', '--out-dir', 'out', '--json');
+    expect(status).toBe(0);
+    expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
+    expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
+    expect(json.files).toEqual(expect.arrayContaining([
+      { file: 'src/app.ts', compiled: true, output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
+      { file: 'src/todo.ts', compiled: false, output: 'out/src/todo.ts' },
+      { file: 'src/graphql.ts', compiled: false, output: 'out/src/graphql.ts' },
+    ]));
+    const compiled = readFileSync(join(root, 'out', 'src', 'app.ts'), 'utf8');
+    expect(compiled.split('\n')[0]).toBe('// @ts-nocheck: compiled by nogql; type-check the sources instead');
+    expect(compiled).toContain('startQuery($nogql_app_todoLinesQuery, { limit: limit })');
+    expect(JSON.parse(readFileSync(join(root, 'out', 'src', 'app.ts.map'), 'utf8'))).toMatchObject({ file: 'app.ts', sources: ['../../src/app.ts'] });
+
+    // A plain tsc pipeline compiles the output.
+    writeFileSync(join(root, 'out', 'tsconfig.json'), JSON.stringify({
+      compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', strict: true, skipLibCheck: true, rootDir: 'src', outDir: 'js' },
+      include: ['src'],
+    }));
+    mkdirSync(join(root, 'out', 'node_modules', '@nogql'), { recursive: true });
+    symlinkSync(join(here, '..', '..', 'runtime'), join(root, 'out', 'node_modules', '@nogql', 'runtime'));
+    const tsc = spawnSync(process.execPath, [join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(root, 'out')], { encoding: 'utf8' });
+    expect(tsc.stdout + tsc.stderr).toBe('');
+    expect(tsc.status).toBe(0);
+    expect(readFileSync(join(root, 'out', 'js', 'app.js'), 'utf8')).toContain('startQuery($nogql_app_todoLinesQuery, { limit: limit })');
+  });
+
+  it('prints one module with --stdout; writes nothing when there are errors', () => {
+    const root = project('transform-stdout', { schema: 'schema.graphql', persisted: { stripDocuments: true } }, true);
+    const printed = nogqlIn(root, 'transform', 'src/app.ts', '--stdout');
+    expect(printed.status).toBe(0);
+    expect(printed.stdout).toMatch(/^\/\/ @ts-nocheck/);
+    expect(printed.stdout).toContain('"id":');
+    expect(printed.stdout).not.toContain('"document":');
+    const broken = nogqlIn(root, 'transform', 'src/broken.ts', '--out-dir', 'out', '--json');
+    expect(broken.status).toBe(1);
+    expect(broken.json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['NOGQL1003']);
+    expect(existsSync(join(root, 'out'))).toBe(false);
+    expect(nogqlIn(root, 'transform', 'src/app.ts').status).toBe(2);
+    expect(nogqlIn(root, 'transform', '--stdout').status).toBe(2);
+  });
+});
+
+describe('config problems', () => {
+  it('say where nogql looked for a config and how to point at one, in the JSON envelope too', () => {
+    const empty = mkdtempSync(join(scratch, 'empty-'));
+    const { status, json, stderr } = nogqlIn(empty, 'check', '--json');
+    expect(status).toBe(2);
+    expect(json).toMatchObject({ version: 1, ok: false, operations: [], diagnostics: [{ code: 'config', severity: 'error', file: null }] });
+    const message: string = json.diagnostics[0].message;
+    expect(message).toContain(`No nogql config in ${empty} (looked for nogql.config.ts, nogql.config.mts, nogql.config.mjs, nogql.config.js, nogql.config.json)`);
+    expect(message).toContain('Run nogql in the package that has the config and depends on @nogql/cli');
+    expect(message).toContain('--config <file>');
+    expect(stderr).toContain('No nogql config in');
+  });
+
+  it('--config: paths in the config resolve against its directory', () => {
+    const root = project('alternate');
+    mkdirSync(join(root, '.nogql'));
+    writeFileSync(join(root, '.nogql', 'probe.json'), JSON.stringify({ schema: '../schema.graphql', output: '../src/graphql.ts', tsconfig: '../tsconfig.json' }));
+    const { status, json } = nogqlIn(root, 'check', '--config', '.nogql/probe.json', '--json');
+    expect(status).toBe(0);
+    expect(json.operations).toHaveLength(2);
+  });
+
+  it('a runtime without startQuery() is a config error that lists the entries', () => {
+    const root = project('runtime', { schema: 'schema.graphql', runtime: '@nogql/runtime' });
+    const { status, json } = nogqlIn(root, 'codegen', '--json');
+    expect(status).toBe(2);
+    expect(json.diagnostics[0]).toMatchObject({ code: 'config', file: 'nogql.config.json' });
+    expect(json.diagnostics[0].message).toContain('Set "runtime" to "@nogql/runtime/react" (React; the default), "@nogql/runtime/preact" (Preact)');
+    expect(existsSync(join(root, 'src', 'graphql.ts'))).toBe(false);
   });
 });
 

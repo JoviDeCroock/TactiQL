@@ -1,0 +1,103 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { stripsDocuments, type Compiler, type Diagnostic, type LinkedOperation } from '@nogql/compiler';
+import { UsageError } from './errors.ts';
+import type { Context } from './index.ts';
+
+export interface TransformOptions {
+  outDir: string | undefined;
+  stdout: boolean;
+  verify: boolean;
+}
+
+interface Output {
+  /** The module, relative to the project root. */
+  file: string;
+  /** What it compiled to, or the module as it is when there was nothing to compile. */
+  code: string;
+  /** The source map of a compiled module. */
+  map: string | undefined;
+  compiled: boolean;
+}
+
+/** Compiled TypeScript reads response keys its types do not name: type-check the sources, not this. */
+const NO_CHECK = '// @ts-nocheck: compiled by nogql; type-check the sources instead\n';
+
+/**
+ * `nogql transform`: compiles modules the way the bundler plugins do, for build systems
+ * without a plugin API. Writes nothing when a module has errors.
+ */
+export function transform(context: Context, compiler: Compiler, args: readonly string[], options: TransformOptions): number {
+  if (!options.outDir === !options.stdout) throw new UsageError('Pass --out-dir <dir> to write the compiled modules, or --stdout with one file to print it.');
+  if (options.stdout && args.length !== 1) throw new UsageError('--stdout prints one module: pass exactly one file.');
+  const { config } = compiler;
+  const root = config.root;
+  const files = args.length
+    ? args.map((file) => {
+        const path = resolve(context.cwd, file);
+        if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(config.tsconfig)}.`);
+        return path;
+      })
+    // The whole project: its modules, declaration files and the generated schema module.
+    : compiler.projectFiles().filter((file) => !relative(root, file).startsWith('..') && existsSync(file));
+  for (const file of files) {
+    const path = relative(root, file);
+    if (path.startsWith('..') || isAbsolute(path)) throw new UsageError(`${file} is outside the project root ${root}: nogql transform writes modules relative to it.`);
+  }
+
+  const strip = stripsDocuments(config, { serve: false, production: process.env.NODE_ENV === 'production' });
+  const diagnostics: Diagnostic[] = [];
+  const operations: LinkedOperation[] = [];
+  const outputs: Output[] = [];
+  for (const file of files) {
+    const code = readFileSync(file, 'utf8');
+    const result = /\.d\.[cm]?ts$/.test(file) || file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, stripDocuments: strip });
+    diagnostics.push(...(result?.diagnostics ?? []));
+    operations.push(...(result?.operations ?? []));
+    const path = relative(root, file);
+    if (result?.code === undefined) {
+      outputs.push({ file: path, code, map: undefined, compiled: false });
+      continue;
+    }
+    const typescript = /\.[cm]?tsx?$/.test(file);
+    const map = result.map!;
+    // The sources as seen from where the map is written, next to the module.
+    const at = options.outDir ? join(resolve(context.cwd, options.outDir), path) : file;
+    map.sources = [relative(dirname(at), file).split('\\').join('/')];
+    map.file = basename(at);
+    // The line in front shifts the generated lines by one.
+    if (typescript) map.mappings = `;${map.mappings}`;
+    outputs.push({ file: path, code: typescript ? NO_CHECK + result.code : result.code, map: map.toString(), compiled: true });
+  }
+
+  const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+  const ok = context.report(diagnostics);
+  const outDir = options.outDir && resolve(context.cwd, options.outDir);
+  if (ok && outDir) {
+    for (const output of outputs) {
+      const target = join(outDir, output.file);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, output.code);
+      if (output.map) writeFileSync(`${target}.map`, output.map);
+    }
+  }
+  if (context.json) {
+    context.emit({
+      ok,
+      diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+      operations: operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id, file: context.display(operation.file) })),
+      files: outputs.map((output) => ({
+        file: output.file,
+        compiled: output.compiled,
+        ...(outDir && ok ? { output: context.display(join(outDir, output.file)), ...(output.map ? { map: context.display(join(outDir, `${output.file}.map`)) } : {}) } : {}),
+        ...(options.stdout ? { code: output.code } : {}),
+      })),
+    });
+  } else if (ok && options.stdout) {
+    process.stdout.write(outputs[0]!.code);
+  } else if (ok && outDir) {
+    const compiled = outputs.filter((output) => output.compiled).length;
+    console.log(`Wrote ${outputs.length} module(s) to ${context.display(outDir)}, ${compiled} compiled.`);
+  }
+  return errors.length ? 1 : 0;
+}

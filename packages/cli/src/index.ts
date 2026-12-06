@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   Compiler,
@@ -8,6 +8,7 @@ import {
   loadConfig,
   printFragment,
   registry,
+  rootFieldsOf,
   useColor,
   callsOnLine,
   why,
@@ -22,6 +23,7 @@ import {
 import { UsageError } from './errors.ts';
 import { agentGuide } from './guide.ts';
 import { initProject } from './init.ts';
+import { transform } from './transform.ts';
 
 /** Version of the `--json` envelope. Bumped on incompatible changes. */
 export const JSON_VERSION = 1;
@@ -64,9 +66,11 @@ const COMMANDS: Record<string, Command> = {
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
       'operations whose name contains them. A fragment prints as the operations that include it send it (what\n' +
       'callers and callbacks read merged in, one copy per set of argument values); a merged fragment says where\n' +
-      'its fields landed. With --json: name, kind, id, document, variables (with the source expression each is\n' +
-      'computed from) and the fragments each operation includes, with their modules; each fragment as written\n' +
-      '(document, with its arguments in the syntax of the fragment arguments RFC) and as sent (sent).',
+      'its fields landed. Each operation lists the object types its response can contain (typenames): a mutation\n' +
+      'returning one of them refetches it. With --json: name, kind, id, document, variables (GraphQL type and the\n' +
+      'source expression each is computed from), rootFields (the response key of each root field), typenames and the\n' +
+      'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
+      'arguments in the syntax of the fragment arguments RFC) and as sent (sent).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -82,6 +86,19 @@ const COMMANDS: Record<string, Command> = {
       'functions) and what each does with schema data. --brief: one row per read and operation that includes it:\n' +
       'line, column, text, kind, operation, path (and lost, the expression the compiler could not follow).',
     example: 'nogql why src/TodoItem.tsx:5 --brief --json',
+  },
+  transform: {
+    usage: 'nogql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
+    summary: 'Write the compiled modules, for build systems without a plugin (a plain tsc pipeline)',
+    details:
+      'Compiles the given modules, or the whole project (its modules, declaration files and the generated schema\n' +
+      'module), into --out-dir at the same paths relative to the project root, with a source map next to each\n' +
+      'compiled module; then compile that directory with anything. Compiled TypeScript reads response keys its types\n' +
+      'do not name, so it starts with // @ts-nocheck: type-check the sources (tsc --noEmit), not the output.\n' +
+      '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
+      "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
+      '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".',
+    example: 'nogql transform --out-dir build/compiled && tsc -p build/compiled',
   },
   persist: {
     usage: 'nogql persist [file]',
@@ -102,10 +119,14 @@ const COMMANDS: Record<string, Command> = {
 };
 
 const OPTIONS = `Options:
-  --json            Print one JSON object on stdout ({ "version": ${JSON_VERSION}, "ok": ..., "diagnostics": [...] })
-  --config <file>   Config file (default: nogql.config.{ts,mjs,js,json})
+  --json            Print one JSON object on stdout ({ "version": ${JSON_VERSION}, "ok": ..., "diagnostics": [...] }),
+                    also when the command cannot run (a usage or config problem, exit code 2)
+  --config <file>   Config file (default: nogql.config.{ts,mts,mjs,js,json} in the directory). Relative paths
+                    in it (schema, output, tsconfig, manifest) resolve against the config file's directory
   --cwd <dir>       Directory to run in
-  -h, --help        Show help`;
+  -h, --help        Show help
+
+Run nogql in the package that has the config and depends on @nogql/cli (pnpm exec nogql, npx nogql).`;
 
 function help(command?: string): string {
   const entry = command ? COMMANDS[command] : undefined;
@@ -242,6 +263,10 @@ class Context {
         expression: variable.expr,
         ...(variable.default !== undefined ? { default: variable.default } : {}),
       })),
+      // Where the data of each root field is: aliased when it has arguments.
+      rootFields: rootFieldsOf(operation.document).map((field) => ({ responseKey: field.key, field: field.field })),
+      // The object types its response can contain: what mutations returning them refetch.
+      typenames: operation.typenames,
       fragments: operation.fragments.map((fragment) => ({
         name: fragment.name,
         file: this.display(fragment.file),
@@ -283,6 +308,9 @@ export async function main(argv: string[]): Promise<void> {
         json: { type: 'boolean' },
         agents: { type: 'boolean' },
         brief: { type: 'boolean' },
+        'out-dir': { type: 'string' },
+        stdout: { type: 'boolean' },
+        verify: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -293,12 +321,24 @@ export async function main(argv: string[]): Promise<void> {
     }
     if (!COMMANDS[command]) throw new UsageError(`Unknown command "${command}".\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
-    process.exitCode = await run(context, command, rest, values);
+    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
     const message = (error as Error).message;
     if (context?.json || argv.includes('--json')) {
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: message, diagnostics: [] }, null, 2));
+      // The envelope of every other answer, so tools read one shape; `error` repeats the message.
+      const kind = error instanceof UsageError ? error.kind : usage ? 'usage' : 'internal';
+      const diagnostic = {
+        code: kind,
+        severity: 'error',
+        title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : 'nogql failed',
+        message,
+        help: kind === 'internal' ? 'This is a bug in nogql: report it with the command and the message.' : 'Run "nogql <command> --help" for the options.',
+        file: error instanceof UsageError && error.file ? context?.display(error.file) ?? error.file : null,
+        range: null,
+        related: [],
+      };
+      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: message, diagnostics: [diagnostic], operations: [] }, null, 2));
     }
     console.error(usage ? message : (error as Error).stack ?? message);
     // Config problems surface as errors from loading the config or the project.
@@ -306,11 +346,23 @@ export async function main(argv: string[]): Promise<void> {
   }
 }
 
+const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
+
 async function load(context: Context, file: string | undefined): Promise<ResolvedConfig> {
+  const path = file ? resolve(context.cwd, file) : CONFIG_FILES.map((name) => join(context.cwd, name)).find((candidate) => existsSync(candidate));
+  if (!path) {
+    throw new UsageError(
+      `No nogql config in ${context.cwd} (looked for ${CONFIG_FILES.join(', ')}). Run nogql in the package that has ` +
+        'the config and depends on @nogql/cli, or point at the config with --config <file> (paths in it resolve against ' +
+        'its directory) or at its directory with --cwd <dir>. "nogql init" creates one.',
+      'config',
+    );
+  }
+  if (!existsSync(path)) throw new UsageError(`The config file ${path} does not exist.`, 'config', path);
   try {
-    context.config = await loadConfig(context.cwd, file);
+    context.config = await loadConfig(context.cwd, path);
   } catch (error) {
-    throw new UsageError((error as Error).message);
+    throw new UsageError((error as Error).message, 'config', path);
   }
   return context.config;
 }
@@ -321,7 +373,7 @@ async function withCompiler<T>(context: Context, file: string | undefined, use: 
   try {
     compiler = await Compiler.create(config);
   } catch (error) {
-    throw new UsageError((error as Error).message);
+    throw new UsageError((error as Error).message, 'config');
   }
   try {
     return use(compiler);
@@ -343,7 +395,14 @@ async function run(
   context: Context,
   command: string,
   args: string[],
-  options: { config?: string | undefined; agents?: boolean | undefined; brief?: boolean | undefined },
+  options: {
+    config?: string | undefined;
+    agents?: boolean | undefined;
+    brief?: boolean | undefined;
+    outDir?: string | undefined;
+    stdout?: boolean | undefined;
+    verify?: boolean | undefined;
+  },
 ): Promise<number> {
   switch (command) {
     case 'explain':
@@ -355,7 +414,12 @@ async function run(
       return initProject(context, { agents: options.agents ?? false });
     case 'codegen': {
       const config = await load(context, options.config);
-      const changed = writeSchemaModule(config);
+      let changed: boolean;
+      try {
+        changed = writeSchemaModule(config);
+      } catch (error) {
+        throw new UsageError((error as Error).message, 'config');
+      }
       if (context.json) context.emit({ ok: true, diagnostics: [], output: context.display(config.output), changed });
       else console.log(`${changed ? 'Wrote' : 'Up to date:'} ${context.display(config.output)}`);
       return 0;
@@ -397,6 +461,9 @@ async function run(
       });
     case 'print':
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
+    case 'transform':
+      return withCompiler(context, options.config, (compiler) =>
+        transform(context, compiler, args, { outDir: options.outDir, stdout: options.stdout ?? false, verify: options.verify ?? false }));
     case 'why':
       return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0], options.brief ?? false));
     case 'persist':
@@ -455,7 +522,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       !args.length || canonical.has(operation.file) || names.some((name) => operation.name.includes(name)),
   );
   // What a module fetches without starting a query is its fragments.
-  const written = [...canonical].flatMap((file) => [...compiler.analyze(file)!.fragments.values()]);
+  // Not those no operation can include: a callback's whose reads the compiler follows where
+  // it is passed (`pages.flatMap((page) => page.list)`) are in the selection it is called with.
+  const written = [...canonical].flatMap((file) => [...compiler.analyze(file)!.fragments.values()]).filter((fragment) => compiler.spreadable(fragment));
   // The operations that include them, for what is sent: a fragment that spreads others
   // is sent with those merged into it, and one with arguments as its specializations.
   const including = written.length ? compiler.check().operations : [];
@@ -505,6 +574,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
   for (const operation of selected) {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
     for (const variable of operation.variables) lines.push(`# $${variable.name}: ${variable.type} = ${variable.expr}`);
+    if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
