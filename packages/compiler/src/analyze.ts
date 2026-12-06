@@ -6,6 +6,10 @@ import {
   isEnumType,
   isInputObjectType,
   isListType,
+  isNonNullType,
+  print,
+  valueToLiteral,
+  type GraphQLArgument,
   type GraphQLField,
   type GraphQLInputType,
 } from 'graphql';
@@ -120,8 +124,8 @@ interface ExecutorCall {
 interface ExecutorMeta extends ExecutorCall {
   /** The argument holding the field's arguments, when the field has any and one is passed. */
   args: Ast.Node | undefined;
-  /** Variables declared for an args object the compiler cannot see into; it is passed as is. */
-  passthrough: Set<VariableDef> | undefined;
+  /** Variables declared for an args object the compiler cannot see into, by argument name. */
+  passthrough: Map<VariableDef, string> | undefined;
   /** Selections on the root field's result; undefined for scalar results. */
   target: SelectionSet | undefined;
   /** A subscription's reducer argument, as written. */
@@ -162,6 +166,16 @@ const within = (node: Ast.Node, container: Ast.Node): boolean =>
 const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 
 const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
+
+/** Whether a field argument may be left out: nullable, or with a default. */
+const isOptionalArgument = (arg: GraphQLArgument): boolean => !isNonNullType(arg.type) || arg.default !== undefined;
+
+/** A field argument's schema default, printed as GraphQL. */
+function printDefault(arg: GraphQLArgument): string | undefined {
+  if (arg.default?.literal) return print(arg.default.literal);
+  const literal = arg.default && arg.default.value !== undefined ? valueToLiteral(arg.default.value, arg.type) : undefined;
+  return literal && print(literal);
+}
 
 const graphqlName = (text: string): string => {
   const name = text.replace(/[^A-Za-z0-9_]/g, '_');
@@ -725,6 +739,13 @@ export class ModuleAnalysis {
         args = this.passthroughArguments(field, operation, executor, value);
       }
     }
+    // A value that turns out `undefined` is left out of the variables; the variable
+    // then needs the argument's default, or the server rejects a required one.
+    for (const arg of args) {
+      const fallback = arg.value.kind === 'variable' && printDefault(field.args.find((candidate) => candidate.name === arg.name)!);
+      const variable = fallback && operation.variables.find((candidate) => candidate.name === (arg.value as { name: string }).name);
+      if (variable) variable.default = fallback;
+    }
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
     if (kind === 'subscription' && !spread) this.findReducer(call, executor);
@@ -769,7 +790,7 @@ export class ModuleAnalysis {
   /**
    * Arguments passed as one object the compiler cannot see into (`mutation.addTodo(input)`,
    * as forms produce): every argument of the field becomes a variable of the same
-   * name and the object itself is sent as the variables.
+   * name, read off the object once when the call runs (see `executorEdits`).
    */
   private passthroughArguments(
     field: GraphQLField<unknown, unknown>,
@@ -777,11 +798,11 @@ export class ModuleAnalysis {
     executor: ExecutorMeta,
     value: Ast.Node,
   ): Argument[] {
-    executor.passthrough = new Set();
+    executor.passthrough = new Map();
     const args: Argument[] = [];
     for (const arg of field.args) {
       const name = this.addVariable(operation, arg.name, String(arg.type), `(${this.text(value)}).${arg.name}`);
-      executor.passthrough.add(operation.variables.find((variable) => variable.name === name)!);
+      executor.passthrough.set(operation.variables.find((variable) => variable.name === name)!, arg.name);
       args.push({ name: arg.name, value: { kind: 'variable', name } });
     }
     return args.sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -873,9 +894,12 @@ export class ModuleAnalysis {
     }
     let variables: string | undefined = entries.length ? `{ ${entries.join(', ')} }` : undefined;
     if (passthrough && args) {
-      const object = source(args);
-      const simple = /^[\w$.]+$/.test(object) ? object : `(${object})`;
-      variables = entries.length ? `{ ...${simple}, ${entries.join(', ')} }` : object;
+      // Exactly the field's arguments, each read once: no extra keys reach the server,
+      // and getters do not run again when urql hashes and serializes the variables.
+      const chain = field.args.every(isOptionalArgument) ? '?.' : '.';
+      const picks = [...passthrough].map(([variable, arg]) => `${variable.name}: $nogql${chain}${arg}`);
+      const picked = `(($nogql) => ({ ${picks.join(', ')} }))(${source(args)})`;
+      variables = entries.length ? `{ ...${picked}, ${entries.join(', ')} }` : picked;
     }
 
     const start = call.getStart(this.sourceFile);

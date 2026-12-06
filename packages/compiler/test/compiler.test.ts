@@ -625,7 +625,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      mutation mutations_save_addTodoMutation($text: String!, $done: Boolean) {
+      mutation mutations_save_addTodoMutation($text: String!, $done: Boolean! = true) {
         addTodo(done: $done, text: $text) {
           __typename
           text
@@ -662,7 +662,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       }
 
       export function EditTodo({ mutation, input }: { mutation: $Mutation; input: { text: string } }) {
-        const save = () => mutation($nogql_mutations_save_addTodoMutation, "addTodo", input).then((todo) => todo.text);
+        const save = () => mutation($nogql_mutations_save_addTodoMutation, "addTodo", (($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input)).then((todo) => todo.text);
         const rename = (id: string) => mutation($nogql_mutations_rename_updateTodoMutation, "updateTodo", { id: id, text: input.text });
         const clear = () => mutation($nogql_mutations_clear_clearCompletedMutation, "clearCompleted");
         return [save, rename, clear];
@@ -969,6 +969,75 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'optional_Present_addTodoMutation addTodo',
       'optional_Present_addTodoMutation2 addTodo',
     ]);
+  });
+
+  it('sends exactly the declared arguments of an object passed through, read once, with their defaults', () => {
+    expect(documents('executors/passthrough.ts')).toMatchInlineSnapshot(`
+      "mutation passthrough_save_addTodoMutation($text: String!, $done: Boolean! = true) {
+        addTodo(done: $done, text: $text) {
+          __typename
+        }
+      }
+
+      mutation passthrough_saveAndCount_addTodoMutation($text: String!, $done: Boolean! = true, $first: Int) {
+        addTodo(done: $done, text: $text) {
+          __typename
+          comments_115ad97c: comments(first: $first) {
+            __typename
+          }
+        }
+      }
+
+      subscription passthrough_follow_todoAddedSubscription($authorId: ID) {
+        todoAdded(authorId: $authorId) {
+          __typename
+        }
+      }
+
+      mutation passthrough_maybeDone_addTodoMutation($text: String!, $done: Boolean! = true) {
+        addTodo(done: $done, text: $text) {
+          __typename
+        }
+      }
+      "
+    `);
+    expect(body('executors/passthrough.ts')).toMatchInlineSnapshot(`
+      "
+      export function save(mutation: $Mutation, input: { text: string; done?: boolean }) {
+        return mutation($nogql_passthrough_save_addTodoMutation, "addTodo", (($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input));
+      }
+
+      export function saveAndCount(mutation: $Mutation, input: { text: string }, first: number) {
+        return mutation($nogql_passthrough_saveAndCount_addTodoMutation, "addTodo", { ...(($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input), first: first }).then((todo) => todo.comments_115ad97c.length);
+      }
+
+      export function follow(subscription: $Subscription, filter: { authorId?: string } | undefined) {
+        return subscription($nogql_passthrough_follow_todoAddedSubscription, "todoAdded", (($nogql) => ({ authorId: $nogql?.authorId }))(filter));
+      }
+
+      export function maybeDone(mutation: $Mutation, text: string, done: boolean | undefined) {
+        return mutation($nogql_passthrough_maybeDone_addTodoMutation, "addTodo", { text: text, done: done });
+      }
+      "
+    `);
+
+    const { save, saveAndCount, follow } = evaluate('executors/passthrough.ts', ['save', 'saveAndCount', 'follow']);
+    let reads = 0;
+    const input = {
+      get text() {
+        reads++;
+        return 'milk';
+      },
+      extra: 'not an argument',
+    };
+    const sent: unknown[] = [];
+    const executor = (_artifact: unknown, _field: unknown, variables: unknown) => (sent.push(variables), Promise.resolve({ comments_115ad97c: [] }));
+    save!(executor, input);
+    saveAndCount!(executor, input, 3);
+    follow!(executor, undefined);
+    expect(reads).toBe(2);
+    expect(sent).toEqual([{ text: 'milk', done: undefined }, { text: 'milk', done: undefined, first: 3 }, { authorId: undefined }]);
+    expect(sent.map((variables) => Object.keys(variables as object))).toEqual([['text', 'done'], ['text', 'done', 'first'], ['authorId']]);
   });
 
   it('inserts the operation after a directive that has no semicolon', () => {
