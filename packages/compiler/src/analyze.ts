@@ -499,7 +499,13 @@ export interface ReadProvenance {
    */
   lands: { root: RootIR; set: SelectionSet; key: string; field: string; structural?: boolean }[];
   /** The expression whose source the compiler lost, when the read is untraceable. */
-  untraced?: { start: number; end: number; text: string } | undefined;
+  untraced?: {
+    start: number;
+    end: number;
+    text: string;
+    /** Where the compiler lost the data, when that is an expression inside or before it (see `Lost`). */
+    lost?: { file: string; start: number; end: number; text: string };
+  } | undefined;
 }
 
 /**
@@ -709,6 +715,23 @@ function outermost(edits: readonly Edit[]): Edit[] {
   const inside = (edit: Edit, outer: Edit) =>
     outer !== edit && outer.start <= edit.start && edit.end <= outer.end && outer.end - outer.start > edit.end - edit.start;
   return edits.filter((edit) => !edits.some((outer) => inside(edit, outer)));
+}
+
+/** A call on a line that is not a read of schema data, for `nogql why` (see `callsIn`). */
+export interface LineCall {
+  start: number;
+  end: number;
+  /** Where its name starts. */
+  at: number;
+  text: string;
+  /** An array method, a function of the project, or code outside it. */
+  kind: 'array' | 'function' | 'library';
+  /** Whether schema data goes in or comes out. */
+  data: boolean;
+  /** Whether the compiler follows the schema data it returns. */
+  traced: boolean;
+  /** What it does with schema data, in a sentence. */
+  note: string;
 }
 
 /** Why data is lost at an expression (see `Lost`), for NOGQL1001. */
@@ -5684,12 +5707,12 @@ export class ModuleAnalysis {
 
   /** `read` and `field` record the read it loses for `nogql why`. */
   private untraceable(node: Ast.Node, why?: string, read?: Ast.Node, field?: string, lost?: Lost): void {
-    if (read && field !== undefined) this.recordUntraced(read, field, node);
+    const at = lost ?? this.lossIn(node);
+    if (read && field !== undefined) this.recordUntraced(read, field, node, at);
     if (why === REPORTED) return;
     const reason = why ? `: ${why}.` : '.';
     const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.';
-    const at = lost ?? this.lossIn(node);
     // Lost right in the expression, whose reason is already given: nothing to add.
     const inside = at && at.file === this.file && at.start >= node.getStart(this.sourceFile) && at.end <= node.end;
     if (!at || (inside && (why || (at.start === node.getStart(this.sourceFile) && at.end === node.end)))) {
@@ -5773,8 +5796,7 @@ export class ModuleAnalysis {
   /** `node` as the place data is lost, with what kind of expression loses it. */
   private lostAt(node: Ast.Node): Lost {
     const k = this.kind;
-    const text = this.text(node).replace(/\s+/g, ' ');
-    const base = { file: this.file, start: node.getStart(this.sourceFile), end: node.end, text: text.length > 60 ? `${text.slice(0, 57)}...` : text };
+    const base = { file: this.file, start: node.getStart(this.sourceFile), end: node.end, text: this.shortText(node) };
     if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) return { ...base, cause: 'cast' };
     if (node.kind === k.ElementAccessExpression) return { ...base, cause: 'key' };
     if (node.kind !== k.CallExpression) return { ...base, cause: 'value' };
@@ -8951,10 +8973,11 @@ export class ModuleAnalysis {
     if (!entry.lands.some((other) => other.set === land.set && other.key === land.key)) entry.lands.push(land);
   }
 
-  private recordUntraced(read: Ast.Node, field: string, lost: Ast.Node): void {
+  private recordUntraced(read: Ast.Node, field: string, lost: Ast.Node, at?: Lost): void {
     const entry = this.provenanceOf(read);
     entry.field ??= field;
     entry.untraced = { start: lost.getStart(this.sourceFile), end: lost.end, text: this.text(lost) };
+    if (at) entry.untraced.lost = { file: at.file, start: at.start, end: at.end, text: at.text };
   }
 
   /**
@@ -9019,6 +9042,57 @@ export class ModuleAnalysis {
     return [...this.provenance.values()]
       .filter((entry) => entry.at >= start && entry.at < end)
       .sort((a, b) => a.at - b.at || a.end - b.end);
+  }
+
+  /**
+   * The calls in a range that are not reads of schema data, for `why` on a line without
+   * reads: each with what it is (an array method, a project function, code outside the
+   * project), whether schema data goes in or comes out, and whether the compiler follows
+   * what it returns. Asking does not change what the analysis reported.
+   */
+  callsIn(start: number, end: number): LineCall[] {
+    const k = this.kind;
+    const out: LineCall[] = [];
+    const reported = this.diagnostics.length;
+    const visit = (node: Ast.Node): void => {
+      if (node.end < start || node.getStart(this.sourceFile) > end) return;
+      node.forEachChild(visit);
+      if (node.kind !== k.CallExpression || this.provenance.has(keyOf(node))) return;
+      const call = node as Ast.CallExpression;
+      const callee = this.skipOuter(call.expression);
+      const member = this.calleeMember(callee);
+      const nameNode = member?.nameNode ?? callee;
+      const at = nameNode.getStart(this.sourceFile);
+      if (at < start || at > end || this.provenance.has(keyOf(call.expression))) return;
+      const inputs = [...(member ? [member.receiver] : []), ...call.arguments];
+      const data = this.carriedAt(call).length > 0 || inputs.some((input) => this.carriedAt(input).length > 0);
+      const list = !!member && this.facts.isList(this.withoutNullish(this.typeAt(member.receiver)));
+      // Like `lostAt`: a function of the project only when its code is in sight.
+      const own = !this.isExternalCall(call) && this.calleeBodies(call).length > 0;
+      const kind = own ? 'function' : list ? 'array' : 'library';
+      const name = member ? `.${member.name ?? this.text(nameNode)}()` : `${this.text(callee)}()`;
+      const result = data && this.carriedAt(call).length ? this.resolve(call) : undefined;
+      const traced = result && (result.targets.length > 0 || !!(result.param || result.members || result.lazy || result.result || result.feed || result.page || result.computed));
+      let note: string;
+      if (!data) note = `${name} takes and returns no schema data`;
+      else if (!result) note = `${name} takes schema data and returns none: reads inside it are explained on their own lines`;
+      else if (traced) note = `${name} returns schema data the compiler follows: reads of what it returns are explained where they are read`;
+      else note = `${name} returns schema data the compiler cannot follow: ${LOSS_CAUSES[this.lostAt(call).cause](this.lostAt(call))}`;
+      // From its name on: `.map((edge) => ...)` rather than the whole chain before it.
+      const from = member ? member.nameNode.getStart(this.sourceFile) : call.getStart(this.sourceFile);
+      const written = `${member ? '.' : ''}${this.sourceFile.text.slice(from, call.end)}`.replace(/\s+/g, ' ');
+      const text = written.length > 60 ? `${written.slice(0, 57)}...` : written;
+      out.push({ start: call.getStart(this.sourceFile), end: call.end, at, text, kind, data, traced: !!traced, note });
+    };
+    visit(this.sourceFile);
+    this.diagnostics.length = reported;
+    return out.sort((a, b) => a.at - b.at);
+  }
+
+  /** An expression's text on one line, cut at 60 characters. */
+  private shortText(node: Ast.Node): string {
+    const text = this.text(node).replace(/\s+/g, ' ');
+    return text.length > 60 ? `${text.slice(0, 57)}...` : text;
   }
 
   /**

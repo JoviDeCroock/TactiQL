@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
-import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', 'soundness', name);
@@ -334,6 +334,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // Inside the hook another module's caller reads from.
     expect(hook!.message).toContain('"rank(todos)" at lossSource.ts:8 is where the compiler loses it');
     expect(hook!.related).toEqual([expect.objectContaining({ file: file('lossSource.ts'), line: 8 })]);
+    // `why` on the read names the same place, and on a line of calls says what each does.
+    expect(why(compiler, file('lossErrors.ts'), 26, 21)!.untraced!.lost).toEqual({ file: file('lossSource.ts'), text: 'rank(todos)', line: 8, column: 20 });
+    expect(callsOnLine(compiler, file('lossErrors.ts'), 10)!.map((call) => [call.text, call.kind, call.traced])).toEqual([["sortBy(todos, 'text')", 'library', false]]);
+    expect(callsOnLine(compiler, file('pagesHooksSource.ts'), 21)!.map((call) => [call.text, call.kind, call.traced])).toEqual([
+      ['.flatMap((page) => page.slice(0, 3))', 'array', true],
+      ['.slice(0, 3)', 'array', true],
+    ]);
   });
 
   it('rejects every stale argument of the last review, which the development check caught before', async () => {

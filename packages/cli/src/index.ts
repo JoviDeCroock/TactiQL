@@ -9,8 +9,10 @@ import {
   printFragment,
   registry,
   useColor,
+  callsOnLine,
   why,
   whyLine,
+  type WhyCall,
   writeSchemaModule,
   type Diagnostic,
   type LinkedOperation,
@@ -67,7 +69,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
-    usage: 'nogql why <file>:<line>[:<column>]',
+    usage: 'nogql why <file>:<line>[:<column>] [--brief]',
     summary: 'Explain where the reads at a position or on a line end up, or why they cannot be traced',
     details:
       'Prints the field a read selects, the fragment or operation it lands in, the response path, and every\n' +
@@ -75,8 +77,10 @@ const COMMANDS: Record<string, Command> = {
       '"todo.author.avatar({ size: 48 })" past "author" means avatar. Without a column, explains every read on the line.\n' +
       'Each answer has a kind: read (selected), untraced (an error: which hop was lost), structural (a value typed\n' +
       'like { name: string }: selected where callers pass schema data in, listed with their positions), or none\n' +
-      '(no read there: the nearest read on the line is named).',
-    example: 'nogql why src/TodoItem.tsx:5',
+      '(no read there: the nearest read on the line is named). A line without reads lists its calls (array methods,\n' +
+      'functions) and what each does with schema data. --brief: one row per read and operation that includes it:\n' +
+      'line, column, text, kind, operation, path (and lost, the expression the compiler could not follow).',
+    example: 'nogql why src/TodoItem.tsx:5 --brief --json',
   },
   persist: {
     usage: 'nogql persist [file]',
@@ -277,6 +281,7 @@ export async function main(argv: string[]): Promise<void> {
         cwd: { type: 'string' },
         json: { type: 'boolean' },
         agents: { type: 'boolean' },
+        brief: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -337,7 +342,7 @@ async function run(
   context: Context,
   command: string,
   args: string[],
-  options: { config?: string | undefined; agents?: boolean | undefined },
+  options: { config?: string | undefined; agents?: boolean | undefined; brief?: boolean | undefined },
 ): Promise<number> {
   switch (command) {
     case 'explain':
@@ -380,7 +385,7 @@ async function run(
     case 'print':
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
     case 'why':
-      return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0]));
+      return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0], options.brief ?? false));
     case 'persist':
       return withCompiler(context, options.config, (compiler) => {
         const result = compiler.check();
@@ -532,7 +537,7 @@ function sentDefinitions(document: string, name: string): string[] {
   return document.split(/\n\n(?=fragment )/).filter((part) => head.test(part)).map((part) => part.trimEnd());
 }
 
-function explainRead(context: Context, compiler: Compiler, spec: string | undefined): number {
+function explainRead(context: Context, compiler: Compiler, spec: string | undefined, brief: boolean): number {
   const match = spec && /^(.*?):(\d+)(?::(\d+))?$/.exec(spec);
   if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
   const [, file, line, column] = match;
@@ -540,6 +545,30 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
   const results = column === undefined ? whyLine(compiler, path!, Number(line))! : [why(compiler, path!, Number(line), Number(column))!];
   const diagnostics = [...new Set(results.flatMap((result) => result.diagnostics))];
   const ok = !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+  // A line without reads: what is on it instead.
+  const calls = column === undefined && !results.length ? callsOnLine(compiler, path!, Number(line))! : [];
+  if (brief) {
+    const rows = results.flatMap((result) => briefRows(result, (file) => context.display(file)));
+    if (context.json) {
+      context.emit({
+        ok,
+        diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+        file: context.display(path!),
+        reads: rows,
+        ...(calls.length ? { calls } : {}),
+      });
+    } else {
+      const where = `${context.display(path!)}:${line}`;
+      if (!results.length) console.log(formatCalls(where, calls));
+      for (const row of rows) {
+        const at = row.operation ? `${row.operation} data.${row.path}` : row.path ? `(no operation) ${row.path}` : '';
+        const lost = row.lost ? `lost at ${row.lost.file ? `${row.lost.file}:` : ''}${row.lost.line}:${row.lost.column} ${row.lost.text}` : '';
+        console.log([`${row.line}:${row.column}`, row.text, row.kind, at, lost].filter(Boolean).join('  '));
+      }
+      context.report(diagnostics);
+    }
+    return ok ? 0 : 1;
+  }
   if (context.json) {
     if (column === undefined) {
       context.emit({
@@ -548,17 +577,61 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         file: context.display(path!),
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
+        ...(calls.length ? { calls } : {}),
       });
     } else {
       context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;
-    if (!results.length) console.log(`${where}: no read of schema data on this line.`);
+    if (!results.length) console.log(formatCalls(where, calls));
     else console.log(results.map((result) => formatWhy(context, result)).join('\n\n'));
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/** What `why` says about a line without reads: its calls, or that there is nothing. */
+function formatCalls(where: string, calls: readonly WhyCall[]): string {
+  if (!calls.length) return `${where}: no read of schema data on this line.`;
+  return [`${where}: no read of schema data on this line. Its calls:`, ...calls.map((call) => `  ${call.line}:${call.column} ${call.text}: ${call.note}.`)].join('\n');
+}
+
+interface BriefRow {
+  line: number;
+  column: number;
+  text: string;
+  kind: WhyResult['kind'];
+  /** The operation that includes the read; null when none does (yet) or it is untraced. */
+  operation: string | null;
+  /** The response path in the operation's data, or in its fragment when no operation includes it. */
+  path: string | null;
+  /** For an untraced read: the expression the compiler could not follow. */
+  lost?: { file?: string; text: string; line: number; column: number };
+}
+
+/** `why --brief`: a read as one row per operation that includes it. */
+function briefRows(result: WhyResult, display: (file: string) => string): BriefRow[] {
+  // The position asked about: on a line, each read's name.
+  const base = { line: result.line, column: result.column, text: result.read?.text ?? '', kind: result.kind };
+  if (result.kind === 'untraced') {
+    const lost = result.untraced?.lost ?? result.untraced;
+    const file = lost && 'file' in lost && lost.file !== result.file ? { file: display(lost.file) } : {};
+    return [{ ...base, operation: null, path: null, ...(lost ? { lost: { ...file, text: lost.text, line: lost.line, column: lost.column } } : {}) }];
+  }
+  if (result.kind === 'none') return [{ ...base, operation: null, path: null }];
+  const rows = new Map<string, BriefRow>();
+  for (const inclusion of result.operations) {
+    const path = inclusion.path.join('.');
+    rows.set(`${inclusion.operation.name} ${path}`, { ...base, operation: inclusion.operation.name, path });
+  }
+  if (!rows.size) {
+    for (const landing of [...result.landings, ...result.selectedAt]) {
+      const path = `${landing.root.name}.${landing.path.join('.')}`;
+      rows.set(path, { ...base, operation: null, path });
+    }
+  }
+  return rows.size ? [...rows.values()] : [{ ...base, operation: null, path: null }];
 }
 
 function whyJson(context: Context, result: WhyResult) {
@@ -575,7 +648,10 @@ function whyJson(context: Context, result: WhyResult) {
       ...inclusion,
       operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
     })),
-    untraced: result.untraced,
+    untraced: result.untraced && {
+      ...result.untraced,
+      ...(result.untraced.lost ? { lost: { ...result.untraced.lost, file: context.display(result.untraced.lost.file) } } : {}),
+    },
     selectedAt: result.selectedAt.map((site) => ({ ...landing(site), file: context.display(site.file) })),
     nearest: result.nearest,
   };
@@ -603,6 +679,11 @@ function formatWhy(context: Context, result: WhyResult): string {
         `  "${result.read!.field}" is not fetched: the compiler cannot follow "${result.untraced!.text}" ` +
           `(${result.untraced!.line}:${result.untraced!.column}) back to a query or a parameter.`,
       );
+      const lost = result.untraced!.lost;
+      if (lost) {
+        const file = lost.file === result.file ? '' : `${context.display(lost.file)}:`;
+        lines.push(`  It is lost at "${lost.text}" (${file}${lost.line}:${lost.column}); the error there says why.`);
+      }
       return lines.join('\n');
     case 'structural':
       lines.push(

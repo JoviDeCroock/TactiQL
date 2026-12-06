@@ -154,6 +154,56 @@ describe('nogql CLI', () => {
     expect(json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['NOGQL1001']);
   });
 
+  it('why --brief: one row per read and operation; an untraced read names where the data was lost', () => {
+    const { status, json } = nogql('why', 'src/TodoItem.tsx:4', '--brief', '--json');
+    expect(status).toBe(0);
+    expect(json.reads).toContainEqual({
+      line: 4,
+      column: 22,
+      text: 'user.name',
+      kind: 'read',
+      operation: 'TodoListQuery',
+      path: expect.stringMatching(/^todos_[0-9a-f]+\.author\.name$/),
+    });
+    for (const row of json.reads) expect(Object.keys(row).sort()).toEqual(['column', 'kind', 'line', 'operation', 'path', 'text']);
+    const lost = nogql('why', 'src/soundness/lossErrors.ts:26', '--brief', '--json');
+    expect(lost.status).toBe(1);
+    expect(lost.json.reads).toEqual([{
+      line: 26,
+      column: 21,
+      text: 'ranked[0]!.done',
+      kind: 'untraced',
+      operation: null,
+      path: null,
+      lost: { file: 'src/soundness/lossSource.ts', text: 'rank(todos)', line: 8, column: 20 },
+    }]);
+    const human = nogql('why', 'src/soundness/lossErrors.ts:11', '--brief');
+    expect(human.stdout).toBe("11:21  sorted[0]!.text  untraced  lost at 10:18 sortBy(todos, 'text')\n");
+    expect(nogql('why', 'src/soundness/lossErrors.ts:11').stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
+  });
+
+  it('why: a line without reads lists its calls and what each does with schema data', () => {
+    const { json } = nogql('why', 'src/soundness/lossErrors.ts:10', '--json');
+    expect(json.reads).toEqual([]);
+    expect(json.calls).toEqual([{
+      line: 10,
+      column: 18,
+      text: "sortBy(todos, 'text')",
+      kind: 'library',
+      data: true,
+      traced: false,
+      note: expect.stringContaining('returns schema data the compiler cannot follow: "sortBy" is code the compiler does not see into'),
+    }]);
+    // An array method on a hook's pages: followed, its elements' reads explained where they are read.
+    const { stdout } = nogql('why', 'src/soundness/pagesHooksSource.ts:21', '--brief');
+    expect(stdout).toBe(
+      'src/soundness/pagesHooksSource.ts:21: no read of schema data on this line. Its calls:\n' +
+        '  21:21 .flatMap((page) => page.slice(0, 3)): .flatMap() returns schema data the compiler follows: ' +
+        'reads of what it returns are explained where they are read.\n' +
+        '  21:44 .slice(0, 3): .slice() returns schema data the compiler follows: reads of what it returns are explained where they are read.\n',
+    );
+  });
+
   it('why inside a structurally typed function: selected at the call sites that pass schema data', () => {
     // `user.name` in `Avatar({ user }: { user: { name: string } })`, rendered with `todo.author`.
     const { status, json } = nogql('why', 'src/sinks.tsx:6:19', '--json');
