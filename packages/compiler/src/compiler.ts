@@ -6,9 +6,9 @@ import { ModuleAnalysis, type AnalysisHost, type Entry, type FnNode } from './an
 import { loadBackend, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
-import { codes, type Diagnostic } from './diagnostics.ts';
+import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
-import { artifactBinding, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
+import { artifactBinding, type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
 import { Linker } from './link.ts';
 import { SchemaModel } from './schema.ts';
 
@@ -198,6 +198,12 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(fn.getSourceFile().fileName)?.entryOf(fn);
   }
 
+  /** A second location for a diagnostic, with its line and column. */
+  locate(file: string, start: number, end: number, message: string): RelatedLocation {
+    const at = this.analysisOf(file)?.diagnostic('error', '', start, end, '');
+    return { file, start, end, line: at?.line ?? 1, column: at?.column ?? 1, message };
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
@@ -208,9 +214,11 @@ export class Compiler implements AnalysisHost {
     const diagnostics = result.problems.map((problem) => {
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
-      return analysis && at
+      const diagnostic = analysis && at
         ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message)
         : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message);
+      if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
+      return diagnostic;
     });
 
     const persistedDocument = result.native ?? result.document;
@@ -289,8 +297,10 @@ export class Compiler implements AnalysisHost {
   check(): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
-    const seenOperations = new Map<string, string>();
-    const seenFragments = new Map<string, string>();
+    const seenOperations = new Map<string, OperationIR>();
+    const seenFragments = new Map<string, FragmentIR>();
+    const elsewhere = (root: OperationIR | FragmentIR) =>
+      ({ related: [this.locate(root.file, root.start, root.end, `the other "${root.name}"`)] });
 
     for (const file of this.sourceFiles()) {
       const analysis = this.analyze(file);
@@ -298,19 +308,19 @@ export class Compiler implements AnalysisHost {
       diagnostics.push(...analysis.diagnostics);
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
-        if (other && other !== fragment.file) {
-          diagnostics.push(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
-            `Fragment "${fragment.name}" is also produced by ${other}. Rename one of the functions or modules.`));
+        if (other && other.file !== fragment.file) {
+          diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
+            `Fragment "${fragment.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
         }
-        seenFragments.set(fragment.name, fragment.file);
+        seenFragments.set(fragment.name, fragment);
       }
       for (const operation of analysis.operations) {
         const other = seenOperations.get(operation.name);
         if (other) {
-          diagnostics.push(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
-            `Operation "${operation.name}" is also produced by ${other}. Rename one of the functions or modules.`));
+          diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
+            `Operation "${operation.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
         }
-        seenOperations.set(operation.name, operation.file);
+        seenOperations.set(operation.name, operation);
         const linked = this.link(operation);
         diagnostics.push(...linked.diagnostics);
         operations.push(linked);

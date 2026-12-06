@@ -50,6 +50,8 @@ export interface LinkProblem {
   message: string;
   /** Where the problem is; the operation itself when absent. */
   at?: { file: string; start: number; end: number } | undefined;
+  /** Other places that explain it, such as the first of two conflicting spreads. */
+  related?: { file: string; start: number; end: number; message: string }[] | undefined;
 }
 
 export interface LinkResult {
@@ -327,9 +329,9 @@ class OperationLink {
     }
   }
 
-  private problem(code: string, message: string, at?: LinkProblem['at']): void {
+  private problem(code: string, message: string, at?: LinkProblem['at'], related?: LinkProblem['related']): void {
     const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
-    if (!this.problems.has(id)) this.problems.set(id, { code, message, at });
+    if (!this.problems.has(id)) this.problems.set(id, related ? { code, message, at, related } : { code, message, at });
   }
 
   private resolve(spread: SpreadNode, stack: readonly string[]): FragmentIR | undefined {
@@ -422,7 +424,7 @@ class OperationLink {
       if (arg.type.endsWith('!') && !arg.default) {
         this.problem(codes.missingArgument,
           `${child.name} needs "${prop}" (${arg.type}) for a field argument, but it is not passed here. Pass "${prop}", or give it a literal default where it is destructured.`,
-          site);
+          site, [{ file: child.file, start: child.start, end: child.end, message: `${child.name} is defined here` }]);
       }
       return undefined;
     }
@@ -483,7 +485,8 @@ class OperationLink {
     this.problem(codes.argumentConflict,
       `${child.name} is spread into the same selection at ${this.host.position(root.file, first.spread.start)} with ${first.values}, ` +
       `and here with ${values}. Both would read the same fields with different arguments. Pass the same values, or move one of them to its own query.`,
-      { file: root.file, start: spread.start, end: spread.end });
+      { file: root.file, start: spread.start, end: spread.end },
+      [{ file: root.file, start: first.spread.start, end: first.spread.end, message: `first spread of ${child.name}, with ${first.values}` }]);
   }
 
   /**

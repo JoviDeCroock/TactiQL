@@ -1,0 +1,64 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumentedCodes } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const file = (name: string) => join(root, 'src', name);
+
+describe('diagnostics registry', () => {
+  it('documents every code', () => {
+    // A code without an entry still works (its message is all there is), but the agent
+    // guide and `nogql explain` would have nothing to say: this lists the ones missing.
+    expect(undocumentedCodes()).toEqual([]);
+    for (const [code, info] of Object.entries(registry)) {
+      expect(Object.values(codes), code).toContain(code);
+      expect(info.recipes.length, code).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('diagnostics', () => {
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+  });
+  afterAll(() => compiler.close());
+
+  it('carry a title and the recipe, and a fix where it is certain', () => {
+    const [comments, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
+    expect(comments).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
+    expect(comments!.help).toContain('todo.comments({ first: 2 }).length');
+    const source = readFileSync(file('uncalled.ts'), 'utf8');
+    const [edit] = comments!.fix!.edits;
+    expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.comments().length;');
+    // `avatar(size: Int!)` needs a value the compiler cannot pick.
+    expect(avatar).toMatchObject({ code: 'NOGQL1002' });
+    expect(avatar!.fix).toBeUndefined();
+  });
+
+  it('point at the other place involved', () => {
+    const diagnostics = compiler.transform(file('argErrors.tsx'))!.diagnostics;
+    const conflict = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL2005')!;
+    expect(conflict.related).toEqual([
+      expect.objectContaining({ line: 18, column: 34, message: 'first spread of ArgItem_todo, with comments: 1' }),
+    ]);
+    const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;
+    expect(missing.related![0]).toMatchObject({ file: file('ArgProps.tsx'), message: 'ArgProps_todo is defined here' });
+  });
+
+  it('format with a code frame under the exact range, then help', () => {
+    const [diagnostic] = compiler.transform(file('errors.ts'))!.diagnostics;
+    const text = formatDiagnostic(diagnostic!, { cwd: root, color: false });
+    expect(text.split('\n').slice(0, 4).join('\n')).toMatchInlineSnapshot(`
+      "src/errors.ts:7:10 - error NOGQL1001: Cannot tell where "todo" comes from. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
+        |
+      7 |   return todo.text;
+        |          ^^^^"
+    `);
+    expect(text).toContain('help: Receive the data as a parameter');
+    expect(text).not.toContain('\x1b[');
+    expect(formatDiagnostic(diagnostic!, { cwd: root, color: true })).toContain('\x1b[31m^^^^\x1b[0m');
+  });
+});

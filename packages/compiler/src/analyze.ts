@@ -6,12 +6,13 @@ import {
   isEnumType,
   isInputObjectType,
   isListType,
+  isNonNullType,
   type GraphQLField,
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { START_QUERY } from './codegen.ts';
-import { codes, type Diagnostic, type Severity } from './diagnostics.ts';
+import { codes, enrich, type Diagnostic, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, TypeFacts } from './facts.ts';
 import {
   artifactBinding,
@@ -396,15 +397,21 @@ export class ModuleAnalysis {
   /** Builds a diagnostic for a range of this module's source. */
   diagnostic(severity: Severity, code: string, start: number, end: number, message: string): Diagnostic {
     const position = this.sourceFile.getLineAndCharacterOfPosition(start);
-    return { severity, code, message, file: this.file, start, end, line: position.line + 1, column: position.character + 1 };
+    return enrich({ severity, code, message, file: this.file, start, end, line: position.line + 1, column: position.character + 1 });
   }
 
-  private report(severity: Severity, code: string, node: Ast.Node, message: string): void {
+  private report(
+    severity: Severity,
+    code: string,
+    node: Ast.Node,
+    message: string,
+    extra?: Pick<Diagnostic, 'fix' | 'related' | 'help'>,
+  ): void {
     const start = node.getStart(this.sourceFile);
     const id = `${code}:${start}:${node.end}`;
     if (this.reported.has(id)) return;
     this.reported.add(id);
-    this.diagnostics.push(this.diagnostic(severity, code, start, node.end, message));
+    this.diagnostics.push(Object.assign(this.diagnostic(severity, code, start, node.end, message), extra));
   }
 
   get sourceText(): string {
@@ -1569,7 +1576,7 @@ export class ModuleAnalysis {
         if (definition.args.length) {
           if (!call) {
             this.report('error', codes.argsNotCalled, access,
-              `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).`);
+              `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).`, this.callFix(definition, access));
             continue;
           }
           const printed = this.fieldArguments(definition, call, target.root);
@@ -1591,6 +1598,17 @@ export class ModuleAnalysis {
       }
     }
     return dedupeTargets(out);
+  }
+
+  /** Calling a field whose arguments are all optional is a certain fix: `todo.comments()`. */
+  private callFix(field: GraphQLField<unknown, unknown>, access: Ast.Node): Pick<Diagnostic, 'fix'> | undefined {
+    if (field.args.some((arg) => isNonNullType(arg.type) && arg.default === undefined && arg.defaultValue === undefined)) return undefined;
+    return {
+      fix: {
+        description: `Call ${field.name}() without arguments`,
+        edits: [{ file: this.file, start: access.end, end: access.end, text: '()' }],
+      },
+    };
   }
 
   /** Compiled code reads the response key instead of calling the field. */

@@ -1,7 +1,16 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { Compiler, formatDiagnostic, loadConfig, writeSchemaModule, type CheckResult } from '@nogql/compiler';
+import {
+  Compiler,
+  formatDiagnostic,
+  formatExplanation,
+  loadConfig,
+  registry,
+  useColor,
+  writeSchemaModule,
+  type CheckResult,
+} from '@nogql/compiler';
 
 const HELP = `nogql <command> [options]
 
@@ -10,6 +19,7 @@ Commands:
   check             Analyze the project and report problems
   print [filter]    Print the GraphQL documents the project produces
   persist [file]    Write the persisted operations manifest ({ id: document })
+  explain [code]    Explain a diagnostic code and how to fix it; lists all codes without one
 
 Options:
   --config <file>   Config file (default: nogql.config.{ts,mjs,js,json})
@@ -18,7 +28,8 @@ Options:
 `;
 
 function reportDiagnostics(result: CheckResult, root: string): boolean {
-  for (const diagnostic of result.diagnostics) console.error(formatDiagnostic(diagnostic, root));
+  const color = useColor();
+  for (const diagnostic of result.diagnostics) console.error(formatDiagnostic(diagnostic, { cwd: root, color }) + '\n');
   const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').length;
   const warnings = result.diagnostics.length - errors;
   if (errors || warnings) console.error(`\n${errors} error(s), ${warnings} warning(s)`);
@@ -38,6 +49,20 @@ export async function main(argv: string[]): Promise<void> {
   const [command, argument] = positionals;
   if (values.help || !command) {
     console.log(HELP);
+    return;
+  }
+
+  if (command === 'explain') {
+    if (!argument) {
+      for (const [code, info] of Object.entries(registry)) console.log(`${code}  ${info.title}`);
+      return;
+    }
+    const text = formatExplanation(argument);
+    if (text) console.log(text);
+    else {
+      console.error(`Unknown code "${argument}". Run "nogql explain" for the list.`);
+      process.exitCode = 2;
+    }
     return;
   }
 
