@@ -1,9 +1,23 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSchema, executeSync, parse } from 'graphql';
+import {
+  buildSchema,
+  executeSync,
+  getNullableType,
+  isAbstractType,
+  isEnumType,
+  isListType,
+  isObjectType,
+  parse,
+  parseType,
+  typeFromAST,
+  type GraphQLFieldResolver,
+  type GraphQLInputType,
+  type GraphQLOutputType,
+} from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   Compiler,
@@ -778,6 +792,94 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const both = operation('argDefaults.tsx', 'argDefaults_GuardBothQuery', 'native');
     expect(both.persistedDocument.match(/\.\.\.argDefaults_Shown_todo\(show: true\)/g)).toHaveLength(2);
     expect(executeTodoNative(both, { show: false }).text).toBe('todo 1');
+  });
+
+  it('specializes the native document where values meet across fragments', () => {
+    // `operation` checks that each compiles without diagnostics, NOGQL2003 included.
+    for (const name of ['Twice', 'SameField', 'Nested']) operation('argNative.tsx', `argNative_${name}Query`, 'native');
+    const twice = operation('argNative.tsx', 'argNative_TwiceQuery', 'native');
+    expect(twice.persistedDocument).toContain('...argNative_Child_todo_a61bedd2\n    ...argNative_Wrapper_todo_a61bedd2\n');
+    expect(twice.persistedDocument).not.toContain('($first');
+    // Only spreads whose values meet are specialized; the others keep their arguments.
+    const nested = operation('argNative.tsx', 'argNative_NestedQuery', 'native');
+    expect(nested.persistedDocument).toContain('...argNative_Bodies_todo(first: $n)');
+    expect(nested.persistedDocument).toContain('...argNative_TodoAvatar_todo_58828ee7');
+    // A constant passed both ways prints the same: nothing to specialize.
+    const constant = operation('argNative.tsx', 'argNative_ConstantQuery', 'native');
+    expect(constant.persistedDocument.match(/\.\.\.argNative_Child_todo\(first: 3\)/g)).toHaveLength(2);
+  });
+
+  /**
+   * Runs a document against the test schema with every field answered from its type,
+   * its path and its arguments, so documents that select or pass anything differently
+   * get different data.
+   */
+  const mockSchema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+  const mock = (type: GraphQLOutputType, path: string, args: Record<string, unknown>): unknown => {
+    const nullable = getNullableType(type);
+    if (isListType(nullable)) {
+      const length = typeof args.first === 'number' ? args.first : typeof args.limit === 'number' ? args.limit : 2;
+      return Array.from({ length }, (_, index) => mock(nullable.ofType, `${path}.${index}`, {}));
+    }
+    if (isAbstractType(nullable)) return { __typename: mockSchema.getPossibleTypes(nullable)[0]!.name, path };
+    if (isObjectType(nullable)) return { path };
+    if (isEnumType(nullable)) return nullable.getValues()[0]!.value;
+    return nullable.name === 'Int' ? path.length : nullable.name === 'Boolean' ? path.length % 2 === 0 : path;
+  };
+  const fieldResolver: GraphQLFieldResolver<{ path: string }, unknown> = (source, args, _context, info) =>
+    mock(info.returnType, `${source.path}.${info.fieldName}(${JSON.stringify(args)})`, args);
+  const variableValue = (type: GraphQLInputType, flag: boolean): unknown => {
+    const nullable = getNullableType(type);
+    if (isListType(nullable)) return [];
+    if (isEnumType(nullable)) return nullable.getValues()[0]!.value;
+    return ({ Boolean: flag, Int: 2, Float: 2, String: 's', ID: '1' } as Record<string, unknown>)[nullable.name] ?? {};
+  };
+  const executeMock = (document: string, native: boolean, linked: LinkedOperation, flag: boolean) => {
+    const variableValues = Object.fromEntries(linked.variables.map((variable) => {
+      const type = typeFromAST(mockSchema, parseType(variable.type)) as GraphQLInputType;
+      return [variable.name, variableValue(type, flag)];
+    }));
+    const result = executeSync({
+      schema: mockSchema,
+      document: parse(document, { experimentalFragmentArguments: native }),
+      rootValue: { path: 'root' },
+      variableValues,
+      fieldResolver,
+      typeResolver: (value) => (value as { __typename: string }).__typename,
+    });
+    expect(result.errors, `${linked.name}${native ? ' (native)' : ''}`).toBeUndefined();
+    return JSON.parse(JSON.stringify(result.data)) as unknown;
+  };
+  /** Whether every value of `inner` is in `outer`: a native document may fetch more where guards widened. */
+  const within = (inner: unknown, outer: unknown): boolean => {
+    if (typeof inner !== 'object' || inner === null) return inner === outer;
+    if (typeof outer !== 'object' || outer === null || Array.isArray(inner) !== Array.isArray(outer)) return false;
+    return Object.entries(inner).every(([key, value]) => key in outer && within(value, (outer as Record<string, unknown>)[key]));
+  };
+
+  it('accepts every fragment argument program in native mode that inline mode accepts, fetching the same', () => {
+    const fixtures = readdirSync(join(root, 'src')).filter((name) => /^arg/i.test(name));
+    expect(fixtures.length).toBeGreaterThan(10);
+    const located = (each: { file: string; line: number; column: number; code: string; message: string }) =>
+      `${each.file}:${each.line}:${each.column} ${each.code} ${each.message}`;
+    let executed = 0;
+    for (const name of fixtures) {
+      const [inline, nativeResult] = [compiler, native].map((backend) => backend.transform(file(name))!);
+      expect(nativeResult.diagnostics.map(located), name).toEqual(inline.diagnostics.map(located));
+      for (const linked of inline.operations) {
+        const other = nativeResult.operations.find((candidate) => candidate.name === linked.name)!;
+        expect(other.diagnostics.map(located), linked.name).toEqual(linked.diagnostics.map(located));
+        // The client sends the inline document in both modes.
+        expect(other.document, linked.name).toBe(linked.document);
+        if (linked.diagnostics.length || linked.kind === 'subscription') continue;
+        // Guards all true: a widened guard fetches what the inline document fetches.
+        expect(executeMock(other.persistedDocument, true, other, true), linked.name).toEqual(executeMock(linked.document, false, linked, true));
+        const [plain, widened] = [executeMock(linked.document, false, linked, false), executeMock(other.persistedDocument, true, other, false)];
+        expect(within(plain, widened), linked.name).toBe(true);
+        executed++;
+      }
+    }
+    expect(executed).toBeGreaterThan(20);
   });
 
   it('links props passed on through many levels in polynomial time', () => {
@@ -1854,6 +1956,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argErrors_RowSizeQuery',
       'argErrors_SpreadAfterQuery',
       'argFanout_FanOutQuery',
+      'argNative_ConstantQuery',
+      'argNative_InsideQuery',
+      'argNative_NestedQuery',
+      'argNative_SameFieldQuery',
+      'argNative_TwiceQuery',
       'basic_ComponentQuery',
       'bindingErrors_ChangingQuery',
       'bindingErrors_UnfollowedQuery',
@@ -1907,7 +2014,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([75, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([80, 5, 4]);
   });
 });
 

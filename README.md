@@ -423,8 +423,12 @@ component. Set `fragmentArguments: 'native'` to also produce the
 [fragment arguments](https://github.com/graphql/graphql-spec/pull/1081) syntax
 (`...TodoItem_todo(showAuthor: $detailed, comments: 5)`) for servers that support it
 (such as graphql-js 17 with `experimentalFragmentArguments`). That document goes into
-the persisted manifest and sets the operation id; the client still sends the inline
-one, because urql's parser does not accept spread arguments yet.
+the persisted manifest and sets the operation id. Its text is never sent: urql's parser
+does not accept spread arguments yet, so the client sends the inline document, or only
+the id when documents are stripped. Where one value reaches the same object through
+spreads of different fragments (`<Child first={n} />` next to a `<Wrapper first={n} />`
+that renders `<Child first={first} />`), GraphQL cannot tell the fragments' variables
+are equal, so the native document uses the inline specializations there.
 
 ## Persisted operations
 
@@ -437,7 +441,10 @@ subscriptions alike (urql sends a `documentId` and no `query`). urql's developme
 build checks the type of each operation against its document, which a stripped
 document does not have, so strip documents in production builds only; the Vite plugin
 keeps them in dev. To send ids while keeping documents for a normalized cache, use
-`@urql/exchange-persisted` with `generateHash: persistedHash`.
+`@urql/exchange-persisted` with `generateHash: persistedHash`. With
+`fragmentArguments: 'native'` the id is the native document's, so a server must serve it
+from the manifest: one that registers the text a client sends on a miss would get the
+inline document under it.
 
 ## The CLI
 
