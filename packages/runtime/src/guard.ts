@@ -56,7 +56,8 @@ interface Origin {
 
 const proxies = new WeakMap<object, object>();
 const origins = new WeakMap<object, Origin>();
-const guarded = new WeakSet<object>();
+/** Each guard proxy, with the response data it wraps. */
+const guarded = new WeakMap<object, object>();
 
 function message(key: string, origin: Origin): string {
   const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';
@@ -76,7 +77,7 @@ function wrap(value: unknown, origin: Origin): unknown {
   origins.set(value, origin);
   const proxy = new Proxy(value, HANDLER);
   proxies.set(value, proxy);
-  guarded.add(proxy);
+  guarded.set(proxy, value);
   return proxy;
 }
 
@@ -92,6 +93,16 @@ const HANDLER: ProxyHandler<object> = {
     return wrap(value, { operation: origin.operation, path: [...origin.path, key] });
   },
 };
+
+/**
+ * The response data a guarded value wraps, for APIs that copy values with the
+ * structured clone algorithm (`structuredClone`, `postMessage`, IndexedDB,
+ * `history.pushState`), which cannot copy the development guard's proxies. Anything
+ * else, and every value in production, is returned as it is.
+ */
+export function unguarded<T>(value: T): T {
+  return ((typeof value === 'object' && value !== null && guarded.get(value)) || value) as T;
+}
 
 /** Wraps response data in development; returns it as it is in production or when turned off. */
 export function guardData<T>(data: T, artifact: OperationArtifact): T {

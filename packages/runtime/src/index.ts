@@ -19,7 +19,7 @@ export interface OperationArtifact {
   typenames?: readonly string[];
 }
 
-export { setRuntimeGuard } from './guard.ts';
+export { setRuntimeGuard, unguarded } from './guard.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
