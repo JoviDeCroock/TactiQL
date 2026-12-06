@@ -31,6 +31,7 @@ export const codes = {
   executorNotCalled: 'NOGQL1010',
   missingArgument: 'NOGQL1011',
   unknownArgument: 'NOGQL1012',
+  tooManyPassedThrough: 'NOGQL1040',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',

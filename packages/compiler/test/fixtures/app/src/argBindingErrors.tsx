@@ -49,3 +49,51 @@ export function Wrapped() {
   const todo = startQuery().todo({ id: '1' });
   return todo && [<One todo={todo} />, <Two todo={todo} />];
 }
+
+function Flag({ todo, on }: { todo: Todo; on?: boolean }) {
+  return on && todo.text;
+}
+
+// Passes 33 props on: more than the query follows.
+function Many(todo: Todo, p: Record<string, boolean | number | undefined>) {
+  return [
+    Flag({ todo, on: p.f1 as boolean }),
+    Flag({ todo, on: p.f2 as boolean }),
+    Flag({ todo, on: p.f3 as boolean }),
+    Flag({ todo, on: p.f4 as boolean }),
+    Flag({ todo, on: p.f5 as boolean }),
+    Flag({ todo, on: p.f6 as boolean }),
+    Flag({ todo, on: p.f7 as boolean }),
+    Flag({ todo, on: p.f8 as boolean }),
+    Flag({ todo, on: p.f9 as boolean }),
+    Flag({ todo, on: p.f10 as boolean }),
+    Flag({ todo, on: p.f11 as boolean }),
+    Flag({ todo, on: p.f12 as boolean }),
+    Flag({ todo, on: p.f13 as boolean }),
+    Flag({ todo, on: p.f14 as boolean }),
+    Flag({ todo, on: p.f15 as boolean }),
+    Flag({ todo, on: p.f16 as boolean }),
+    Flag({ todo, on: p.f17 as boolean }),
+    Flag({ todo, on: p.f18 as boolean }),
+    Flag({ todo, on: p.f19 as boolean }),
+    Flag({ todo, on: p.f20 as boolean }),
+    Flag({ todo, on: p.f21 as boolean }),
+    Flag({ todo, on: p.f22 as boolean }),
+    Flag({ todo, on: p.f23 as boolean }),
+    Flag({ todo, on: p.f24 as boolean }),
+    Flag({ todo, on: p.f25 as boolean }),
+    Flag({ todo, on: p.f26 as boolean }),
+    Flag({ todo, on: p.f27 as boolean }),
+    Flag({ todo, on: p.f28 as boolean }),
+    Flag({ todo, on: p.f29 as boolean }),
+    Flag({ todo, on: p.f30 as boolean }),
+    Flag({ todo, on: p.f31 as boolean }),
+    Flag({ todo, on: p.f32 as boolean }),
+    Page({ todo, n: p.n as number }),
+  ];
+}
+
+export function Overflow(props: Record<string, boolean | number | undefined>) {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && Many(todo, props);
+}

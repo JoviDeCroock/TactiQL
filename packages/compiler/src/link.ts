@@ -130,24 +130,36 @@ function flatten(set: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>, 
   if (known) return known;
   const flat: Flat = { fields: new Map(), spreads: [] };
   memo.set(set, flat);
+  // What one spread brings in is listed once, however many ways it gets there inside
+  // the fragment: fragments spread on every level would otherwise multiply.
+  const seen = new Map<SpreadNode | undefined, Set<FieldNode | SpreadNode>>();
+  const first = (via: SpreadNode | undefined, item: FieldNode | SpreadNode) => {
+    let items = seen.get(via);
+    if (!items) seen.set(via, (items = new Set()));
+    return items.has(item) ? false : (items.add(item), true);
+  };
   const add = (key: string, reached: ReachedField) => {
+    if (!first(reached.via, reached.field)) return;
     const list = flat.fields.get(key);
     if (list) list.push(reached);
     else flat.fields.set(key, [reached]);
+  };
+  const addSpread = (node: SpreadNode, via: SpreadNode | undefined) => {
+    if (first(via, node)) flat.spreads.push({ node, via });
   };
   for (const [key, field] of set.fields) add(key, { field, parent: set.type, via: undefined });
   for (const inline of set.inline.values()) {
     const inner = flatten(inline, fragments, memo);
     for (const [key, list] of inner.fields) for (const reached of list) add(key, reached);
-    flat.spreads.push(...inner.spreads);
+    for (const spread of inner.spreads) addSpread(spread.node, spread.via);
   }
   for (const node of set.spreads.values()) {
-    flat.spreads.push({ node, via: undefined });
+    addSpread(node, undefined);
     const fragment = fragments.get(node.name);
     if (!fragment) continue;
     const inner = flatten(fragment.set, fragments, memo);
     for (const [key, list] of inner.fields) for (const reached of list) add(key, { ...reached, via: node });
-    for (const spread of inner.spreads) flat.spreads.push({ node: spread.node, via: node });
+    for (const spread of inner.spreads) addSpread(spread.node, node);
   }
   return flat;
 }
@@ -295,6 +307,13 @@ function follow(spread: SpreadNode, arg: FragmentArgument, level: number, value:
   }
 }
 
+/** Most arguments a fragment passes through to the fragments it spreads. */
+const MAX_PASSED_THROUGH = 32;
+
+/** Identifies an argument by what it stands for: one per slot, use, type and defaults. */
+const argumentKey = (arg: Pick<FragmentArgument, 'use' | 'type' | 'slot' | 'defaults'>): string =>
+  JSON.stringify([arg.use, arg.type, slotKey(arg.slot), defaultsKey(arg.defaults)]);
+
 /** Whether `arg` is the argument a caller's slot passed on as `passed` becomes. */
 function sameArgument(arg: FragmentArgument, use: FragmentArgument['use'], type: string, passed: { slot: ArgSlot; defaults: readonly SlotDefault[] }): boolean {
   return arg.use === use && arg.type === type && slotKey(arg.slot) === slotKey(passed.slot) &&
@@ -386,6 +405,8 @@ export class Linker {
   readonly host: LinkHost;
   private complete = new Map<FragmentIR, readonly FragmentArgument[]>();
   private computing = new Set<FragmentIR>();
+  /** Fragments that would pass more than `MAX_PASSED_THROUGH` arguments on. */
+  readonly overflowing = new Set<FragmentIR>();
 
   constructor(host: LinkHost) {
     this.host = host;
@@ -406,7 +427,11 @@ export class Linker {
     if (this.computing.has(fragment)) return fragment.arguments; // a cycle, reported when linking
     this.computing.add(fragment);
 
-    const args = [...fragment.arguments];
+    const own = fragment.arguments;
+    const args = [...own];
+    const keys = new Set(args.map(argumentKey));
+    const names = new Set(args.map((arg) => arg.name));
+    const valueSlots = new Set(args.flatMap((arg) => (arg.use === 'value' ? [slotKey(arg.slot)] : [])));
     const spreads: SpreadNode[] = [];
     walkSelectionSets(fragment.set, (set) => spreads.push(...bySite(set)));
     for (const spread of spreads) {
@@ -421,7 +446,9 @@ export class Linker {
         if (arg.use !== 'value' && !passed.timely) continue;
         // One argument per slot, use, type and defaults: a slot this fragment reads
         // without a default and passes on to a child that has one is two arguments.
-        if (args.some((other) => sameArgument(other, arg.use, arg.type, passed))) continue;
+        const key = argumentKey({ use: arg.use, type: arg.type, slot: passed.slot, defaults: passed.defaults });
+        if (keys.has(key)) continue;
+        keys.add(key);
 
         let fallback: ArgValue | undefined;
         if (arg.use === 'value') {
@@ -433,14 +460,22 @@ export class Linker {
           const value = leaf.kind === 'literal' && truthy(leaf.value);
           fallback = constant(String(arg.use === 'guard' ? value : !value));
         }
-        const key = slotKey(passed.slot);
-        const hasValue = args.some((other) => other.use === 'value' && slotKey(other.slot) === key);
+        const hasValue = valueSlots.has(slotKey(passed.slot));
         const base =
           arg.use === 'value' ? passed.label : arg.use === 'not' ? `not_${passed.label}` : hasValue ? `has_${passed.label}` : passed.label;
         let name = base;
-        for (let suffix = 2; args.some((other) => other.name === name); suffix++) name = `${base}_${suffix}`;
+        for (let suffix = 2; names.has(name); suffix++) name = `${base}_${suffix}`;
+        names.add(name);
+        if (arg.use === 'value') valueSlots.add(slotKey(passed.slot));
         args.push({ name, slot: passed.slot, use: arg.use, type: arg.type, default: fallback, defaults: passed.defaults });
       }
+    }
+    // Each prop path a component passes on is an argument, and paths multiply with
+    // every level that passes parts of an object to several children. Past a limit
+    // nothing is passed through: the guards bound here widen, values are errors.
+    if (args.length - own.length > MAX_PASSED_THROUGH) {
+      this.overflowing.add(fragment);
+      args.length = own.length;
     }
 
     // Sorted, so the order the component happens to read its props in changes neither
@@ -665,6 +700,13 @@ class OperationLink {
       case 'slot': {
         const own = rootArgs.find((other) => sameArgument(other, 'value', arg.type, passed));
         if (own) return variable(own.name);
+        if (root.kind === 'fragment' && this.linker.overflowing.has(root)) {
+          this.problem(codes.tooManyPassedThrough,
+            `"${passed.label}" is passed on as "${prop}" of ${child.name}, but ${root.name} passes more than ${MAX_PASSED_THROUGH} props on to the ` +
+            'components it renders, which the query does not follow. Pass fewer parts of its props on, or compute the value in the component that starts the query.',
+            site);
+          return undefined;
+        }
         const leaf = passed.defaults.at(-1)!;
         const reason = leaf.kind === 'dynamic'
           ? `its default value (${leaf.text}) is not a literal. Use a literal default, or compute the value in the component that starts the query`

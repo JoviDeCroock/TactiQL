@@ -755,6 +755,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(executeTodoNative(both, { show: false }).text).toBe('todo 1');
   });
 
+  it('links props passed on through many levels in polynomial time', () => {
+    // 2^14 prop paths reach L0: past a limit, components stop passing them through
+    // and their guards widen, instead of linking every path.
+    for (const backend of [compiler, native]) {
+      const started = performance.now();
+      const fanOut = backend.transform(file('argFanout.tsx'))!.operations[0]!;
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(fanOut.diagnostics).toEqual([]);
+      expect(fanOut.variables).toEqual([]);
+      expect(fanOut.document).toMatch(/fragment argFanout_L0_todo_\w+ on Todo \{\n  __typename\n  text\n\}/);
+    }
+    // A value that is not passed through any more is an error where it is passed on.
+    const [overflow] = bindingErrors().filter((each) => each.line === 92);
+    expect(`${overflow?.column} ${overflow?.code}`).toBe('12 NOGQL1040');
+    expect(overflow!.message).toContain('argBindingErrors_Many_todo passes more than 32 props on to the components it renders');
+  });
+
   it('picks up edited files', () => {
     const source = compiler.analyze(file('basic.ts'))!.sourceText;
     const edited = source.replace('x.id', 'x.text');
@@ -969,6 +986,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'abstract_searchLabelsQuery',
       'argBindingErrors_ComputedKeyQuery',
       'argBindingErrors_MutatedQuery',
+      'argBindingErrors_OverflowQuery',
       'argBindingErrors_ReassignedQuery',
       'argBindingErrors_UnsureQuery',
       'argBindingErrors_WrappedQuery',
@@ -988,6 +1006,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argErrors_MissingSizeQuery',
       'argErrors_RowSizeQuery',
       'argErrors_SpreadAfterQuery',
+      'argFanout_FanOutQuery',
       'basic_ComponentQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
@@ -1009,7 +1028,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([40, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([42, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });
