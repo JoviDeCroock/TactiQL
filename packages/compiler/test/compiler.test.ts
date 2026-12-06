@@ -2720,6 +2720,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(module.launch(undefined)[2]).toBe(calls + 1);
     });
 
+    it('returns scalars through locals and destructured roots, and takes locals computed from the argument as the argument', async () => {
+      const { code, diagnostics, operations } = compiler.transform(file('definitions/locals.ts'))!;
+      expect(diagnostics).toEqual([]);
+      expect(operations.map((operation) => operation.document.replace(/\s+/g, ' ').trim())).toMatchInlineSnapshot(`
+        [
+          "query locals_viewerNameQuery { viewer { __typename name } }",
+          "query locals_rootNameQuery { viewer { __typename id } }",
+          "query locals_guardedNameQuery($_nogql_param: Boolean!) { viewer { __typename name @include(if: $_nogql_param) } }",
+          "query locals_aliasedQuery($limit: Int, $include: Boolean!) { todos_10fafee0: todos(limit: $limit) @include(if: $include) { __typename } }",
+        ]
+      `);
+      const source = stripTypeScriptTypes(code!.replace(/import \{[^}]*\} from '..\/graphql';/, ''), { mode: 'strip' });
+      const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+      expect(module.aliased.variables({ opts: { limit: 2 } })[0]).toEqual({ limit: 20, include: true });
+      expect(module.aliased.variables({})[0]).toEqual({ limit: 10, include: false });
+    });
+
     it('runs definitions, ad-hoc queries, mutations and subscriptions on connect(client)', () => {
       const { code, diagnostics, operations } = compiler.transform(file('definitions/script.ts'))!;
       expect(diagnostics).toEqual([]);
@@ -2806,6 +2823,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "36:18 NOGQL1099",
           "41:11 NOGQL1120",
           "43:16 NOGQL1120",
+          "49:115 NOGQL1093",
+          "49:66 NOGQL1093",
+          "52:83 NOGQL1093",
           "7:61 NOGQL1092",
           "8:71 NOGQL1092",
           "9:55 NOGQL1091",
@@ -2820,7 +2840,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094');
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
         [
-          "definitions/definitionErrors.tsx:27 The definition "sameTodo" reads the same fields as "todo": the same query written twice is two requests and two cache entries. Import "todo" and run it instead (startQuery(todo, arg), api.preload(todo, arg)), and delete this one.",
+          "definitions/definitionErrors.tsx:27 The definition "sameTodo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "todo": one query written twice, two requests and two cache entries. Keep "todo": run it where "sameTodo" runs (startQuery(todo, arg), api.preload(todo, arg)), compute what "sameTodo" returns from its result there, and delete "sameTodo".",
         ]
       `);
     });
@@ -2939,6 +2959,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'definitionErrors_fromLetQuery',
       'definitionErrors_fromStoreQuery',
       'definitionErrors_localQuery',
+      'definitionErrors_mutatesQuery',
+      'definitionErrors_mutates_addTodoMutation',
+      'definitionErrors_nestedOperationsQuery',
+      'definitionErrors_nestedOperationsQuery2',
       'definitionErrors_nestedQuery',
       'definitionErrors_nestedQuery2',
       'definitionErrors_readsNothingQuery',
@@ -2952,11 +2976,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'fragmentHook_useFragmentTodoQuery',
       'kinds_AddButton_addTodoMutation',
       'kinds_KindsQuery',
+      'locals_aliasedQuery',
+      'locals_guardedNameQuery',
+      'locals_rootNameQuery',
+      'locals_viewerNameQuery',
       'mutations_clear_clearCompletedMutation',
       'mutations_onSubmit_addTodoMutation',
       'mutations_rename_updateTodoMutation',
       'mutations_save_addTodoMutation',
       'narrowedReceivers_NarrowedReceiversQuery',
+      'nearDuplicates_firstRowsQuery',
+      'nearDuplicates_maybeOneRowQuery',
+      'nearDuplicates_nextRowsQuery',
+      'nearDuplicates_oneRowQuery',
       'nestedQuery',
       'nestedQuery2',
       'pagesErrors_AccumulatedQuery',
@@ -3019,7 +3051,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([136, 7, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([147, 8, 6]);
   });
 });
 

@@ -2793,7 +2793,12 @@ export class ModuleAnalysis {
         const binding = declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement || declaration.kind === k.Parameter;
         if (binding && name && this.writesOf(name).length) return false;
         // In a page function, the page parameter is known for each page; its locals are not.
-        if (meta.pages && within(declaration, meta.pages.page)) return !!meta.pages.param && within(declaration, meta.pages.param);
+        // A definition's const locals computed from its argument are (see `argumentLocal`).
+        if (meta.pages && within(declaration, meta.pages.page)) {
+          if (meta.pages.param && within(declaration, meta.pages.param)) return true;
+          const initializer = this.argumentLocal(declaration);
+          return !!initializer && this.checkHoist(initializer, meta);
+        }
         // In the second function, so is its parameter: the parameter of the page it reads,
         // with the default applied (a default of its own is not evaluated there).
         if (meta.pages?.next && within(declaration, meta.pages.next)) {
@@ -2886,11 +2891,36 @@ export class ModuleAnalysis {
     throw new Error('nogql: no operation for these pages');
   }
 
-  /** Whether a chain of property reads starts from a definition's argument. */
+  /**
+   * Whether a chain of property reads starts from a definition's argument, directly or
+   * through a const local that holds such a chain (`const opts = p.opts; opts.limit`).
+   */
   private readsArgument(access: Ast.Node, meta: PagesMeta): boolean {
     const root = this.rootOf(access);
     const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root) : undefined;
-    return !!declaration && !!meta.param && within(declaration, meta.param);
+    if (!declaration) return false;
+    if (meta.param && within(declaration, meta.param)) return true;
+    const initializer = this.argumentLocal(declaration);
+    return !!initializer && this.rootOf(initializer).kind === this.kind.Identifier && !same(this.rootOf(initializer), root) &&
+      this.readsArgument(initializer, meta);
+  }
+
+  /**
+   * The initializer of a const local declared in a definition's callback, `const opts = p.opts`:
+   * computed from the argument and module constants (see `checkHoist`), it is known where the
+   * variables are computed too, which evaluate the initializer in its place (see `pageParamEdits`).
+   */
+  private argumentLocal(declaration: Ast.Node): Ast.Expression | undefined {
+    const k = this.kind;
+    if (declaration.kind !== k.VariableDeclaration) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !variable.initializer || !this.isConstName(variable.name)) return undefined;
+    for (let node: Ast.Node | undefined = variable.parent; node; node = node.parent) {
+      if (!this.isFunctionLiteral(node)) continue;
+      if (!this.isDefinitionCallback(node as FnNode)) continue;
+      return variable.initializer;
+    }
+    return undefined;
   }
 
   /** Whether a parameter has a default value, its own or one inside its destructuring. */
@@ -2937,8 +2967,14 @@ export class ModuleAnalysis {
         if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
         if (parent?.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).name, node)) return;
         if (parent?.kind === k.BindingElement && (parent as Ast.BindingElement).propertyName && same((parent as Ast.BindingElement).propertyName!, node)) return;
-        const renamed = this.pageParamText(node);
-        if (renamed === undefined) return;
+        let renamed = this.pageParamText(node);
+        if (renamed === undefined) {
+          // A const local of a definition, computed from its argument: evaluated in its place.
+          const declaration = parent?.kind === k.VariableDeclaration ? undefined : this.declarationOf(node);
+          const initializer = declaration && !within(declaration, root) ? this.argumentLocal(declaration) : undefined;
+          if (!initializer) return;
+          renamed = `(${this.hoistText(initializer)})`;
+        }
         const start = node.getStart(this.sourceFile);
         const text = (node as Ast.Identifier).text;
         // `{ offset }` keeps its key: `{ offset: $nogql_param }`.
@@ -6571,6 +6607,12 @@ export class ModuleAnalysis {
           this.report('error', codes.startInDefinition, node,
             `${entry}() cannot run inside ${owner}: its body is the body of one operation, read from the query it is given. ` +
             'Read what it needs from that query, or define the other query on its own and run both.');
+        } else if (meta.kind !== 'pages' && this.startsOperation(node as Ast.CallExpression)) {
+          // connect(client)'s ways of running an operation, the same as startQuery().
+          const name = this.text((node as Ast.CallExpression).expression).replace(/\s+/g, '');
+          this.report('error', codes.startInDefinition, node,
+            `${name}() cannot run inside ${owner}: its body is the body of one operation, read from the query it is given, and ` +
+            `runs again for every response. Read what it needs from that query, or run ${name}() on its own, before or after.`);
         }
       }
       if (root && node.kind === k.Identifier && (node as Ast.Identifier).text === (root.name as Ast.Identifier).text &&
@@ -6611,19 +6653,46 @@ export class ModuleAnalysis {
     }
   }
 
-  /** Whether an expression a definition returns reads a field of its query (a scalar: `query.viewer.name`). */
+  /**
+   * Whether an expression a definition returns reads a field of its query (a scalar:
+   * `query.viewer.name`), directly, through locals of the callback computed from it
+   * (`const name = query.viewer?.name; return name`), or from a destructured root.
+   */
   private readsFromRoot(node: Ast.Node, meta: PagesMeta): boolean {
     if (meta.kind === 'pages') return false;
+    const k = this.kind;
     const root = meta.page.parameters[0];
-    if (!root || root.name.kind !== this.kind.Identifier) return false;
+    if (!root) return false;
+    const seen = new Set<string>();
     let found = false;
     const visit = (child: Ast.Node) => {
       if (found) return;
-      if (child.kind === this.kind.Identifier && same(this.declarationOf(child), root)) found = true;
-      else child.forEachChild(visit);
+      if (child.kind === k.Identifier && this.isValueReference(child)) {
+        const declaration = this.declarationOf(child);
+        if (declaration && within(declaration, root)) found = true;
+        else if (declaration && within(declaration, meta.page) && !seen.has(keyOf(declaration))) {
+          seen.add(keyOf(declaration));
+          // A local of the callback: what it was computed from.
+          let holder: Ast.Node | undefined = declaration;
+          while (holder && holder.kind !== k.VariableDeclaration && holder.kind !== k.Parameter && within(holder, meta.page)) holder = holder.parent;
+          const initializer = holder?.kind === k.VariableDeclaration ? (holder as Ast.VariableDeclaration).initializer : undefined;
+          if (initializer) visit(initializer);
+        }
+      } else child.forEachChild(visit);
     };
     visit(node);
     return found;
+  }
+
+  /**
+   * A call that starts an operation other than through the generated entries: `api.fetch`,
+   * `api.preload`, `api.watch`, `api.query` and the executors of `connect(client)`.
+   */
+  private startsOperation(call: Ast.CallExpression): boolean {
+    if (this.definitionUse(call)) return true;
+    const operation = this.operationFor(call);
+    const meta = operation && this.operationMeta.get(operation);
+    return !!meta && same(meta.call, call);
   }
 
 
