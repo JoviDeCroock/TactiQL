@@ -835,9 +835,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Two definitions are the same query',
     explanation:
       'Every reader of a definition adds its fields to the definition\'s one operation, so one definition serves every ' +
-      'component, loader and script that needs that data. A second definition with the same body is a second request ' +
-      'and a second cache entry: a preload of one does not help a render of the other. (The compiler cannot tell when a ' +
-      'component\'s own startQuery() repeats a definition: never write the query twice.)',
+      'component, loader and script that needs that data. A second definition that asks for the same root fields with ' +
+      'the same arguments, computed the same way from its argument, is a second request and a second cache entry: a ' +
+      'preload of one does not help a render of the other. Definitions whose arguments or conditions differ are different ' +
+      'queries and are not reported. Running the one that is kept and computing from its result what the other returned ' +
+      'changes no result. (The compiler cannot tell when a component\'s own startQuery() repeats a definition: never ' +
+      'write the query twice.)',
     recipes: [
       {
         title: 'Import the definition that exists and run it',
