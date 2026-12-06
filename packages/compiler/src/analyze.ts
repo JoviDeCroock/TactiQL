@@ -5310,17 +5310,33 @@ export class ModuleAnalysis {
   }
 
   private resolveMember(access: Ast.Node, receiver: Ast.Node, name: string): Value {
-    const typenames = this.facts.direct(this.typeAt(receiver));
+    const type = this.typeAt(receiver);
+    const typenames = this.facts.direct(type);
     if (typenames.length) {
-      if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
+      if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) {
+        // `Todo & { name: string }`: the property is typed, but no schema type the value is has it.
+        if (!this.schema.isFieldName(name) || !this.checker.getPropertyOfType(this.checker.getNonNullableType(type), name)) return EMPTY;
+        return this.impossibleRead(this.resolve(receiver), access, receiver, name, typenames);
+      }
       const base = this.resolve(receiver);
       if (!base.targets.length) {
         this.untraceable(receiver, base.why, access, name);
         return EMPTY;
       }
+      // A type the targets cannot be (`isUser(todo)` on a Todo): reading it selects nothing.
+      if (name !== '__typename' && !base.targets.some((target) =>
+        this.schema.possibleTypes(target.set.type).some((typename) => typenames.includes(typename) && this.schema.field(typename, name)))) {
+        return this.impossibleRead(base, access, receiver, name, typenames);
+      }
       return { targets: this.selectField(base.targets, typenames, name, access) };
     }
-    const member = this.memberOf(this.resolve(receiver), name, access, receiver);
+    const base = this.resolve(receiver);
+    const member = this.memberOf(base, name, access, receiver);
+    // Narrowed to `never` (`isUser(todo)` with a Todo): the checker says so too, but a
+    // field read there must not be fetched for nothing silently.
+    if (type.flags & this.host.backend.sync.TypeFlags.Never && !member.targets.length && this.schema.isFieldName(name)) {
+      return this.impossibleRead(base, access, receiver, name, undefined);
+    }
     if (!member.targets.length && !member.param && !member.members && !member.lazy && (name === 'current' || name === 'value')) {
       // A ref or a store: whatever it holds was put there in some earlier render.
       if (this.carriedAt(access).length || this.typeHolds(this.typeAt(access))) {
@@ -5328,6 +5344,26 @@ export class ModuleAnalysis {
       }
     }
     return member;
+  }
+
+  /**
+   * A read of a field on schema data typed as a schema type it cannot be. What the
+   * value holds besides (an object literal's member, a deeper props object) reads as
+   * usual; data of an unrelated type is an error, since the read would select nothing.
+   */
+  private impossibleRead(base: Value, access: Ast.Node, receiver: Ast.Node, name: string, claimed: readonly string[] | undefined): Value {
+    if (base.members?.has(name) || base.lazy?.has(name) || base.computed || base.param || base.open || !base.targets.length) {
+      return this.memberOf(base, name, access, receiver);
+    }
+    const actual = [...new Set(base.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort();
+    if (actual.some((typename) => this.schema.field(typename, name))) return this.memberOf(base, name, access, receiver);
+    const said = claimed?.filter((typename) => !actual.includes(typename));
+    this.report('error', codes.impossibleType, access,
+      `"${this.text(receiver)}" is schema data of type ${actual.join(' | ')}, which has no field "${name}"` +
+      (!said ? ', and its type was narrowed to never' : said.length ? `, but its type says it is ${said.join(' | ')}` : ', but its type gives it one') +
+      ': a type predicate, assertion or cast gives it a type it cannot be, so the read would select nothing. ' +
+      'Check __typename on a value that can be several types, or read the field where the schema has it.');
+    return { targets: EMPTY.targets, why: REPORTED };
   }
 
   /** Reading `props.todo`: either the fragment's data, or a deeper plain object. */

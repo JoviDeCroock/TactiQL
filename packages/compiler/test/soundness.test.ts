@@ -36,6 +36,8 @@ function rootValue() {
   });
   return {
     todo: ({ id }: { id: string }) => todo(id),
+    node: ({ id }: { id: string }) => (id.startsWith('u') ? { __typename: 'User', ...user(Number(id.slice(1))) } : { __typename: 'Todo', ...todo(id) }),
+    search: () => [{ __typename: 'Todo', ...todo('1') }, { __typename: 'User', ...user(2) }],
     todos: ({ limit, offset }: { limit?: number | null; offset?: number | null }) =>
       ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit).map(todo),
     todoPages: ({ first, after }: { first: number; after?: string | null }) => {
@@ -550,6 +552,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '11:36 NOGQL1055',
       '15:15 NOGQL1055',
       '19:20 NOGQL1055',
+    ]);
+  });
+
+  it('selects a narrowing by type predicate or assertion through an inline fragment, and rejects a type the data cannot be', async () => {
+    expect((await run('narrowedTypes.ts', 'NodePredicate', 'u3')).value).toBe('user 3');
+    expect((await run('narrowedTypes.ts', 'NodePredicate', '2')).value).toBe('2');
+    expect((await run('narrowedTypes.ts', 'NodeAssertion', '2')).value).toBe('todo 2');
+    expect((await run('narrowedTypes.ts', 'SearchPredicate', 'x')).value).toEqual(['todo 1', 'user 2']);
+    expect((await run('narrowedTypes.ts', 'OwnProperty')).value).toBe('todo 1 own');
+    expect(errors('narrowedTypeErrors.ts')).toEqual([
+      // A predicate, an assertion, through unknown, a cast, a structural predicate, an intersection.
+      '16:25 NOGQL1085',
+      '22:10 NOGQL1085',
+      '27:28 NOGQL1085',
+      '33:10 NOGQL1001',
+      '38:26 NOGQL1085',
+      '42:10 NOGQL1085',
     ]);
   });
 
