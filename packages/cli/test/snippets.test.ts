@@ -1,5 +1,5 @@
 /**
- * Every pattern the agent guide shows must compile as shown and print the
+ * Every pattern the agent guide and the README show must compile as shown and print the
  * documents shown next to it. The snippets are written into a project next to the todos
  * example (so React and the runtime resolve), on the example's schema.
  */
@@ -127,6 +127,18 @@ function expectCompiles(markdown: string, heading: string | undefined) {
 describe('documented patterns compile and print the documents shown', () => {
   it('nogql agents: Patterns', () => {
     expectCompiles(readFileSync(join(here, '..', 'agents.md'), 'utf8'), '## Patterns');
+  });
+
+  const readme = readFileSync(join(repo, 'README.md'), 'utf8');
+  it.each([['the introduction', undefined], ['Queries', '## Queries'], ['Patterns', '## Patterns']])('README: %s', (_, heading) => {
+    expectCompiles(readme, heading);
+  });
+
+  it('the README shows the same patterns as the guide', () => {
+    const guide = snippets(readFileSync(join(here, '..', 'agents.md'), 'utf8'), '## Patterns');
+    const shown = snippets(readme, '## Patterns');
+    expect(shown.files).toEqual(guide.files);
+    expect(shown.documents).toEqual(guide.documents);
   });
 
   it('a document that differs from what print prints fails', () => {
