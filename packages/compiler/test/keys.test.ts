@@ -158,7 +158,7 @@ describe('key fields and typenames', () => {
         text
       }
 
-      mutation mutations_save_addTodoMutation($text: String!, $done: Boolean) {
+      mutation mutations_save_addTodoMutation($text: String!, $done: Boolean! = true) {
         addTodo(done: $done, text: $text) {
           __typename
           id

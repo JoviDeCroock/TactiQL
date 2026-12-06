@@ -47,7 +47,10 @@ export interface MutationOptions {
 
 /** Options of a compiled subscription call: the last argument of `subscription.field(...)`. */
 export interface SubscriptionOptions {
-  /** Do not subscribe (or stop) while true. */
+  /**
+   * Do not subscribe (or stop) while true. The call returns `undefined` while paused;
+   * resuming opens a new stream, which starts over like any other.
+   */
   pause?: boolean;
   /** Keep this object stable between renders: a new one restarts the subscription. */
   context?: Partial<OperationContext>;

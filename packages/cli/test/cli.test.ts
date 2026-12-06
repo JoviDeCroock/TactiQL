@@ -145,7 +145,7 @@ describe('nogql agents', () => {
     expect(stdout).toMatch(/^# nogql: guide for coding agents/);
     for (const code of ['NOGQL1001', 'NOGQL1012', 'NOGQL2005']) expect(stdout).toContain(`**${code}: `);
     expect(stdout).not.toContain('<!-- nogql:recipes -->');
-    expect(stdout.split('\n').length).toBeLessThan(260);
+    expect(stdout.split("\n").length).toBeLessThan(400);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {

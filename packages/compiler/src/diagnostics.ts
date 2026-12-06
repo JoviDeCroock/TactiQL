@@ -63,6 +63,10 @@ export const codes = {
   invalidDocument: 'NOGQL2003',
   missingFragment: 'NOGQL2004',
   argumentConflict: 'NOGQL2005',
+  executorKey: 'NOGQL1030',
+  reducerNotTraceable: 'NOGQL1031',
+  executorSpread: 'NOGQL1032',
+  overlappingRewrite: 'NOGQL1033',
 } as const;
 
 export interface Recipe {
@@ -276,6 +280,59 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Pass the prop after a spread attribute, so the spread cannot override it',
         before: '<Item todo={todo} first={1} {...rest} />',
         after: '<Item todo={todo} {...rest} first={1} />',
+      },
+    ],
+  },
+  NOGQL1030: {
+    title: 'Mutation or subscription field is picked by a key the compiler cannot read',
+    explanation:
+      'The field after `mutation` / `subscription` decides which operation is compiled at that call. A computed key only ' +
+      'works when its type is one string literal; anything else could name a different field at runtime than the one compiled.',
+    recipes: [
+      {
+        title: 'Name the field',
+        before: 'const field = pickField();\nawait mutation[field]({ id });',
+        after: 'await (archive ? mutation.archiveTodo({ id }) : mutation.deleteTodo({ id }));',
+      },
+    ],
+  },
+  NOGQL1031: {
+    title: 'Subscription reducer cannot be followed',
+    explanation:
+      'What a reducer reads from each event decides which fields the subscription selects. The compiler has to see the ' +
+      'reducer function itself: written inline, or a function declared in the project and passed by name.',
+    recipes: [
+      {
+        title: 'Pass one reducer function, not an expression that picks one',
+        before: 'subscription.todoAdded({ listId }, newestFirst ? prepend : append);',
+        after:
+          'subscription.todoAdded({ listId }, (all: Todo[] = [], todo) =>\n  newestFirst ? [todo, ...all] : [...all, todo],\n);',
+      },
+    ],
+  },
+  NOGQL1032: {
+    title: 'Spread arguments in a mutation or subscription call',
+    explanation:
+      'The compiler rewrites the call: the first argument becomes the variables, and a reducer or options follow. With ' +
+      'spread arguments it cannot tell which is which.',
+    recipes: [
+      {
+        title: 'Pass the arguments object and the options explicitly',
+        before: 'await mutation.addTodo(...args);',
+        after: 'const [input, options] = args;\nawait mutation.addTodo(input, options);',
+      },
+    ],
+  },
+  NOGQL1033: {
+    title: 'Two rewrites of the same code overlap',
+    explanation:
+      'The compiler rewrites calls of fields with arguments, startQuery() and mutation/subscription calls in place. Two ' +
+      'rewrites that only partly overlap cannot both be applied. This is not expected to happen: please report it with the code.',
+    recipes: [
+      {
+        title: 'Split the expression so each call stands on its own',
+        before: 'const text = (await mutation.addTodo({ text: query.todos({ limit })[0].text })).text;',
+        after: 'const first = query.todos({ limit })[0];\nconst added = await mutation.addTodo({ text: first.text });',
       },
     ],
   },

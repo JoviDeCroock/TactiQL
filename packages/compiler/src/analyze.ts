@@ -7,6 +7,9 @@ import {
   isInputObjectType,
   isListType,
   isNonNullType,
+  print,
+  valueToLiteral,
+  type GraphQLArgument,
   type GraphQLField,
   type GraphQLInputType,
 } from 'graphql';
@@ -121,10 +124,14 @@ interface ExecutorCall {
 interface ExecutorMeta extends ExecutorCall {
   /** The argument holding the field's arguments, when the field has any and one is passed. */
   args: Ast.Node | undefined;
-  /** Variables declared for an args object the compiler cannot see into; it is passed as is. */
-  passthrough: Set<VariableDef> | undefined;
+  /** Variables declared for an args object the compiler cannot see into, by argument name. */
+  passthrough: Map<VariableDef, string> | undefined;
   /** Selections on the root field's result; undefined for scalar results. */
   target: SelectionSet | undefined;
+  /** A subscription's reducer argument, as written. */
+  reducer?: Ast.Node | undefined;
+  /** The function the reducer is, when the compiler can find it. */
+  reducerFn?: FnNode | undefined;
 }
 
 /** A guard on one of a fragment function's own parameter slots, before it gets a name. */
@@ -172,6 +179,16 @@ const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 
 const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
 
+/** Whether a field argument may be left out: nullable, or with a default. */
+const isOptionalArgument = (arg: GraphQLArgument): boolean => !isNonNullType(arg.type) || arg.default !== undefined;
+
+/** A field argument's schema default, printed as GraphQL. */
+function printDefault(arg: GraphQLArgument): string | undefined {
+  if (arg.default?.literal) return print(arg.default.literal);
+  const literal = arg.default && arg.default.value !== undefined ? valueToLiteral(arg.default.value, arg.type) : undefined;
+  return literal && print(literal);
+}
+
 const graphqlName = (text: string): string => {
   const name = text.replace(/[^A-Za-z0-9_]/g, '_');
   return /^[0-9]/.test(name) ? `_${name}` : name;
@@ -192,6 +209,13 @@ function dedupeTargets(targets: readonly Target[]): readonly Target[] {
   return targets.filter((target) => (seen.has(target.set) ? false : (seen.add(target.set), true)));
 }
 
+/** The edits not inside another one; those inside are already part of its text. */
+function outermost(edits: readonly Edit[]): Edit[] {
+  const inside = (edit: Edit, outer: Edit) =>
+    outer !== edit && outer.start <= edit.start && edit.end <= outer.end && outer.end - outer.start > edit.end - edit.start;
+  return edits.filter((edit) => !edits.some((outer) => inside(edit, outer)));
+}
+
 /** Module name used to prefix operation and fragment names, Relay style. */
 export function moduleNameOf(file: string): string {
   let name = basename(file).replace(/\.[cm]?[jt]sx?$/, '');
@@ -204,7 +228,7 @@ export class ModuleAnalysis {
   readonly moduleName: string;
   readonly operations: OperationIR[] = [];
   readonly fragments = new Map<string, FragmentIR>();
-  /** Rewrites of field-with-arguments calls into reads of their response key. */
+  /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
   readonly edits: Edit[] = [];
   readonly diagnostics: Diagnostic[] = [];
 
@@ -616,10 +640,37 @@ export class ModuleAnalysis {
     const name =
       callee.kind === k.PropertyAccessExpression
         ? this.nameOfProperty((callee as Ast.PropertyAccessExpression).name)
-        : this.nameOfProperty((callee as Ast.ElementAccessExpression).argumentExpression);
+        : this.executorKey((callee as Ast.ElementAccessExpression).argumentExpression);
     const root = kind === 'mutation' ? this.schema.mutationType : this.schema.subscriptionType;
     const field = name === undefined || !root ? undefined : this.schema.field(root, name);
     return field && { kind, field, receiver };
+  }
+
+  /**
+   * The field an element access on an executor picks: `executor['field']`, or a key
+   * the checker types as one string literal. The key is dropped from the compiled
+   * call, so it must not have effects; anything else cannot become an operation.
+   */
+  private executorKey(key: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(key);
+    if (node.kind === k.StringLiteral || node.kind === k.NoSubstitutionTemplateLiteral) return (node as Ast.StringLiteral).text;
+    const type = this.typeAt(node);
+    if (this.isEffectFree(node) && type.flags & this.host.backend.sync.TypeFlags.StringLiteral) {
+      return (type as Sync.StringLiteralType).value;
+    }
+    this.report('error', codes.executorKey, key,
+      `"${this.text(key)}" does not name one mutation or subscription field. Call the field by name, like ` +
+      'executor.field({ ... }), or index with a constant (const field = \'name\'): every call site is compiled into one operation.');
+    return undefined;
+  }
+
+  /** An expression that can be evaluated any number of times, or not at all: a name or a property chain. */
+  private isEffectFree(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.Identifier || node.kind === k.ThisKeyword) return true;
+    return node.kind === k.PropertyAccessExpression && this.isEffectFree((node as Ast.PropertyAccessExpression).expression);
   }
 
   private operationFor(call: Ast.CallExpression): OperationIR | undefined {
@@ -691,10 +742,22 @@ export class ModuleAnalysis {
       target: childType ? createSelectionSet(childType) : undefined,
     };
     const operation = this.createOperation(call, kind, suffix, rootType, executor);
+    const spread = call.arguments.find((arg) => arg.kind === this.kind.SpreadElement);
+    if (spread) {
+      // The compiled call puts the artifact first and the variables in their own
+      // position; a spread hides which of its values goes where.
+      executor.args = undefined;
+      this.report('error', codes.executorSpread, spread,
+        `Pass the arguments of ${field.name}() one by one instead of spreading "${this.text(spread)}": ` +
+        `${field.name}(${field.args.length ? 'args, ' : ''}${kind === 'subscription' ? 'reducer, ' : ''}options), ` +
+        'leaving out what you do not need, so the compiler can see the arguments object and the options.');
+    }
 
     let args: readonly Argument[] = [];
     const value = executor.args && this.skipOuter(executor.args);
-    if (value && !(value.kind === this.kind.Identifier && (value as Ast.Identifier).text === 'undefined')) {
+    // Declared all the same, so the only error is the one above.
+    if (spread) args = this.passthroughArguments(field, operation, executor, spread);
+    else if (value && !(value.kind === this.kind.Identifier && (value as Ast.Identifier).text === 'undefined')) {
       if (this.isArgumentsLiteral(value)) {
         const printed = this.fieldArguments(field, call, operation);
         if (printed !== undefined) args = printed;
@@ -702,9 +765,41 @@ export class ModuleAnalysis {
         args = this.passthroughArguments(field, operation, executor, value);
       }
     }
+    // A value that turns out `undefined` is left out of the variables; the variable
+    // then needs the argument's default, or the server rejects a required one.
+    for (const arg of args) {
+      const fallback = arg.value.kind === 'variable' && printDefault(field.args.find((candidate) => candidate.name === arg.name)!);
+      const variable = fallback && operation.variables.find((candidate) => candidate.name === (arg.value as { name: string }).name);
+      if (variable) variable.default = fallback;
+    }
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
+    if (kind === 'subscription' && !spread) this.findReducer(call, executor);
     return operation;
+  }
+
+  /**
+   * A subscription's reducer: the argument after the field's arguments, unless it is
+   * the options object. Its events and what it returns are read like any other data,
+   * so the compiler has to see the function.
+   */
+  private findReducer(call: Ast.CallExpression, executor: ExecutorMeta): void {
+    const k = this.kind;
+    const arg = call.arguments[executor.field.args.length ? 1 : 0];
+    if (!arg || arg.kind === k.SpreadElement) return;
+    const node = this.skipOuter(arg);
+    if (node.kind === k.ObjectLiteralExpression) return;
+    if (!this.isFunctionLiteral(node)) {
+      const { SignatureKind } = this.host.backend.sync;
+      const type = this.checker.getNonNullableType(this.typeAt(node));
+      if (!this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return; // options
+    }
+    executor.reducer = arg;
+    executor.reducerFn = this.functionFromExpression(node);
+    if (executor.reducerFn || (!executor.target && !this.carriedAt(call).length)) return;
+    this.report('error', codes.reducerNotTraceable, arg,
+      `Cannot see which function "${this.text(arg)}" is, so the fields its events and its result are read with are unknown. ` +
+      'Pass the reducer as a function literal, or as the name of a function declared in your code.');
   }
 
   /** An object literal the compiler can see each argument of. */
@@ -721,7 +816,7 @@ export class ModuleAnalysis {
   /**
    * Arguments passed as one object the compiler cannot see into (`mutation.addTodo(input)`,
    * as forms produce): every argument of the field becomes a variable of the same
-   * name and the object itself is sent as the variables.
+   * name, read off the object once when the call runs (see `executorEdits`).
    */
   private passthroughArguments(
     field: GraphQLField<unknown, unknown>,
@@ -729,32 +824,55 @@ export class ModuleAnalysis {
     executor: ExecutorMeta,
     value: Ast.Node,
   ): Argument[] {
-    executor.passthrough = new Set();
+    executor.passthrough = new Map();
     const args: Argument[] = [];
     for (const arg of field.args) {
       const name = this.addVariable(operation, arg.name, String(arg.type), `(${this.text(value)}).${arg.name}`);
-      executor.passthrough.add(operation.variables.find((variable) => variable.name === name)!);
+      executor.passthrough.set(operation.variables.find((variable) => variable.name === name)!, arg.name);
       args.push({ name: arg.name, value: { kind: 'variable', name } });
     }
     return args.sort((a, b) => (a.name < b.name ? -1 : 1));
   }
 
-  /** What an executor call evaluates to: the root field's result, where its type carries schema data. */
+  /**
+   * What an executor call evaluates to: the root field's result, or for a subscription
+   * with a reducer, whatever the reducer returns (the event, the previous value, or
+   * other data entirely). Only where the call's type carries schema data.
+   */
   private executorResult(call: Ast.CallExpression, operation: OperationIR): Value {
-    const target = this.operationMeta.get(operation)!.executor!.target;
-    if (!target) return EMPTY;
-    const targets = this.compatible([{ set: target, root: operation }], this.carriedAt(call));
+    const { target, reducerFn } = this.operationMeta.get(operation)!.executor!;
+    const typenames = this.carriedAt(call);
+    if (!typenames.length) return EMPTY;
+    let targets: readonly Target[];
+    if (reducerFn && reducerFn.getSourceFile().fileName === this.file) {
+      targets = this.union(this.returnsOf(reducerFn)).targets;
+    } else {
+      // No reducer, or one declared in another module, which can only return the
+      // events (and previous values) it is given.
+      targets = target ? [{ set: target, root: operation }] : [];
+    }
+    targets = this.compatible(targets, typenames);
     return targets.length ? { targets } : EMPTY;
   }
 
   /** The subscription a reducer literal is passed to: `subscription.field(args, (previous, event) => ...)`. */
   private reducerOf(fn: FnNode): OperationIR | undefined {
-    const parent = fn.parent;
-    if (!this.isFunctionLiteral(fn) || !parent || parent.kind !== this.kind.CallExpression) return undefined;
-    const call = parent as Ast.CallExpression;
-    if (!call.arguments.some((arg) => same(arg, fn))) return undefined;
-    const operation = this.operationFor(call);
-    return operation?.operation === 'subscription' ? operation : undefined;
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    const k = this.kind;
+    let node: Ast.Node = fn;
+    while (
+      node.parent &&
+      (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression ||
+        node.parent.kind === k.SatisfiesExpression || node.parent.kind === k.NonNullExpression ||
+        node.parent.kind === k.TypeAssertionExpression)
+    ) {
+      node = node.parent;
+    }
+    const parent = node.parent;
+    if (!parent || parent.kind !== k.CallExpression) return undefined;
+    const operation = this.operationFor(parent as Ast.CallExpression);
+    if (operation?.operation !== 'subscription') return undefined;
+    return same(this.operationMeta.get(operation)!.executor!.reducer, node) ? operation : undefined;
   }
 
   /**
@@ -763,25 +881,24 @@ export class ModuleAnalysis {
    */
   private spreadReducer(operation: OperationIR): void {
     const { call, executor } = this.operationMeta.get(operation)!;
-    if (!executor?.target) return;
-    const k = this.kind;
-    for (const arg of call.arguments) {
-      if (same(arg, executor.args) || this.isFunctionLiteral(arg)) continue;
-      if (arg.kind !== k.Identifier && arg.kind !== k.PropertyAccessExpression) continue;
-      const fn = this.functionFromExpression(arg);
-      const entry = fn && this.host.entryFor(fn);
-      if (!entry) continue;
-      const targets = [{ set: executor.target, root: operation }];
-      for (const slot of entry.slots) {
-        if (slot.index <= 1 && !slot.path.length) this.addSpread(targets, slot, entry, arg, undefined);
-      }
+    const fn = executor?.reducerFn;
+    if (!fn || this.reducerOf(fn)) return;
+    const entry = this.host.entryFor(fn);
+    if (!entry) return;
+    const events = executor.target ? [{ set: executor.target, root: operation }] : [];
+    for (const slot of entry.slots) {
+      if (slot.index > 1 || slot.path.length) continue;
+      // The previous value is what the reducer returned before: what the call evaluates
+      // to, which can include the reducer's own fragments (not spread into themselves).
+      const targets = slot.index === 1 ? events : this.resolve(call).targets.filter((target) => target.root.name !== slot.fragment);
+      this.addSpread(targets, slot, entry, executor.reducer!, undefined);
     }
   }
 
-  /** Applies this module's field-call rewrites that fall inside a range to its source text. */
+  /** Applies the rewrites that fall inside a range to the source text of that range. */
   private textWithEdits(start: number, end: number, edits: readonly Edit[]): string {
     let text = this.sourceFile.text.slice(start, end);
-    const inside = edits.filter((edit) => edit.start >= start && edit.end <= end).sort((a, b) => b.start - a.start);
+    const inside = outermost(edits.filter((edit) => edit.start >= start && edit.end <= end)).sort((a, b) => b.start - a.start);
     for (const edit of inside) text = text.slice(0, edit.start - start) + edit.text + text.slice(edit.end - start);
     return text;
   }
@@ -803,13 +920,19 @@ export class ModuleAnalysis {
     }
     let variables: string | undefined = entries.length ? `{ ${entries.join(', ')} }` : undefined;
     if (passthrough && args) {
-      const object = source(args);
-      const simple = /^[\w$.]+$/.test(object) ? object : `(${object})`;
-      variables = entries.length ? `{ ...${simple}, ${entries.join(', ')} }` : object;
+      // Exactly the field's arguments, each read once: no extra keys reach the server,
+      // and getters do not run again when urql hashes and serializes the variables.
+      const chain = field.args.every(isOptionalArgument) ? '?.' : '.';
+      const picks = [...passthrough].map(([variable, arg]) => `${variable.name}: $nogql${chain}${arg}`);
+      const picked = `(($nogql) => ({ ${picks.join(', ')} }))(${source(args)})`;
+      variables = entries.length ? `{ ...${picked}, ${entries.join(', ')} }` : picked;
     }
 
     const start = call.getStart(this.sourceFile);
-    const head = `${source(receiver)}(${artifactBinding(operation)}, ${JSON.stringify(field.name)}`;
+    // `executor?.field(...)` keeps its chain: when the executor is absent, nothing runs.
+    const callee = call.expression.kind === this.kind.NonNullExpression ? (call.expression as Ast.NonNullExpression).expression : call.expression;
+    const optional = !!(callee as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).questionDotToken;
+    const head = `${source(receiver)}${optional ? '?.' : ''}(${artifactBinding(operation)}, ${JSON.stringify(field.name)}`;
     const first = call.arguments[0];
     if (!first) return [{ start, end: call.end, text: `${head}${variables ? `, ${variables}` : ''})` }];
     const firstStart = first.getStart(this.sourceFile);
@@ -1431,7 +1554,8 @@ export class ModuleAnalysis {
   }
 
   private dynamicValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
-    const constant = this.constantValue(expression, type);
+    // Inlining drops the expression, so only one that cannot have effects (`next()` typed 'fixed' can).
+    const constant = this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined;
     if (constant !== undefined) return constant;
     if (root.kind !== 'operation') {
       const fn = this.fragmentFns.get(root);
@@ -1775,9 +1899,10 @@ export class ModuleAnalysis {
     );
   }
 
-  /** Expressions a function literal can return. */
-  private returnsOf(fn: Ast.ArrowFunction | Ast.FunctionExpression): Ast.Node[] {
+  /** Expressions a function can return. */
+  private returnsOf(fn: FnNode): Ast.Node[] {
     const k = this.kind;
+    if (!fn.body) return [];
     if (fn.body.kind !== k.Block) return [fn.body];
     const out: Ast.Node[] = [];
     const visit = (node: Ast.Node) => {
@@ -1891,13 +2016,17 @@ export class ModuleAnalysis {
     const fn = parameter.parent as FnNode;
     if (!this.isFnNode(fn)) return EMPTY;
 
-    // A reducer's event and previous value are both events of its subscription.
+    // A reducer's event comes from its subscription; its previous value is whatever
+    // it returned before, which is what the subscription call evaluates to.
     const subscription = this.reducerOf(fn);
     if (subscription) {
-      const target = this.operationMeta.get(subscription)!.executor!.target;
+      const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
       const typenames = this.carriedAt(parameter);
-      if (!target || !typenames.length) return EMPTY;
-      const targets = this.compatible([{ set: target, root: subscription }], typenames);
+      if (index > 1 || !typenames.length) return EMPTY;
+      const { call, executor } = this.operationMeta.get(subscription)!;
+      const event = executor!.target;
+      const source = index === 0 ? this.resolve(call).targets : event ? [{ set: event, root: subscription }] : [];
+      const targets = this.compatible(source, typenames);
       return targets.length ? { targets } : EMPTY;
     }
 
@@ -2190,14 +2319,27 @@ export class ModuleAnalysis {
 
     for (const operation of this.operations) this.finalize(operation);
     for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
-    const aliases = [...this.aliasEdits.values()];
+    this.edits.push(...this.aliasEdits.values());
+    return this;
+  }
+
+  /**
+   * Every rewrite of the module, composed inside-out: an edit that contains others
+   * carries their rewritten text, so queries, executor calls and field reads nest in
+   * any order. `queryArguments` gives the new argument list of a `startQuery()` call,
+   * which is known once the operation is linked.
+   */
+  rewrites(queryArguments: (operation: OperationIR) => string): Edit[] {
+    const edits: Edit[] = [...this.edits];
+    for (const operation of this.operations) {
+      if (operation.operation === 'query') edits.push({ start: operation.argsStart, end: operation.end, text: queryArguments(operation) });
+    }
+    // Inner calls first, so that an outer call's text includes theirs.
     const executors = this.operations
       .filter((operation) => operation.operation !== 'query')
-      .flatMap((operation) => this.executorEdits(operation, aliases));
-    // Rewrites inside a rewritten executor call are already part of its new text.
-    const covered = (edit: Edit) => executors.some((outer) => edit.start >= outer.start && edit.end <= outer.end);
-    this.edits.push(...aliases.filter((edit) => !covered(edit)), ...executors);
-    return this;
+      .sort((a, b) => a.end - a.start - (b.end - b.start));
+    for (const operation of executors) edits.push(...this.executorEdits(operation, edits));
+    return outermost(edits);
   }
 
   // ---------------------------------------------------------------------------
@@ -2242,6 +2384,11 @@ export class ModuleAnalysis {
       if (!this.facts.executorKind(this.typeAt((access as Ast.PropertyAccessExpression).expression))) continue;
       const call = this.callOf(access);
       if (call && this.operationsByCall.get(keyOf(call))) continue;
+      // A key that names no single field is already reported as such.
+      if (access.kind === this.kind.ElementAccessExpression) {
+        const key = (access as Ast.ElementAccessExpression).argumentExpression;
+        if (this.reported.has(`${codes.executorKey}:${key.getStart(this.sourceFile)}:${key.end}`)) continue;
+      }
       this.report('error', codes.executorNotCalled, access, message(this.text(access)));
     }
     for (const binding of bindings) {

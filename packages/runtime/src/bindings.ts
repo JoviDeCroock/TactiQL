@@ -19,8 +19,8 @@ import {
 import { guardData } from './guard.ts';
 
 /**
- * The hooks a view library's urql binding provides. `urql` (React) and `@urql/preact`
- * share this shape, so one implementation serves both.
+ * The hooks a view library and its urql binding provide. React with `urql` and Preact
+ * with `@urql/preact` share this shape, so one implementation serves both.
  */
 export interface UrqlHooks {
   useQuery(args: {
@@ -32,18 +32,8 @@ export interface UrqlHooks {
     ...unknown[],
   ];
   useClient(): Client;
-  useSubscription(
-    args: {
-      query: DocumentInput;
-      variables?: AnyVariables;
-      pause?: boolean;
-      context?: Partial<OperationContext>;
-    },
-    handler?: (previous: any, data: any) => any,
-  ): readonly [
-    { data?: unknown; error?: CombinedError | undefined; operation?: Operation | undefined },
-    ...unknown[],
-  ];
+  useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
+  useEffect(effect: () => () => void, deps: readonly unknown[]): void;
 }
 
 /**
@@ -118,11 +108,36 @@ function guardUncompiled<T extends object>(executor: T, entry: string): T {
   });
 }
 
-/** A reducer's state, tagged with the request it was folded from. */
-interface Folded {
+/**
+ * One subscription stream, from when it is opened until it is closed. Events and a
+ * reducer's state belong to the stream, not to its variables: going back to
+ * variables used before opens a new stream that starts from nothing.
+ */
+interface Stream {
+  client: Client;
   key: number;
-  value: unknown;
+  context: Partial<OperationContext> | undefined;
 }
+
+/** What a call site has received: from which stream, and whether anything yet. */
+interface Received {
+  stream: Stream | undefined;
+  /** Whether an event has arrived; `value` is the latest one, or what the reducer made of them. */
+  received: boolean;
+  value?: unknown;
+  error?: CombinedError | undefined;
+}
+
+/** State a call site keeps across renders that is not rendered itself. */
+interface CallSite {
+  /** The stream open right now, if any. */
+  open: Stream | undefined;
+  /** The field and reducer of the latest render, used to fold the next event. */
+  field: string;
+  reducer: Reducer | undefined;
+}
+
+const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
 
 export function createBindings(hooks: UrqlHooks): Bindings {
   const mutationExecutors = new WeakMap<Client, MutationExecutor>();
@@ -165,30 +180,46 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!artifact || field === undefined) notCompiled('startSubscription');
     const reducer = typeof reducerOrOptions === 'function' ? reducerOrOptions : undefined;
     if (!reducer) options = reducerOrOptions as SubscriptionOptions | undefined;
-    const query = toDocument(artifact);
-    // urql keeps the last result when the variables change; the request key tells
-    // which variables a result (and a folded value) belongs to.
-    const { key } = createRequest(query, variables);
-    const [result] = hooks.useSubscription(
-      { query, variables, pause: options?.pause, context: options?.context },
-      reducer &&
-        ((previous: Folded | null | undefined, data: Record<string, unknown>): Folded => ({
-          key,
-          value: reducer(previous?.key === key ? previous.value : undefined, guardData(data, artifact)[field]),
-        })),
-    );
+    const client = hooks.useClient();
+    const request = createRequest(toDocument(artifact), variables);
+    const pause = !!options?.pause;
+    const context = options?.context;
 
-    const folded = result.data as Folded | null | undefined;
-    if (result.operation?.key !== key) {
-      // An event of the previous subscription that arrived after this render was
-      // folded under the new key; make sure the next event starts over.
-      if (reducer && folded && folded.key === key) folded.key = NaN;
-      return undefined;
-    }
-    if (result.error) throw result.error;
-    if (result.data == null) return undefined;
-    if (reducer) return folded!.key === key ? folded!.value : undefined;
-    return guardData(result.data as Record<string, unknown>, artifact)[field];
+    const [site] = hooks.useState<CallSite>(() => ({ open: undefined, field, reducer }));
+    site.field = field;
+    site.reducer = reducer;
+    const [state, setState] = hooks.useState<Received>(() => NOTHING_RECEIVED);
+
+    hooks.useEffect(() => {
+      if (pause) return () => {};
+      const stream: Stream = { client, key: request.key, context };
+      site.open = stream;
+      const subscription = client.executeSubscription(request, context).subscribe((result) => {
+        // A stream that was closed can still deliver what was already on its way.
+        if (site.open !== stream) return;
+        setState((current) => {
+          if (site.open !== stream) return current;
+          const base = current.stream === stream ? current : { stream, received: false };
+          if (result.error) return { ...base, error: result.error };
+          if (result.data == null) return base;
+          const event = guardData(result.data as Record<string, unknown>, artifact)[site.field];
+          const value = site.reducer ? site.reducer(base.received ? base.value : undefined, event) : event;
+          return { stream, received: true, value };
+        });
+      });
+      return () => {
+        if (site.open === stream) site.open = undefined;
+        subscription.unsubscribe();
+      };
+    }, [client, request.key, pause, context]);
+
+    // Until the effect opens the stream for what this render asks for, what was
+    // received belongs to another stream (other variables, or before a pause).
+    const { stream } = state;
+    if (pause || !stream || stream !== site.open) return undefined;
+    if (stream.client !== client || stream.key !== request.key || stream.context !== context) return undefined;
+    if (state.error) throw state.error;
+    return state.received ? state.value : undefined;
   };
   const subscriptionExecutor = guardUncompiled(subscribe, 'startSubscription');
 

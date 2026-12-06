@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
@@ -625,7 +626,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      mutation mutations_save_addTodoMutation($text: String!, $done: Boolean) {
+      mutation mutations_save_addTodoMutation($text: String!, $done: Boolean! = true) {
         addTodo(done: $done, text: $text) {
           __typename
           text
@@ -662,7 +663,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       }
 
       export function EditTodo({ mutation, input }: { mutation: $Mutation; input: { text: string } }) {
-        const save = () => mutation($nogql_mutations_save_addTodoMutation, "addTodo", input).then((todo) => todo.text);
+        const save = () => mutation($nogql_mutations_save_addTodoMutation, "addTodo", (($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input)).then((todo) => todo.text);
         const rename = (id: string) => mutation($nogql_mutations_rename_updateTodoMutation, "updateTodo", { id: id, text: input.text });
         const clear = () => mutation($nogql_mutations_clear_clearCompletedMutation, "clearCompleted");
         return [save, rename, clear];
@@ -705,18 +706,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       subscription subscriptions_Feed_todoAddedSubscription3 {
         todoAdded {
           __typename
-          done
-          ...subscriptions_appendTodo_all
           ...subscriptions_appendTodo_todo
         }
       }
 
       fragment subscriptions_appendTodo_all on Todo {
         __typename
+        done
       }
 
       fragment subscriptions_appendTodo_todo on Todo {
         __typename
+        done
+        ...subscriptions_appendTodo_all
       }
 
       subscription subscriptions_Feed_tickSubscription {
@@ -761,6 +763,322 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  const messages = (name: string) =>
+    compiler.transform(file(name))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`);
+
+  it('picks an executor field by the value of a constant key, and rejects any other key', () => {
+    const result = compiler.transform(file('executors/keys.ts'))!;
+    expect(result.operations.map((operation) => operation.name)).toEqual([
+      'keys_Ticks_tickSubscription',
+      'keys_Ticks_tickSubscription2',
+      'keys_Ticks_todoAddedSubscription',
+    ]);
+    expect(messages('executors/keys.ts')).toMatchInlineSnapshot(`
+      [
+        "11:18 NOGQL1030: "props.field" does not name one mutation or subscription field. Call the field by name, like executor.field({ ... }), or index with a constant (const field = 'name'): every call site is compiled into one operation.",
+      ]
+    `);
+  });
+
+  it('reads what a reducer returns from wherever its return values come from', () => {
+    expect(documents('executors/reducers.tsx')).toMatchInlineSnapshot(`
+      "subscription reducers_Wrapped_todoAddedSubscription {
+        todoAdded {
+          __typename
+          text
+        }
+      }
+
+      subscription reducers_Wrapped_todoAddedSubscription2 {
+        todoAdded {
+          __typename
+          id
+        }
+      }
+
+      query reducers_OtherDataQuery {
+        todo_5f0c76ad: todo(id: "a") {
+          __typename
+          text
+        }
+      }
+
+      subscription reducers_OtherData_todoAddedSubscription {
+        todoAdded {
+          __typename
+        }
+      }
+
+      subscription reducers_PreviousOrEvent_todoAddedSubscription {
+        todoAdded {
+          __typename
+          done
+        }
+      }
+
+      query reducers_ClosureQuery {
+        todo_01568196: todo(id: "b") {
+          __typename
+          author {
+            __typename
+          }
+          ...reducers_pick__
+        }
+      }
+
+      fragment reducers_pick__ on Todo {
+        __typename
+      }
+
+      subscription reducers_Closure_todoAddedSubscription {
+        todoAdded {
+          __typename
+          ...reducers_pick_event
+        }
+      }
+
+      fragment reducers_pick__ on Todo {
+        __typename
+      }
+
+      fragment reducers_pick_event on Todo {
+        __typename
+        author {
+          __typename
+        }
+        done
+        ...reducers_pick__
+      }
+
+      query reducers_PreviousFromElsewhereQuery {
+        todo_cfeb9e3c: todo(id: "c") {
+          __typename
+          ...reducers_pickPrevious_previous
+        }
+      }
+
+      fragment reducers_pickPrevious_previous on Todo {
+        __typename
+        done
+      }
+
+      subscription reducers_PreviousFromElsewhere_todoAddedSubscription {
+        todoAdded {
+          __typename
+          ...reducers_pickPrevious_event
+        }
+      }
+
+      fragment reducers_pickPrevious_event on Todo {
+        __typename
+        ...reducers_pickPrevious_previous
+      }
+
+      fragment reducers_pickPrevious_previous on Todo {
+        __typename
+        done
+      }
+      "
+    `);
+  });
+
+  it('reports a reducer it cannot see', () => {
+    expect(messages('executors/reducerErrors.tsx')).toMatchInlineSnapshot(`
+      [
+        "8:37 NOGQL1031: Cannot see which function "props.fold ? keep : drop" is, so the fields its events and its result are read with are unknown. Pass the reducer as a function literal, or as the name of a function declared in your code.",
+      ]
+    `);
+  });
+
+  it('inlines literal-typed values only when dropping the expression loses nothing', () => {
+    const result = compiler.transform(file('executors/effects.ts'))!;
+    expect(result.operations.map((operation) => operation.document.split('\n')[1])).toEqual([
+      '  addTodo(text: $text) {',
+      '  addTodo(text: "fixed") {',
+      '  addTodo(text: "from settings") {',
+    ]);
+    expect(body('executors/effects.ts')).toContain('mutation($nogql_effects_Effects_addTodoMutation, "addTodo", { text: next() }),');
+  });
+
+  it('reports spread arguments to an executor call', () => {
+    expect(messages('executors/spread.ts')).toMatchInlineSnapshot(`
+      [
+        "5:39 NOGQL1032: Pass the arguments of addTodo() one by one instead of spreading "...pair": addTodo(args, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
+        "11:28 NOGQL1032: Pass the arguments of tick() one by one instead of spreading "...rest": tick(reducer, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
+      ]
+    `);
+  });
+
+  it('drops type arguments of an executor call, leaving a valid call', () => {
+    expect(body('executors/typeArguments.ts')).toMatchInlineSnapshot(`
+      "
+      export function Texts() {
+        const subscription = startSubscription();
+        return subscription($nogql_typeArguments_Texts_todoAddedSubscription, "todoAdded", undefined, (all = [], todo) => [...all, todo.text]);
+      }
+      "
+    `);
+  });
+
+  /** Runs a compiled fixture's functions; artifacts are passed to executors as they are. */
+  const evaluate = (name: string, exports: string[]): Record<string, (...args: unknown[]) => unknown> => {
+    const code = compiler.transform(file(name))!.code!.replace(/^.*\n/, '').replaceAll('export function', 'function');
+    const emitWarning = process.emitWarning;
+    process.emitWarning = () => {}; // stripTypeScriptTypes is experimental
+    try {
+      const js = stripTypeScriptTypes(code);
+      const artifacts = compiler.transform(file(name))!.operations.map((operation) => `const $nogql_${operation.name} = '${operation.name}';`);
+      return new Function(`${artifacts.join('')}${js}; return { ${exports.join(', ')} };`)();
+    } finally {
+      process.emitWarning = emitWarning;
+    }
+  };
+
+  it('keeps optional chains on executor calls, skipping the arguments when the executor is absent', () => {
+    expect(body('executors/optional.ts')).toMatchInlineSnapshot(`
+      "
+      export function Optional(mutation: $Mutation | undefined, holder: { mutation?: $Mutation } | undefined, next: () => string) {
+        return [
+          mutation?.($nogql_optional_Optional_addTodoMutation, "addTodo", { text: next() }),
+          mutation?.($nogql_optional_Optional_addTodoMutation2, "addTodo", { text: next() }),
+          holder?.mutation?.($nogql_optional_Optional_clearCompletedMutation, "clearCompleted"),
+          holder?.mutation!($nogql_optional_Optional_addTodoMutation3, "addTodo", { text: next() }),
+        ];
+      }
+
+      export function Present(mutation: $Mutation, next: () => string) {
+        return [mutation($nogql_optional_Present_addTodoMutation, "addTodo", { text: next() }), mutation($nogql_optional_Present_addTodoMutation2, "addTodo", { text: next() })];
+      }
+      "
+    `);
+    const { Optional, Present } = evaluate('executors/optional.ts', ['Optional', 'Present']);
+    const calls: unknown[][] = [];
+    const next = () => {
+      calls.push(['next']);
+      return 'text';
+    };
+    const mutation = (...args: unknown[]) => calls.push(args);
+    expect(Optional!(undefined, undefined, next)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(calls).toEqual([]);
+    Optional!(mutation, { mutation }, next);
+    Present!(mutation, next);
+    expect(calls.filter((call) => call[0] !== 'next').map((call) => call.slice(0, 2).join(' '))).toEqual([
+      'optional_Optional_addTodoMutation addTodo',
+      'optional_Optional_addTodoMutation2 addTodo',
+      'optional_Optional_clearCompletedMutation clearCompleted',
+      'optional_Optional_addTodoMutation3 addTodo',
+      'optional_Present_addTodoMutation addTodo',
+      'optional_Present_addTodoMutation2 addTodo',
+    ]);
+  });
+
+  it('sends exactly the declared arguments of an object passed through, read once, with their defaults', () => {
+    expect(documents('executors/passthrough.ts')).toMatchInlineSnapshot(`
+      "mutation passthrough_save_addTodoMutation($text: String!, $done: Boolean! = true) {
+        addTodo(done: $done, text: $text) {
+          __typename
+        }
+      }
+
+      mutation passthrough_saveAndCount_addTodoMutation($text: String!, $done: Boolean! = true, $first: Int) {
+        addTodo(done: $done, text: $text) {
+          __typename
+          comments_115ad97c: comments(first: $first) {
+            __typename
+          }
+        }
+      }
+
+      subscription passthrough_follow_todoAddedSubscription($authorId: ID) {
+        todoAdded(authorId: $authorId) {
+          __typename
+        }
+      }
+
+      mutation passthrough_maybeDone_addTodoMutation($text: String!, $done: Boolean! = true) {
+        addTodo(done: $done, text: $text) {
+          __typename
+        }
+      }
+      "
+    `);
+    expect(body('executors/passthrough.ts')).toMatchInlineSnapshot(`
+      "
+      export function save(mutation: $Mutation, input: { text: string; done?: boolean }) {
+        return mutation($nogql_passthrough_save_addTodoMutation, "addTodo", (($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input));
+      }
+
+      export function saveAndCount(mutation: $Mutation, input: { text: string }, first: number) {
+        return mutation($nogql_passthrough_saveAndCount_addTodoMutation, "addTodo", { ...(($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input), first: first }).then((todo) => todo.comments_115ad97c.length);
+      }
+
+      export function follow(subscription: $Subscription, filter: { authorId?: string } | undefined) {
+        return subscription($nogql_passthrough_follow_todoAddedSubscription, "todoAdded", (($nogql) => ({ authorId: $nogql?.authorId }))(filter));
+      }
+
+      export function maybeDone(mutation: $Mutation, text: string, done: boolean | undefined) {
+        return mutation($nogql_passthrough_maybeDone_addTodoMutation, "addTodo", { text: text, done: done });
+      }
+      "
+    `);
+
+    const { save, saveAndCount, follow } = evaluate('executors/passthrough.ts', ['save', 'saveAndCount', 'follow']);
+    let reads = 0;
+    const input = {
+      get text() {
+        reads++;
+        return 'milk';
+      },
+      extra: 'not an argument',
+    };
+    const sent: unknown[] = [];
+    const executor = (_artifact: unknown, _field: unknown, variables: unknown) => (sent.push(variables), Promise.resolve({ comments_115ad97c: [] }));
+    save!(executor, input);
+    saveAndCount!(executor, input, 3);
+    follow!(executor, undefined);
+    expect(reads).toBe(2);
+    expect(sent).toEqual([{ text: 'milk', done: undefined }, { text: 'milk', done: undefined, first: 3 }, { authorId: undefined }]);
+    expect(sent.map((variables) => Object.keys(variables as object))).toEqual([['text', 'done'], ['text', 'done', 'first'], ['authorId']]);
+  });
+
+  it('composes nested queries, executor calls and field reads inside-out', () => {
+    expect(body('executors/nested.ts')).toMatchInlineSnapshot(`
+      "
+      export async function twice(text: string) {
+        const mutation = startMutation();
+        return mutation($nogql_nested_twice_addTodoMutation, "addTodo", { text: (await mutation($nogql_nested_twice_addTodoMutation2, "addTodo", { text: text })).text });
+      }
+
+      export function fromQuery() {
+        const mutation = startMutation();
+        return mutation($nogql_nested_fromQuery_addTodoMutation, "addTodo", { text: startQuery($nogql_nested_fromQueryQuery).todos_e398fa63[0]?.text ?? '' });
+      }
+
+      export function Feed() {
+        const subscription = startSubscription();
+        return subscription($nogql_nested_Feed_todoAddedSubscription, "todoAdded", { authorId: startQuery($nogql_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
+      }
+      "
+    `);
+  });
+
+  it('reports rewrites that would overlap instead of throwing', () => {
+    const analysis = compiler.analyze(file('executors/nested.ts'))!;
+    expect(compiler.analyze(file('executors/nested.ts'))).toBe(analysis);
+    const rewrites = analysis.rewrites;
+    analysis.rewrites = (queryArguments) => {
+      const edits = rewrites.call(analysis, queryArguments);
+      return [...edits, { start: edits[0]!.start + 1, end: edits[0]!.end + 1, text: 'x' }];
+    };
+    try {
+      const result = compiler.transform(file('executors/nested.ts'))!;
+      expect(result.code).toBeUndefined();
+      expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1033']);
+    } finally {
+      analysis.rewrites = rewrites;
+    }
+  });
+
   it('inserts the operation after a directive that has no semicolon', () => {
     const { code } = compiler.transform(file('transforms/directive.ts'))!;
     const lines = code!.split('\n');
@@ -788,7 +1106,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('produces a persisted operation manifest for the project', () => {
-    const { operations, manifest } = compiler.check();
+    const { operations: all, manifest } = compiler.check();
+    for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
+    // The defect fixtures under src/executors/ are covered by their own tests.
+    const operations = all.filter((operation) => !operation.file.includes('/executors/'));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -825,7 +1146,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
     expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([23, 5, 4]);
-    for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });
 
@@ -861,9 +1181,9 @@ describe('schema module', () => {
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
         /** Adds a todo. */
-        addTodo(args: { text: string }, options?: $MutationOptions): Promise<Todo>;
-        clearCompleted(options?: $MutationOptions): Promise<number | null>;
-        touch(args?: { id?: string | null }, options?: $MutationOptions): Promise<Todo | null>;
+        addTodo(args: { text: string }, options?: $MutationOptions): globalThis.Promise<Todo>;
+        clearCompleted(options?: $MutationOptions): globalThis.Promise<number | null>;
+        touch(args?: { id?: string | null }, options?: $MutationOptions): globalThis.Promise<Todo | null>;
       }
 
       /**
@@ -877,11 +1197,11 @@ describe('schema module', () => {
        * arrives), or what a reducer folds the events into. Calls follow the rules of hooks.
        */
       export interface $Subscription {
-        todoAdded<R>(args: { listId: string }, reducer: (previous: R | undefined, event: Todo) => R, options?: $SubscriptionOptions): R | undefined;
+        todoAdded<$R>(args: { listId: string }, reducer: (previous: $R | undefined, event: Todo) => $R, options?: $SubscriptionOptions): $R | undefined;
         todoAdded(args: { listId: string }, options?: $SubscriptionOptions): Todo | undefined;
-        tick<R>(reducer: (previous: R | undefined, event: number | null) => R, options?: $SubscriptionOptions): R | undefined;
+        tick<$R>(reducer: (previous: $R | undefined, event: number | null) => $R, options?: $SubscriptionOptions): $R | undefined;
         tick(options?: $SubscriptionOptions): number | null | undefined;
-        latest<R>(args: { listId?: string | null } | undefined, reducer: (previous: R | undefined, event: readonly Todo[] | null) => R, options?: $SubscriptionOptions): R | undefined;
+        latest<$R>(args: { listId?: string | null } | undefined, reducer: (previous: $R | undefined, event: readonly Todo[] | null) => $R, options?: $SubscriptionOptions): $R | undefined;
         latest(args?: { listId?: string | null }, options?: $SubscriptionOptions): readonly Todo[] | null | undefined;
       }
 
@@ -889,5 +1209,20 @@ describe('schema module', () => {
       export const startSubscription: () => $Subscription = $startSubscription as never;
       "
     `);
+  });
+
+  it('names generated identifiers so that no schema type can shadow them', () => {
+    const code = generate(`
+      type Query { hello: String }
+      enum R { RED }
+      type Promise { id: ID! }
+      type Mutation { promise: Promise! }
+      type Subscription { stringEnum: R }
+    `);
+    expect(code).toContain('export type R = \'RED\';');
+    expect(code).toContain('  promise(options?: $MutationOptions): globalThis.Promise<Promise>;');
+    expect(code).toContain(
+      '  stringEnum<$R>(reducer: (previous: $R | undefined, event: R | null) => $R, options?: $SubscriptionOptions): $R | undefined;',
+    );
   });
 });

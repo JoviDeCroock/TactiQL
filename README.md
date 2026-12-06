@@ -355,6 +355,10 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
 | NOGQL1011 | Required fragment argument is not passed | Pass the prop, or give it a literal default |
 | NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}` |
+| NOGQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
+| NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
+| NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
+| NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |

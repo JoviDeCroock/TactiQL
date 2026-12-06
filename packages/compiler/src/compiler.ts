@@ -302,28 +302,46 @@ export class Compiler implements AnalysisHost {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }
 
-    const output = new MagicString(analysis.sourceText);
-    for (const edit of analysis.edits) {
-      if (edit.text) output.overwrite(edit.start, edit.end, edit.text);
-      else output.remove(edit.start, edit.end);
-    }
-
     const strip = this.config.persisted?.stripDocuments ?? false;
     let declarations = '';
-    analysis.operations.forEach((operation, index) => {
-      const linked = operations[index]!;
-      const local = artifactBinding(operation);
+    const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));
+    for (const operation of analysis.operations) {
+      const linked = linkedOf.get(operation)!;
       const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.document;
       if (linked.typenames.length) artifact.typenames = linked.typenames;
-      declarations += `const ${local} = ${JSON.stringify(artifact)};`;
-      // The analyzer already rewrote executor calls: their arguments stay in place.
-      if (operation.operation !== 'query') return;
+      declarations += `const ${artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
+    }
+    const edits = analysis.rewrites((operation) => {
+      const linked = linkedOf.get(operation)!;
       const variables = linked.variables.length
         ? `, { ${linked.variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`
         : '';
-      output.overwrite(operation.argsStart, operation.end, `(${local}${variables})`);
+      return `(${artifactBinding(operation)}${variables})`;
     });
+
+    // Rewrites compose inside-out; two that partly overlap cannot both be applied.
+    const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
+    const overlap = sorted.find((edit, index) => index > 0 && edit.start < sorted[index - 1]!.end);
+    const output = new MagicString(analysis.sourceText);
+    let failed = overlap && { start: overlap.start, end: overlap.end };
+    if (!failed) {
+      try {
+        for (const edit of edits) {
+          if (edit.text) output.overwrite(edit.start, edit.end, edit.text);
+          else output.remove(edit.start, edit.end);
+        }
+      } catch {
+        failed = { start: 0, end: 0 };
+      }
+    }
+    if (failed) {
+      diagnostics.push(analysis.diagnostic('error', codes.overlappingRewrite, failed.start, failed.end,
+        'nogql cannot rewrite this expression together with the call around it. Move the inner call into its own ' +
+        'variable (const result = ...;) and use the variable instead.'));
+      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+    }
+
     if (declarations) {
       // Kept on an existing line so line numbers stay stable.
       const { at, before, after } = analysis.insertion;
