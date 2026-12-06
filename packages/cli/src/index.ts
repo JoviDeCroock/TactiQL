@@ -487,6 +487,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       sent: [...sent].map(([document, operations]) => ({ document, operations })),
       // What a call reads of a hook's data: merged into the hook's query, not spread.
       ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
+      // The query merged into is a definition's (`defineQuery()`), not a function's.
+      ...(fragment.consumer && owner.definition ? { definition: true } : {}),
       // What a callback reads of the data it is called with: merged where it is called.
       ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
       // Where a merged fragment's fields are: the operation, or the fragment as sent.
@@ -526,7 +528,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
   for (const fragment of fragments) {
     const into = fragment.into ? `: its fields are in ${fragment.into.join(', ')}` : '';
     const merged = fragment.mergedInto
-      ? ` (merged into the query of ${fragment.mergedInto}()${into}; not sent as a fragment)`
+      ? ` (merged into the query of ${fragment.definition ? `the definition ${fragment.mergedInto}` : `${fragment.mergedInto}()`}${into}; not sent as a fragment)`
       : fragment.calledBy
         ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)`
         : fragment.into ? ` (merged where it is spread${into}; not sent as a fragment)` : '';
