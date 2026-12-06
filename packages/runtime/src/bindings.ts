@@ -476,7 +476,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
                 'compiler can select its fields and tell the runtime how to find its objects.',
             );
           }
-          const source = client.mutation(toDocument(artifact), variables, withTypenames(artifact, options?.context));
+          // Without the artifact's typenames: urql's document cache refetches the queries of
+          // every type in `additionalTypenames` on any result, a failed one included. The
+          // types in the result's data are enough, and a failure changed nothing.
+          const source = client.mutation(toDocument(artifact), variables, options?.context);
           // The guard compares later reads with what is sent now, not with what the variables hold then.
           const sent = sentVariables(variables);
           const unwrap = (result: OperationResult) => {

@@ -326,9 +326,9 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
-Lists refresh because the compiler puts every type an operation can return into urql's
+Lists refresh because the compiler puts every type a query can return into urql's
 `additionalTypenames`: after a mutation that returns a `Todo`, every query that can return
-a `Todo` refetches. With a normalized cache (Graphcache), read the fields that change from
+a `Todo` refetches. A mutation that fails refetches nothing. With a normalized cache (Graphcache), read the fields that change from
 the result (`const { status } = await mutation.toggleTodo({ id })`) so they are selected.
 See [the cache](#the-cache).
 `optimistic` shows the new status before the server answers: see
@@ -580,9 +580,12 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
 Every operation selects `id` (the `keyFields` config) on each object that has one, so
 a normalized cache such as Graphcache can identify objects and a mutation's result
 updates them. Each compiled operation also lists every object type its response can
-contain; the runtime passes them to urql as `additionalTypenames`. With urql's default
-document cache this means a query refetches after a mutation returns one of its types,
-even when the query's list came back empty and so had no `Todo` in it to go by.
+contain; for a query the runtime passes them to urql as `additionalTypenames`. With urql's
+default document cache this means a query refetches after a mutation returns one of its
+types, even when the query's list came back empty and so had no `Todo` in it to go by.
+A mutation goes by the types in its result: one that fails, with no data, refetches
+nothing (urql would otherwise refetch every query of its types, every loaded page of a
+feed included).
 
 ## Refetching
 
