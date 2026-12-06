@@ -596,10 +596,37 @@ export class ModuleAnalysis {
     const name =
       callee.kind === k.PropertyAccessExpression
         ? this.nameOfProperty((callee as Ast.PropertyAccessExpression).name)
-        : this.nameOfProperty((callee as Ast.ElementAccessExpression).argumentExpression);
+        : this.executorKey((callee as Ast.ElementAccessExpression).argumentExpression);
     const root = kind === 'mutation' ? this.schema.mutationType : this.schema.subscriptionType;
     const field = name === undefined || !root ? undefined : this.schema.field(root, name);
     return field && { kind, field, receiver };
+  }
+
+  /**
+   * The field an element access on an executor picks: `executor['field']`, or a key
+   * the checker types as one string literal. The key is dropped from the compiled
+   * call, so it must not have effects; anything else cannot become an operation.
+   */
+  private executorKey(key: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(key);
+    if (node.kind === k.StringLiteral || node.kind === k.NoSubstitutionTemplateLiteral) return (node as Ast.StringLiteral).text;
+    const type = this.typeAt(node);
+    if (this.isEffectFree(node) && type.flags & this.host.backend.sync.TypeFlags.StringLiteral) {
+      return (type as Sync.StringLiteralType).value;
+    }
+    this.report('error', codes.executorKey, key,
+      `"${this.text(key)}" does not name one mutation or subscription field. Call the field by name, like ` +
+      'executor.field({ ... }), or index with a constant (const field = \'name\'): every call site is compiled into one operation.');
+    return undefined;
+  }
+
+  /** An expression that can be evaluated any number of times, or not at all: a name or a property chain. */
+  private isEffectFree(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.Identifier || node.kind === k.ThisKeyword) return true;
+    return node.kind === k.PropertyAccessExpression && this.isEffectFree((node as Ast.PropertyAccessExpression).expression);
   }
 
   private operationFor(call: Ast.CallExpression): OperationIR | undefined {
@@ -2178,6 +2205,11 @@ export class ModuleAnalysis {
       if (!this.facts.executorKind(this.typeAt((access as Ast.PropertyAccessExpression).expression))) continue;
       const call = this.callOf(access);
       if (call && this.operationsByCall.get(keyOf(call))) continue;
+      // A key that names no single field is already reported as such.
+      if (access.kind === this.kind.ElementAccessExpression) {
+        const key = (access as Ast.ElementAccessExpression).argumentExpression;
+        if (this.reported.has(`${codes.executorKey}:${key.getStart(this.sourceFile)}:${key.end}`)) continue;
+      }
       this.report('error', codes.executorNotCalled, access, message(this.text(access)));
     }
     for (const binding of bindings) {

@@ -760,6 +760,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  const messages = (name: string) =>
+    compiler.transform(file(name))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`);
+
+  it('picks an executor field by the value of a constant key, and rejects any other key', () => {
+    const result = compiler.transform(file('executors/keys.ts'))!;
+    expect(result.operations.map((operation) => operation.name)).toEqual([
+      'keys_Ticks_tickSubscription',
+      'keys_Ticks_tickSubscription2',
+      'keys_Ticks_todoAddedSubscription',
+    ]);
+    expect(messages('executors/keys.ts')).toMatchInlineSnapshot(`
+      [
+        "11:18 NOGQL1030: "props.field" does not name one mutation or subscription field. Call the field by name, like executor.field({ ... }), or index with a constant (const field = 'name'): every call site is compiled into one operation.",
+      ]
+    `);
+  });
+
   it('inserts the operation after a directive that has no semicolon', () => {
     const { code } = compiler.transform(file('transforms/directive.ts'))!;
     const lines = code!.split('\n');
@@ -787,7 +804,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('produces a persisted operation manifest for the project', () => {
-    const { operations, manifest } = compiler.check();
+    const { operations: all, manifest } = compiler.check();
+    for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
+    // The defect fixtures under src/executors/ are covered by their own tests.
+    const operations = all.filter((operation) => !operation.file.includes('/executors/'));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -824,7 +844,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
     expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([23, 5, 4]);
-    for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });
 
