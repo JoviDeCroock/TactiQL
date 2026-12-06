@@ -849,6 +849,105 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(name).toContain('Two different fragments are named "Row_t"');
   });
 
+  it('selects what structurally typed places can read, and follows copies and object literals', () => {
+    expect(documents('sinks.tsx')).toMatchInlineSnapshot(`
+      "query sinks_StructuralQuery {
+        todo_58c353e4: todo(id: "1") {
+          __typename
+          author {
+            __typename
+            name
+          }
+        }
+      }
+
+      query sinks_NestedQuery {
+        todo_6eb47651: todo(id: "2") {
+          __typename
+          author {
+            __typename
+            id
+          }
+        }
+        todos_75e19de9: todos(limit: 2) {
+          __typename
+          author {
+            __typename
+            name
+          }
+          text
+        }
+      }
+
+      query sinks_LooseQuery {
+        todos_63f06fd0: todos(limit: 3) {
+          __typename
+          done
+        }
+      }
+
+      query sinks_CopiesQuery {
+        todo_d98459e2: todo(id: "4") {
+          __typename
+          author {
+            __typename
+            id
+            name
+          }
+          comments_cfae54d3: comments(first: 1) {
+            __typename
+          }
+          done
+          id
+          text
+        }
+      }
+
+      query sinks_WrappedQuery {
+        todo_87252cf7: todo(id: "5") {
+          __typename
+          ...sinks_Wrapper_todo
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+
+      fragment sinks_Wrapper_todo on Todo {
+        __typename
+        ...TodoItem_todo
+      }
+      "
+    `);
+  });
+
+  it('reports schema data handed to places whose reads it cannot see', () => {
+    const { diagnostics } = compiler.transform(file('sinkErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "9:18 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "save" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.",
+          "16:19 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "C" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.",
+          "22:24 NOGQL1007: Cannot see what "props.extra" passes as "todo" here, so the fields read from it cannot be added to the query. Pass "todo" explicitly after the spread.",
+          "39:27 NOGQL1016: "todo" is passed where "comments" is read as a plain property, but comments takes arguments. Call comments({ ... }) here and pass the result instead.",
+          "39:42 NOGQL1017: The type "todo" is passed as nests deeper than the compiler follows (it may be recursive). Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.",
+          "38:17 NOGQL1007: Cannot see what reads the Todo data assigned here: "holder.todo" is a property, and reads of a property cannot be followed back to what is assigned to it. Keep the id instead (in state, a ref or a store) and look the object up in the current query data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow.",
+        ]
+      `);
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations, manifest } = compiler.check();
     expect(operations.map((operation) => operation.name).sort()).toEqual([
@@ -884,6 +983,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'review_GuardedQuery',
       'review_ReassignedQuery',
       'review_WithChildrenQuery',
+      'sinkErrors_DynamicQuery',
+      'sinkErrors_HiddenQuery',
+      'sinkErrors_NoBodyQuery',
+      'sinkErrors_ShapesQuery',
+      'sinks_CopiesQuery',
+      'sinks_LooseQuery',
+      'sinks_NestedQuery',
+      'sinks_StructuralQuery',
+      'sinks_WrappedQuery',
       'subscriptions_Feed_tickSubscription',
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
@@ -891,7 +999,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([28, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([37, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

@@ -34,6 +34,8 @@ export const codes = {
   computedKey: 'NOGQL1013',
   responseKeyCollision: 'NOGQL1014',
   guardNotHoistable: 'NOGQL1015',
+  structuralArguments: 'NOGQL1016',
+  structuralDepth: 'NOGQL1017',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
