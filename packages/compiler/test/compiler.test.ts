@@ -194,6 +194,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(operation!.variables).toEqual([]);
   });
 
+  it('guards a field read on every side of nested branches only by what they do not cover', () => {
+    const { operations } = compiler.transform(file('soundness/nestedBranches.ts'))!;
+    // The fixture's function names say which guard `text` needs: none, `outer`, `!outer`.
+    const expected = (name: string) =>
+      name.startsWith('Always') ? 'text' : name.startsWith('Outer') ? 'text @include(if: $outer)' : 'text @include(if: $not_outer)';
+    const shapes = operations.filter((operation) => !/FlagOnly|Different/.test(operation.name));
+    expect(shapes).toHaveLength(11);
+    for (const operation of shapes) {
+      const name = operation.name.replace(/^nestedBranches_|Query$/g, '');
+      expect(`${name}: ${/text[^\n]*/.exec(operation.document)![0]}`).toBe(`${name}: ${expected(name)}`);
+      expect(operation.variables.length, name).toBe(name.startsWith('Always') ? 0 : 1);
+    }
+    // Where one side reads another field, both stay guarded.
+    for (const operation of operations.filter((operation) => /FlagOnly|Different/.test(operation.name))) {
+      expect(operation.document).toMatch(/text @include/);
+      expect(operation.document).toMatch(/done @include/);
+    }
+  });
+
   it('turns conditional reads into @include', () => {
     expect(documents('conditions.tsx')).toMatchInlineSnapshot(`
       "query conditions_ConditionalQuery($showAuthor: Boolean!, $not_details: Boolean!, $details: Boolean!) {
@@ -2041,15 +2060,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "query useTodosQuery($limit: Int) {
         todos_10fafee0: todos(limit: $limit) {
           __typename
-          author {
-            __typename
-            name
-          }
           comments {
             __typename
           }
-          done
-          text
           ...TodoItem_todo
         }
       }
@@ -2143,6 +2156,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
   });
 
+  it('adds what callers read to a hook\'s query however its call is written, and rejects calls its module cannot find', () => {
+    const { diagnostics } = compiler.transform(file('hooks/calleeSyntax.ts'))!;
+    // A key only the checker knows, and a destructured binding: the hook's module finds its
+    // callers by syntax, so these are errors, never a query without the field.
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['40:10 NOGQL1001', '47:10 NOGQL1001']);
+    const documents = Object.fromEntries(compiler.transform(file('hooks/calleeHooks.ts'))!.operations.map((operation) => [operation.name, operation.document]));
+    for (const syntax of ['Direct', 'Dotted', 'Bracket', 'TemplateKey', 'Aliased', 'Held', 'HeldBracket']) {
+      expect([syntax, /\btext\b/.test(documents[`calleeHooks_use${syntax}Query`]!)]).toEqual([syntax, true]);
+    }
+  });
+
   it('reports hook data read through indirect calls, and dynamic arguments in consumer fragments', () => {
     const { diagnostics } = compiler.transform(file('hooks/hookErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
@@ -2193,6 +2217,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(after.id).toBe(before.id);
     } finally {
       compiler.update({ overlay: { [later]: original } });
+    }
+  });
+
+  it('leaves a hook document unchanged when a new caller reads what a fragment spread in it selects, in both fragment modes', () => {
+    const later = file('hooks/later.tsx');
+    const original = readFileSync(later, 'utf8');
+    const hook = file('hooks/fragmentHook.ts');
+    // Reads the fragment `readTodo` already selects (whatever the syntax), then reads it does not.
+    const covered = ['.text', "['text']", '.author?.name', '.comments({ first: 2 })[0]?.body'];
+    const added = ['.done', '.comments({ first: 3 })[0]?.body', '.author?.id'];
+    for (const instance of [compiler, native]) {
+      const [before] = instance.transform(hook)!.operations;
+      expect(before!.document).toContain('...fragmentHook_readTodo_todo');
+      try {
+        for (const read of [...covered, ...added]) {
+          instance.update({ overlay: { [later]: `import { useFragmentTodo } from './fragmentHook';\nexport function Later() {\n  return useFragmentTodo()${read};\n}\n` } });
+          const { operations, diagnostics } = instance.transform(hook)!;
+          expect(diagnostics).toEqual([]);
+          const [after] = operations;
+          expect(after!.fragments.map((fragment) => fragment.name)).toContain('later_Later_useFragmentTodo');
+          const same = after!.document === before!.document && after!.persistedDocument === before!.persistedDocument && after!.id === before!.id;
+          expect([read, same]).toEqual([read, covered.includes(read)]);
+        }
+      } finally {
+        instance.update({ overlay: { [later]: original } });
+      }
     }
   });
 
@@ -2511,6 +2561,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'bindings_ReboundQuery',
       'byId_ByIdQuery',
       'callbackErrors_CallbackErrorsQuery',
+      'calleeHooks_useAliasedQuery',
+      'calleeHooks_useBracketQuery',
+      'calleeHooks_useConstKeyQuery',
+      'calleeHooks_useDestructuredQuery',
+      'calleeHooks_useDirectQuery',
+      'calleeHooks_useDottedQuery',
+      'calleeHooks_useHeldBracketQuery',
+      'calleeHooks_useHeldQuery',
+      'calleeHooks_useTemplateKeyQuery',
       'callers_RefreshableQuery',
       'chain_ChainQuery',
       'conditions_ConditionalQuery',
@@ -2518,6 +2577,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'directive_viewerNameQuery',
       'errors_lateVariableQuery',
       'executorErrors_addAndCount_addTodoMutation',
+      'fragmentHook_useFragmentTodoQuery',
       'kinds_AddButton_addTodoMutation',
       'kinds_KindsQuery',
       'mutations_clear_clearCompletedMutation',
@@ -2579,7 +2639,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([110, 6, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([120, 6, 4]);
   });
 });
 

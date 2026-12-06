@@ -300,6 +300,9 @@ export class Compiler implements AnalysisHost {
   private callsThrough(declaration: Ast.Node, property: string | undefined, out: Map<string, Ast.CallExpression>, depth: number): void {
     if (depth > 6) return;
     const k = this.backend.ast.SyntaxKind;
+    // Only a key written as a literal (`R['useData']`) names it in syntax, as the caller's module requires.
+    const literalKey = (key: Ast.Node) =>
+      key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral ? (key as Ast.StringLiteral).text : undefined;
     for (const usage of this.languageService.getSignatureUsage(declaration)) {
       const call = usage.call?.resolve();
       if (property === undefined && call?.kind === k.CallExpression) {
@@ -308,6 +311,9 @@ export class Compiler implements AnalysisHost {
       }
       let node = usage.name.resolve() as Ast.Node | undefined;
       if (!node) continue;
+      // `R.useData`, `R['useData']`: the namespace member (or key) names it.
+      if (node.parent?.kind === k.ElementAccessExpression && (node.parent as Ast.ElementAccessExpression).argumentExpression === node) node = node.parent;
+      else if (node.parent?.kind === k.PropertyAccessExpression && (node.parent as Ast.PropertyAccessExpression).name === node) node = node.parent;
       let pending = property;
       for (;;) {
         const parent: Ast.Node | undefined = node.parent;
@@ -315,8 +321,9 @@ export class Compiler implements AnalysisHost {
         const outer = parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression ||
           parent.kind === k.NonNullExpression || parent.kind === k.TypeAssertionExpression;
         const branch = parent.kind === k.ConditionalExpression && (parent as Ast.ConditionalExpression).condition !== node;
-        const member = pending !== undefined && parent.kind === k.PropertyAccessExpression &&
-          (parent as Ast.PropertyAccessExpression).expression === node && (parent as Ast.PropertyAccessExpression).name.text === pending;
+        const member = pending !== undefined && (parent as Ast.PropertyAccessExpression).expression === node && (
+          (parent.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).name.text === pending) ||
+          (parent.kind === k.ElementAccessExpression && literalKey((parent as Ast.ElementAccessExpression).argumentExpression) === pending));
         if (!outer && !branch && !member) break;
         if (member) pending = undefined;
         node = parent;

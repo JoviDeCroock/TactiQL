@@ -147,7 +147,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // Operands keep their order, made optional where the source relies on narrowing.
     const order = compile('guards.ts').operations.find((operation) => operation.name === 'guards_OperandOrderQuery')!;
     expect(order.variables.map((variable) => variable.expr)).toEqual([
-      '!!(p.opts && p.opts.size > 0)',
+      '!!(p.opts) && !!(p.opts.size > 0)',
       '!!(p.opts) && !!(p.opts.size > 0) ? p.opts?.size : 0',
     ]);
   });
@@ -167,6 +167,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // an exit that is not an `if` of its own.
     expect(errors('throwingErrors.ts')).toEqual(['8:29 NOGQL1015', '20:41 NOGQL1015', '28:29 NOGQL1015', '40:27 NOGQL1015']);
     expect(compile('throwingErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "for (const on of [false])"');
+  });
+
+  it('keeps a hoisted value that can throw behind its guards and the calls before it, however it is written', async () => {
+    // A symbol interpolated in a template: through a dot, a literal key, a conditional,
+    // `??`, `&&`, a comma, a nested template. Behind the typeof guard, none throws.
+    for (const form of ['Dot', 'Bracket', 'Conditional', 'Nullish', 'Or', 'Comma', 'Nested']) {
+      expect([form, (await run('throwingSyntax.ts', `Template${form}`, { x: Symbol('s') }, true)).value]).toEqual([form, false]);
+      expect([form, (await run('throwingSyntax.ts', `Template${form}`, { x: 'ab' }, true)).value]).toEqual([form, 2]);
+    }
+    // A bigint operator with a literal on the right that cannot throw needs no guard.
+    for (const form of ['DivideLiteral', 'RemainderLiteral', 'PowerLiteral', 'DivideParenthesized']) {
+      expect([form, (await run('throwingSyntax.ts', form, 4n)).value]).toEqual([form, 1]);
+    }
+    // An `in` guard made safe by an earlier typeof (and truthiness) or by the declared type.
+    expect((await run('throwingSyntax.ts', 'InAfterTypeof', { o: 1 }, 0n)).value).toBe(false);
+    expect((await run('throwingSyntax.ts', 'InAfterTypeof', { o: { n: 1 } }, 1n)).value).toBe(1);
+    expect((await run('throwingSyntax.ts', 'InOnObject', { o: {} }, 0n)).value).toBe(false);
+    expect((await run('throwingSyntax.ts', 'InAfterTruthyTypeof', { o: null }, 0n)).value).toBe(null);
+    expect((await run('throwingSyntax.ts', 'InAfterTruthyTypeof', { o: { n: 1 } }, 1n)).value).toBe(1);
+    // An exit of its own is a guard; a call that cannot throw is no exit; one before the query start is done by then.
+    await expect(run('throwingSyntax.ts', 'ThrowsBefore', 0n)).rejects.toThrow('zero input');
+    expect((await run('throwingSyntax.ts', 'QuietCallBefore', 1n)).value).toBe(1);
+    expect((await run('throwingSyntax.ts', 'CheckedBefore', 1n)).value).toBe(1);
+    // The unsound neighbours: a divisor that may be zero, an `in` nothing makes safe, and
+    // a call that may throw between the query start and the read (an assertion function,
+    // a function that throws, directly, through another, as a constructor or a method).
+    const source = readFileSync(file('throwingSyntaxErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1} NOGQL1015`] : []));
+    expect(reads).toHaveLength(11);
+    const { diagnostics } = compile('throwingSyntaxErrors.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(reads);
+    expect(diagnostics[6]!.message).toContain('whether it runs depends on "check(n);"');
   });
 
   it('does not hoist values that are changed after the operation starts', async () => {
@@ -248,6 +280,35 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { limit: 1 } }]);
   });
 
+  it('sees writes through every other name for an object, and only those', async () => {
+    // Table: each way to reach p.o through another name (destructured, a rest or spread
+    // copy, a literal holding it, an alias, a helper's result, a let) times each way to
+    // change it (assigned, ++, a helper, Object.assign, inside an object passed on, a
+    // spread tuple). Then lets assigned a new object only on some ways to the write.
+    const source = readFileSync(file('aliasWriteErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    expect(reads).toHaveLength(13 * 6 + 4);
+    expect(errors('aliasWriteErrors.ts')).toEqual(reads);
+    // Writes that cannot change what the query read: they send the value the source reads.
+    const p = () => ({ o: { n: 1 }, n: 1 });
+    const limit = async (name: string, ...args: unknown[]) => (await run('aliasWrites.ts', name, ...args)).sent[0]!.variables!.limit;
+    for (const name of ['AssignOther', 'ReflectOther', 'DefineOther', 'CopyOwn', 'CopyAssigned', 'CopyPassed', 'ReassignedInLoop']) {
+      expect([name, await limit(name, p())]).toEqual([name, 1]);
+    }
+    for (const name of ['RestOwn', 'WrapperOwn']) expect([name, await limit(name, p())]).toEqual([name, 1]);
+    expect(await limit('ArrayCopyPushed', [{ n: 1 }])).toBe(1);
+    expect(await limit('Reassigned', p())).toBe(2);
+    expect(await limit('ReassignedInBlock', p(), true)).toBe(1);
+  });
+
+  it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
+    for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
+      expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
+    }
+    // A callback whose code is out of sight, or a function that is not generic in what it returns.
+    expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 NOGQL1001', '19:10 NOGQL1001', '23:10 NOGQL1001', '29:10 NOGQL1001']);
+  });
+
   it('follows overloaded functions and methods into their implementation', async () => {
     expect((await run('overloads.ts', 'Overloaded')).value).toBe('todo 1');
     expect((await run('overloads.ts', 'OverloadedMethod')).value).toBe('user 2');
@@ -298,6 +359,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('selects what an index signature or a union types, however the key is written and wherever the object comes from', async () => {
+    // [function prefix, key the caller reads, arguments]: each written inline, returned by
+    // a helper, awaited from an async helper and spread into a copy.
+    const keys: [string, string | number, unknown[]][] = [
+      ['Named', 'item', []],
+      ['Numeric', 42, []],
+      ['Pattern', 'item-42', []],
+      ['ComputedConst', 'item-42', []],
+      ['ComputedParam', 'item-42', ['item-42']],
+      ['Signed', -2, []],
+      ['NotANumber', NaN, []],
+    ];
+    for (const [key, read, args] of keys) {
+      for (const source of ['Inline', 'Helper', 'Awaited', 'Spread']) {
+        const { value } = await run('structuralKeys.ts', `${key}${source}`, ...args);
+        expect([key, source, (value as Record<string | number, { text: string }>)[read]!.text]).toEqual([key, source, 'todo 1']);
+      }
+    }
+    for (const source of ['Inline', 'Helper', 'Awaited', 'Spread']) {
+      const a = (await run('structuralKeys.ts', `Union${source}`, true)).value as { a: { text: string } };
+      const b = (await run('structuralKeys.ts', `Union${source}`, false)).value as { b: { done: boolean } };
+      expect([source, a.a.text, b.b.done]).toEqual([source, 'todo 1', false]);
+    }
+  });
+
   it('selects what each member of a union a value is handed on as can read', async () => {
     expect((await run('unions.ts', 'PropertyUnion', true)).value).toBe('todo 1');
     expect((await run('unions.ts', 'PropertyUnion', false)).value).toBe('todo 1');
@@ -328,6 +414,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const document = (name: string) => operations.find((operation) => operation.name === `rendersNamespace_${name}Query`)!.document;
     expect(document('NamespaceDeferred')).toMatch(/\btext\b(?! @include)/);
     expect(document('BracketDeferred')).toMatch(/\btext\b(?! @include)/);
+  });
+
+  it('classifies a library hook and a built-in mutator however the callee is written', () => {
+    // Callee syntax: by name, a dot, a literal or template key, a key the checker knows,
+    // a const alias, an alias of a key, a destructured binding.
+    const syntaxes = ['Direct', 'Namespace', 'Bracket', 'TemplateKey', 'ConstKey', 'ConstAlias', 'AliasOfKey', 'Destructured'];
+    const { diagnostics, operations } = compile('rendersSyntax.ts');
+    const document = (name: string) => operations.find((operation) => operation.name === `rendersSyntax_${name}Query`)!.document;
+    for (const syntax of syntaxes) {
+      // What is read from an earlier render's value is fetched whatever the condition of the read.
+      expect([syntax, document(`Deferred${syntax}`)]).toEqual([syntax, expect.stringMatching(/\btext\b(?! @include)/)]);
+    }
+    // A hook that keeps its value across renders is rejected, each time.
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(syntaxes.map(() => 'NOGQL1001'));
+    expect(diagnostics.every((diagnostic) => diagnostic.message.includes('"useState" keeps its value across renders'))).toBe(true);
+    // Every way of calling Object.assign, Reflect.set and Array#push after the query starts,
+    // and a mutator called on a union of array types.
+    const source = readFileSync(file('mutatorErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    expect(reads).toHaveLength(22);
+    expect(errors('mutatorErrors.ts')).toEqual(reads);
   });
 
   it('reads what functions passed to a generic function return', async () => {

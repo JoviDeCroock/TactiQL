@@ -497,6 +497,8 @@ class OperationLink {
   /** Fragments merged into a set at some spread, and those printed at another. */
   private readonly mergedNames = new Set<string>();
   private readonly printedNames = new Set<string>();
+  /** Fields that only callers of a hook read, merged in from consumer fragments (see `isMerged`). */
+  private readonly consumerFields = new WeakSet<FieldNode>();
 
   constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode) {
     this.linker = linker;
@@ -511,11 +513,15 @@ class OperationLink {
     const inlineSet = this.inline(operation.set, operation, undefined, []);
     this.nameSpecializations();
     this.checkMerged(inlineSet);
+    this.dropSelected(inlineSet, this.inlineFragments);
+    for (const fragment of this.inlineFragments.values()) this.dropSelected(fragment.set, this.inlineFragments);
     let nativeSet: SelectionSet | undefined;
     if (this.mode === 'native') {
       nativeSet = this.native(operation.set, operation, []);
       this.widenNative(nativeSet);
       this.pruneNative(nativeSet);
+      // Native fragments may read their own arguments, which are not the operation's.
+      this.dropSelected(nativeSet, this.nativeFragments);
     }
 
     // Folding constant guards can leave a variable unused, which GraphQL rejects.
@@ -823,6 +829,7 @@ class OperationLink {
     stack: readonly string[],
     out = createSelectionSet(set.type),
     seen = new Map<string, { values: string; spread: SpreadNode; env: Env }>(),
+    merged = false,
   ): SelectionSet {
     for (const [key, field] of set.fields) {
       const include = resolveInclude(field.include, env);
@@ -831,10 +838,12 @@ class OperationLink {
       const existing = out.fields.get(key);
       if (existing) {
         this.mergeField(existing, { ...field, args, include }, root);
-        if (field.set && existing.set) this.inline(field.set, root, env, stack, existing.set);
+        if (field.set && existing.set) this.inline(field.set, root, env, stack, existing.set, undefined, merged);
         continue;
       }
-      out.fields.set(key, { ...field, args, include, set: field.set && this.inline(field.set, root, env, stack) });
+      const node = { ...field, args, include, set: field.set && this.inline(field.set, root, env, stack, undefined, undefined, merged) };
+      if (merged) this.consumerFields.add(node);
+      out.fields.set(key, node);
     }
     for (const [type, inner] of set.inline) out.inline.set(type, this.inline(inner, root, env, stack, out.inline.get(type)));
 
@@ -843,7 +852,7 @@ class OperationLink {
       if (!child) continue;
       if (this.isMerged(spread, child, env, set.type)) {
         this.mergedNames.add(child.name);
-        this.inline(child.set, child, new Map(), [...stack, child.name], out, seen);
+        this.inline(child.set, child, new Map(), [...stack, child.name], out, seen, true);
         continue;
       }
       this.printedNames.add(child.name);
@@ -890,6 +899,37 @@ class OperationLink {
   private isMerged(spread: SpreadNode, child: FragmentIR, env: Env | undefined, type: string): boolean {
     const bookkeeping = child.consumer !== undefined || (spread.merge === true && child.on === type);
     return bookkeeping && resolveInclude(spread.include, env) === undefined && !this.linker.argumentsOf(child).length;
+  }
+
+  /**
+   * Leaves out what a hook's caller reads when a fragment spread beside it already
+   * selects it, always and with the same arguments: the response holds it either way,
+   * and a caller that reads what the query fetches leaves the document as it is.
+   * Only sets whose variables are the operation's are looked at, and only fragments
+   * without arguments of their own cover.
+   */
+  private dropSelected(root: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>): void {
+    const selects = (set: SelectionSet, field: FieldNode, seen: Set<string>): boolean => {
+      const own = set.fields.get(field.key);
+      if (own && own.include === undefined && own.name === field.name && printArguments(own.args) === printArguments(field.args) &&
+          (!field.set || (own.set && covers(own.set, field.set, seen)))) {
+        return true;
+      }
+      return [...set.spreads.values()].some((spread) => {
+        const fragment = spread.include === undefined && !seen.has(spread.name) ? fragments.get(spread.name) : undefined;
+        if (!fragment || fragment.on !== set.type || fragment.arguments.length || spread.bindings?.length) return false;
+        return selects(fragment.set, field, new Set([...seen, spread.name]));
+      });
+    };
+    const covers = (set: SelectionSet, wanted: SelectionSet, seen: Set<string>): boolean =>
+      !wanted.inline.size && !wanted.spreads.size && [...wanted.fields.values()].every((field) => selects(set, field, seen));
+    walkSelectionSets(root, (set) => {
+      for (const [key, field] of set.fields) {
+        if (!this.consumerFields.has(field)) continue;
+        const others = { ...set, fields: new Map([...set.fields].filter(([other]) => other !== key)) };
+        if (selects(others, field, new Set())) set.fields.delete(key);
+      }
+    });
   }
 
   /** A field read again into a set that selects it: one selection, included whenever either is. */
@@ -1014,15 +1054,17 @@ class OperationLink {
    * every fragment is printed once. Which arguments each fragment declares is settled
    * by `widenNative`, once guards that cannot be passed as they are have widened.
    */
-  private native(set: SelectionSet, root: RootIR, stack: readonly string[], out = createSelectionSet(set.type)): SelectionSet {
+  private native(set: SelectionSet, root: RootIR, stack: readonly string[], out = createSelectionSet(set.type), merged = false): SelectionSet {
     for (const [key, field] of set.fields) {
       const existing = out.fields.get(key);
       if (existing) {
         this.mergeField(existing, field, root);
-        if (field.set && existing.set) this.native(field.set, root, stack, existing.set);
+        if (field.set && existing.set) this.native(field.set, root, stack, existing.set, merged);
         continue;
       }
-      out.fields.set(key, { ...field, set: field.set && this.native(field.set, root, stack) });
+      const node = { ...field, set: field.set && this.native(field.set, root, stack, undefined, merged) };
+      if (merged) this.consumerFields.add(node);
+      out.fields.set(key, node);
     }
     for (const [type, inner] of set.inline) out.inline.set(type, this.native(inner, root, stack, out.inline.get(type)));
 
@@ -1030,7 +1072,7 @@ class OperationLink {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, undefined, set.type)) {
-        this.native(child.set, child, [...stack, child.name], out);
+        this.native(child.set, child, [...stack, child.name], out, true);
         continue;
       }
       const bindings = this.bindingsOf(spread, child, root);
