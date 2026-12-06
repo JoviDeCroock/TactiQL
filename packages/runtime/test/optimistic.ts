@@ -867,6 +867,38 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     });
   }
 
+  // Right after the first render Preact's hook is not subscribed yet (it subscribes after
+  // paint): the answers to the refetch and to the request the overlay asks for reach no
+  // view, and the overlay still has to learn of them.
+  it('lets a confirmed overlay go when an older refetch answers right after mount', async () => {
+    const server = createServer();
+    const older = gate();
+    const first = server.todos[0]!;
+    let held = false;
+    server.hold = ({ operation }) => (held && operation === 'TodosQuery' ? older.promise : undefined);
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toContain('t1:o'));
+    const requests = server.requests.length;
+    first.done = true;
+    held = true;
+    const refetched = refetch(seen.query);
+    await until(() => expect(server.requests).toHaveLength(requests + 1));
+    try {
+      await seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: false }, { optimistic: { id: 't1', done: false } });
+      expect(text()).toContain('t1:o');
+      seen.texts = [];
+      held = false;
+      older.release();
+      await refetched;
+      await until(() => expect(plain(client)).toBe(true), 800);
+      expect(seen.texts.filter((value) => value.includes('t1:x'))).toEqual([]);
+      expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
+    } finally {
+      older.release();
+      await refetched.catch(() => undefined);
+    }
+  });
+
   // Two mutations of one field at the same time: their results say what the server held
   // after each, not in which order it ran them. Graphcache shows the one that answered
   // last and refetches nothing; what stays on screen must be the server's final value.

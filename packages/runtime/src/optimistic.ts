@@ -121,6 +121,11 @@ interface KeyState {
    * cache: what the cache hands out for the key after that is at least as new.
    */
   cached: number;
+  /**
+   * Answers that reached the cache but not the view (see `answered`), by stamp, -1 for a
+   * request from before: they count once the view gets what the cache has.
+   */
+  inCache: number[];
 }
 
 /**
@@ -462,7 +467,7 @@ export function watch(client: Client, view: View): () => void {
 
 const keyState = (store: Store, key: number): KeyState => {
   let state = store.keys.get(key);
-  if (!state) store.keys.set(key, (state = { pending: new Set(), unknown: false, answer: -1, cached: -1 }));
+  if (!state) store.keys.set(key, (state = { pending: new Set(), unknown: false, answer: -1, cached: -1, inCache: [] }));
   return state;
 };
 
@@ -565,10 +570,17 @@ export function received(client: Client, key: number, result: Received): void {
   let at = -1;
   const hit = (result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
   if (hit) {
-    // The cache answered, not the network: the result says nothing about the requests
-    // on their way, and its data is as new as the latest answer from the network that
-    // reached the cache (a binding that subscribes late, or again, gets one; a
-    // normalized cache answers queries again from its own data after a mutation).
+    // The cache answered, not the network: its data is as new as the latest answer from
+    // the network that reached it (a binding that subscribes late, or again, gets one; a
+    // normalized cache answers queries again from its own data after a mutation), and
+    // the answers it got that the view did not see are seen now.
+    for (const answer of state.inCache.splice(0)) {
+      if (answer < 0) state.unknown = false;
+      else {
+        state.pending.delete(answer);
+        state.cached = Math.max(state.cached, answer);
+      }
+    }
     at = state.cached;
   } else if (stamp?.run === store.run) {
     // A cache answers some requests while they are being sent, before they pass the
@@ -576,10 +588,12 @@ export function received(client: Client, key: number, result: Received): void {
     if (stamp.at < 0) stamp.at = ++store.clock;
     at = stamp.at;
     state.pending.delete(at);
+    seen(state, at);
     if (!result.error && result.data != null) state.cached = Math.max(state.cached, at);
   } else {
     // From before this run of overlays, or sent past the client's methods: from before.
     state.unknown = false;
+    seen(state, -1);
   }
   // urql drops a request for a key that is in flight already: one asked for again may
   // have been swallowed by the request that answered now, and is asked for once more.
@@ -598,18 +612,22 @@ export function received(client: Client, key: number, result: Received): void {
  * The answer to a request the bindings sent themselves (a refetch, or a key asked
  * again) came in. The view may not have seen it: Preact's and React's urql hooks
  * subscribe after the render commits, and until then nothing on screen listens to the
- * key. Its request is no longer on its way, and the cache has its data, which the view
- * gets once it subscribes.
+ * key. The cache has its data, which the view gets once it subscribes: only then does
+ * the request count as answered, so the overlay stays over the data on screen until
+ * the view shows what the cache now has.
  */
 export function answered(client: Client, key: number, result: Received): void {
   const store = stores.get(client);
-  if (!store?.overlays.length || result.stale) return;
-  const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
-  if (stamp?.run !== store.run || stamp.at < 0) return;
+  if (!store?.overlays.length || result.stale || result.error || result.data == null) return;
   if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
-  const state = keyState(store, key);
-  state.pending.delete(stamp.at);
-  if (!result.error && result.data != null) state.cached = Math.max(state.cached, stamp.at);
+  const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
+  keyState(store, key).inCache.push(stamp?.run === store.run && stamp.at >= 0 ? stamp.at : -1);
+}
+
+/** The view received an answer itself: it no longer waits in the cache. */
+function seen(state: KeyState, answer: number): void {
+  const index = state.inCache.indexOf(answer);
+  if (index >= 0) state.inCache.splice(index, 1);
 }
 
 /**
