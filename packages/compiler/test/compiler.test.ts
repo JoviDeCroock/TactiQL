@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
@@ -916,6 +917,58 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       }
       "
     `);
+  });
+
+  /** Runs a compiled fixture's functions; artifacts are passed to executors as they are. */
+  const evaluate = (name: string, exports: string[]): Record<string, (...args: unknown[]) => unknown> => {
+    const code = compiler.transform(file(name))!.code!.replace(/^.*\n/, '').replaceAll('export function', 'function');
+    const emitWarning = process.emitWarning;
+    process.emitWarning = () => {}; // stripTypeScriptTypes is experimental
+    try {
+      const js = stripTypeScriptTypes(code);
+      const artifacts = compiler.transform(file(name))!.operations.map((operation) => `const $nogql_${operation.name} = '${operation.name}';`);
+      return new Function(`${artifacts.join('')}${js}; return { ${exports.join(', ')} };`)();
+    } finally {
+      process.emitWarning = emitWarning;
+    }
+  };
+
+  it('keeps optional chains on executor calls, skipping the arguments when the executor is absent', () => {
+    expect(body('executors/optional.ts')).toMatchInlineSnapshot(`
+      "
+      export function Optional(mutation: $Mutation | undefined, holder: { mutation?: $Mutation } | undefined, next: () => string) {
+        return [
+          mutation?.($nogql_optional_Optional_addTodoMutation, "addTodo", { text: next() }),
+          mutation?.($nogql_optional_Optional_addTodoMutation2, "addTodo", { text: next() }),
+          holder?.mutation?.($nogql_optional_Optional_clearCompletedMutation, "clearCompleted"),
+          holder?.mutation!($nogql_optional_Optional_addTodoMutation3, "addTodo", { text: next() }),
+        ];
+      }
+
+      export function Present(mutation: $Mutation, next: () => string) {
+        return [mutation($nogql_optional_Present_addTodoMutation, "addTodo", { text: next() }), mutation($nogql_optional_Present_addTodoMutation2, "addTodo", { text: next() })];
+      }
+      "
+    `);
+    const { Optional, Present } = evaluate('executors/optional.ts', ['Optional', 'Present']);
+    const calls: unknown[][] = [];
+    const next = () => {
+      calls.push(['next']);
+      return 'text';
+    };
+    const mutation = (...args: unknown[]) => calls.push(args);
+    expect(Optional!(undefined, undefined, next)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(calls).toEqual([]);
+    Optional!(mutation, { mutation }, next);
+    Present!(mutation, next);
+    expect(calls.filter((call) => call[0] !== 'next').map((call) => call.slice(0, 2).join(' '))).toEqual([
+      'optional_Optional_addTodoMutation addTodo',
+      'optional_Optional_addTodoMutation2 addTodo',
+      'optional_Optional_clearCompletedMutation clearCompleted',
+      'optional_Optional_addTodoMutation3 addTodo',
+      'optional_Present_addTodoMutation addTodo',
+      'optional_Present_addTodoMutation2 addTodo',
+    ]);
   });
 
   it('inserts the operation after a directive that has no semicolon', () => {

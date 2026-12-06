@@ -879,7 +879,10 @@ export class ModuleAnalysis {
     }
 
     const start = call.getStart(this.sourceFile);
-    const head = `${source(receiver)}(${artifactBinding(operation)}, ${JSON.stringify(field.name)}`;
+    // `executor?.field(...)` keeps its chain: when the executor is absent, nothing runs.
+    const callee = call.expression.kind === this.kind.NonNullExpression ? (call.expression as Ast.NonNullExpression).expression : call.expression;
+    const optional = !!(callee as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).questionDotToken;
+    const head = `${source(receiver)}${optional ? '?.' : ''}(${artifactBinding(operation)}, ${JSON.stringify(field.name)}`;
     const first = call.arguments[0];
     if (!first) return [{ start, end: call.end, text: `${head}${variables ? `, ${variables}` : ''})` }];
     const firstStart = first.getStart(this.sourceFile);
