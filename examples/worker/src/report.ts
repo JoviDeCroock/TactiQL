@@ -33,8 +33,12 @@ export async function report(client: Client, pageSize = 2): Promise<Summary> {
 
   // Watch the open todos while one is added: the mutation's result refetches the query.
   let openAfterAdding = open.length;
+  let grew!: () => void;
+  const refreshed = new Promise<void>((resolve) => (grew = resolve));
   const stop = api.watch(todosByStatus, 'OPEN', (state) => {
-    if (state.data) openAfterAdding = state.data.length;
+    if (!state.data) return;
+    openAfterAdding = state.data.length;
+    if (openAfterAdding > open.length) grew();
   });
 
   // The first todo added from now on; leaving the loop unsubscribes.
@@ -42,10 +46,11 @@ export async function report(client: Client, pageSize = 2): Promise<Summary> {
     for await (const todo of api.subscription.todoAdded()) return `${todo.text} (${todo.author.name})`;
     return '';
   })();
+  // The in-process server starts listening within this tick; a real one would need a signal.
   await new Promise((resolve) => setTimeout(resolve, 10));
   await api.mutation.addTodo({ text: `Report for ${me.name}` });
   const event = await added;
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await refreshed;
   stop();
 
   return { viewer: me.name, total, open: open.map((todo) => todo.text), byAuthor, added: event, openAfterAdding };
