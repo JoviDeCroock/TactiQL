@@ -5,11 +5,27 @@
  */
 
 /**
- * When a selection is needed. `null` means always. Otherwise it is a set of JavaScript
- * boolean expressions, any of which being true requires the selection; they get hoisted
- * into a single `@include` variable.
+ * When a selection is needed. `null` means always. Otherwise it is a set of guards,
+ * any of which being true requires the selection. In an operation the guards are
+ * JavaScript boolean expressions that get hoisted into a single `@include` variable;
+ * in a fragment they identify guard arguments (see `FragmentArgument`).
  */
 export type Condition = null | Set<string>;
+
+/**
+ * A GraphQL argument value. Kept structured rather than printed so that variables can
+ * be substituted when fragments are specialized for the arguments they receive.
+ */
+export type ArgValue =
+  | { readonly kind: 'constant'; readonly text: string }
+  | { readonly kind: 'variable'; readonly name: string }
+  | { readonly kind: 'list'; readonly items: readonly ArgValue[] }
+  | { readonly kind: 'object'; readonly fields: readonly Argument[] };
+
+export interface Argument {
+  readonly name: string;
+  readonly value: ArgValue;
+}
 
 export interface SelectionSet {
   /** Name of the composite GraphQL type this set selects on. */
@@ -24,8 +40,8 @@ export interface FieldNode {
   /** Response key: the field name, or a generated alias when the field has arguments. */
   key: string;
   name: string;
-  /** Printed GraphQL arguments including parentheses, or an empty string. */
-  args: string;
+  /** Arguments in printing order; the alias is a hash of how they print. */
+  args: readonly Argument[];
   set: SelectionSet | undefined;
   cond: Condition;
   /** Name of the operation variable driving `@include`, assigned when finalizing. */

@@ -1,4 +1,22 @@
-import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
+import type { ArgValue, Argument, FragmentIR, OperationIR, SelectionSet } from './ir.ts';
+
+export function printValue(value: ArgValue): string {
+  switch (value.kind) {
+    case 'constant':
+      return value.text;
+    case 'variable':
+      return `$${value.name}`;
+    case 'list':
+      return `[${value.items.map(printValue).join(', ')}]`;
+    case 'object':
+      return `{${value.fields.map((field) => `${field.name}: ${printValue(field.value)}`).join(', ')}}`;
+  }
+}
+
+/** Prints arguments including parentheses, or an empty string when there are none. */
+export function printArguments(args: readonly Argument[]): string {
+  return args.length ? `(${args.map((arg) => `${arg.name}: ${printValue(arg.value)}`).join(', ')})` : '';
+}
 
 const byKey = <T>(map: Map<string, T>): [string, T][] =>
   [...map.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -25,7 +43,7 @@ function printSelections(
   for (const [key, field] of byKey(set.fields)) {
     let line = indent;
     if (key !== field.name) line += `${key}: `;
-    line += field.name + field.args;
+    line += field.name + printArguments(field.args);
     // A parent that is already guarded by the same variable makes this directive redundant.
     const guarded = field.include !== undefined && field.include !== options.include;
     if (guarded) line += ` @include(if: $${field.include})`;

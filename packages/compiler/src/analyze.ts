@@ -16,6 +16,8 @@ import type { TypeFacts } from './facts.ts';
 import {
   createSelectionSet,
   mergeCondition,
+  type Argument,
+  type ArgValue,
   walkSelectionSets,
   type Condition,
   type FragmentIR,
@@ -23,6 +25,7 @@ import {
   type RootIR,
   type SelectionSet,
 } from './ir.ts';
+import { printArguments } from './print.ts';
 import type { SchemaModel } from './schema.ts';
 
 export type FnNode =
@@ -104,6 +107,8 @@ const same = (a: Ast.Node | undefined, b: Ast.Node | undefined): boolean =>
 
 const within = (node: Ast.Node, container: Ast.Node): boolean =>
   node.pos >= container.pos && node.end <= container.end;
+
+const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 
 const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
 
@@ -695,20 +700,20 @@ export class ModuleAnalysis {
   // ---------------------------------------------------------------------------
 
   /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal. */
-  private constantValue(expression: Ast.Node, type: GraphQLInputType): string | undefined {
+  private constantValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
     const { TypeFlags } = this.host.backend.sync;
     const nullable = getNullableType(type) as GraphQLInputType;
     if (isListType(nullable) || isInputObjectType(nullable)) return undefined;
     const known = this.typeAt(expression);
-    if (known.flags & TypeFlags.NumberLiteral) return String((known as Sync.NumberLiteralType).value);
+    if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
     if (known.flags & TypeFlags.StringLiteral) {
       const value = (known as Sync.StringLiteralType).value;
-      return isEnumType(nullable) ? value : JSON.stringify(value);
+      return constant(isEnumType(nullable) ? value : JSON.stringify(value));
     }
     return undefined;
   }
 
-  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): string | undefined {
+  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
     const constant = this.constantValue(expression, type);
     if (constant !== undefined) return constant;
     if (root.kind !== 'operation') {
@@ -721,34 +726,34 @@ export class ModuleAnalysis {
         `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions.`);
       return undefined;
     }
-    return `$${this.addVariable(root, hint, String(type), this.text(expression))}`;
+    return { kind: 'variable', name: this.addVariable(root, hint, String(type), this.text(expression)) };
   }
 
   /** Prints a JavaScript expression as a GraphQL value, hoisting whatever is not a literal. */
-  private printValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): string | undefined {
+  private argumentValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
     const k = this.kind;
     const node = this.skipOuter(expression);
     const nullable = getNullableType(type) as GraphQLInputType;
     switch (node.kind) {
       case k.NullKeyword:
-        return 'null';
+        return constant('null');
       case k.TrueKeyword:
-        return 'true';
+        return constant('true');
       case k.FalseKeyword:
-        return 'false';
+        return constant('false');
       case k.NumericLiteral:
-        return (node as Ast.NumericLiteral).text;
+        return constant((node as Ast.NumericLiteral).text);
       case k.PrefixUnaryExpression: {
         const unary = node as Ast.PrefixUnaryExpression;
         if (unary.operator === k.MinusToken && unary.operand.kind === k.NumericLiteral) {
-          return `-${(unary.operand as Ast.NumericLiteral).text}`;
+          return constant(`-${(unary.operand as Ast.NumericLiteral).text}`);
         }
         break;
       }
       case k.StringLiteral:
       case k.NoSubstitutionTemplateLiteral: {
         const text = (node as Ast.StringLiteral).text;
-        return isEnumType(getNamedType(nullable)) && !isListType(nullable) ? text : JSON.stringify(text);
+        return constant(isEnumType(getNamedType(nullable)) && !isListType(nullable) ? text : JSON.stringify(text));
       }
       case k.Identifier:
         if ((node as Ast.Identifier).text === 'undefined') return undefined;
@@ -757,13 +762,13 @@ export class ModuleAnalysis {
         if (!isListType(nullable)) break;
         const elements = (node as Ast.ArrayLiteralExpression).elements;
         if (elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) break;
-        const values = elements.map((element) => this.printValue(element, nullable.ofType, hint, root) ?? 'null');
-        return `[${values.join(', ')}]`;
+        const items = elements.map((element) => this.argumentValue(element, nullable.ofType, hint, root) ?? constant('null'));
+        return { kind: 'list', items };
       }
       case k.ObjectLiteralExpression: {
         if (!isInputObjectType(nullable)) break;
         const fields = nullable.getFields();
-        const pairs: string[] = [];
+        const pairs: Argument[] = [];
         let literal = true;
         for (const property of (node as Ast.ObjectLiteralExpression).properties) {
           const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
@@ -775,27 +780,27 @@ export class ModuleAnalysis {
             literal = false;
             break;
           }
-          const printed = this.printValue(value, field.type, field.name, root);
-          if (printed !== undefined) pairs.push(`${field.name}: ${printed}`);
+          const printed = this.argumentValue(value, field.type, field.name, root);
+          if (printed !== undefined) pairs.push({ name: field.name, value: printed });
         }
-        if (literal) return `{${pairs.join(', ')}}`;
+        if (literal) return { kind: 'object', fields: pairs };
         break;
       }
     }
     return this.dynamicValue(node, type, hint, root);
   }
 
-  /** Prints the arguments of a field call such as `x.todos({ limit: 10 })`. */
-  private printArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): string | undefined {
+  /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order. */
+  private fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined {
     const k = this.kind;
     const first = call.arguments[0] && this.skipOuter(call.arguments[0]);
-    if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return '';
+    if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return [];
     if (first.kind !== k.ObjectLiteralExpression) {
       this.report('error', codes.argsNotLiteral, first,
         `Arguments of "${field.name}" must be written as an object literal, so the compiler can see each argument.`);
       return undefined;
     }
-    const pairs: string[] = [];
+    const pairs: Argument[] = [];
     for (const property of (first as Ast.ObjectLiteralExpression).properties) {
       const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
       let value: Ast.Node | undefined;
@@ -808,10 +813,12 @@ export class ModuleAnalysis {
       }
       const definition = field.args.find((arg) => arg.name === name);
       if (!definition) continue; // the type checker reports unknown arguments
-      const printed = this.printValue(value, definition.type, name, root);
-      if (printed !== undefined) pairs.push(`${name}: ${printed}`);
+      const printed = this.argumentValue(value, definition.type, name, root);
+      if (printed !== undefined) pairs.push({ name, value: printed });
     }
-    return pairs.length ? `(${pairs.sort().join(', ')})` : '';
+    // Sorted as printed, so the alias does not depend on the order they are written in.
+    const sortKey = (arg: Argument) => printArguments([arg]);
+    return pairs.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
   }
 
   // ---------------------------------------------------------------------------
@@ -831,7 +838,7 @@ export class ModuleAnalysis {
       if (fieldName === '__typename') {
         const existing = target.set.fields.get(fieldName);
         if (existing) existing.cond = mergeCondition(existing.cond, cond);
-        else target.set.fields.set(fieldName, { key: fieldName, name: fieldName, args: '', set: undefined, cond });
+        else target.set.fields.set(fieldName, { key: fieldName, name: fieldName, args: [], set: undefined, cond });
         continue;
       }
 
@@ -858,18 +865,18 @@ export class ModuleAnalysis {
 
       for (const set of sets) {
         const definition = this.schema.field(set.type, fieldName)!;
-        let args = '';
+        let args: Argument[] = [];
         if (definition.args.length) {
           if (!call) {
             this.report('error', codes.argsNotCalled, access,
               `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).`);
             continue;
           }
-          const printed = this.printArguments(definition, call, target.root);
+          const printed = this.fieldArguments(definition, call, target.root);
           if (printed === undefined) continue;
           args = printed;
         }
-        const key = args ? `${fieldName}_${shortHash(args)}` : fieldName;
+        const key = args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName;
         if (definition.args.length && call) this.rewriteFieldCall(access, call, key);
 
         let field = set.fields.get(key);
