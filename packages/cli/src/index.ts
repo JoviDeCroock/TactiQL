@@ -411,7 +411,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       on: fragment.on,
       file: context.display(fragment.file),
       arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
-      document: printFragment(fragment),
+      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
     }));
 
   if (context.json) {

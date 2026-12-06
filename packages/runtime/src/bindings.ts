@@ -10,6 +10,7 @@ import {
 import {
   notCompiled,
   toDocument,
+  withTypenames,
   type MutationOptions,
   type OperationArtifact,
   type SubscriptionOptions,
@@ -80,6 +81,14 @@ export interface Bindings {
 }
 
 const SUSPENSE = { suspense: true };
+/** One context per artifact: urql restarts a query whose context object changes. */
+const queryContexts = new WeakMap<OperationArtifact, Partial<OperationContext>>();
+
+function queryContext(artifact: OperationArtifact): Partial<OperationContext> {
+  let context = queryContexts.get(artifact);
+  if (!context) queryContexts.set(artifact, (context = withTypenames(artifact, SUSPENSE)!));
+  return context;
+}
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 
 /** Properties tools probe functions for; they are not uncompiled field calls. */
@@ -142,7 +151,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   return {
     startQuery(artifact, variables) {
       if (!artifact) notCompiled();
-      const [result] = hooks.useQuery({ query: toDocument(artifact), variables, context: SUSPENSE });
+      const [result] = hooks.useQuery({ query: toDocument(artifact), variables, context: queryContext(artifact) });
       if (result.error && !result.data) throw result.error;
       return guardData(result.data, artifact);
     },
@@ -154,7 +163,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         const mutate: MutationExecutor = (artifact, field, variables = NO_VARIABLES, options) => {
           if (!artifact || field === undefined) notCompiled('startMutation');
           return client
-            .mutation(toDocument(artifact), variables, options?.context)
+            .mutation(toDocument(artifact), variables, withTypenames(artifact, options?.context))
             .toPromise()
             .then((result) => {
               if (result.error) throw result.error;

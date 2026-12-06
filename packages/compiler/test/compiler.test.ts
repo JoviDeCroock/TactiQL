@@ -21,8 +21,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   let native: Compiler;
 
   beforeAll(async () => {
-    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-    native = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, fragmentArguments: 'native' }));
+    // Key fields (`id`) are covered in keys.test.ts; here documents show only what the code reads.
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+    native = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' }));
   });
   afterAll(() => {
     compiler.close();
@@ -50,7 +51,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('rewrites the module to pass the operation in and read aliased fields', () => {
     const { code } = compiler.transform(file('basic.ts'))!;
     const [declaration, ...rest] = code!.split('\n');
-    expect(declaration).toMatch(/^const \$nogql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*"\}; import \{ startQuery \} from '.\/graphql';$/);
+    expect(declaration).toMatch(/^const \$nogql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\]\}; import \{ startQuery \} from '.\/graphql';$/);
     expect(rest.join('\n')).toMatchInlineSnapshot(`
       "
       export const Component = () => {

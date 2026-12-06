@@ -136,6 +136,11 @@ describe('example app, compiled by the vite plugin', () => {
     const { result, requests } = run<Record<string, string>>(documents, 'interact', 'interact', true);
 
     expect(result.loaded).toContain('Nothing added yet.');
+    // An empty list refetched after a mutation created what it lists: the query's
+    // typenames reach urql's cache as additionalTypenames.
+    expect(result.searched).not.toContain('Todo: Try mutations');
+    expect(result.added).toContain('<li>Todo: Try mutations</li>');
+    expect(result.searchRequests).toBe('2');
     // The mutation's arguments were evaluated at the call, and its result read.
     expect(result.added).toContain('Added “Try mutations” for Ada');
     const [added] = find(requests, documents.manifest, 'mutation AddTodo_onSubmit_addTodoMutation');

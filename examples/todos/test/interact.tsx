@@ -4,7 +4,7 @@ import { Provider } from '@nogql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/App';
 import { createClient } from '../src/client';
-import { subscriptionCount } from '../src/server';
+import { requests, subscriptionCount } from '../src/server';
 
 export { requests, setPersistedOperations } from '../src/server';
 
@@ -32,13 +32,26 @@ export async function interact(): Promise<Record<string, string>> {
   await until(() => subscriptionCount() === 2, 'the subscriptions to start');
   snapshots.loaded = container.innerHTML;
 
+  // Search for something nothing matches yet: the result is an empty list, with no
+  // typename in it for the cache to connect to a later mutation.
+  const search = container.querySelector<HTMLInputElement>('h2 + input')!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  setValue.call(search, 'try');
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  const searchedTry = () => requests.filter((request) => request.variables?.text === 'try').length;
+  await until(() => searchedTry() === 1 && !text().includes('Searching'), 'the empty search');
+  snapshots.searched = container.innerHTML;
+
   // Add a todo: the mutation runs, its result is read, and the subscription hears of it.
   const form = container.querySelector('form')!;
   form.querySelector('input')!.value = '  Try mutations  ';
   form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await until(() => text().includes('Added “Try mutations” for Ada'), 'the mutation result');
   await until(() => text().includes('1 added, latest:'), 'the subscription event');
+  // The search query lists Todo among its typenames, so adding one refetched it.
+  await until(() => text().includes('Todo: Try mutations'), 'the search to refetch');
   snapshots.added = container.innerHTML;
+  snapshots.searchRequests = String(searchedTry());
 
   // Toggle the first todo: the list query is refetched with the new status.
   container.querySelector<HTMLInputElement>('ul input[type=checkbox]')!.click();

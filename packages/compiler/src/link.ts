@@ -12,7 +12,7 @@
  * values. The native one keeps them in the syntax of the fragment arguments RFC.
  */
 import { createHash } from 'node:crypto';
-import { parse, parseType, typeFromAST, validate, type GraphQLInputType, type GraphQLSchema } from 'graphql';
+import { isAbstractType, parse, parseType, typeFromAST, validate, type GraphQLInputType, type GraphQLSchema } from 'graphql';
 import { START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import {
@@ -43,6 +43,8 @@ export interface LinkHost {
   fragmentOf(spread: SpreadNode): FragmentIR | undefined;
   /** `file:line:column` of an offset, for messages that point at a second place. */
   position(file: string, offset: number): string;
+  /** Fields every selection set of a type selects (`id`), for normalized caches. */
+  keyFields?(type: string): readonly string[];
 }
 
 export interface LinkProblem {
@@ -63,6 +65,11 @@ export interface LinkResult {
   variables: VariableDef[];
   /** Fragments the documents are built from (before specialization), by name. */
   fragments: FragmentIR[];
+  /**
+   * Every object type the response can contain, sorted. Caches use them to know which
+   * results a mutation may change, even when a list came back empty.
+   */
+  typenames: string[];
   problems: LinkProblem[];
 }
 
@@ -294,10 +301,11 @@ class OperationLink {
     const nativeUsed = nativeSet && usedVariables(nativeSet);
     const variables = this.variables.filter((v) => inlineUsed.has(v.name) || nativeUsed?.has(v.name));
 
+    const options = { keyFields: this.host.keyFields?.bind(this.host) };
     const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>) =>
       [
-        printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }),
-        ...byKey(fragments).map(printFragment),
+        printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, options),
+        ...byKey(fragments).map((fragment) => printFragment(fragment, options)),
       ].join('\n\n') + '\n';
     const document = print(inlineSet, inlineUsed, this.inlineFragments);
     const native = nativeSet && print(nativeSet, nativeUsed!, this.nativeFragments);
@@ -312,8 +320,24 @@ class OperationLink {
       native,
       variables,
       fragments: byKey(this.fragments),
+      typenames: this.typenames(inlineSet),
       problems: [...this.problems.values()],
     };
+  }
+
+  /** Object types of every selection set below the root, through the fragments it spreads. */
+  private typenames(root: SelectionSet): string[] {
+    const { schema } = this.host;
+    const names = new Set<string>();
+    const visit = (set: SelectionSet) => {
+      if (set === root) return;
+      const type = schema.getType(set.type);
+      if (isAbstractType(type)) for (const possible of schema.getPossibleTypes(type)) names.add(possible.name);
+      else if (type) names.add(type.name);
+    };
+    walkSelectionSets(root, visit);
+    for (const fragment of this.inlineFragments.values()) walkSelectionSets(fragment.set, visit);
+    return [...names].sort();
   }
 
   private validate(document: string, native: boolean): void {

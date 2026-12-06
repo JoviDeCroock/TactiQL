@@ -33,6 +33,8 @@ export interface LinkedOperation {
   variables: readonly VariableDef[];
   /** Other modules whose fragments are part of this document. */
   dependencies: readonly string[];
+  /** Every object type the response can contain: urql's `additionalTypenames`. */
+  typenames: readonly string[];
   /** The fragments the document is built from (before specialization), and their modules. */
   fragments: readonly { name: string; file: string }[];
   diagnostics: readonly Diagnostic[];
@@ -131,6 +133,7 @@ export class Compiler implements AnalysisHost {
     this.facts = new TypeFacts(this.backend, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
+    this.keyFields.clear();
     this.linker = new Linker({
       schema: this.schema.schema,
       fragmentOf: (spread) => this.analyze(spread.file)?.fragments.get(spread.name),
@@ -138,7 +141,20 @@ export class Compiler implements AnalysisHost {
         const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
       },
+      keyFields: (type) => this.keyFieldsOf(type),
     });
+  }
+
+  private keyFields = new Map<string, readonly string[]>();
+
+  /** The configured key fields a type has, without arguments. */
+  keyFieldsOf(type: string): readonly string[] {
+    let keys = this.keyFields.get(type);
+    if (!keys) {
+      keys = this.config.keyFields.filter((name) => this.schema.field(type, name)?.args.length === 0);
+      this.keyFields.set(type, keys);
+    }
+    return keys;
   }
 
   /** Brings the compiler up to date with file changes. Invalidates all analyses. */
@@ -234,6 +250,7 @@ export class Compiler implements AnalysisHost {
       variables: result.variables,
       dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) => ({ name: fragment.name, file: fragment.file })),
+      typenames: result.typenames,
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -270,8 +287,9 @@ export class Compiler implements AnalysisHost {
     analysis.operations.forEach((operation, index) => {
       const linked = operations[index]!;
       const local = artifactBinding(operation);
-      const artifact: Record<string, string> = { kind: linked.kind, name: linked.name, id: linked.id };
+      const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.document;
+      if (linked.typenames.length) artifact.typenames = linked.typenames;
       declarations += `const ${local} = ${JSON.stringify(artifact)};`;
       // The analyzer already rewrote executor calls: their arguments stay in place.
       if (operation.operation !== 'query') return;
