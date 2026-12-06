@@ -1,11 +1,21 @@
 import * as React from 'react';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { Component, Suspense, createElement, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useClient, useQuery } from 'urql';
 import { createBindings } from './bindings.ts';
 
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
-export type { MutationOptions, OperationArtifact, Pages, QueryOptions, RefetchOptions, SubscriptionOptions } from './index.ts';
+export { QueryError } from './errors.ts';
+export type {
+  MutationOptions,
+  OperationArtifact,
+  Pages,
+  PagesOptions,
+  QueryErrorEntry,
+  QueryOptions,
+  RefetchOptions,
+  SubscriptionOptions,
+} from './index.ts';
 
 interface Dispatcher {
   useState?: unknown;
@@ -26,7 +36,7 @@ function isRendering(): boolean {
   return !!dispatcher && dispatcher.useState !== dispatcher.useEffect;
 }
 
-export const { startQuery, startMutation, startSubscription, startPages, refetch } = createBindings({
+export const { startQuery, startMutation, startSubscription, startPages, refetch, errorsOf, isStale, useAction } = createBindings({
   useQuery,
   useClient,
   useState,
@@ -35,3 +45,33 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   useLayoutEffect: typeof document === 'undefined' ? useEffect : useLayoutEffect,
   isRendering,
 });
+
+export interface QueryBoundaryProps {
+  children?: ReactNode;
+  /** Shown while a query below loads for the first time (the `Suspense` fallback). */
+  pending?: ReactNode;
+  /**
+   * Shown when something below throws: a query whose first load failed, or any other
+   * error. `retry` renders the children again, and the queries that failed ask again.
+   */
+  fallback: ReactNode | ((error: Error, retry: () => void) => ReactNode);
+}
+
+/**
+ * `Suspense` and an error boundary in one: put it above the components that start
+ * queries. Every error below is handled here, query errors and others alike.
+ */
+export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error | undefined; attempt: number }> {
+  override state = { error: undefined as Error | undefined, attempt: 0 };
+  static getDerivedStateFromError(thrown: unknown) {
+    return { error: thrown instanceof Error ? thrown : new Error(String(thrown)) };
+  }
+  retry = () => this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  override render(): ReactNode {
+    const { error, attempt } = this.state;
+    const { fallback, pending, children } = this.props;
+    if (error) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
+    // A new key mounts the children anew on a retry.
+    return createElement(Suspense, { key: attempt, fallback: pending ?? null }, children);
+  }
+}

@@ -45,6 +45,17 @@ export interface OperationArtifact {
    * value could fill in while it is `null`, by response path (lists left out).
    */
   nullable?: Readonly<Record<string, NullableShape>>;
+  /**
+   * Set on a query whose every root field is selected under `@include` conditions: the
+   * operation is sent only when, for one of `unless`, every variable it names is true.
+   * Otherwise no request is sent and the root is handed out empty (`__typename` only).
+   */
+  skip?: { readonly root: string; readonly unless: readonly (readonly string[])[] };
+  /**
+   * Set on a query with `@include` conditions: the variables they read. Data fetched with
+   * other values of these has another shape, so `keepPrevious` does not show it.
+   */
+  guards?: readonly string[];
 }
 
 export type { NullableShape, OptimisticShape };
@@ -116,6 +127,40 @@ export interface QueryOptions {
    * (show what is cached, then refresh it) or `network-only`.
    */
   requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
+  /**
+   * Show data that came with errors (a field's resolver failed; that field is `null`)
+   * instead of throwing to the error boundary. `errorsOf(query)` returns the errors.
+   */
+  partial?: boolean;
+  /** Refetch every this many milliseconds while mounted and the page is visible. */
+  pollInterval?: number;
+  /**
+   * When an argument changes, keep showing the data of the previous arguments until the
+   * new data is in, instead of suspending (`isStale(query)` is true meanwhile). Only
+   * when the response has the same shape: a change of a condition (`@include`) suspends.
+   */
+  keepPrevious?: boolean;
+  /**
+   * There is no `pause`: guard the root reads instead (`signedIn ? query.viewer : null`;
+   * a query whose every root field is excluded sends nothing), or do not render the
+   * component that starts the query.
+   */
+  pause?: never;
+}
+
+/** The options of `startPages()`, after its two functions. */
+export interface PagesOptions {
+  /** Show pages whose data came with errors instead of failing them; see `QueryOptions.partial`. */
+  partial?: boolean;
+  /** Keep the pages of the previous arguments on screen until the new first page is in; see `QueryOptions.keepPrevious`. */
+  keepPrevious?: boolean;
+}
+
+/** One GraphQL error of a result: where it happened, by field names (not response keys). */
+export interface QueryErrorEntry {
+  readonly message: string;
+  readonly path: readonly (string | number)[] | undefined;
+  readonly extensions: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** The options of `refetch()`. */

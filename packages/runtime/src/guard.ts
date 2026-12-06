@@ -55,6 +55,11 @@ function isProbe(key: string): boolean {
 interface Run {
   artifact: OperationArtifact;
   variables: Readonly<Record<string, unknown>> | undefined;
+  /**
+   * Shown while the data of newer variables loads (`keepPrevious`): reads compute the
+   * newer arguments, so they are not compared with these.
+   */
+  stale?: boolean;
 }
 
 interface Origin {
@@ -238,6 +243,7 @@ function spreadBinding(artifact: OperationArtifact, root: string, places: readon
 type Bound = { variable: string } | { value: unknown };
 
 function verify(check: Check, origin: Origin): void {
+  if (origin.run.stale) return;
   const { artifact, variables } = origin.run;
   const defaults = artifact.verify?.defaults;
   // A variable left out (or undefined) is the default of its definition in the document.
@@ -275,6 +281,16 @@ function verify(check: Check, origin: Origin): void {
         'or read the field in a child component that receives the value as a prop and starts its own query.',
     );
   }
+}
+
+/**
+ * Marks guarded data as shown in place of the data of newer variables (`keepPrevious`),
+ * or as current again. Does nothing to data the guard does not wrap.
+ */
+export function markStale(value: unknown, stale: boolean): void {
+  const target = typeof value === 'object' && value !== null ? guarded.get(value) : undefined;
+  const run = target && origins.get(target)?.run;
+  if (run && !!run.stale !== stale) run.stale = stale;
 }
 
 /**

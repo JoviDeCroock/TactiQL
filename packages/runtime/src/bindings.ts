@@ -15,11 +15,14 @@ import {
   type MutationOptions,
   type OperationArtifact,
   type Pages,
+  type PagesOptions,
+  type QueryErrorEntry,
   type QueryOptions,
   type RefetchOptions,
   type SubscriptionOptions,
 } from './index.ts';
-import { guardData, sentVariables } from './guard.ts';
+import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
+import { guardData, markStale, sentVariables } from './guard.ts';
 import * as optimism from './optimistic.ts';
 import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
 
@@ -34,6 +37,7 @@ export interface UrqlHooks {
     query: DocumentInput;
     variables?: AnyVariables;
     context?: Partial<OperationContext>;
+    pause?: boolean;
   }): readonly [
     {
       data?: unknown;
@@ -96,18 +100,32 @@ export interface Bindings {
    * until the data is there, so the result reads like plain data.
    */
   startQuery(artifact?: OperationArtifact, variables?: Record<string, unknown>, options?: QueryOptions): unknown;
+  /** The GraphQL errors of the result the data of a query started with `partial: true` came from; see the generated `errorsOf`. */
+  errorsOf(target: unknown): readonly QueryErrorEntry[];
+  /** Whether what a query shows belongs to earlier arguments (`keepPrevious`); see the generated `isStale`. */
+  isStale(target: unknown): boolean;
   /**
    * The runtime behind the generated `startPages`. Source code passes the two
    * callbacks; the compiler puts the operation and a function computing each page's
    * variables in front of them.
    */
-  startPages(artifact?: OperationArtifact, variables?: PageVariables, page?: PageCallback, next?: NextCallback): Pages<unknown>;
+  startPages(artifact?: OperationArtifact, variables?: PageVariables, page?: PageCallback, next?: NextCallback, options?: PagesOptions): Pages<unknown>;
   /** Runs what `startQuery()` or `startPages()` returned again; see the generated `refetch`. */
   refetch(target: unknown, options?: RefetchOptions): Promise<void>;
   /** The runtime behind the generated `startMutation`: a stable executor per client. */
   startMutation(): MutationExecutor;
   /** The runtime behind the generated `startSubscription`. */
   startSubscription(): SubscriptionExecutor;
+  /** The runtime behind `useAction`: an async function with its pending state and last error. */
+  useAction<A extends unknown[], R>(action: (...args: A) => Promise<R>): readonly [run: (...args: A) => Promise<R | undefined>, pending: boolean, error: Error | undefined];
+}
+
+/** What `useAction` keeps across renders. */
+interface ActionSite {
+  action: (...args: never[]) => Promise<unknown>;
+  running: number;
+  mounted: boolean;
+  run: ((...args: never[]) => Promise<unknown>) | undefined;
 }
 
 /** A request started because the hook had no result for the current variables. */
@@ -147,6 +165,7 @@ function queryContext(artifact: OperationArtifact, requestPolicy?: QueryOptions[
 
 /** A request `refetch` can run again. */
 interface Fetch {
+  artifact: OperationArtifact;
   client: Client;
   query: DocumentInput;
   variables: Record<string, unknown>;
@@ -167,9 +186,11 @@ interface QuerySite {
    * The data of the latest result that had some, and the request it belongs to. Set while
    * rendering, so it may belong to a render that is not committed (a pending transition).
    */
-  good: { key: number; data: unknown } | undefined;
+  good: Snapshot | undefined;
   /** `good` as of the render committed last: what is on screen. */
-  shown: { key: number; data: unknown } | undefined;
+  shown: Snapshot | undefined;
+  /** What a skipped query hands out: its root with nothing selected. */
+  empty: object | undefined;
   /** The latest result of the request on screen, and whether it is being refreshed. */
   last: object | undefined;
   loading: boolean;
@@ -179,12 +200,45 @@ interface QuerySite {
   update(): void;
 }
 
-/** Data `startQuery()` handed out: the call sites that showed it, and the request it came from. */
+/** Data a call site received: the request it belongs to, and the errors of the result it came with. */
+interface Snapshot {
+  key: number;
+  data: unknown;
+  /** The variables it was fetched with, which the development guard compares reads with. */
+  variables: Record<string, unknown>;
+  errors: readonly QueryErrorEntry[];
+}
+
+/** Data `startQuery()` handed out: the call sites that showed it, and the request it came from (none when it was skipped). */
 interface Root {
   sites: Set<QuerySite>;
-  request: Fetch;
+  request: Fetch | undefined;
+}
+
+/** What `errorsOf` and `isStale` say about data `startQuery()` handed out. */
+interface Handed {
+  errors: readonly QueryErrorEntry[];
+  stale: boolean;
+}
+
+/**
+ * Whether a query sends nothing for these variables: every root field is selected under
+ * conditions, and none of them holds.
+ */
+export function skippedBy(artifact: OperationArtifact, variables: Readonly<Record<string, unknown>>): boolean {
+  return !!artifact.skip && !artifact.skip.unless.some((all) => all.every((name) => variables[name] === true));
+}
+
+/**
+ * Whether data fetched with `before` has the shape a request with `after` gets: no
+ * variable of an `@include` condition differs.
+ */
+export function sameShape(artifact: OperationArtifact, before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): boolean {
+  return (artifact.guards ?? []).every((name) => !!before[name] === !!after[name]);
 }
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
+const IDLE = Object.freeze({ pending: false, error: undefined });
+const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false });
 
 /** Properties tools probe functions for; they are not uncompiled field calls. */
 const PROBES = new Set(['then', 'toJSON', 'asymmetricMatch', 'nodeType']);
@@ -239,6 +293,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const awaited = new WeakMap<Client, Map<number, Awaited>>();
 
   const roots = new WeakMap<object, Root>();
+  const handed = new WeakMap<object, Handed>();
+
+  /** A result for exactly this request in urql's cache, read without sending anything. */
+  const readCached = (client: Client, query: DocumentInput, variables: Record<string, unknown>, context: Partial<OperationContext>) => {
+    const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
+    return cached && cached.data != null && !cached.error ? cached : undefined;
+  };
 
   /**
    * The result for exactly this request, when the binding's own hook is still holding
@@ -254,8 +315,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     context: Partial<OperationContext>,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
-    const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
-    if (cached && cached.data != null && !cached.error) return cached;
+    const cached = readCached(client, query, variables, context);
+    if (cached) return cached;
 
     let requests = awaited.get(client);
     if (!requests) awaited.set(client, (requests = new Map()));
@@ -274,8 +335,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // over and asks again, and so does every sibling under the same boundary. Handing
     // the result to the first one only would start the request over for the next one,
     // which suspends the boundary again, and so on without end.
-    if (entry.result.error && entry.result.data == null && !entry.expiring) {
-      // A failure goes to the error boundary, so nothing commits it. The renders of this
+    if (entry.result.error && !entry.expiring) {
+      // A failure goes to the error boundary (with partial data too, unless the call site
+      // asked for it), so nothing may commit it. The renders of this
       // moment (React retrying at once, siblings under one boundary) all see it; a render
       // after that (the boundary was reset, or the tree mounted again) asks again. urql's
       // own Suspense cache lets go of a failure the same way.
@@ -318,6 +380,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     root.sites.add(site);
   };
 
+  /** The empty root of a skipped query: `refetch` of it has nothing to run. */
+  const rememberSkipped = (value: unknown) => {
+    if (typeof value === 'object' && value !== null && !roots.has(value)) roots.set(value, { sites: new Set(), request: undefined });
+  };
+
   const useLayoutEffect = hooks.useLayoutEffect ?? hooks.useEffect;
 
   const pages = createPages({
@@ -330,6 +397,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     handOut,
     queryContext: (artifact) => queryContext(artifact),
     toDocument: (artifact) => toDocument(artifact),
+    skipped: skippedBy,
+    sameShape,
   });
 
   /** Refetches running, by client and request key. */
@@ -362,11 +431,61 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       .then((result) => {
         // The hook that shows it may not be subscribed yet; the overlays learn it was answered.
         optimism.answered(request.client, request.key, result);
-        if (result.error) throw result.error;
+        if (result.error) throw queryError(request.artifact, request.query, result.error);
       })
       .finally(() => byKey.delete(request.key));
     byKey.set(request.key, promise);
     return promise;
+  };
+
+  /**
+   * `pollInterval`: refetches the call site's committed request every `interval`
+   * milliseconds while it is mounted and the page is visible, one refetch at a time,
+   * keeping the data on screen when one fails. When the page becomes visible again after
+   * an interval passed, it refetches at once. Starts over when `deps` change.
+   */
+  const poll = (site: QuerySite, interval: number | undefined, deps: readonly unknown[]) => {
+    hooks.useEffect(() => {
+      if (!interval || interval <= 0 || !Number.isFinite(interval)) return () => {};
+      const doc = typeof document === 'undefined' ? undefined : (document as { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function });
+      const visible = () => doc?.visibilityState !== 'hidden';
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let busy = false;
+      let stopped = false;
+      let last = Date.now();
+      const schedule = (delay: number) => {
+        if (stopped || busy || timer !== undefined) return;
+        timer = setTimeout(tick, Math.max(0, delay));
+      };
+      const tick = () => {
+        timer = undefined;
+        // A hidden page waits; becoming visible resumes it.
+        if (stopped || !visible()) return;
+        const request = site.request;
+        if (!request) return schedule(interval);
+        busy = true;
+        last = Date.now();
+        execute(request, 'network-only')
+          .catch(() => {})
+          .finally(() => {
+            busy = false;
+            schedule(interval - (Date.now() - last));
+          });
+      };
+      const onVisibility = () => {
+        if (!visible() || busy) return;
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+        schedule(interval - (Date.now() - last));
+      };
+      doc?.addEventListener?.('visibilitychange', onVisibility);
+      schedule(interval);
+      return () => {
+        stopped = true;
+        if (timer !== undefined) clearTimeout(timer);
+        doc?.removeEventListener?.('visibilitychange', onVisibility);
+      };
+    }, [site, interval, ...deps]);
   };
 
   const subscribe: SubscriptionExecutor = (artifact, field, variables = NO_VARIABLES, reducerOrOptions, options) => {
@@ -421,27 +540,34 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (!artifact) notCompiled();
       const client = hooks.useClient();
       const query = toDocument(artifact);
-      const context = queryContext(artifact, options?.requestPolicy, hooks.suspense ?? true);
+      const partial = !!options?.partial;
+      const keep = !!options?.keepPrevious;
+      const skipped = skippedBy(artifact, variables);
+      // With `keepPrevious` urql's hook must not suspend for new variables: the call site
+      // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
+      const context = queryContext(artifact, options?.requestPolicy, keep ? false : (hooks.suspense ?? true));
       const { key } = createRequest(query, variables);
-      const [result] = hooks.useQuery({ query, variables, context });
+      // A skipped query keeps its hook, paused: hooks are called in the same order every render.
+      const [result] = hooks.useQuery({ query, variables, context, pause: skipped });
       const [, setVersion] = hooks.useState(() => 0);
       const [site] = hooks.useState<QuerySite>(() => ({
         live: false,
         request: undefined,
         good: undefined,
         shown: undefined,
+        empty: undefined,
         last: undefined,
         loading: false,
         handed: undefined,
         update: () => setVersion((version) => version + 1),
       }));
-      const request: Fetch = { client, query, variables, key, context };
+      const request: Fetch | undefined = skipped ? undefined : { artifact, client, query, variables, key, context };
       // `refetch` acts on what is on screen: the request is registered when the render commits.
       useLayoutEffect(() => {
         site.live = true;
         site.request = request;
         return () => void (site.live = false);
-      }, [site, client, query, key, context]);
+      }, [site, client, query, key, context, skipped]);
       // Mounted call sites register for optimistic updates as they commit.
       useLayoutEffect(
         () =>
@@ -469,59 +595,108 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         if (result.operation?.key === key && !result.stale && !result.fetching) release(client, key);
         return () => {};
       }, [result]);
-      if (result.operation?.key === key && result !== site.last) {
+      poll(site, options?.pollInterval, [client, key, skipped]);
+      if (!skipped && result.operation?.key === key && result !== site.last) {
         // Optimistic overlays let go by which request a result answers, so they see each one.
         site.last = result;
         site.loading = !!(result.stale || result.fetching);
         optimism.received(client, key, result);
       }
 
+      if (skipped) {
+        // Every root field is excluded: nothing is sent, and the root holds nothing. What
+        // the call site had is let go, so asking again later is a first load.
+        site.good = undefined;
+        const empty = (site.empty ??= Object.freeze({ __typename: artifact.skip!.root }));
+        useLayoutEffect(() => {
+          site.shown = undefined;
+          return () => {};
+        }, [site, empty]);
+        const value = handOut(empty, artifact, variables);
+        handed.set(value as object, NOT_STALE);
+        rememberSkipped(value);
+        return value;
+      }
+
       // What this call site received for these variables: the last render's, or what is on
       // screen when a render for other variables (a pending transition) came in between.
       const had = site.good?.key === key ? site.good : site.shown?.key === key ? site.shown : undefined;
-      let data: unknown;
+      // A first load that fails throws to the error boundary; with `partial`, one with data shows it.
+      const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!failed.error && (failed.data == null || !partial);
+      let good: Snapshot;
+      let stale = false;
+      const snapshot = (from: { error?: CombinedError | undefined; data?: unknown }): Snapshot => ({
+        key,
+        data: from.data,
+        variables,
+        errors: partial ? errorEntries(query, from.error) : NO_ERRORS,
+      });
       if (result.operation?.key !== key && had) {
         // Rendered again before the hook caught up (it does once the render commits): the
         // result this call site already received. `awaitResult` hands a result over once,
         // and another call site waiting for the same request may have taken it since; asking
         // again would start the request over, and then that call site the same.
-        data = had.data;
-      } else if (result.operation?.key !== key || (!had && result.stale && result.error && result.data == null)) {
-        // A binding can hand back the previous result while new variables load. Its shape
-        // belongs to those earlier variables (an @include may have been off), so the reads
-        // this render makes could be missing from it: wait for the right result instead.
-        // Outside Suspense mode the hook has no result at all until the request is in.
-        // A failure handed out again, marked stale, is the failure of an earlier mount (the
-        // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
-        const awaitedResult = awaitResult(client, query, variables, key, context);
-        if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
-        data = awaitedResult.data;
-      } else if (result.error && had) {
-        // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is on screen.
-        data = had.data;
-      } else if (result.error && result.data == null) {
-        // A first load that failed goes to the error boundary.
-        throw result.error;
+        good = had;
+      } else if (result.operation?.key !== key || (!had && result.stale && fails(result))) {
+        const previous = site.good ?? site.shown;
+        const cached = keep && previous && sameShape(artifact, previous.variables, variables) ? readCached(client, query, variables, context) : undefined;
+        if (keep && previous && !cached && sameShape(artifact, previous.variables, variables)) {
+          // `keepPrevious`: the data of the previous variables stays while urql's hook loads
+          // these. It has the same shape (no condition differs), so the reads find their fields.
+          good = previous;
+          stale = true;
+        } else {
+          // A binding can hand back the previous result while new variables load. Its shape
+          // belongs to those earlier variables (an @include may have been off), so the reads
+          // this render makes could be missing from it: wait for the right result instead.
+          // Outside Suspense mode the hook has no result at all until the request is in.
+          // A failure handed out again, marked stale, is the failure of an earlier mount (the
+          // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
+          const awaitedResult = cached ?? awaitResult(client, query, variables, key, context);
+          if (fails(awaitedResult)) throw queryError(artifact, query, awaitedResult.error!);
+          good = snapshot(awaitedResult);
+        }
+      } else if (result.error && had && (result.data == null || !partial || result.data === had.data)) {
+        // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is
+        // on screen; with `partial`, only one without data does.
+        good = had;
+      } else if (fails(result)) {
+        // A first load that failed goes to the error boundary, also with partial data.
+        throw queryError(artifact, query, result.error!);
       } else {
-        // A first load with partial data shows it, as urql hands it out.
-        data = result.data;
+        good = had && had.data === result.data ? had : snapshot(result);
       }
-      const good = { key, data };
       site.good = good;
       useLayoutEffect(() => {
         site.shown = good;
         return () => {};
       }, [site, good]);
-      const patched = optimism.patch(client, key, data, artifact.nullable);
+      const patched = optimism.patch(client, good.key, good.data, artifact.nullable);
       site.handed = patched;
-      const value = handOut(patched, artifact, variables);
-      remember(value, patched, site, request);
+      // Stale data was fetched with the earlier variables: the guard compares reads with those, and
+      // does not check the arguments of reads made on it (they are the new ones).
+      const value = handOut(patched, artifact, good.variables);
+      markStale(value, stale);
+      handed.set(value as object, stale || good.errors.length ? { errors: good.errors, stale } : NOT_STALE);
+      remember(value, patched, site, request!);
       return value;
     },
 
-    startPages(artifact, variables, page, next) {
+    errorsOf(target) {
+      const feed = pages.errorsOf(target);
+      if (feed) return feed;
+      return (typeof target === 'object' && target !== null && handed.get(target)?.errors) || NO_ERRORS;
+    },
+
+    isStale(target) {
+      const feed = pages.isStale(target);
+      if (feed !== undefined) return feed;
+      return (typeof target === 'object' && target !== null && handed.get(target)?.stale) || false;
+    },
+
+    startPages(artifact, variables, page, next, options) {
       if (!artifact || !variables || !page || !next) notCompiled('startPages');
-      return pages.startPages(artifact, variables, page, next);
+      return pages.startPages(artifact, variables, page, next, options);
     },
 
     refetch(target, options) {
@@ -546,7 +721,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // render refreshes what is on screen. Without one, the request that produced it.
       const requests = new Map<Client, Map<number, Fetch>>();
       const live = [...root.sites].filter((site) => site.live && site.request).map((site) => site.request!);
-      for (const request of live.length ? live : [root.request]) {
+      // A skipped query sent nothing, and has nothing to refresh.
+      for (const request of live.length ? live : root.request ? [root.request] : []) {
         let byKey = requests.get(request.client);
         if (!byKey) requests.set(request.client, (byKey = new Map()));
         byKey.set(request.key, request);
@@ -604,6 +780,46 @@ export function createBindings(hooks: UrqlHooks): Bindings {
 
     startSubscription() {
       return subscriptionExecutor;
+    },
+
+    useAction<A extends unknown[], R>(action: (...args: A) => Promise<R>) {
+      const [site] = hooks.useState<ActionSite>(() => ({ action: action as never, running: 0, mounted: false, run: undefined }));
+      const [state, setState] = hooks.useState<{ pending: boolean; error: Error | undefined }>(() => IDLE);
+      // The function of the render committed last: its closure is what is on screen.
+      useLayoutEffect(() => {
+        site.action = action as never;
+        return () => {};
+      }, [site, action]);
+      hooks.useEffect(() => {
+        site.mounted = true;
+        return () => void (site.mounted = false);
+      }, [site]);
+      site.run ??= (...args: never[]) => {
+        site.running++;
+        if (site.mounted) setState(() => ({ pending: true, error: undefined }));
+        const settle = (error: Error | undefined) => {
+          site.running--;
+          if (!site.mounted) return;
+          setState((previous) => ({ pending: site.running > 0, error: error ?? previous.error }));
+        };
+        let promise: Promise<unknown>;
+        try {
+          promise = Promise.resolve(site.action(...args));
+        } catch (thrown) {
+          promise = Promise.reject(thrown);
+        }
+        return promise.then(
+          (value) => {
+            settle(undefined);
+            return value;
+          },
+          (thrown: unknown) => {
+            settle(thrown instanceof Error ? thrown : new Error(String(thrown)));
+            return undefined;
+          },
+        );
+      };
+      return [site.run as unknown as (...args: A) => Promise<R | undefined>, state.pending, state.error] as const;
     },
   };
 }
