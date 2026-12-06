@@ -129,6 +129,12 @@ export const consumerName = (base: string, path: readonly string[]): string =>
 interface Target {
   set: SelectionSet;
   root: RootIR;
+  /**
+   * The value may be one of an earlier render (`useMemo`, `useDeferredValue`): what is
+   * read from it is selected whatever the conditions of the read, since it was fetched
+   * under the conditions of that render.
+   */
+  late?: true;
 }
 
 interface ParamPath {
@@ -326,8 +332,14 @@ function passedKey(passed: PassedValues): string {
 
 function dedupeTargets(targets: readonly Target[]): readonly Target[] {
   if (targets.length < 2) return targets;
-  const seen = new Set<SelectionSet>();
-  return targets.filter((target) => (seen.has(target.set) ? false : (seen.add(target.set), true)));
+  // A late target wins over another one on the same selection: it drops conditions.
+  const seen = new Map<SelectionSet, Target>();
+  for (const target of targets) if (!seen.get(target.set)?.late) seen.set(target.set, target);
+  return seen.size === targets.length ? targets : [...seen.values()];
+}
+
+function lateTargets(targets: readonly Target[]): readonly Target[] {
+  return targets.map((target) => (target.late ? target : { ...target, late: true }));
 }
 
 /** The edits not inside another one; those inside are already part of its text. */
@@ -2669,7 +2681,7 @@ export class ModuleAnalysis {
     // `known` arguments come from another function's selection (see `Returned`).
     const call = known ? undefined : this.callOf(access);
     for (const target of targets) {
-      const cond = this.conditionOf(access, target.root);
+      const cond = target.late ? null : this.conditionOf(access, target.root);
       if (fieldName === '__typename') {
         const existing = target.set.fields.get(fieldName);
         if (existing) existing.cond = mergeCondition(existing.cond, cond);
@@ -2731,7 +2743,7 @@ export class ModuleAnalysis {
         const childType = this.schema.compositeFieldType(definition);
         if (childType) {
           field.set ??= createSelectionSet(childType);
-          out.push({ set: field.set, root: target.root });
+          out.push(target.late ? { set: field.set, root: target.root, late: true } : { set: field.set, root: target.root });
         }
       }
     }
@@ -3178,7 +3190,9 @@ export class ModuleAnalysis {
       else sources.push(arg);
     }
     const targets = this.compatible(this.union(sources).targets, typenames);
-    return targets.length ? { targets } : EMPTY;
+    if (!targets.length) return EMPTY;
+    // `useMemo(() => todo, [])`: the value may be the one an earlier render computed.
+    return { targets: RENDER_HOOKS.has(this.hookName(callee) ?? '') ? lateTargets(targets) : targets };
   }
 
   // ---------------------------------------------------------------------------
@@ -3510,15 +3524,20 @@ export class ModuleAnalysis {
    * render's values are not among them.
    */
   private stateHook(callee: Ast.Node): string | undefined {
-    const k = this.kind;
-    const name =
-      callee.kind === k.Identifier
-        ? (callee as Ast.Identifier).text
-        : callee.kind === k.PropertyAccessExpression
-          ? (callee as Ast.PropertyAccessExpression).name.text
-          : undefined;
+    const name = this.hookName(callee);
     if (!name || !/^use[A-Z0-9]/.test(name) || RENDER_HOOKS.has(name)) return undefined;
     return name;
+  }
+
+  /** The name a callee is declared with, through imports under another name (`useState as state`). */
+  private hookName(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
+    if (callee.kind !== k.Identifier) return undefined;
+    const text = (callee as Ast.Identifier).text;
+    let symbol = this.symbolAt(callee);
+    if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+    return symbol?.name ?? text;
   }
 
   /** Why a value that lives across renders is not traced, and what to do instead. */
@@ -4060,7 +4079,7 @@ export class ModuleAnalysis {
   private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined): void {
     const possible = this.schema.possibleTypes(slot.on);
     for (const target of this.compatible(targets, possible)) {
-      const cond = this.conditionOf(site, target.root);
+      const cond = target.late ? null : this.conditionOf(site, target.root);
       const passed = call ? this.passedValues(call, entry, target.root) : UNKNOWN_PASSED;
       // Spreads passing different values stay apart; linking decides whether they differ
       // in a way the fragment cares about.

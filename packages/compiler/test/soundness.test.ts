@@ -182,6 +182,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
   });
 
+  it('knows hooks under other names, and fetches what is read from an earlier render unconditionally', () => {
+    const { diagnostics, operations } = compile('renders.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:18 NOGQL1001']);
+    expect(diagnostics[0]!.message).toContain('"useState" keeps its value across renders');
+    const document = (name: string) => operations.find((operation) => operation.name === `renders_${name}Query`)!.document;
+    expect(document('Memoized')).toMatch(/\btext\b(?! @include)/);
+    expect(document('Deferred')).toMatch(/\btext\b(?! @include)/);
+    expect(document('Current')).toContain('text @include(if: $show)');
+  });
+
   it('follows a binding declared again with var', async () => {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
