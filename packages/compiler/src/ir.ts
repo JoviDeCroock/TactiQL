@@ -210,6 +210,11 @@ export interface OptimisticShape {
   fields?: Record<string, OptimisticShape>;
 }
 
+/** What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an object. */
+export interface NullableShape {
+  readonly [key: string]: 0 | NullableShape;
+}
+
 /** The local binding compiled code declares for an operation's artifact. */
 export function artifactBinding(operation: OperationIR): string {
   return `$nogql_${operation.name}`;

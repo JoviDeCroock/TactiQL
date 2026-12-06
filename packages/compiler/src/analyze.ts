@@ -2147,7 +2147,7 @@ export class ModuleAnalysis {
     if (kind === 'subscription' && !spread) this.findReducer(call, executor);
     if (kind === 'mutation' && !spread) {
       const host = this.optimisticHost();
-      const optimistic = optimisticValue(host, call.arguments[field.args.length ? 1 : 0]);
+      const optimistic = optimisticValue(host, call.arguments[field.args.length ? 1 : 0], `${field.name}()`);
       if (optimistic) operation.optimistic = optimisticShape(host, field, optimistic, executor.target);
     }
     return operation;
@@ -2158,6 +2158,13 @@ export class ModuleAnalysis {
       kind: this.kind,
       schema: this.schema,
       keyFieldsOf: (type) => this.host.identityOf(type),
+      sync: this.host.backend.sync,
+      checker: this.checker,
+      batch: (requests) => this.host.batch(requests),
+      typesOf: (nodes) => {
+        this.prefetchTypes(nodes);
+        return nodes.map((node) => this.typeAt(node));
+      },
       skipOuter: (node) => this.skipOuter(node),
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),

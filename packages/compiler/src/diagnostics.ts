@@ -645,7 +645,10 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'Every field written in an optimistic value is selected by the mutation, so the server answers with its own value for ' +
       'each of them, and the runtime finds each object written in it by its key fields. The compiler has to see the fields: ' +
-      'a variable, a spread or a computed key hides them. A spread would also show everything else the object has.',
+      'a variable, a spread or a computed key hides them. A spread would also show everything else the object has. The same ' +
+      'goes for the options around it: options in a variable, a spread or a computed name whose type allows `optimistic` ' +
+      'could hide the value, or replace the one written in the call after the compiler selected its fields. Options whose ' +
+      'type has no `optimistic`, like { context }, can be spread.',
     recipes: [
       {
         title: 'Write the fields that change, and the id',
@@ -656,6 +659,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Write the literal in the call instead of a variable',
         before: "const optimistic = { id: todo.id, done: true };\nmutation.toggleTodo({ id: todo.id }, { optimistic })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
+      },
+      {
+        title: 'Spread only options without an optimistic value',
+        before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true }, ...options })",
+        after: "mutation.toggleTodo({ id: todo.id }, { context: options.context, optimistic: { id: todo.id, done: true } })",
       },
     ],
   },
@@ -706,11 +714,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1074: {
-    title: 'The optimistic value adds to, removes from or replaces a list',
+    title: 'The optimistic value writes a list of objects',
     explanation:
-      'An optimistic value changes objects on screen, found by their key fields. Lists cannot be patched that way: adding, ' +
-      'removing or reordering items needs to know which lists hold them and where. Lists refresh when the mutation returns. ' +
-      'Changing an object that is in a list works: write that object as the value of a mutation that returns it.',
+      'An optimistic value changes objects on screen, found by their key fields. Lists of objects cannot be patched that way: ' +
+      'adding, removing or reordering items needs to know which lists hold them and where. Lists refresh when the mutation ' +
+      'returns. Changing an object that is in a list works: write that object as the value of a mutation that returns it. A ' +
+      "list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
         title: 'Leave the list out, or change the objects in it',

@@ -69,6 +69,8 @@ interface Page {
   more: Deferred | undefined;
   /** What the first callback made of `good` (with any optimistic overlays applied: `data`), and with which callback. */
   memo?: { good: OperationResult; data: unknown; page: PageCallback; value: unknown };
+  /** What the first callback made of `good` itself, while overlays change it: what the chain is decided by. */
+  plain?: { good: OperationResult; page: PageCallback; value: unknown };
 }
 
 /** A list handed out: it is consistent, and stays on screen until the next consistent one. */
@@ -180,11 +182,26 @@ export function createPages(host: PagesHost) {
   const valueOf = (feed: Feed, page: Page, callbacks: Callbacks): unknown => {
     const good = page.good!;
     // Optimistic overlays patch the page's data; the memo holds while the same ones apply.
-    const data = optimism.patch(feed.client, page.key, good.data);
+    const data = optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
     if (page.memo?.good === good && page.memo.data === data && page.memo.page === callbacks.page) return page.memo.value;
     const value = callbacks.page(host.handOut(data, feed.artifact, page.variables), page.param);
     page.memo = { good, data, page: callbacks.page, value };
     return value;
+  };
+
+  /**
+   * The page's value without optimistic overlays, which the second callback sees: the
+   * server decides which pages a feed has, an overlay only changes what they show, so
+   * taking it back (a failed mutation) never leaves a page missing.
+   */
+  const chainOf = (feed: Feed, page: Page, callbacks: Callbacks): unknown => {
+    const value = valueOf(feed, page, callbacks);
+    const good = page.good!;
+    if (page.memo!.data === good.data) return value;
+    if (page.plain?.good === good && page.plain.page === callbacks.page) return page.plain.value;
+    const plain = callbacks.page(host.handOut(good.data, feed.artifact, page.variables), page.param);
+    page.plain = { good, page: callbacks.page, value: plain };
+    return plain;
   };
 
   /** What `valueOf` made the page's value of, right after it did. */
@@ -200,7 +217,7 @@ export function createPages(host: PagesHost) {
     let values: unknown[] | undefined;
     shown.sources.forEach((source, index) => {
       const { page, good } = source;
-      const data = optimism.patch(feed.client, page.key, good.data);
+      const data = optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
       if (data === source.data) return;
       sources ??= [...shown.sources];
       values ??= [...shown.values];
@@ -354,7 +371,7 @@ export function createPages(host: PagesHost) {
         request(feed, page, policy);
         return;
       }
-      const param = callbacks.next(valueOf(feed, page, callbacks), page.param);
+      const param = callbacks.next(chainOf(feed, page, callbacks), page.param);
       const following = pages[index + 1];
       if (!following) {
         const wanted = feed.wanted;
@@ -398,10 +415,9 @@ export function createPages(host: PagesHost) {
       if (!page.good || page.running !== undefined || page.failed) return undefined;
       const before = pages[index - 1];
       if (before && page.sent < before.sent) return undefined;
-      const value = valueOf(feed, page, callbacks);
-      values.push(value);
+      values.push(valueOf(feed, page, callbacks));
       sources.push(sourceOf(page));
-      const param = callbacks.next(value, page.param);
+      const param = callbacks.next(chainOf(feed, page, callbacks), page.param);
       const following = pages[index + 1];
       if (param === undefined) return { values, hasMore: false, sources };
       if (!following) return { values, hasMore: true, sources };
@@ -480,8 +496,8 @@ export function createPages(host: PagesHost) {
 
   /** Whether the overlays now patch a page's data, or a result on screen, differently than when it was handed out. */
   const patchedAnew = (feed: Feed): boolean =>
-    feed.pages.some((page) => page.good && page.memo && optimism.patch(feed.client, page.key, page.good.data) !== page.memo.data) ||
-    !!feed.shown?.sources.some((source) => optimism.patch(feed.client, source.page.key, source.good.data) !== source.data);
+    feed.pages.some((page) => page.good && page.memo && optimism.patch(feed.client, page.key, page.good.data, feed.artifact.nullable) !== page.memo.data) ||
+    !!feed.shown?.sources.some((source) => optimism.patch(feed.client, source.page.key, source.good.data, feed.artifact.nullable) !== source.data);
 
   const activate = (feed: Feed) => {
     feed.active = true;
@@ -621,7 +637,7 @@ export function createPages(host: PagesHost) {
     // The first page is in, so the feed has been consistent at least with that page alone.
     const shown = (feed.shown ??= {
       values: [valueOf(feed, first, callbacks)],
-      hasMore: next(valueOf(feed, first, callbacks), first.param) !== undefined,
+      hasMore: next(chainOf(feed, first, callbacks), first.param) !== undefined,
       sources: [sourceOf(first)],
     });
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);
