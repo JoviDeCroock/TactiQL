@@ -180,6 +180,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(operation!.variables).toEqual([]);
   });
 
+  it('guards a field read on every side of nested branches only by what they do not cover', () => {
+    const { operations } = compiler.transform(file('soundness/nestedBranches.ts'))!;
+    // The fixture's function names say which guard `text` needs: none, `outer`, `!outer`.
+    const expected = (name: string) =>
+      name.startsWith('Always') ? 'text' : name.startsWith('Outer') ? 'text @include(if: $outer)' : 'text @include(if: $not_outer)';
+    const shapes = operations.filter((operation) => !/FlagOnly|Different/.test(operation.name));
+    expect(shapes).toHaveLength(11);
+    for (const operation of shapes) {
+      const name = operation.name.replace(/^nestedBranches_|Query$/g, '');
+      expect(`${name}: ${/text[^\n]*/.exec(operation.document)![0]}`).toBe(`${name}: ${expected(name)}`);
+      expect(operation.variables.length, name).toBe(name.startsWith('Always') ? 0 : 1);
+    }
+    // Where one side reads another field, both stay guarded.
+    for (const operation of operations.filter((operation) => /FlagOnly|Different/.test(operation.name))) {
+      expect(operation.document).toMatch(/text @include/);
+      expect(operation.document).toMatch(/done @include/);
+    }
+  });
+
   it('turns conditional reads into @include', () => {
     expect(documents('conditions.tsx')).toMatchInlineSnapshot(`
       "query conditions_ConditionalQuery($showAuthor: Boolean!, $not_details: Boolean!, $details: Boolean!) {

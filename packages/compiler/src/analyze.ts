@@ -504,6 +504,46 @@ function lateTargets(targets: readonly Target[]): readonly Target[] {
   return targets.map((target) => (target.late ? target : { ...target, late: true }));
 }
 
+/**
+ * Leaves out what alternative guards do not decide: `a && b` or `a && !b` is `a`, and
+ * `a` or `a && b` is `a`. Branches that read a field on every side then need no
+ * `@include` (or a smaller one), so a document only changes when what may be read does.
+ * Undefined when one alternative always holds. A guard dropped from `a && !b` keeps the
+ * order of the alternative that tests `!b`: what follows it there was safe to evaluate
+ * without `b` holding.
+ */
+function simplifyGuards(alternatives: readonly (readonly string[])[]): readonly (readonly string[])[] | undefined {
+  const complement = (a: string, b: string) => (a.startsWith('!!(') && b === a.slice(1)) || (b.startsWith('!!(') && a === b.slice(1));
+  let current = [...alternatives];
+  for (let changed = true; changed; ) {
+    changed = false;
+    if (current.some((parts) => !parts.length)) return undefined;
+    // `a` or `a && b`: the second adds nothing.
+    const kept = current.filter((parts, index) => !current.some((other, at) =>
+      at !== index && other.every((part) => parts.includes(part)) && (other.length < parts.length || at < index)));
+    if (kept.length !== current.length) {
+      current = kept;
+      changed = true;
+      continue;
+    }
+    // `a && b` or `a && !b`: `a`.
+    for (let i = 0; i < current.length && !changed; i++) {
+      for (let j = i + 1; j < current.length && !changed; j++) {
+        const [left, right] = [current[i]!, current[j]!];
+        if (left.length !== right.length) continue;
+        const only = left.filter((part) => !right.includes(part));
+        const other = right.filter((part) => !left.includes(part));
+        if (only.length !== 1 || other.length !== 1 || !complement(only[0]!, other[0]!)) continue;
+        const negative = only[0]!.startsWith('!!(') ? right : left;
+        const merged = negative.filter((part) => part !== only[0] && part !== other[0]);
+        current = [...current.filter((_, index) => index !== i && index !== j), merged];
+        changed = true;
+      }
+    }
+  }
+  return current;
+}
+
 /** The edits not inside another one; those inside are already part of its text. */
 function outermost(edits: readonly Edit[]): Edit[] {
   const inside = (edit: Edit, outer: Edit) =>
@@ -564,6 +604,8 @@ export class ModuleAnalysis {
   private changes = new Map<string, readonly { place: Place }[]>();
   /** Whether a call may throw (see `callMayThrow`), by call. */
   private throwingCalls = new Map<string, boolean>();
+  /** The guards each condition `conditionOf` builds tests, in the order they hold. */
+  private conjuncts = new Map<string, readonly string[]>();
   private functionChanges = new Map<string, FunctionWrites>();
   private changing = new Set<string>();
   private provenance = new Map<string, ReadProvenance>();
@@ -1808,13 +1850,26 @@ export class ModuleAnalysis {
     // A guard that could throw where the query starts is dropped, which widens.
     const known = new Set<string>();
     const parts: string[] = [];
-    for (const { expression, positive, nullish } of guards?.hoisted ?? []) {
+    const add = (expression: Ast.Node, positive: boolean, nullish: boolean | undefined): void => {
+      // `a && b` holding is `a` and `b` holding (and `a || b` failing, both failing): one
+      // guard each, so `if (a) if (b)` and `a && b &&` give the same condition.
+      const inner = this.skipOuter(expression);
+      const operator = inner.kind === this.kind.BinaryExpression ? (inner as Ast.BinaryExpression).operatorToken.kind : undefined;
+      if (!nullish && operator === (positive ? this.kind.AmpersandAmpersandToken : this.kind.BarBarToken)) {
+        add((inner as Ast.BinaryExpression).left, positive, nullish);
+        add((inner as Ast.BinaryExpression).right, positive, nullish);
+        return;
+      }
       const text = this.totalText(expression, known);
-      if (text === undefined) continue;
+      if (text === undefined) return;
       parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
       if (positive && !nullish) for (const ref of this.testedReferences(expression)) known.add(ref);
-    }
-    return parts.length ? new Set([parts.join(' && ')]) : null;
+    };
+    for (const { expression, positive, nullish } of guards?.hoisted ?? []) add(expression, positive, nullish);
+    if (!parts.length) return null;
+    const condition = parts.join(' && ');
+    this.conjuncts.set(condition, parts);
+    return new Set([condition]);
   }
 
   /**
@@ -6507,9 +6562,10 @@ export class ModuleAnalysis {
   private finalize(operation: OperationIR): void {
     const variable = (cond: Condition): string | undefined => {
       if (!cond) return undefined;
-      const parts = [...cond].sort();
       // Read on both sides of a condition (`b ? a.x : c.x`): always needed.
-      if (parts.some((part) => part.startsWith('!!(') && cond.has(`!${part.slice(2)}`))) return undefined;
+      const alternatives = simplifyGuards([...cond].map((part) => this.conjuncts.get(part) ?? [part]));
+      if (!alternatives) return undefined;
+      const parts = alternatives.map((guards) => guards.join(' && ')).sort();
       const expr = parts.length === 1 ? parts[0]! : parts.map((part) => `(${part})`).join(' || ');
       // `!!(props.showAuthor)` reads best as `$showAuthor`.
       const simple = /^(!!?)\(([\w$.]+)\)$/.exec(expr);

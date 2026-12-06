@@ -128,7 +128,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // Operands keep their order, made optional where the source relies on narrowing.
     const order = compile('guards.ts').operations.find((operation) => operation.name === 'guards_OperandOrderQuery')!;
     expect(order.variables.map((variable) => variable.expr)).toEqual([
-      '!!(p.opts && p.opts.size > 0)',
+      '!!(p.opts) && !!(p.opts.size > 0)',
       '!!(p.opts) && !!(p.opts.size > 0) ? p.opts?.size : 0',
     ]);
   });
