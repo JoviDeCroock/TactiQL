@@ -60,6 +60,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     }
   });
 
+  it('compiles hundreds of optional reads in one expression without asking for the type of each value', async () => {
+    // Each type the checker computes here walks the control flow of every `?.` before it.
+    const reads = Array.from({ length: 800 }, () => 'q.viewer?.name').join(', ');
+    const { root, compiler } = await compilerFor({
+      'Many.ts': `import { startQuery } from './graphql';\nexport function Many() { const q = startQuery(); return [${reads}]; }\n`,
+    });
+    try {
+      const start = performance.now();
+      const result = compiler.transform(join(root, 'src', 'Many.ts'))!;
+      const elapsed = performance.now() - start;
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/viewer \{ __typename id name \}/);
+      expect(elapsed).toBeLessThan(5_000);
+    } finally {
+      compiler.close();
+    }
+  });
+
   it('recompiles a hook used by hundreds of modules in linear time when one caller changes', async () => {
     const files: Record<string, string> = { 'Owner.ts': HOOK };
     for (let n = 0; n < 200; n++) files[`Consumer${n}.ts`] = `import { useData } from './Owner';\nexport function C() { return useData().text; }\n`;

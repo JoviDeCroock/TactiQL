@@ -527,6 +527,83 @@ export class ModuleAnalysis {
     missing.forEach((node, index) => this.types.set(keyOf(node), types[index]!));
   }
 
+  /**
+   * Whether a value can only be a primitive, as far as its syntax and the receiver types
+   * already fetched tell: literals, built-in scalar and enum fields read off schema
+   * objects (`todo.text`, `user.avatar({ size: 24 })`), and arrays, conditionals and
+   * operators over them. Such a value holds no schema data, so the checker is not asked
+   * for its type: a request re-checks the whole expression, control flow included, and
+   * on long expressions (`[q.viewer?.name, q.viewer?.name, ...]`) that is where most of
+   * the time goes.
+   */
+  private primitiveOnly(expression: Ast.Node, depth = 0): boolean {
+    const k = this.kind;
+    if (depth > 32) return false;
+    const node = expression;
+    switch (node.kind) {
+      case k.ParenthesizedExpression:
+      case k.NonNullExpression:
+        return this.primitiveOnly((node as Ast.ParenthesizedExpression).expression, depth + 1);
+      case k.StringLiteral:
+      case k.NumericLiteral:
+      case k.BigIntLiteral:
+      case k.NoSubstitutionTemplateLiteral:
+      case k.TemplateExpression:
+      case k.TrueKeyword:
+      case k.FalseKeyword:
+      case k.NullKeyword:
+      case k.PrefixUnaryExpression:
+      case k.PostfixUnaryExpression:
+      case k.TypeOfExpression:
+      case k.VoidExpression:
+      case k.DeleteExpression:
+        return true;
+      case k.BinaryExpression: {
+        const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+        // These give one of their operands back; every other operator makes a primitive.
+        const passes = [
+          k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken, k.CommaToken, k.EqualsToken,
+          k.AmpersandAmpersandEqualsToken, k.BarBarEqualsToken, k.QuestionQuestionEqualsToken,
+        ];
+        return !passes.includes(operator);
+      }
+      case k.ConditionalExpression: {
+        const conditional = node as Ast.ConditionalExpression;
+        return this.primitiveOnly(conditional.whenTrue, depth + 1) && this.primitiveOnly(conditional.whenFalse, depth + 1);
+      }
+      case k.ArrayLiteralExpression:
+        return (node as Ast.ArrayLiteralExpression).elements.every(
+          (element) => element.kind === k.OmittedExpression || (element.kind !== k.SpreadElement && this.primitiveOnly(element, depth + 1)),
+        );
+      case k.CallExpression: {
+        // A field with arguments, called: `user.avatar({ size: 24 })`.
+        let callee = (node as Ast.CallExpression).expression;
+        while (callee.kind === k.ParenthesizedExpression || callee.kind === k.NonNullExpression) callee = (callee as Ast.ParenthesizedExpression).expression;
+        return this.primitiveField(callee, true);
+      }
+      case k.PropertyAccessExpression:
+      case k.ElementAccessExpression:
+        return this.primitiveField(node, false);
+    }
+    return false;
+  }
+
+  /** A built-in scalar or enum field read off values that are all schema objects. */
+  private primitiveField(access: Ast.Node, called: boolean): boolean {
+    const k = this.kind;
+    if (access.kind !== k.PropertyAccessExpression && access.kind !== k.ElementAccessExpression) return false;
+    const name = access.kind === k.PropertyAccessExpression
+      ? (access as Ast.PropertyAccessExpression).name.text
+      : this.literalKey((access as Ast.ElementAccessExpression).argumentExpression);
+    // Only receiver types fetched already: asking for one is what this saves.
+    const receiver = this.types.get(keyOf((access as Ast.PropertyAccessExpression).expression));
+    if (name === undefined || !receiver || !this.facts.onlyObjects(receiver)) return false;
+    return this.facts.direct(receiver).every((typename) => {
+      const field = this.schema.field(typename, name);
+      return !!field && !!field.args.length === called && this.schema.isPrimitiveField(field);
+    });
+  }
+
   private carriedAt(node: Ast.Node): readonly string[] {
     return this.facts.carried(this.typeAt(node));
   }
@@ -3665,7 +3742,7 @@ export class ModuleAnalysis {
     // Operations get their names in source order, whichever module asks first.
     this.prepare();
     this.summarizing.add(key);
-    const returns = this.returnsOf(fn);
+    const returns = this.returnsOf(fn).filter((node) => !this.primitiveOnly(node));
     this.prefetchTypes(returns);
     const summary = this.withQueryTypes(fn, name, this.summarize(fn, name, returns, [], 0), []);
     this.summarizing.delete(key);
@@ -5153,7 +5230,8 @@ export class ModuleAnalysis {
   private sinkFlows(flows: readonly Ast.Node[]): void {
     const k = this.kind;
     const candidates = flows.filter(
-      (node) => node.kind !== k.ObjectLiteralExpression && node.kind !== k.ArrayLiteralExpression && !this.isFunctionLiteral(node),
+      (node) => node.kind !== k.ObjectLiteralExpression && node.kind !== k.ArrayLiteralExpression && !this.isFunctionLiteral(node) &&
+        !this.primitiveOnly(node),
     );
     this.prefetchTypes(candidates);
     for (const node of candidates) {

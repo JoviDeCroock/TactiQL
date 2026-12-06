@@ -4,8 +4,10 @@ import {
   getNamedType,
   isAbstractType,
   isCompositeType,
+  isEnumType,
   isInterfaceType,
   isObjectType,
+  isSpecifiedScalarType,
   type GraphQLField,
   type GraphQLNamedType,
   type GraphQLSchema,
@@ -85,6 +87,15 @@ export class SchemaModel {
   compositeFieldType(field: GraphQLField<unknown, unknown>): string | undefined {
     const named = getNamedType(field.type);
     return isCompositeType(named) ? named.name : undefined;
+  }
+
+  /**
+   * Whether a field's generated TypeScript type is a primitive: a built-in scalar or an
+   * enum. Custom scalars are typed as configured, which may be anything.
+   */
+  isPrimitiveField(field: GraphQLField<unknown, unknown>): boolean {
+    const named = getNamedType(field.type);
+    return isEnumType(named) || isSpecifiedScalarType(named);
   }
 
   /**
