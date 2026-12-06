@@ -551,6 +551,81 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
+    // The review's false rejections, its snippets that compiled already, and more of the
+    // same kind. Each runs with the development check on, which compares every argument at
+    // the read with the value sent: none differs.
+    const box = () => ({ n: 1 });
+    const args: Record<string, unknown[]> = {
+      DOMCanvas: [{ width: 2 }],
+      DOMPreexisting: [{ width: 2 }],
+      NamedRef: [{ current: 2 }],
+      SyntheticEvent: [{ value: 2, input: { value: '' } }],
+      ImmerDraft: [{ name: 'a' }],
+      ClassMethod: [{ count: 2 }],
+      CanvasFactory: [{ width: 2 }],
+      SortedCopy: [{ items: [3, 1] }],
+      ArrayMapNamed: [{ item: { name: 'a' }, labels: ['x'] }],
+      ArrayFromMapped: [{ item: { name: 'a' }, labels: ['x'] }],
+      AssignedNestedLiteral: [{ options: { value: 2 } }],
+      UnreachableOtherBranch: [{ value: 2, show: true }],
+      WriteAfterRead: [{ count: 2 }],
+      StoreDraft: [{ name: 'a' }],
+      StyleLiteral: [{ width: 2 }],
+      ActionObject: [{ value: 2 }],
+      ClassLocal: [{ count: 2 }],
+      InlineChildCallback: [{ value: 2 }],
+      LocalAccumulator: [{ count: 2 }],
+      LocalConcat: [{ items: [1, 2] }],
+      MapLocal: [{ size: 2 }],
+      SetLocal: [{ size: 2 }],
+      CanvasContext: [{ width: 2, height: 1, canvas: { width: 0, height: 0 } }],
+      RefHoldsObject: [{ value: 2 }],
+      FocusRef: [{ current: 2, input: null }],
+      LocalEvent: [{ detail: 2 }],
+      FormValues: [{ name: ' a ', limit: 2 }],
+      FormErrors: [{ values: { name: '' }, limit: 2 }],
+      LoopAccumulator: [{ items: [{ count: 1 }], count: 2 }],
+      SlicedThenTruncated: [{ items: [3, 1, 2] }],
+      GroupsBuilt: [{ todos: [{ done: true }], limit: 2 }],
+      InstanceSetter: [{ size: 2 }],
+      MapCache: [{ size: 2 }],
+      ClonedDraft: [{ todo: { text: 'a' } }],
+      JsonDraft: [{ todo: { text: 'a' } }],
+      ClampedOptions: [{ limit: 2 }],
+      DestructuredIntoLocal: [{ first: 2 }],
+      RowsBuilt: [{ items: ['ab'] }],
+      Reducer: [{ count: 2 }],
+      HelperOnLocal: [{ count: 2 }],
+      HandlerOnLocal: [{ value: 2 }],
+      LoopOverCopies: [{ items: [box()], n: 2 }],
+      EarlyExit: [{ count: 2, ready: true }],
+      AssignedCopy: [{ limit: 2 }],
+      InstanceAccumulates: [{ total: 2 }],
+      StyleSpread: [{ style: { width: 2 } }],
+      CellsBuilt: [{ length: 2 }],
+      OtherParameter: [{ n: 2 }, box()],
+      ElementsOfCopy: [{ items: [{ n: 2 }] }],
+    };
+    expect(exported('ordinary.ts')).toEqual(Object.keys(args));
+    documents('ordinary.ts');
+    // What a browser and React would give the code.
+    const globals = globalThis as Record<string, unknown>;
+    globals.document = { createElement: () => ({ width: 0 }), body: { appendChild() {} } };
+    globals.useRef = (current: unknown) => ({ current });
+    try {
+      for (const [name, values] of Object.entries(args)) {
+        const { sent } = await run('ordinary.ts', name, ...values);
+        // Each sends the value the source reads (the check above would have thrown otherwise).
+        expect([name, sent.length]).toEqual([name, 1]);
+      }
+      expect((await run('ordinary.ts', 'UnreachableOtherBranch', { value: 2, show: false })).value).toBeNull();
+    } finally {
+      delete globals.document;
+      delete globals.useRef;
+    }
+  });
+
   it('compiles what only a write the compiler does not follow could make stale, and the development check throws at the read', async () => {
     const stale = /is read from the data of \w+ with limit = .*, but \w+ was started with \$\w+ = .* for it: the value changed after that/;
     const box = () => ({ n: 1 });
