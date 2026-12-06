@@ -1,5 +1,6 @@
 import { Suspense, useState } from 'react';
 import { AddTodo } from './AddTodo';
+import { AllTodos } from './AllTodos';
 import { Header } from './Header';
 import { LatestTodo } from './LatestTodo';
 import { Search } from './Search';
@@ -34,6 +35,11 @@ export function App() {
       <input value={text} onChange={(event) => setText(event.target.value)} />
       <Suspense fallback={<p>Searching…</p>}>
         <Search text={text} />
+      </Suspense>
+
+      <h2>All todos</h2>
+      <Suspense fallback={<p>Loading…</p>}>
+        <AllTodos />
       </Suspense>
     </main>
   );

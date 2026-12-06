@@ -63,6 +63,15 @@ function todoAddedEvents(): AsyncIterableIterator<{ todoAdded: Todo }> {
 const rootValue = {
   todos: ({ limit, status }: { limit?: number; status?: string }) =>
     todos.filter((todo) => !status || todo.status === status).slice(0, limit ?? undefined),
+  todoPages: ({ first, after }: { first: number; after?: string | null }) => {
+    // The cursor is the id of the last todo of the page before.
+    const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
+    const page = todos.slice(start, start + first);
+    return {
+      edges: page.map((todo) => ({ cursor: todo.id, node: todo })),
+      pageInfo: { hasNextPage: start + first < todos.length, endCursor: page.at(-1)?.id ?? null },
+    };
+  },
   search: ({ text }: { text: string }) => {
     const needle = text.toLowerCase();
     return [
@@ -86,6 +95,11 @@ const rootValue = {
   },
   todoAdded: todoAddedEvents,
 };
+
+/** Changes a todo behind the app's back, as another client would: only a refetch shows it. */
+export function renameTodo(id: string, text: string): void {
+  todos.find((todo) => todo.id === id)!.text = text;
+}
 
 let persisted: Record<string, string> = {};
 

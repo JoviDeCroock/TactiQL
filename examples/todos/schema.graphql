@@ -1,5 +1,7 @@
 type Query {
   todos(limit: Int, status: Status): [Todo!]!
+  """Every todo, a page at a time: `first` after the cursor `after`."""
+  todoPages(first: Int!, after: String): TodoConnection!
   search(text: String!): [SearchResult!]!
   viewer: User!
 }
@@ -14,6 +16,21 @@ type Todo implements Node {
   status: Status!
   author: User!
   comments(first: Int): [Comment!]!
+}
+
+type TodoConnection {
+  edges: [TodoEdge!]!
+  pageInfo: PageInfo!
+}
+
+type TodoEdge {
+  cursor: String!
+  node: Todo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
 }
 
 type User implements Node {

@@ -4,7 +4,7 @@ import { Provider } from '@nogql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/App';
 import { createClient } from '../src/client';
-import { requests, subscriptionCount } from '../src/server';
+import { renameTodo, requests, subscriptionCount } from '../src/server';
 
 export { requests, setPersistedOperations } from '../src/server';
 
@@ -57,6 +57,31 @@ export async function interact(): Promise<Record<string, string>> {
   container.querySelector<HTMLInputElement>('ul input[type=checkbox]')!.click();
   await until(() => container.innerHTML.includes('<s>Write the compiler</s>'), 'the toggled todo');
   snapshots.toggled = container.innerHTML;
+
+  // Load the next page of every todo: the first stays on screen, no fallback.
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label) as HTMLButtonElement | undefined;
+  // The paginated list is the last section; the first is the todo list.
+  const allTodos = () => [...container.querySelectorAll('section')].at(-1)!;
+  const listed = () => allTodos().querySelectorAll('li').length;
+  let fallback = false;
+  const watching = (condition: () => boolean) => () => {
+    fallback ||= text().includes('Loading…');
+    return condition();
+  };
+  button('Load more')!.click();
+  await until(watching(() => listed() === 4), 'the second page');
+  snapshots.paged = allTodos().innerHTML;
+
+  // Another client renames a todo: a refetch shows it, keeping the list on screen meanwhile.
+  renameTodo('t2', 'Wire up urql, twice');
+  button('Refresh')!.click();
+  await until(watching(() => container.querySelector('section')!.textContent!.includes('Wire up urql, twice')), 'the refetched list');
+  snapshots.refreshed = container.innerHTML;
+  button('Refresh all')!.click();
+  await until(watching(() => allTodos().textContent!.includes('Wire up urql, twice')), 'the refetched pages');
+  snapshots.refreshedAll = allTodos().innerHTML;
+  snapshots.fallback = String(fallback);
 
   root.unmount();
   return snapshots;
