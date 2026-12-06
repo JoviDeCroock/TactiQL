@@ -58,6 +58,12 @@ export const codes = {
   executorNotCalled: 'NOGQL1010',
   missingArgument: 'NOGQL1011',
   unknownArgument: 'NOGQL1012',
+  computedKey: 'NOGQL1013',
+  responseKeyCollision: 'NOGQL1014',
+  guardNotHoistable: 'NOGQL1015',
+  structuralArguments: 'NOGQL1016',
+  structuralDepth: 'NOGQL1017',
+  callbackData: 'NOGQL1018',
   tooManyPassedThrough: 'NOGQL1040',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
@@ -189,16 +195,23 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1007: {
-    title: 'Cannot see what is passed to a fragment prop',
+    title: 'Cannot see what is passed to a fragment prop, or what reads it',
     explanation:
       'When a function takes schema data inside an object parameter, callers spread its fragment where they build that ' +
       'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
-      'are not added to the caller\'s query.',
+      'are not added to the caller\'s query. The same goes the other way: schema data handed to code the compiler cannot ' +
+      'see (a function without a body, a component held in a variable, a property of an object stored for later) is typed ' +
+      'with the full schema type, so whatever that code reads would not be fetched.',
     recipes: [
       {
         title: 'Pass an object literal at the call',
         before: 'const props = { todo };\nrenderItem(props);',
         after: 'renderItem({ todo });',
+      },
+      {
+        title: 'Pass only the values code out of sight needs',
+        before: 'declare function save(todo: Todo): void;\nsave(todo);',
+        after: 'declare function save(todo: { id: string; text: string }): void;\nsave({ id: todo.id, text: todo.text });',
       },
     ],
   },
@@ -281,6 +294,106 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Pass the prop after a spread attribute, so the spread cannot override it',
         before: '<Item todo={todo} first={1} {...rest} />',
         after: '<Item todo={todo} {...rest} first={1} />',
+      },
+    ],
+  },
+  NOGQL1013: {
+    title: 'Computed key on schema data does not name a field',
+    explanation:
+      'The compiler selects the field a read names. A computed key (`todo[key]`) works when the key is a literal or is ' +
+      'typed as a string literal or a union of them, and then every field it can be is selected. Any other key (a ' +
+      '`string`, a number) could read any field at runtime, and only the ones selected are in the response.',
+    recipes: [
+      {
+        title: 'Type the key as the field names it can be',
+        before: 'function cell(todo: Todo, key: string) {\n  return todo[key];\n}',
+        after: "function cell(todo: Todo, key: 'text' | 'done') {\n  return todo[key];\n}",
+      },
+      {
+        title: 'Or read the field by name',
+        before: 'return todo[column.key];',
+        after: "return column.key === 'text' ? todo.text : todo.done;",
+      },
+    ],
+  },
+  NOGQL1014: {
+    title: 'Two field reads get the same response key',
+    explanation:
+      'Each call of a field with arguments is aliased by a short hash of its arguments, so one selection can read the same ' +
+      'field with different arguments. When two different argument sets hash to the same alias, one response would ' +
+      'overwrite the other. This is rare and depends on the exact values.',
+    recipes: [
+      {
+        title: 'Read one of them from its own query, in a child component',
+        before: 'const a = todo.comments({ first: x });\nconst b = todo.comments({ first: y });',
+        after: 'const a = todo.comments({ first: x });\nreturn <OtherComments id={todo.id} first={y} />; // starts its own query',
+      },
+    ],
+  },
+  NOGQL1015: {
+    title: 'Query argument is guarded by something not known when the query starts',
+    explanation:
+      'A non-literal argument becomes a variable, computed where the query starts. An expression that is only safe under a ' +
+      'guard (`p.opts ? q.todos({ limit: p.opts.limit }) : []`) is evaluated under the same guard there. When the guard ' +
+      'itself is not known at that point (it reads query data, or a value computed later), the argument cannot be computed ' +
+      'safely. A required argument whose type has no placeholder value (an input object with custom scalars, say) cannot be ' +
+      'left empty when its guard does not hold either.',
+    recipes: [
+      {
+        title: 'Guard with values known before the query starts',
+        before: 'const q = startQuery();\nconst user = q.viewer;\nreturn user && q.todos({ owner: props.filter.owner });',
+        after: 'const q = startQuery();\nreturn props.filter && q.todos({ owner: props.filter.owner });',
+      },
+      {
+        title: 'Or pass the value to a child component that starts its own query',
+        before: 'return todo.done && q.related({ to: todo.id });',
+        after: 'return todo.done && <Related to={todo.id} />;',
+      },
+    ],
+  },
+  NOGQL1016: {
+    title: 'Field with arguments read as a plain property through a structural type',
+    explanation:
+      'Schema data passed where a structural type (`{ comments: Comment[] }`) is expected selects the fields that type ' +
+      'names. A field that takes arguments has no single value to select without them, so it cannot be read as a property.',
+    recipes: [
+      {
+        title: 'Call the field where the data is, and pass the result',
+        before: '<Comments todo={todo} />\n// function Comments(props: { todo: { comments: { body: string }[] } })',
+        after: '<Comments comments={todo.comments({ first: 10 })} />\n// function Comments(props: { comments: { body: string }[] })',
+      },
+    ],
+  },
+  NOGQL1017: {
+    title: 'Structural type nests deeper than the compiler follows',
+    explanation:
+      'Schema data passed where a structural type is expected selects every field the type names, level by level. A type ' +
+      'that nests very deep, or refers to itself, would select without end, so the compiler stops and reports it.',
+    recipes: [
+      {
+        title: 'Take the schema type itself, which becomes a fragment of what is read',
+        before: 'type Deep = { author: { todos: Deep[] } | null };\nfunction show(value: Deep) { ... }',
+        after: 'function show(value: Todo) { ... }',
+      },
+    ],
+  },
+  NOGQL1018: {
+    title: 'Callback or component passed by reference could get data from anywhere',
+    explanation:
+      'A function or component handed to another one (a render prop, a callback, a higher-order component) is called by ' +
+      'that code, with whatever data it chooses. The compiler can only tell which query the data comes from when the callee ' +
+      'is generic in it (`<T>(items: T[], render: (item: T) => ...)`) or a library function: then it can only pass on what ' +
+      'is given alongside. A project function that is not generic could pass data from anywhere.',
+    recipes: [
+      {
+        title: 'Make the callee generic in the data it passes on',
+        before: 'function List(props: { items: Todo[]; renderItem: (item: Todo) => JSX.Element })',
+        after: 'function List<T>(props: { items: T[]; renderItem: (item: T) => JSX.Element })',
+      },
+      {
+        title: 'Render the component where the data is, instead of wrapping it',
+        before: 'const Bordered = withBorder(TodoItem);\nreturn <Bordered todo={todo} />;',
+        after: 'return <Border><TodoItem todo={todo} /></Border>;',
       },
     ],
   },

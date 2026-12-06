@@ -727,6 +727,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(errors[1]!.message).toContain('Mutating assigns to it or changes it through an alias');
   });
 
+  it('gives a required fragment argument narrowed by an early exit a placeholder where it is missing', () => {
+    const early = operation('argEarlyExit.tsx', 'argEarlyExit_EarlyExitQuery', 'native');
+    expect(early.variables.map((variable) => `${variable.name}: ${variable.type} = ${variable.expr}`)).toEqual([
+      'opts: Boolean! = !!(p.opts)',
+      'size: Int! = p.opts?.size != null ? p.opts?.size : 0',
+    ]);
+  });
+
+  it('sends guarded arguments of fields read from a mutation result through the executor call', () => {
+    const { code, diagnostics } = compiler.transform(file('executors/guarded.ts'))!;
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain('"addTodo", { size: (p.opts ? p.opts.size : undefined) ?? undefined })');
+    // Undefined when the guard does not hold: the variable falls back to its placeholder default.
+    expect(code).toContain('mutation guarded_guardedResult_addTodoMutation($size: Int = 0)');
+  });
+
   it('evaluates bindings where the query starts without running into the guards around them', () => {
     const optional = operation('argBindings.tsx', 'argBindings_OptionalQuery', 'native');
     expect(optional.variables.map((variable) => variable.expr)).toEqual(['!!(props?.show)', '!!(props) ? props?.size : 0']);
@@ -1314,6 +1330,511 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(() => resolveConfig({ root, schema: 'schema.graphql', output: 'schema.graphql' })).toThrow(/"output" must be/);
   });
 
+  it('follows reassignments, computed keys, children, defaults and guards of hoisted values', () => {
+    expect(documents('review.tsx')).toMatchInlineSnapshot(`
+      "query review_ReassignedQuery {
+        todo_58c353e4: todo(id: "1") {
+          __typename
+          text
+        }
+        todo_6eb47651: todo(id: "2") {
+          __typename
+          text
+        }
+      }
+
+      query review_ComputedKeysQuery {
+        todo_8d3818bc: todo(id: "3") {
+          __typename
+          id
+          text
+        }
+        viewer {
+          __typename
+          name
+        }
+      }
+
+      query review_WithChildrenQuery {
+        todo_87252cf7: todo(id: "5") {
+          __typename
+          ...review_Child_children
+        }
+      }
+
+      fragment review_Child_children on Todo {
+        __typename
+        text
+      }
+
+      query review_DefaultsQuery {
+        todos {
+          __typename
+          ...review_row_t
+        }
+      }
+
+      fragment review_row_t on Todo {
+        __typename
+        done
+      }
+
+      query review_GuardedQuery($limit: Int, $id: ID = "", $opts: Boolean!, $id_2: Boolean!) {
+        todo_ddac779b: todo(id: $id) @include(if: $id_2) {
+          __typename
+          text
+        }
+        todos_10fafee0: todos(limit: $limit) @include(if: $opts) {
+          __typename
+          id
+        }
+      }
+
+      query review_EarlyExitQuery($id: ID = "", $user: Boolean!) {
+        todo_ddac779b: todo(id: $id) @include(if: $user) {
+          __typename
+          text
+        }
+      }
+      "
+    `);
+    const { code } = compiler.transform(file('review.tsx'))!;
+    expect(code).toContain('limit: p.opts ? p.opts.limit : undefined');
+    // A required variable that may be missing falls back to a placeholder; the field is skipped then.
+    expect(code).toContain('{ id: (p.user ? p.user.id : undefined) ?? undefined, user: !!(p.user) }');
+  });
+
+  it('reports colliding fragment names and response keys, unknown keys and guards it cannot hoist', () => {
+    const { diagnostics } = compiler.transform(file('reviewErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '13:45 NOGQL1014',
+      '19:10 NOGQL1013',
+      '25:45 NOGQL1015',
+      '8:28 NOGQL2001',
+    ]);
+    const [collision, key, guard, name] = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(collision).toContain('todos(limit: 67493) and todos(limit: 48275) get the same response key "todos_02babecf"');
+    expect(key).toContain('the key "props.key as any" is not a string literal');
+    expect(guard).toContain('"p.opts.limit" is only safe to evaluate when "ready && p.opts" holds');
+    expect(name).toContain('Two different fragments are named "Row_t"');
+  });
+
+  it('selects what structurally typed places can read, and follows copies and object literals', () => {
+    expect(documents('sinks.tsx')).toMatchInlineSnapshot(`
+      "query sinks_StructuralQuery {
+        todo_58c353e4: todo(id: "1") {
+          __typename
+          author {
+            __typename
+            name
+          }
+        }
+      }
+
+      query sinks_NestedQuery {
+        todo_6eb47651: todo(id: "2") {
+          __typename
+          author {
+            __typename
+            id
+          }
+        }
+        todos_75e19de9: todos(limit: 2) {
+          __typename
+          author {
+            __typename
+            name
+          }
+          text
+        }
+      }
+
+      query sinks_LooseQuery {
+        todos_63f06fd0: todos(limit: 3) {
+          __typename
+          done
+        }
+      }
+
+      query sinks_CopiesQuery {
+        todo_d98459e2: todo(id: "4") {
+          __typename
+          author {
+            __typename
+            id
+            name
+          }
+          comments_cfae54d3: comments(first: 1) {
+            __typename
+          }
+          done
+          id
+          text
+        }
+      }
+
+      query sinks_WrappedQuery {
+        todo_87252cf7: todo(id: "5") {
+          __typename
+          ...sinks_Wrapper_todo
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+
+      fragment sinks_Wrapper_todo on Todo {
+        __typename
+        ...TodoItem_todo
+      }
+      "
+    `);
+  });
+
+  it('reports schema data handed to places whose reads it cannot see', () => {
+    const { diagnostics } = compiler.transform(file('sinkErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "9:18 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "save" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.",
+          "16:19 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "C" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.",
+          "22:24 NOGQL1007: Cannot see what "props.extra" passes as "todo" here, so the fields read from it cannot be added to the query. Pass "todo" explicitly after the spread.",
+          "39:27 NOGQL1016: "todo" is passed where "comments" is read as a plain property, but comments takes arguments. Call comments({ ... }) here and pass the result instead.",
+          "39:42 NOGQL1017: The type "todo" is passed as nests deeper than the compiler follows (it may be recursive). Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.",
+          "38:17 NOGQL1007: Cannot see what reads the Todo data assigned here: "holder.todo" is a property, and reads of a property cannot be followed back to what is assigned to it. Keep the id instead (in state, a ref or a store) and look the object up in the current query data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow.",
+        ]
+      `);
+  });
+
+  it('follows every value a binding is assigned', () => {
+    expect(documents('bindings.tsx')).toMatchInlineSnapshot(`
+      "query bindings_ReboundQuery {
+        todo_8e20505a: todo(id: "9") {
+          __typename
+          done
+        }
+        todo_ccff14e6: todo(id: "10") {
+          __typename
+          author {
+            __typename
+            name
+          }
+        }
+        todo_deeb53a8: todo(id: "11") {
+          __typename
+          author {
+            __typename
+            name
+          }
+        }
+        todos_75e19de9: todos(limit: 2) {
+          __typename
+          id
+        }
+        todos_e398fa63: todos(limit: 1) {
+          __typename
+          text
+        }
+      }
+      "
+    `);
+  });
+
+  it('reports assignments it cannot follow, and does not hoist bindings that change', () => {
+    const { diagnostics } = compiler.transform(file('bindingErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '9:10 NOGQL1001',
+      '21:21 NOGQL1004',
+      '21:55 NOGQL1004',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"todo" is assigned at line 8 in a way the compiler cannot follow');
+    expect(diagnostics[1]!.message).toContain('bindings that are never assigned again ("limit" is;');
+  });
+
+  it('reads what project functions return from the data callers pass, and callbacks of generic callees', () => {
+    expect(documents('returns.tsx')).toMatchInlineSnapshot(`
+      "query returns_AuthorNameQuery {
+        todo_58c353e4: todo(id: "1") {
+          __typename
+          author {
+            __typename
+            name
+          }
+          comments_f42f3e5c: comments(first: 2) {
+            __typename
+            body
+          }
+          ...helpers_authorOf_todo
+          ...helpers_firstComments_todo
+        }
+      }
+
+      fragment helpers_authorOf_todo on Todo {
+        __typename
+        author {
+          __typename
+        }
+      }
+
+      fragment helpers_firstComments_todo on Todo {
+        __typename
+        comments_f42f3e5c: comments(first: 2) {
+          __typename
+        }
+      }
+
+      query returns_DashboardQuery {
+        todos_c05b16f7: todos(limit: 5) {
+          __typename
+          text
+          ...helpers_useData_todos
+        }
+        viewer {
+          __typename
+          name
+          ...helpers_useData_viewer
+        }
+      }
+
+      fragment helpers_useData_todos on Todo {
+        __typename
+      }
+
+      fragment helpers_useData_viewer on User {
+        __typename
+      }
+
+      query returns_RenderedQuery {
+        todos_75e19de9: todos(limit: 2) {
+          __typename
+          done
+          id
+          text
+          ...TodoItem_todo
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+      "
+    `);
+  });
+
+  it('reports callbacks and functions that may get or return data from anywhere', () => {
+    const { diagnostics } = compiler.transform(file('returnErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "22:23 NOGQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, so it may call this function with such data from anywhere. Make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead.",
+          "26:22 NOGQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
+          "46:14 NOGQL1001: Cannot tell where "picked" comes from: the code of "props.pick" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "46:41 NOGQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "12:54 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "props.render" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.",
+          "25:36 NOGQL1018: Cannot tell which query the data in "todo" comes from: "Rows" declares "todo" as Todo, so it may call this function with such data from anywhere. Make "Rows" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead.",
+          "35:36 NOGQL1018: Nothing passed to "withBorder" alongside "TodoItem" carries the Todo data it reads, so the compiler cannot tell which query to add its fields to. Render "TodoItem" where the data is passed to it (<TodoItem todo={...} />) instead of wrapping it, or pass the data to the same call.",
+          "45:29 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "props.pick" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.",
+        ]
+      `);
+  });
+
+  it('adds what callers read of a hook\'s own query data to that query, through consumer fragments', () => {
+    expect(documents('hooks/useTodos.ts')).toMatchInlineSnapshot(`
+      "query useTodosQuery($limit: Int) {
+        todos_10fafee0: todos(limit: $limit) {
+          __typename
+          ...callers_TodoCount_useAliased
+          ...callers_TodoCount_useTodos
+          ...callers_TodoCount_useTodos_2
+          ...hookErrors_Indirect_useTodos
+          ...useTodos_useOpen_useTodos
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+
+      fragment callers_TodoCount_useAliased on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        text
+      }
+
+      fragment callers_TodoCount_useOpen on Todo {
+        __typename
+        text
+      }
+
+      fragment callers_TodoCount_useTodos on Todo {
+        __typename
+        done
+      }
+
+      fragment callers_TodoCount_useTodos_2 on Todo {
+        __typename
+        ...TodoItem_todo
+      }
+
+      fragment hookErrors_Indirect_useTodos on Todo {
+        __typename
+        comments {
+          __typename
+        }
+      }
+
+      fragment useTodos_useOpen_useTodos on Todo {
+        __typename
+        done
+        ...callers_TodoCount_useOpen
+      }
+
+      query useTodos_useViewerQuery {
+        viewer {
+          __typename
+          ...callers_TodoCount_useViewer
+        }
+      }
+
+      fragment callers_TodoCount_useViewer on User {
+        __typename
+        id
+      }
+
+      query useTodos_useDashboardQuery {
+        todos_63f06fd0: todos(limit: 3) {
+          __typename
+          ...callers_TodoCount_useDashboard_todos
+        }
+        viewer {
+          __typename
+          ...callers_TodoCount_useDashboard_viewer
+        }
+      }
+
+      fragment callers_TodoCount_useDashboard_todos on Todo {
+        __typename
+        id
+      }
+
+      fragment callers_TodoCount_useDashboard_viewer on User {
+        __typename
+        name
+      }
+      "
+    `);
+    const { dependencies } = compiler.transform(file('hooks/useTodos.ts'))!;
+    expect(dependencies.map((dependency) => dependency.slice(root.length))).toEqual([
+      '/src/TodoItem.tsx',
+      '/src/hooks/callers.tsx',
+      '/src/hooks/hookErrors.tsx',
+    ]);
+    expect(compiler.dependentsOf(file('hooks/callers.tsx'))).toEqual([file('hooks/useTodos.ts')]);
+    expect(compiler.transform(file('hooks/callers.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('reports hook data read through indirect calls, and dynamic arguments in consumer fragments', () => {
+    const { diagnostics } = compiler.transform(file('hooks/hookErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "7:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls that name it directly (useTodos(...)) get their reads added to that query. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "7:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result.",
+        ]
+      `);
+  });
+
+  it('recompiles a hook when a module starts calling it', () => {
+    const later = file('hooks/later.tsx');
+    const original = readFileSync(later, 'utf8');
+    expect(compiler.dependentsOf(later)).toEqual([]);
+    expect(compiler.transform(file('hooks/useTodos.ts'))!.dependencies).not.toContain(later);
+    try {
+      compiler.update({
+        overlay: { [later]: "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.name;\n}\n" },
+      });
+      // What a watcher asks when the caller changes: the hook's module has to be recompiled.
+      expect(compiler.dependentsOf(later)).toEqual([file('hooks/useTodos.ts')]);
+      const hook = compiler.transform(file('hooks/useTodos.ts'))!;
+      expect(hook.dependencies).toContain(later);
+      expect(hook.operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!.document).toContain(
+        'fragment later_Later_useViewer on User {\n  __typename\n  name\n}',
+      );
+    } finally {
+      compiler.update({ overlay: { [later]: original } });
+    }
+    expect(compiler.transform(file('hooks/useTodos.ts'))!.dependencies).not.toContain(later);
+  });
+
+  it('does not trace values kept across renders, and says how to keep a selection instead', () => {
+    const { diagnostics } = compiler.transform(file('state.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '16:11 NOGQL1001',
+      '16:27 NOGQL1001',
+      '16:47 NOGQL1001',
+      '16:66 NOGQL1001',
+    ]);
+    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Cannot tell where "selected" comes from: "useState" keeps its value across renders, so it may hold data of a query that has changed since. Keep the id instead (in state, a ref or a store) and look the object up in the current data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to."`);
+    expect(diagnostics.map((diagnostic) => /"(use\w+)" keeps its value across renders/.exec(diagnostic.message)?.[1])).toEqual([
+      'useState',
+      'useRef',
+      'useContext',
+      'useStore',
+    ]);
+    // The recipe: keep the id, look the object up in the current data.
+    expect(documents('byId.tsx')).toMatchInlineSnapshot(`
+      "query byId_ByIdQuery {
+        todos {
+          __typename
+          author {
+            __typename
+            name
+          }
+          id
+          text
+        }
+      }
+      "
+    `);
+  });
+
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
@@ -1347,12 +1868,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argDefaults_GuardDefaultQuery',
       'argDefaults_GuardForwardQuery',
       'argDefaults_ValueDefaultQuery',
+      'argEarlyExit_EarlyExitQuery',
       'argErrors_ConflictQuery',
       'argErrors_MissingSizeQuery',
       'argErrors_RowSizeQuery',
       'argErrors_SpreadAfterQuery',
       'argFanout_FanOutQuery',
       'basic_ComponentQuery',
+      'bindingErrors_ChangingQuery',
+      'bindingErrors_UnfollowedQuery',
+      'bindings_ReboundQuery',
+      'byId_ByIdQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
       'directive_viewerNameQuery',
@@ -1364,16 +1890,44 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'mutations_save_addTodoMutation',
       'nestedQuery',
       'nestedQuery2',
+      'returnErrors_NotGenericQuery',
+      'returnErrors_OutOfSightQuery',
+      'returns_AuthorNameQuery',
+      'returns_DashboardQuery',
+      'returns_RenderedQuery',
+      'reviewErrors_AnyKeyQuery',
+      'reviewErrors_BothRowsQuery',
+      'reviewErrors_CollideQuery',
+      'reviewErrors_LateGuardQuery',
+      'review_ComputedKeysQuery',
+      'review_DefaultsQuery',
+      'review_EarlyExitQuery',
+      'review_GuardedQuery',
+      'review_ReassignedQuery',
+      'review_WithChildrenQuery',
       'shapes_avatarQuery',
       'shapes_todoCountQuery',
+      'sinkErrors_DynamicQuery',
+      'sinkErrors_HiddenQuery',
+      'sinkErrors_NoBodyQuery',
+      'sinkErrors_ShapesQuery',
+      'sinks_CopiesQuery',
+      'sinks_LooseQuery',
+      'sinks_NestedQuery',
+      'sinks_StructuralQuery',
+      'sinks_WrappedQuery',
+      'state_StoredQuery',
       'subscriptions_Feed_tickSubscription',
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
       'subscriptions_Feed_todoAddedSubscription3',
+      'useTodosQuery',
+      'useTodos_useDashboardQuery',
+      'useTodos_useViewerQuery',
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([42, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([75, 5, 4]);
   });
 });
 

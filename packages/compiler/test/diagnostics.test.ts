@@ -52,7 +52,7 @@ describe('diagnostics', () => {
     const [diagnostic] = compiler.transform(file('errors.ts'))!.diagnostics;
     const text = formatDiagnostic(diagnostic!, { cwd: root, color: false });
     expect(text.split('\n').slice(0, 4).join('\n')).toMatchInlineSnapshot(`
-      "src/errors.ts:7:10 - error NOGQL1001: Cannot tell where "todo" comes from. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
+      "src/errors.ts:7:10 - error NOGQL1001: Cannot tell where "todo" comes from: the code of "loadTodo" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
         |
       7 |   return todo.text;
         |          ^^^^"

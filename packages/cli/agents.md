@@ -34,6 +34,17 @@ write: a compiler reads the TypeScript and writes the queries from what the code
   after any `{...spread}`, and the same values where it is rendered twice (NOGQL1011, NOGQL1012, NOGQL2005).
 - Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010).
 - A component cannot render itself with schema data (NOGQL2002).
+- Computed keys on schema data must be typed as field names: `key: 'text' | 'done'` (NOGQL1013).
+- A query argument under a guard is computed under that guard where the query starts:
+  the guard must be known then too, not query data (NOGQL1015).
+- Do not hand schema data to code the compiler cannot see (a function without a body,
+  a component in a variable): pass only the values it needs (NOGQL1007). A structural
+  type selects what it names; it cannot name fields with arguments (NOGQL1016) or nest
+  without end (NOGQL1017).
+- Render props, callbacks and higher-order components: the callee must be generic in
+  the data it passes on (`<T>`), or render the component where the data is (NOGQL1018).
+- `useState`, `useRef`, context and stores are not traced: keep an id there and look the
+  object up in the current data (`todos.find((todo) => todo.id === selectedId)`).
 
 ## Workflow
 

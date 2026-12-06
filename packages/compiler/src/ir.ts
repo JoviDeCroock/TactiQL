@@ -138,7 +138,11 @@ export type PassedValue =
       readonly expr: string;
       readonly hint: string | undefined;
       readonly timely: boolean;
-      /** The guards on the way to the call that can be hoisted too, as one condition. */
+      /**
+       * The guards on the way to the call that can be hoisted too, as one condition;
+       * or, without such guards, that a value which may be missing by its declared
+       * type is there.
+       */
       readonly when: string | undefined;
       /** Some guard on the way to the call cannot be hoisted and may be about this value. */
       readonly unsure: boolean;

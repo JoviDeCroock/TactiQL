@@ -102,7 +102,9 @@ returns the `Query` type. The compiler then follows every read:
    spreads the fragment where the data came from. Queries are linked across modules.
 3. **Fields with arguments are methods with an object literal**: `todo.comments({ first: 2 })`.
    Literals are inlined; anything else becomes a variable whose expression moves into
-   the `startQuery()` call, so it must be computable when the query starts.
+   the `startQuery()` call, so it must be computable when the query starts. An argument
+   written under a guard (`p.opts ? q.todos({ limit: p.opts.limit }) : []`, or after an
+   early `return`) is computed under the same guard there.
 4. **Conditional reads** behind `if`, `&&`, `||` or `?:` get `@include` when the guard
    can be decided as the query starts, and are fetched regardless when it cannot.
 5. **Narrowing by `__typename`** becomes `... on Type`; the checker says which types
@@ -143,6 +145,38 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
 
 To run a compiled operation outside a component (preloading, scripts), pass its
 artifact to `fetchQuery(client, artifact, variables)` from `@nogql/runtime`.
+
+## Data flows the compiler follows
+
+Schema data can move through your code; the compiler follows it back to the query that fetches it:
+
+- **Reassignments and destructuring:** `let todo = a; todo = b` selects on both. A variable that changes after the query starts can't be used as a query argument.
+- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
+- **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names.
+- **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. A function returning an object (`const { todos } = useData(props)`) works per property.
+- **Custom hooks with their own query:**
+
+  ```ts
+  export function useTodos(limit: number) {
+    return startQuery().todos({ limit });
+  }
+  // elsewhere
+  const todos = useTodos(10);
+  todos.filter((todo) => todo.done);
+  ```
+
+  Each direct call of `useTodos` gets a fragment (`TodoCount_useTodos`) that `useTodos`' query spreads, so the fields callers read are fetched by the hook. Call hooks by name: a hook stored in a variable and called later can't be tracked. Field arguments inside such reads must be constants; move dynamic ones into the hook.
+- **Render props and callbacks:** `<List items={todos} renderItem={(todo) => <Row todo={todo} />} />` works when `List` is generic in the item type (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or comes from a library. A non-generic callee could call the function with any data, so that is an error (NOGQL1018). The same goes for higher-order components: render the component where the data is passed to it.
+- **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
+
+### State, refs, context and stores
+
+Values that live across renders (`useState`, `useRef`, `useContext`, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id instead and look the object up in the current data:
+
+```ts
+const [selectedId, setSelectedId] = useState<string>();
+const selected = todos.find((todo) => todo.id === selectedId);
+```
 
 ## Mutations and subscriptions
 
@@ -349,12 +383,18 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()`, or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
 | NOGQL1006 | Fragment function has no name | Name the function (reserved: today an anonymous function's reads are NOGQL1001) |
-| NOGQL1007 | Cannot see what is passed to a fragment prop (warning) | Pass an object literal at the call |
+| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass an object literal at the call; hand code out of sight only the values it needs |
 | NOGQL1008 | No GraphQL type for a parameter | Type it with a schema union or interface, or split it |
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
 | NOGQL1011 | Required fragment argument is not passed | Pass the prop, or give it a literal default |
 | NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}` |
+| NOGQL1013 | Computed key on schema data does not name a field | Type the key as the field names it can be (`'text' \| 'done'`), or read the field by name |
+| NOGQL1014 | Two field reads get the same response key | Read one of them from its own query, in a child component |
+| NOGQL1015 | Query argument is guarded by something not known when the query starts | Guard it with values known before `startQuery()`, or pass the value to a child that starts its own query |
+| NOGQL1016 | Field with arguments read as a plain property through a structural type | Call the field where the data is and pass the result |
+| NOGQL1017 | Structural type nests deeper than the compiler follows | Take the schema type itself, or use a type that stops nesting |
+| NOGQL1018 | Callback or component passed by reference could get data from anywhere | Make the callee generic in the data (`<T>`), or render the component where the data is |
 | NOGQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
 | NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
 | NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
@@ -371,8 +411,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 - **Pagination**: no connection helpers or `fetchMore`; page by changing arguments.
 - **Refetching** a query on demand (beyond what urql's cache invalidation does).
 - **Optimistic updates** for mutations.
-- **Data returned from a function to its caller**, such as a custom hook that returns
-  query data, and render props. Both are reported as compile errors today.
+- **Hooks called through a variable**: data a custom hook returns from its own query
+  only reaches call sites that name the hook (see [Data flows](#data-flows-the-compiler-follows)).
 
 ## Packages
 

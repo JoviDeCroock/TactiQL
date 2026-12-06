@@ -96,8 +96,10 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       }
 
       // A fragment change alters the query text embedded in the modules that spread it.
-      const affected = dependents.get(file);
-      if (!affected?.size) return;
+      // Reads of data a called hook returns land in that hook's query, even when this
+      // module just started calling it and is not one of its dependencies yet.
+      const affected = new Set([...(dependents.get(file) ?? []), ...(SOURCE.test(file) && !file.includes('/node_modules/') ? compiler.dependentsOf(file) : [])]);
+      if (!affected.size) return;
       const modules = new Set<EnvironmentModuleNode>(this.environment.moduleGraph.getModulesByFile(file));
       for (const dependent of affected) {
         for (const module of this.environment.moduleGraph.getModulesByFile(dependent) ?? []) modules.add(module);

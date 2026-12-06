@@ -50,7 +50,7 @@ import {
   type SpreadNode,
   type VariableDef,
 } from './ir.ts';
-import { literalToValue, truthy } from './literal.ts';
+import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments, printFragment, printOperation, printValue } from './print.ts';
 
 export type FragmentArgumentsMode = 'inline' | 'native';
@@ -209,38 +209,6 @@ interface Specialization {
   readonly signature: string;
   readonly fragment: FragmentIR;
   readonly uses: { set: SelectionSet; node: SpreadNode }[];
-}
-
-/**
- * JavaScript source for some valid value of an input type, for a variable whose value
- * does not matter; undefined for a custom scalar, whose valid values are not known.
- */
-function placeholderOf(type: GraphQLInputType, depth = 0): string | undefined {
-  if (depth > 8) return undefined;
-  const inner = getNullableType(type) as GraphQLInputType;
-  if (isListType(inner)) return '[]';
-  if (isEnumType(inner)) return JSON.stringify(inner.getValues()[0]?.name);
-  if (isInputObjectType(inner)) {
-    const fields: string[] = [];
-    for (const field of Object.values(inner.getFields())) {
-      if (!isNonNullType(field.type) || field.defaultValue !== undefined) continue;
-      const value = placeholderOf(field.type, depth + 1);
-      if (value === undefined) return undefined;
-      fields.push(`${JSON.stringify(field.name)}: ${value}`);
-    }
-    return `{ ${fields.join(', ')} }`;
-  }
-  switch ((inner as { name: string }).name) {
-    case 'Int':
-    case 'Float':
-      return '0';
-    case 'String':
-    case 'ID':
-      return '""';
-    case 'Boolean':
-      return 'false';
-  }
-  return undefined;
 }
 
 const isRecord = (value: JsLiteral | undefined): value is { readonly [key: string]: JsLiteral } =>
@@ -600,7 +568,7 @@ class OperationLink {
     if (!this.problems.has(id)) this.problems.set(id, related ? { code, message, at, related } : { code, message, at });
   }
 
-  private resolve(spread: SpreadNode, stack: readonly string[]): FragmentIR | undefined {
+  private resolve(spread: SpreadNode, stack: readonly string[], root: RootIR): FragmentIR | undefined {
     if (stack.includes(spread.name)) {
       this.problem(codes.fragmentCycle,
         `Fragments cannot be recursive, but ${[...stack, spread.name].join(' → ')} spreads itself. Recursive components need a query per level.`);
@@ -614,7 +582,9 @@ class OperationLink {
     const existing = this.fragments.get(spread.name);
     if (existing && existing !== fragment) {
       this.problem(codes.duplicateName,
-        `Two different fragments are named "${spread.name}" (${existing.file} and ${fragment.file}). Rename one of the functions or modules.`);
+        `Two different fragments are named "${spread.name}" (${existing.file} and ${fragment.file}), and this query uses both. ` +
+        'Rename one of the functions or modules.',
+        { file: root.file, start: spread.start, end: spread.end });
       return undefined;
     }
     this.fragments.set(spread.name, fragment);
@@ -712,7 +682,8 @@ class OperationLink {
         // Where the call is not reached the value does not matter, but a field that
         // needs one still needs a valid one: the hoisted guards pick a placeholder.
         if (arg.type.endsWith('!') && !arg.default && (passed.when || passed.unsure)) {
-          const placeholder = placeholderOf(this.linker.inputType(arg.type));
+          const value = placeholderFor(this.linker.inputType(arg.type));
+          const placeholder = value === undefined ? undefined : JSON.stringify(value);
           if (passed.unsure || placeholder === undefined) {
             this.problem(codes.unknownArgument,
               `"${prop}" of ${child.name} is a required field argument, but the call passing it only runs behind a condition the query ` +
@@ -807,7 +778,7 @@ class OperationLink {
 
     const seen = new Map<string, { values: string; spread: SpreadNode }>();
     for (const spread of bySite(set)) {
-      const child = this.resolve(spread, stack);
+      const child = this.resolve(spread, stack, root);
       if (!child) continue;
       const args = this.linker.argumentsOf(child);
       const bindings = this.bindingsOf(spread, child, root);
@@ -945,7 +916,7 @@ class OperationLink {
     for (const [type, inner] of set.inline) out.inline.set(type, this.native(inner, root, stack));
 
     for (const spread of bySite(set)) {
-      const child = this.resolve(spread, stack);
+      const child = this.resolve(spread, stack, root);
       if (!child) continue;
       const bindings = this.bindingsOf(spread, child, root);
       const args: Argument[] = [];

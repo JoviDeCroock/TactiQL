@@ -18,6 +18,7 @@ export class SchemaModel {
   readonly mutationType: string | undefined;
   readonly subscriptionType: string | undefined;
   private possible = new Map<string, readonly string[]>();
+  private names: Set<string> | undefined;
 
   constructor(schema: GraphQLSchema) {
     this.schema = schema;
@@ -67,6 +68,17 @@ export class SchemaModel {
     const type = this.type(typeName);
     if (type && (isObjectType(type) || isInterfaceType(type))) return type.getFields()[fieldName];
     return undefined;
+  }
+
+  /** Whether any object or interface type has a field of this name; a cheap filter. */
+  isFieldName(name: string): boolean {
+    if (!this.names) {
+      this.names = new Set(['__typename']);
+      for (const type of Object.values(this.schema.getTypeMap())) {
+        if (isObjectType(type) || isInterfaceType(type)) for (const field of Object.keys(type.getFields())) this.names.add(field);
+      }
+    }
+    return this.names.has(name);
   }
 
   /** Name of the composite type a field returns, if it returns one. */
