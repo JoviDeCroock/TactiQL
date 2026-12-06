@@ -102,6 +102,20 @@ export class TypeFacts {
   }
 
   /**
+   * Whether every value of this type is a schema object (or null/undefined): an object
+   * type, or a union of them. Then its properties are typed as the schema says.
+   */
+  onlyObjects(type: Sync.Type): boolean {
+    const { TypeFlags } = this.backend.sync;
+    if (type.flags & TypeFlags.Union) {
+      const members = (type as Sync.UnionOrIntersectionType).getTypes();
+      return members.some((member) => !!this.objectName(member)) &&
+        members.every((member) => !!this.objectName(member) || !!(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
+    }
+    return !!this.objectName(type);
+  }
+
+  /**
    * Schema object typenames a value of this type can hold on to: the type itself, or
    * what it wraps (arrays, tuples, promises and other generic containers).
    */

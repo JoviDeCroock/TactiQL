@@ -122,3 +122,15 @@ export function TemplateSpan() {
   const todo = startQuery().todo({ id: '1' })!;
   return `${todo.id}`;
 }
+
+export function NumericIndex() {
+  const v = { 1: startQuery().todo({ id: '1' })! };
+  const x: Record<number, Text> = v;
+  return x[1];
+}
+
+export function PatternIndex() {
+  const v = { 'item-1': startQuery().todo({ id: '1' })! };
+  const x: { [key: `item-${number}`]: Text } = v;
+  return x['item-1'];
+}

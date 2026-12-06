@@ -26,3 +26,13 @@ export function DeclaredFactory() {
   const q = startQuery();
   return pick(q.todo({ id: '1' })!, make).text;
 }
+
+async function passAsync<T>(make: () => Promise<T>) {
+  return await make();
+}
+
+// What an awaited callback returns is read from the result.
+export async function AsyncFactory() {
+  const q = startQuery();
+  return (await passAsync(async () => q.todo({ id: '2' })!)).text;
+}

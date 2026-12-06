@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import MagicString, { type SourceMap } from 'magic-string';
-import { ModuleAnalysis, type AnalysisHost, type Consumer, type Entry, type FnNode, type Returned } from './analyze.ts';
+import { ModuleAnalysis, type AnalysisHost, type Consumer, type Entry, type FnNode, type ParameterWrite, type Returned } from './analyze.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
@@ -35,7 +35,10 @@ export interface LinkedOperation {
   dependencies: readonly string[];
   /** Every object type the response can contain: urql's `additionalTypenames`. */
   typenames: readonly string[];
-  /** The fragments the document is built from (before specialization), and their modules. */
+  /**
+   * The fragments the document is built from (before specialization), and their modules:
+   * spread ones, and what callers read of a hook's data, which is merged into its selection.
+   */
   fragments: readonly { name: string; file: string }[];
   diagnostics: readonly Diagnostic[];
 }
@@ -238,6 +241,10 @@ export class Compiler implements AnalysisHost {
 
   summaryFor(fn: FnNode): readonly Returned[] {
     return this.analysisOf(fn.getSourceFile().fileName)?.summaryOf(fn) ?? [];
+  }
+
+  parameterWritesFor(fn: FnNode): readonly ParameterWrite[] {
+    return this.analysisOf(fn.getSourceFile().fileName)?.parameterWrites(fn) ?? [];
   }
 
   consumersOf(fn: FnNode): readonly Consumer[] {

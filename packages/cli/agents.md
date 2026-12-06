@@ -15,8 +15,8 @@ write: a compiler reads the TypeScript and writes the queries from what the code
 4. A parameter typed structurally (`{ author }: { author: { name: string } }`) accepts schema
    data and plain objects. It selects exactly the fields its type names, where data is passed.
 5. A function (a hook) may start a query and return its data. The hook owns the query: one
-   operation, named after the hook. What each caller reads from the result becomes a
-   fragment owned by the caller, spread into the hook's query.
+   operation, named after the hook. What each caller reads from the result is merged into
+   the hook's query (`nogql print` and `nogql why` name the caller it came from).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })`
    call site is its own operation; what you read from the awaited result is what it selects.
 7. Arguments that are not literals become variables, computed where the query starts.
@@ -36,6 +36,11 @@ Not allowed: function calls (`Number(x)`: convert where the value is made), quer
 bindings reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
+
+Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again
+where the query starts: keep them stable and free of effects until the read (no changing
+getters, no proxies). Library calls are assumed not to change their arguments. An argument
+that can throw (`a / b` on bigints, `key in obj`) must be guarded by values known at the start.
 
 ## Patterns
 
@@ -68,9 +73,8 @@ export function TodoRow({ todo }: { todo: Todo }) {
 
 ```graphql
 query useOpenTodosQuery($limit: Int) {
-  todos_27b4e5cb: todos(limit: $limit, status: OPEN) { id ...OpenTodos_useOpenTodos }
+  todos_27b4e5cb: todos(limit: $limit, status: OPEN) { id ...TodoRow_todo }
 }
-fragment OpenTodos_useOpenTodos on Todo { id ...TodoRow_todo }
 fragment TodoRow_todo on Todo { id text }
 ```
 
@@ -164,6 +168,7 @@ the result (`const { status } = await mutation.toggleTodo({ id })`) so they are 
    goes. `nogql why <file>:<line>:<column>` explains one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not
    see: find the cast or `any` around it and type the value with the generated types.
+   `DataCloneError` in development: pass `unguarded(data)` (`@nogql/runtime`) to `structuredClone`.
 
 ## Commands
 
@@ -173,7 +178,7 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 ```
 check [files...]           operations: [{ name, kind, id, file }]
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
-                             fragments: [{ name, file, function, readsFrom? }] }], fragments: [{ name, on, file, document }]
+                             fragments: [{ name, file, function, readsFrom? }] }], fragments: [{ name, on, file, document, mergedInto? }]
 why <file>:<line>[:<col>]  kind, read: { field, text, range }, landings: [{ root, on, field, key, path, structural? }],
                            operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?
                            (without <col>: file, line, reads: [{ line, column, kind, ... }])

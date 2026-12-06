@@ -89,6 +89,8 @@ export interface AnalysisHost {
   summaryFor(fn: FnNode): readonly Returned[];
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
   consumersOf(fn: FnNode): readonly Consumer[];
+  /** What a function declared anywhere in the project changes in the objects passed to it. */
+  parameterWritesFor(fn: FnNode): readonly ParameterWrite[];
 }
 
 /** A direct call of a function that returns data of its own query, in another module or this one. */
@@ -171,6 +173,48 @@ type Write =
   | { kind: 'opaque'; node: Ast.Node }
   /** Arithmetic, `++`, `for (key in ...)`: no schema data, but the binding changes. */
   | { kind: 'other'; node: Ast.Node };
+
+/**
+ * Where a value lives: a binding, by its declaration, and the properties below it
+ * (`p.opts.n` is `p`, then `opts`, `n`).
+ */
+interface Place {
+  /** The declaration's identity: its file and position. */
+  root: string;
+  declaration: Ast.Node;
+  path: readonly string[];
+}
+
+/** Code that changes a place: `undefined` where it may happen anywhere (through an alias). */
+interface WriteSite {
+  at: Ast.Node | undefined;
+  /** Assigns the binding itself (`x = ...`), which changes no object. */
+  binding: boolean;
+}
+
+/** The places code changes, by root, then by path: `exact` at the path, `under` at or below it. */
+type WriteSites = Map<string, { exact: Map<string, WriteSite[]>; under: Map<string, WriteSite[]>; paths: Map<string, readonly string[]> }>;
+
+/** A path under a parameter that a function changes in the object it is passed; `[]`: any property. */
+export interface ParameterWrite {
+  readonly index: number;
+  readonly path: readonly string[];
+}
+
+/** Paths are cut here: a write to a prefix covers whatever is below it. */
+const MAX_PLACE_DEPTH = 6;
+/** Calls that change their first argument. */
+const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
+const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
+/** Array methods that change the array they are called on. */
+const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
+
+/** A guard hoisted to where the query starts: `x` (positive), `!x`, or `x == null` (nullish, for `x ?? ...`). */
+interface HoistedGuard {
+  expression: Ast.Node;
+  positive: boolean;
+  nullish?: true;
+}
 
 interface OperationMeta {
   call: Ast.CallExpression;
@@ -425,7 +469,11 @@ export class ModuleAnalysis {
   private holding = new Map<number, boolean>();
   private setIds = new Map<SelectionSet, number>();
   private selectedExpected = new Set<string>();
-  private assignments = new Map<string, { found: Set<string>; sites: Map<string, (Ast.Node | undefined)[]> }>();
+  private assignments = new Map<string, WriteSites>();
+  /** Places each call changes in its arguments, by call. */
+  private changes = new Map<string, readonly { place: Place }[]>();
+  private parameterChanges = new Map<string, readonly ParameterWrite[]>();
+  private changing = new Set<string>();
   private provenance = new Map<string, ReadProvenance>();
   /** Fields selected for structural types this module passes schema data to, for `why`. */
   readonly structural: StructuralSelection[] = [];
@@ -477,6 +525,83 @@ export class ModuleAnalysis {
     if (!missing.length) return;
     const types = this.checker.getTypeAtLocation(missing);
     missing.forEach((node, index) => this.types.set(keyOf(node), types[index]!));
+  }
+
+  /**
+   * Whether a value can only be a primitive, as far as its syntax and the receiver types
+   * already fetched tell: literals, built-in scalar and enum fields read off schema
+   * objects (`todo.text`, `user.avatar({ size: 24 })`), and arrays, conditionals and
+   * operators over them. Such a value holds no schema data, so the checker is not asked
+   * for its type: a request re-checks the whole expression, control flow included, and
+   * on long expressions (`[q.viewer?.name, q.viewer?.name, ...]`) that is where most of
+   * the time goes.
+   */
+  private primitiveOnly(expression: Ast.Node, depth = 0): boolean {
+    const k = this.kind;
+    if (depth > 32) return false;
+    const node = expression;
+    switch (node.kind) {
+      case k.ParenthesizedExpression:
+      case k.NonNullExpression:
+        return this.primitiveOnly((node as Ast.ParenthesizedExpression).expression, depth + 1);
+      case k.StringLiteral:
+      case k.NumericLiteral:
+      case k.BigIntLiteral:
+      case k.NoSubstitutionTemplateLiteral:
+      case k.TemplateExpression:
+      case k.TrueKeyword:
+      case k.FalseKeyword:
+      case k.NullKeyword:
+      case k.PrefixUnaryExpression:
+      case k.PostfixUnaryExpression:
+      case k.TypeOfExpression:
+      case k.VoidExpression:
+      case k.DeleteExpression:
+        return true;
+      case k.BinaryExpression: {
+        const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+        // These give one of their operands back; every other operator makes a primitive.
+        const passes = [
+          k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken, k.CommaToken, k.EqualsToken,
+          k.AmpersandAmpersandEqualsToken, k.BarBarEqualsToken, k.QuestionQuestionEqualsToken,
+        ];
+        return !passes.includes(operator);
+      }
+      case k.ConditionalExpression: {
+        const conditional = node as Ast.ConditionalExpression;
+        return this.primitiveOnly(conditional.whenTrue, depth + 1) && this.primitiveOnly(conditional.whenFalse, depth + 1);
+      }
+      case k.ArrayLiteralExpression:
+        return (node as Ast.ArrayLiteralExpression).elements.every(
+          (element) => element.kind === k.OmittedExpression || (element.kind !== k.SpreadElement && this.primitiveOnly(element, depth + 1)),
+        );
+      case k.CallExpression: {
+        // A field with arguments, called: `user.avatar({ size: 24 })`.
+        let callee = (node as Ast.CallExpression).expression;
+        while (callee.kind === k.ParenthesizedExpression || callee.kind === k.NonNullExpression) callee = (callee as Ast.ParenthesizedExpression).expression;
+        return this.primitiveField(callee, true);
+      }
+      case k.PropertyAccessExpression:
+      case k.ElementAccessExpression:
+        return this.primitiveField(node, false);
+    }
+    return false;
+  }
+
+  /** A built-in scalar or enum field read off values that are all schema objects. */
+  private primitiveField(access: Ast.Node, called: boolean): boolean {
+    const k = this.kind;
+    if (access.kind !== k.PropertyAccessExpression && access.kind !== k.ElementAccessExpression) return false;
+    const name = access.kind === k.PropertyAccessExpression
+      ? (access as Ast.PropertyAccessExpression).name.text
+      : this.literalKey((access as Ast.ElementAccessExpression).argumentExpression);
+    // Only receiver types fetched already: asking for one is what this saves.
+    const receiver = this.types.get(keyOf((access as Ast.PropertyAccessExpression).expression));
+    if (name === undefined || !receiver || !this.facts.onlyObjects(receiver)) return false;
+    return this.facts.direct(receiver).every((typename) => {
+      const field = this.schema.field(typename, name);
+      return !!field && !!field.args.length === called && this.schema.isPrimitiveField(field);
+    });
   }
 
   private carriedAt(node: Ast.Node): readonly string[] {
@@ -578,6 +703,8 @@ export class ModuleAnalysis {
     if (name.kind === k.Identifier || name.kind === k.StringLiteral || name.kind === k.NoSubstitutionTemplateLiteral) {
       return (name as Ast.Identifier).text;
     }
+    // `{ 1: x }` and `{ 0x1: x }` both name the property "1".
+    if (name.kind === k.NumericLiteral) return String(Number((name as Ast.NumericLiteral).text));
     return undefined;
   }
 
@@ -893,6 +1020,13 @@ export class ModuleAnalysis {
     }
     if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) {
       return this.checker.getTypeArguments(type as Sync.TypeReference).every((argument) => this.isGenericData(argument));
+    }
+    if (type.flags & TypeFlags.Conditional) {
+      // `Awaited<T>`: what awaiting data handed in gives, as an async function returns it.
+      const alias = type.getAliasSymbol();
+      const [argument] = type.getAliasTypeArguments() ?? [];
+      return alias?.name === 'Awaited' && alias.declarations.every((declaration) => isExternalPath(declaration.path)) &&
+        !!argument && this.isGenericData(argument);
     }
     return false;
   }
@@ -1519,41 +1653,45 @@ export class ModuleAnalysis {
     // A guard that could throw where the query starts is dropped, which widens.
     const known = new Set<string>();
     const parts: string[] = [];
-    for (const { expression, positive } of guards?.hoisted ?? []) {
+    for (const { expression, positive, nullish } of guards?.hoisted ?? []) {
       const text = this.totalText(expression, known);
       if (text === undefined) continue;
-      parts.push(`${positive ? '!!' : '!'}(${text})`);
-      if (positive) for (const ref of this.testedReferences(expression)) known.add(ref);
+      parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
+      if (positive && !nullish) for (const ref of this.testedReferences(expression)) known.add(ref);
     }
     return parts.length ? new Set([parts.join(' && ')]) : null;
   }
 
   /**
    * The guards on the way from an access up to the function that starts the query,
-   * outermost first: branches of `if`, `?:`, `&&` and `||`, and early exits before it
-   * (`if (!user) return null;`). `hoisted` are those that can be evaluated where the
-   * query starts; `blocked` is the first that cannot. A guard is only as good as the
-   * moment it runs, and code in a nested function may run long after the query
-   * started, so unless `throughFunctions` is set only array callbacks are seen
-   * through; undefined when the walk cannot reach that function.
+   * outermost first: branches of `if`, `?:`, `&&`, `||` and `??`, and early exits
+   * before it (`if (!user) return null;`). `hoisted` are those that can be evaluated
+   * where the query starts; `blocked` is the first that cannot. `unmodeled` is the
+   * outermost statement that decides whether the access runs in a way that is not a
+   * guard: a loop, `try`, a `switch` case, an exit after the query starts that is not
+   * an `if` of its own. A guard is only as good as the moment it runs, and code in a
+   * nested function may run long after the query started, so unless
+   * `throughFunctions` is set only array callbacks are seen through; undefined when
+   * the walk cannot reach that function.
    */
   private guardsOnPath(
     access: Ast.Node,
     operation: OperationIR,
     throughFunctions: boolean,
-  ): { hoisted: { expression: Ast.Node; positive: boolean }[]; blocked: Ast.Node | undefined } | undefined {
+  ): { hoisted: HoistedGuard[]; blocked: Ast.Node | undefined; unmodeled: Ast.Node | undefined } | undefined {
     const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
-    const hoisted: { expression: Ast.Node; positive: boolean }[] = [];
+    const hoisted: HoistedGuard[] = [];
     let blocked: Ast.Node | undefined;
-    const guard = (expression: Ast.Node, positive: boolean) => {
+    let unmodeled: Ast.Node | undefined;
+    const guard = (expression: Ast.Node, positive: boolean, nullish?: true) => {
       // `if (!user) return` guards on `user`.
       expression = this.skipOuter(expression);
-      while (expression.kind === k.PrefixUnaryExpression && (expression as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
+      while (!nullish && expression.kind === k.PrefixUnaryExpression && (expression as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
         positive = !positive;
         expression = this.skipOuter((expression as Ast.PrefixUnaryExpression).operand);
       }
-      if (this.canHoist(expression, operation)) hoisted.push({ expression, positive });
+      if (this.canHoist(expression, operation)) hoisted.push(nullish ? { expression, positive, nullish } : { expression, positive });
       else blocked = expression; // the outermost one, since the walk goes outwards
     };
 
@@ -1574,6 +1712,7 @@ export class ModuleAnalysis {
         if (same(child, binary.right)) {
           if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard(binary.left, true);
           else if (binary.operatorToken.kind === k.BarBarToken) guard(binary.left, false);
+          else if (binary.operatorToken.kind === k.QuestionQuestionToken) guard(binary.left, true, true);
         }
       } else if (node.kind === k.Block || node.kind === k.SourceFile) {
         // Statements before this one that leave early: `if (!user) return null;`. The
@@ -1581,16 +1720,76 @@ export class ModuleAnalysis {
         const exits: Ast.IfStatement[] = [];
         for (const statement of (node as Ast.Block).statements) {
           if (same(statement, child)) break;
-          if (statement.kind !== k.IfStatement) continue;
           const conditional = statement as Ast.IfStatement;
-          if (!conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
+          if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
+          // Exits that ran before the query started did not stop it from starting.
+          else if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = statement;
         }
         for (const exit of exits.reverse()) guard(exit.expression, false);
+      } else if (this.isConditionalStatement(node, child)) {
+        unmodeled = node;
       }
     }
     // Reads outside the function that starts the query cannot be tied to its guards.
     if (meta.boundary && !node) return undefined;
-    return { hoisted: hoisted.reverse(), blocked };
+    return { hoisted: hoisted.reverse(), blocked, unmodeled };
+  }
+
+  /**
+   * Whether `child` of `node` runs only under a condition that is not a guard: the
+   * body of a loop, a `switch` case, a `try` block (what throws there is caught) or
+   * `catch` clause, a labeled statement (it can be left with `break`).
+   */
+  private isConditionalStatement(node: Ast.Node, child: Ast.Node): boolean {
+    const k = this.kind;
+    switch (node.kind) {
+      case k.ForStatement:
+        return !same((node as Ast.ForStatement).initializer, child);
+      case k.ForOfStatement:
+      case k.ForInStatement:
+        return same((node as Ast.ForOfStatement).statement, child);
+      case k.WhileStatement:
+      case k.DoStatement:
+      case k.CaseClause:
+      case k.DefaultClause:
+      case k.CatchClause:
+      case k.LabeledStatement:
+        return true;
+      case k.TryStatement:
+        return same((node as Ast.TryStatement).tryBlock, child);
+    }
+    return false;
+  }
+
+  /**
+   * Whether a statement may leave the code after it unrun: it returns, throws, or
+   * breaks out of or continues a loop around it.
+   */
+  private mayLeave(statement: Ast.Node): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (node: Ast.Node, loops: number, switches: number) => {
+      if (found || this.isFunctionBoundary(node)) return;
+      switch (node.kind) {
+        case k.ReturnStatement:
+        case k.ThrowStatement:
+          found = true;
+          return;
+        case k.BreakStatement:
+        case k.ContinueStatement: {
+          // One without a label leaves the innermost loop (or, for `break`, switch) in the statement.
+          const jump = node as Ast.BreakStatement;
+          const inside = node.kind === k.BreakStatement ? loops + switches : loops;
+          if (jump.label || !inside) found = true;
+          return;
+        }
+      }
+      const loop = node.kind === k.ForStatement || node.kind === k.ForOfStatement || node.kind === k.ForInStatement ||
+        node.kind === k.WhileStatement || node.kind === k.DoStatement;
+      node.forEachChild((inner) => visit(inner, loops + (loop ? 1 : 0), switches + (node.kind === k.SwitchStatement ? 1 : 0)));
+    };
+    visit(statement, 0, 0);
+    return found;
   }
 
   /** Whether a statement always returns or throws. */
@@ -1627,6 +1826,71 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Whether evaluating an expression can throw other than by reading a property of
+   * null or undefined: `in` or `instanceof` on the wrong operand, a bigint divided by
+   * zero (or raised to a negative power), a symbol converted to a string or a number.
+   * Operands are taken at the types they are declared with, before any narrowing, and
+   * one whose type says nothing (`any`, a type parameter) may be anything.
+   */
+  private throwsOtherwise(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.IndexedAccess | TypeFlags.Conditional;
+    const bigint = TypeFlags.BigInt | TypeFlags.BigIntLiteral | loose;
+    const symbol = TypeFlags.ESSymbol | TypeFlags.UniqueESSymbol | loose;
+    const checks: { node: Ast.Node; flags: number }[] = [];
+    let found = false;
+    const visit = (node: Ast.Node) => {
+      if (found || this.isFunctionBoundary(node)) return;
+      if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        switch (binary.operatorToken.kind) {
+          case k.InKeyword:
+          case k.InstanceOfKeyword:
+            found = true;
+            return;
+          case k.SlashToken:
+          case k.PercentToken:
+          case k.AsteriskAsteriskToken:
+            checks.push({ node: binary.left, flags: bigint | symbol }, { node: binary.right, flags: bigint | symbol });
+            break;
+          case k.PlusToken:
+          case k.MinusToken:
+          case k.AsteriskToken:
+          case k.LessThanLessThanToken:
+          case k.GreaterThanGreaterThanToken:
+          case k.GreaterThanGreaterThanGreaterThanToken:
+          case k.AmpersandToken:
+          case k.BarToken:
+          case k.CaretToken:
+          case k.LessThanToken:
+          case k.LessThanEqualsToken:
+          case k.GreaterThanToken:
+          case k.GreaterThanEqualsToken:
+            checks.push({ node: binary.left, flags: symbol }, { node: binary.right, flags: symbol });
+            break;
+        }
+      } else if (node.kind === k.PrefixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.PlusToken) checks.push({ node: unary.operand, flags: bigint | symbol });
+        else if (unary.operator === k.MinusToken || unary.operator === k.TildeToken) checks.push({ node: unary.operand, flags: symbol });
+      } else if (node.kind === k.TemplateExpression) {
+        for (const span of (node as Ast.TemplateExpression).templateSpans) checks.push({ node: span.expression, flags: symbol });
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    if (found) return true;
+    if (!checks.length) return false;
+    this.prefetchTypes(checks.map(({ node }) => this.skipOuter(node)));
+    return checks.some(({ node, flags }) => {
+      const type = this.declaredType(node) ?? this.typeAt(this.skipOuter(node));
+      const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+      return members.some((member) => !!(member.flags & flags));
+    });
+  }
+
+  /**
    * Source text that evaluates an expression where the operation starts. One that may
    * throw there is wrapped in the guards it is written under: `p.opts ? q.todos({
    * limit: p.opts.limit }) : []` hoists `p.opts ? p.opts.limit : undefined`. Undefined
@@ -1637,20 +1901,24 @@ export class ModuleAnalysis {
   private hoistedText(expression: Ast.Node, operation: OperationIR, report: boolean): { text: string; guarded: boolean } | undefined {
     const text = this.text(expression);
     if (this.isInPlace(expression, operation)) return { text, guarded: false };
-    if (!this.mayThrow(expression)) return { text, guarded: this.mayBeNullish(this.skipOuter(expression)) };
+    const otherwise = this.throwsOtherwise(expression);
+    if (!otherwise && !this.mayThrow(expression)) return { text, guarded: this.mayBeNullish(this.skipOuter(expression)) };
     const where = operation.operation === 'query' ? `query starts (${START_QUERY}() runs)` : `${operation.operation} is sent`;
     // What narrows the value in the source (an early exit, a `switch`, a type guard) has
     // not run yet where it is computed: optional chaining keeps it from throwing there.
-    const safe = this.totalText(expression);
-    if (safe === undefined) {
+    // Anything else that throws has to be kept from running by the guards themselves.
+    const safe = this.totalText(expression, new Set(), true);
+    const guards = safe === undefined ? undefined : this.guardsOnPath(expression, operation, true);
+    if (safe === undefined || (otherwise && (!guards || guards.unmodeled))) {
       if (report) {
+        const unmodeled = guards?.unmodeled;
         this.report('error', codes.guardNotHoistable, expression,
-          `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}. ` +
-          'Compute the value with property reads only, or pass it in from a parent.');
+          `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}` +
+          (unmodeled ? `, and whether it runs depends on "${this.text(unmodeled).split('\n')[0]!.replace(/\s*\{$/, '')}", which the query cannot evaluate there. ` : '. ') +
+          'Compute the value with property reads only, guard the read with values known when the query starts (if, ?:, &&, ||, ??), or pass the value in from a parent.');
       }
       return undefined;
     }
-    const guards = this.guardsOnPath(expression, operation, true);
     if (!guards) return { text: safe, guarded: true };
     const blocked = guards.blocked ?? guards.hoisted.find(({ expression: guard }) => this.guardText(guard) === undefined)?.expression;
     if (blocked) {
@@ -1661,17 +1929,18 @@ export class ModuleAnalysis {
       }
       return undefined;
     }
-    if (!guards.hoisted.length) return { text: safe, guarded: true };
+    if (!guards.hoisted.length) return { text: safe, guarded: !otherwise || safe !== text || this.mayBeNullish(this.skipOuter(expression)) };
     // References the guards test before the value is computed are not nullish there.
     const known = new Set<string>();
-    for (const { expression: guard, positive } of guards.hoisted) {
-      if (positive) for (const ref of this.testedReferences(guard)) known.add(ref);
+    for (const { expression: guard, positive, nullish } of guards.hoisted) {
+      if (positive && !nullish) for (const ref of this.testedReferences(guard)) known.add(ref);
     }
-    const value = this.totalText(expression, known) ?? safe;
+    const value = this.totalText(expression, known, true) ?? safe;
     const condition = guards.hoisted
-      .map(({ expression: guard, positive }) => {
+      .map(({ expression: guard, positive, nullish }) => {
         const inner = this.guardText(guard)!;
         const simple = /^[\w$.?]+$/.test(inner);
+        if (nullish) return `${simple ? inner : `(${inner})`} == null`;
         return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;
       })
       .join(' && ');
@@ -1702,71 +1971,140 @@ export class ModuleAnalysis {
   }
 
   /**
-   * Whether `fn` assigns to `reference` (`x`, `props.x`) or to any object it is read
-   * from (`props`). Compared by name, so shadowing can only make this answer yes.
+   * Whether `fn` changes what `reference` (`x`, `props.x`) holds: assigns to it or to
+   * an object it is read from, or changes a property under it, directly, through
+   * another name for the same object, or by passing the object to a function that does.
    */
   private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
-    const written = fn.body ? this.writesIn(fn.body) : new Set<string>();
-    if (!written.size) return false;
-    for (let node = this.skipOuter(reference); ; node = this.skipOuter((node as Ast.PropertyAccessExpression).expression)) {
-      if (written.has(this.referenceText(node))) return true;
-      if (node.kind !== this.kind.PropertyAccessExpression) return false;
+    if (!fn.body) return false;
+    const place = this.readPlace(this.skipOuter(reference));
+    return !!place && this.writesTo(this.writeSitesIn(fn.body), place).length > 0;
+  }
+
+  /**
+   * The place a reference names: the binding it starts from, by declaration, and the
+   * properties read from it. A binding destructured from an object or declared as
+   * another name for one (`const { o } = p`, `const o = p.o`) stands for the place it
+   * was read from when properties are read through it, or when `whole` is set (the
+   * object itself is changed or read: an object alias is the same object). A key that
+   * is not a literal ends the path there: the place is the object it indexes.
+   * Undefined for globals and `this`.
+   */
+  private placeOf(reference: Ast.Node, whole: boolean, depth = 0): Place | undefined {
+    const k = this.kind;
+    const path: string[] = [];
+    let node = this.skipOuter(reference);
+    for (;;) {
+      if (node.kind === k.PropertyAccessExpression) {
+        path.unshift((node as Ast.PropertyAccessExpression).name.text);
+      } else if (node.kind === k.ElementAccessExpression) {
+        const key = this.literalKey((node as Ast.ElementAccessExpression).argumentExpression);
+        if (key === undefined) path.length = 0;
+        else path.unshift(key);
+      } else {
+        break;
+      }
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
     }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    // Globals and libraries: nothing the project's code is followed into.
+    if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return undefined;
+    return this.placeFrom(declaration, path, whole || path.length > 0, depth);
   }
 
-  /**
-   * References (`x`, `props.x`) that code in `container` may change what they hold or
-   * point to: targets of assignments, updates and `delete`, every object they are read
-   * from, and objects other names alias (`const a = props`), which can be changed
-   * through the alias. Compared by name, so shadowing can only add to it.
-   */
-  private writesIn(container: Ast.Node): Set<string> {
-    return this.writeSitesIn(container).found;
+  /** `placeOf` from a declaration, `path` below it; `through` follows aliases. */
+  private placeFrom(declaration: Ast.Node, path: readonly string[], through: boolean, depth: number): Place {
+    const k = this.kind;
+    if (through && depth < 8) {
+      if (declaration.kind === k.BindingElement && declaration.parent.kind === k.ObjectBindingPattern && !(declaration as Ast.BindingElement).dotDotDotToken) {
+        const element = declaration as Ast.BindingElement;
+        const name = this.nameOfProperty(element.propertyName ?? element.name);
+        const owner = element.parent.parent;
+        if (name !== undefined) {
+          if (owner.kind === k.Parameter || owner.kind === k.BindingElement) return this.placeFrom(owner, [name, ...path], true, depth + 1);
+          const initializer = owner.kind === k.VariableDeclaration ? (owner as Ast.VariableDeclaration).initializer : undefined;
+          const source = initializer && this.placeOf(initializer, true, depth + 1);
+          if (source) return { ...source, path: [...source.path, name, ...path] };
+        }
+      } else if (declaration.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).name.kind === k.Identifier) {
+        const initializer = (declaration as Ast.VariableDeclaration).initializer;
+        const source = initializer && this.placeOf(initializer, true, depth + 1);
+        if (source) return { ...source, path: [...source.path, ...path] };
+      }
+    }
+    // A pattern element's own place is the pattern's: the declaration is what the checker resolves.
+    const file = declaration.getSourceFile().fileName;
+    return { root: `${file}:${keyOf(declaration)}`, declaration, path: path.length > MAX_PLACE_DEPTH ? path.slice(0, MAX_PLACE_DEPTH) : path };
   }
 
-  /**
-   * `writesIn`, plus where each reference is written: by the exact reference written
-   * (`p.limit` for `p.limit++`, `p.items` for `p.items[0] = x`), the write, or
-   * undefined where an alias may write it anywhere.
-   */
-  private writeSitesIn(container: Ast.Node): { found: Set<string>; sites: Map<string, (Ast.Node | undefined)[]> } {
+  /** The place a reference in a hoisted value reads: an object alias read whole is its object. */
+  private readPlace(reference: Ast.Node): Place | undefined {
+    const node = this.skipOuter(reference);
+    if (node.kind !== this.kind.Identifier) return this.placeOf(node, false);
+    const whole = this.mayBeObject(this.typeAt(node));
+    const place = this.placeOf(node, whole);
+    // A `const` that holds no object cannot change: nothing to look for.
+    const name = place && (place.declaration as Ast.VariableDeclaration).name;
+    return !whole && place && !place.path.length && name && this.isConstName(name) ? undefined : place;
+  }
+
+  /** The writes in `sites` that may change what a place holds: to it, to an object it is read from, or under it. */
+  private writesTo(sites: WriteSites, place: Place): readonly WriteSite[] {
+    const writes = sites.get(place.root);
+    if (!writes) return [];
+    const out: WriteSite[] = [...(writes.under.get(place.path.join('\0')) ?? [])];
+    for (let length = 0; length < place.path.length; length++) out.push(...(writes.exact.get(place.path.slice(0, length).join('\0')) ?? []));
+    return out;
+  }
+
+  /** Where code in `container` changes places: assignments, updates, `delete`, and calls that change an argument. */
+  private writeSitesIn(container: Ast.Node): WriteSites {
     const key = keyOf(container);
     const known = this.assignments.get(key);
     if (known) return known;
     const k = this.kind;
-    const found = new Set<string>();
-    const sites = new Map<string, (Ast.Node | undefined)[]>();
-    const site = (text: string, at: Ast.Node | undefined) => {
-      const list = sites.get(text);
-      if (list) list.push(at);
-      else sites.set(text, [at]);
+    const sites: WriteSites = new Map();
+    const add = (place: Place | undefined, site: WriteSite) => {
+      if (!place) return;
+      let writes = sites.get(place.root);
+      if (!writes) sites.set(place.root, (writes = { exact: new Map(), under: new Map(), paths: new Map() }));
+      const exact = place.path.join('\0');
+      writes.paths.set(exact, place.path);
+      const list = writes.exact.get(exact);
+      if (list) list.push(site);
+      else writes.exact.set(exact, [site]);
+      for (let length = 0; length <= place.path.length; length++) {
+        const prefix = place.path.slice(0, length).join('\0');
+        const under = writes.under.get(prefix);
+        if (under) under.push(site);
+        else writes.under.set(prefix, [site]);
+      }
     };
     const aliases: Ast.Node[] = [];
-    const isReference = (node: Ast.Node) => node.kind === k.Identifier || node.kind === k.PropertyAccessExpression;
-    const target = (node: Ast.Node, at: Ast.Node | undefined) => {
+    const isReference = (node: Ast.Node) =>
+      node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression;
+    // What is assigned to: a binding (`x = ...`) or a property (`p.n++`, `p.items[i] = ...`).
+    const target = (node: Ast.Node, at: Ast.Node) => {
       node = this.skipOuter(node);
-      if (isReference(node) || node.kind === k.ElementAccessExpression) {
-        let chain: Ast.Node = node;
-        let exact = false;
-        for (;;) {
-          if (isReference(chain)) {
-            found.add(this.referenceText(chain));
-            if (!exact) site(this.referenceText(chain), at);
-            exact = true;
-          }
-          if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
-          chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
+      if (isReference(node)) {
+        add(this.placeOf(node, false), { at, binding: node.kind === k.Identifier });
+        return;
+      }
+      // Destructuring assignment: each target in the pattern is written.
+      if (node.kind === k.ObjectLiteralExpression) {
+        for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+          if (property.kind === k.PropertyAssignment) target((property as Ast.PropertyAssignment).initializer, at);
+          else if (property.kind === k.ShorthandPropertyAssignment) target((property as Ast.ShorthandPropertyAssignment).name, at);
+          else if (property.kind === k.SpreadAssignment) target((property as Ast.SpreadAssignment).expression, at);
         }
-      } else {
-        // Destructuring assignment: every name in the pattern may be written.
-        const names = (inner: Ast.Node) => {
-          if (inner.kind === k.Identifier) {
-            found.add((inner as Ast.Identifier).text);
-            site((inner as Ast.Identifier).text, at);
-          }
-          inner.forEachChild(names);
-        };
-        names(node);
+      } else if (node.kind === k.ArrayLiteralExpression) {
+        for (const element of (node as Ast.ArrayLiteralExpression).elements) {
+          if (element.kind === k.SpreadElement) target((element as Ast.SpreadElement).expression, at);
+          else if (element.kind !== k.OmittedExpression) target(element, at);
+        }
+      } else if (this.isAssignment(node) && node.operatorToken.kind === k.EqualsToken) {
+        target(node.left, at); // `[x = 1] = list`: the default
       }
     };
     const alias = (value: Ast.Node | undefined) => {
@@ -1779,6 +2117,7 @@ export class ModuleAnalysis {
         const operator = binary.operatorToken.kind;
         if (operator >= k.FirstAssignment && operator <= k.LastAssignment) {
           target(binary.left, node);
+          // `x = p`: changes through `x` later are changes of `p`, wherever they are.
           if (operator === k.EqualsToken) alias(binary.right);
         }
       } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
@@ -1790,19 +2129,148 @@ export class ModuleAnalysis {
         // `for (p.n of list)` assigns on every iteration.
         const initializer = (node as Ast.ForOfStatement).initializer;
         if (initializer.kind !== k.VariableDeclarationList) target(initializer, node);
-      } else if (node.kind === k.VariableDeclaration) {
-        const declaration = node as Ast.VariableDeclaration;
-        if (declaration.name.kind === k.Identifier) alias(declaration.initializer);
+      } else if (node.kind === k.CallExpression) {
+        for (const argument of this.changedBy(node as Ast.CallExpression)) add(argument.place, { at: node, binding: false });
       }
       node.forEachChild(visit);
     };
     visit(container);
     // An alias of a primitive is a copy; only objects can be changed through one.
     this.prefetchTypes(aliases);
-    for (const node of aliases) if (this.mayBeObject(this.typeAt(node))) target(node, undefined);
-    const result = { found, sites };
-    this.assignments.set(key, result);
-    return result;
+    for (const node of aliases) {
+      if (this.mayBeObject(this.typeAt(node))) add(this.placeOf(node, true), { at: undefined, binding: false });
+    }
+    this.assignments.set(key, sites);
+    return sites;
+  }
+
+  /**
+   * The places a call changes: the target of `Object.assign` and the like, an array
+   * an array method changes, and what a project function whose code is visible writes
+   * under the parameters the arguments are passed as. A function whose code is out of
+   * sight is assumed not to change its arguments.
+   */
+  private changedBy(call: Ast.CallExpression): readonly { place: Place }[] {
+    const key = keyOf(call);
+    const known = this.changes.get(key);
+    if (known) return known;
+    const out = this.changedByUncached(call);
+    this.changes.set(key, out);
+    return out;
+  }
+
+  private changedByUncached(call: Ast.CallExpression): { place: Place }[] {
+    const k = this.kind;
+    const args = call.arguments;
+    const callee = this.skipOuter(call.expression);
+    const whole = (node: Ast.Node | undefined) => {
+      const place = node && this.placeOf(node, true);
+      return place ? [{ place }] : [];
+    };
+    if (callee.kind === k.PropertyAccessExpression) {
+      const name = (callee as Ast.PropertyAccessExpression).name.text;
+      const receiver = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+      if (receiver.kind === k.Identifier) {
+        const owner = (receiver as Ast.Identifier).text;
+        const changes = owner === 'Object' ? OBJECT_MUTATORS : owner === 'Reflect' ? REFLECT_MUTATORS : undefined;
+        if (changes?.has(name)) {
+          const declaration = this.declarationOf(receiver);
+          if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return whole(args[0]);
+        }
+      }
+      if (ARRAY_MUTATORS.has(name) && this.isListValue(receiver)) return whole(receiver);
+    }
+    // Only objects can be changed: skip calls that pass none by name.
+    const references = args.filter((arg) => {
+      const node = this.skipOuter(arg);
+      return node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression;
+    });
+    if (!references.length) return [];
+    this.prefetchTypes(references);
+    if (!references.some((arg) => this.mayBeObject(this.typeAt(arg)))) return [];
+    const signature = this.checker.getResolvedSignature(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return [];
+    const fn = declaration.resolve();
+    if (!fn || !this.isFnNode(fn) || !fn.body) return [];
+    const out: { place: Place }[] = [];
+    const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
+    for (const { index, path } of this.host.parameterWritesFor(fn)) {
+      const arg = args[index];
+      if (!arg || (spread >= 0 && index >= spread)) continue;
+      const place = this.placeOf(arg, true);
+      if (place) out.push({ place: { ...place, path: [...place.path, ...path].slice(0, MAX_PLACE_DEPTH) } });
+    }
+    return out;
+  }
+
+  /**
+   * What a function of this module changes in the objects passed to it: paths under
+   * each parameter it writes, `[]` for any property of it. Computed in the function's
+   * own module, and read by callers (see `changedBy`).
+   */
+  parameterWrites(fn: FnNode): readonly ParameterWrite[] {
+    const key = keyOf(fn);
+    const known = this.parameterChanges.get(key);
+    if (known) return known;
+    if (this.changing.has(key)) {
+      // Recursion: assume each object it is passed is changed anywhere.
+      this.prefetchTypes(fn.parameters);
+      return fn.parameters.flatMap((parameter, index) => (this.mayBeObject(this.typeAt(parameter)) ? [{ index, path: [] }] : []));
+    }
+    this.changing.add(key);
+    const sites = this.writeSitesIn(fn);
+    const out: ParameterWrite[] = [];
+    fn.parameters.forEach((parameter, index) => {
+      const writes = sites.get(`${this.file}:${keyOf(parameter)}`);
+      for (const [text, list] of writes?.exact ?? []) {
+        const path = writes!.paths.get(text)!;
+        // Assigning the parameter itself changes nothing the caller has.
+        if (!path.length && list.every((site) => site.binding)) continue;
+        out.push({ index, path });
+      }
+    });
+    this.changing.delete(key);
+    this.parameterChanges.set(key, out);
+    return out;
+  }
+
+  /**
+   * The container whose code may change a place: the function that declares its
+   * binding, or the whole module for bindings declared at its top or imported.
+   */
+  private scopeOf(place: Place): Ast.Node {
+    if (place.declaration.getSourceFile().fileName !== this.file) return this.sourceFile;
+    let scope: Ast.Node = place.declaration;
+    while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
+    return scope.parent ?? scope;
+  }
+
+  /** The longest references (`p.opts.n`) in an expression, each once. */
+  private referencesIn(expression: Ast.Node): Ast.Node[] {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        // The name in `a.name` is not a reference of its own.
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        let chain: Ast.Node = node;
+        for (;;) {
+          const outer = chain.parent;
+          if (!outer || !within(outer, expression)) break;
+          const isBase = (outer.kind === k.PropertyAccessExpression || outer.kind === k.ElementAccessExpression) &&
+            same((outer as Ast.PropertyAccessExpression).expression, chain);
+          if (!isBase && !(outer.kind === k.ParenthesizedExpression || outer.kind === k.NonNullExpression)) break;
+          chain = outer;
+        }
+        out.push(chain);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return out;
   }
 
   /**
@@ -1812,44 +2280,19 @@ export class ModuleAnalysis {
    * later, or through an alias. Writes earlier in the same function are done by then.
    */
   private writtenAfter(expression: Ast.Node, meta: OperationMeta): { reference: Ast.Node; write: Ast.Node | undefined } | undefined {
-    const k = this.kind;
-    let found: { reference: Ast.Node; write: Ast.Node | undefined } | undefined;
     const functionOf = (node: Ast.Node) => {
       for (let parent = node.parent; parent; parent = parent.parent) if (this.isFunctionBoundary(parent)) return parent;
       return undefined;
     };
-    const visit = (node: Ast.Node) => {
-      if (found) return;
-      if (node.kind === k.Identifier) {
-        const parent = node.parent;
-        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
-        const declaration = this.declarationOf(node);
-        if (!declaration || declaration.getSourceFile().fileName !== this.file) return;
-        let scope: Ast.Node = declaration;
-        while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
-        const { sites } = this.writeSitesIn(scope.parent ?? scope);
-        let chain: Ast.Node = node;
-        while (chain.parent?.kind === k.PropertyAccessExpression && same((chain.parent as Ast.PropertyAccessExpression).expression, chain)) {
-          chain = chain.parent;
-        }
-        const text = this.referenceText(chain);
-        for (const [written, writes] of sites) {
-          if (!(written === text || text.startsWith(`${written}.`) || written.startsWith(`${text}.`))) continue;
-          for (const write of writes) {
-            const owner = write && functionOf(write);
-            const late = !write || write.pos >= meta.callStart || (owner ? !same(owner, meta.boundary) : !!meta.boundary);
-            if (late) {
-              found = { reference: chain, write };
-              return;
-            }
-          }
-        }
-        return;
+    for (const reference of this.referencesIn(expression)) {
+      const place = this.readPlace(reference);
+      if (!place) continue;
+      for (const { at } of this.writesTo(this.writeSitesIn(this.scopeOf(place)), place)) {
+        const owner = at && functionOf(at);
+        if (!at || at.pos >= meta.callStart || (owner ? !same(owner, meta.boundary) : !!meta.boundary)) return { reference, write: at };
       }
-      node.forEachChild(visit);
-    };
-    visit(expression);
-    return found;
+    }
+    return undefined;
   }
 
   private mayBeObject(type: Sync.Type): boolean {
@@ -1862,38 +2305,14 @@ export class ModuleAnalysis {
 
   /**
    * Whether a value hoisted to where the query starts may not be what is passed where
-   * it is read: some binding it reads (or an object it reads from) is assigned to,
-   * anywhere in the scope that declares it, including callbacks that run later.
+   * it is read: some place it reads (or an object it reads from) is changed anywhere
+   * in the scope that declares it, including callbacks that run later.
    */
   private isReassigned(expression: Ast.Node): boolean {
-    const k = this.kind;
-    let stale = false;
-    const visit = (node: Ast.Node) => {
-      if (stale) return;
-      if (node.kind === k.Identifier) {
-        const parent = node.parent;
-        // The name in `a.name` is not a reference of its own.
-        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
-        const declaration = this.declarationOf(node);
-        if (!declaration || declaration.getSourceFile().fileName !== this.file) return;
-        let scope: Ast.Node = declaration;
-        while (scope.parent && !this.isFunctionBoundary(scope.parent)) scope = scope.parent;
-        const owner = scope.parent ?? scope;
-        const written = this.writesIn(owner);
-        let chain: Ast.Node = node;
-        while (chain.parent?.kind === k.PropertyAccessExpression && same((chain.parent as Ast.PropertyAccessExpression).expression, chain)) {
-          chain = chain.parent;
-        }
-        const text = this.referenceText(chain);
-        for (const write of written) {
-          if (write === text || text.startsWith(`${write}.`) || write.startsWith(`${text}.`)) stale = true;
-        }
-        return;
-      }
-      node.forEachChild(visit);
-    };
-    visit(expression);
-    return stale;
+    return this.referencesIn(expression).some((reference) => {
+      const place = this.readPlace(reference);
+      return !!place && this.writesTo(this.writeSitesIn(this.scopeOf(place)), place).length > 0;
+    });
   }
 
   /** The name callers know a slot by, which also names its fragment argument. */
@@ -2188,14 +2607,15 @@ export class ModuleAnalysis {
    * can be hoisted as well, as one condition, and whether any other might be about
    * the value (a guard on query data cannot be: the value is read before the data).
    */
-  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean } {
+  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean; unmodeled: boolean } {
     const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
     // One group per guard, innermost first; within a guard, the source's operand order,
     // since an earlier operand can be what makes a later one safe (`p.opts && p.opts.size > 0`).
-    const groups: { node: Ast.Node; positive: boolean }[][] = [];
+    const groups: { node: Ast.Node; positive: boolean; nullish?: true }[][] = [];
     let unsure = false;
-    const atom = (expression: Ast.Node, positive: boolean, parts: { node: Ast.Node; positive: boolean }[]): void => {
+    let unmodeled = false;
+    const atom = (expression: Ast.Node, positive: boolean, parts: { node: Ast.Node; positive: boolean; nullish?: true }[]): void => {
       let node = this.skipOuter(expression);
       while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
         positive = !positive;
@@ -2222,7 +2642,7 @@ export class ModuleAnalysis {
     let child = site;
     let node = site.parent;
     for (; node && !same(node, meta.boundary); child = node, node = node.parent) {
-      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true };
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true, unmodeled: true };
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
         if (same(child, statement.thenStatement)) guard(statement.expression, true);
@@ -2236,23 +2656,36 @@ export class ModuleAnalysis {
         if (same(child, binary.right)) {
           if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard(binary.left, true);
           else if (binary.operatorToken.kind === k.BarBarToken) guard(binary.left, false);
+          else if (binary.operatorToken.kind === k.QuestionQuestionToken) {
+            const left = this.skipOuter(binary.left);
+            if (this.canHoist(left, operation)) groups.push([{ node: left, positive: true, nullish: true }]);
+            else unsure = true;
+          }
         }
+      } else if (node.kind === k.Block || node.kind === k.SourceFile) {
+        // A way out after the query starts is not part of `when`.
+        for (const statement of (node as Ast.Block).statements) {
+          if (same(statement, child)) break;
+          if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = true;
+        }
+      } else if (this.isConditionalStatement(node, child)) {
+        unmodeled = true;
       }
     }
     if (meta.boundary && !node) unsure = true;
     // Outermost first; what an earlier operand proves present is not made optional later.
     const known = new Set<string>();
     const parts: string[] = [];
-    for (const { node: guarded, positive } of groups.reverse().flat()) {
+    for (const { node: guarded, positive, nullish } of groups.reverse().flat()) {
       const text = this.totalText(guarded, known);
       if (text === undefined) {
         unsure = true;
         continue;
       }
-      parts.push(`${positive ? '!!' : '!'}(${text})`);
-      if (positive) for (const ref of this.testedReferences(guarded)) known.add(ref);
+      parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
+      if (positive && !nullish) for (const ref of this.testedReferences(guarded)) known.add(ref);
     }
-    return { when: parts.length ? parts.join(' && ') : undefined, unsure };
+    return { when: parts.length ? parts.join(' && ') : undefined, unsure, unmodeled };
   }
 
   /**
@@ -2292,10 +2725,12 @@ export class ModuleAnalysis {
    * there, though the code passing it may only run behind a guard (`p && <C s={p.s} />`):
    * member accesses on a base that may be nullish by its declared type become
    * optional. Wherever the original does not throw, both evaluate the same. Undefined
-   * when the expression can throw in another way (`in`, `instanceof`).
+   * when the expression can throw in another way (see `throwsOtherwise`), unless
+   * `otherwise` says the caller keeps it from running where it would.
    */
-  private totalText(expression: Ast.Node, tested: ReadonlySet<string> = new Set()): string | undefined {
+  private totalText(expression: Ast.Node, tested: ReadonlySet<string> = new Set(), otherwise = false): string | undefined {
     const k = this.kind;
+    if (!otherwise && this.throwsOtherwise(expression)) return undefined;
     const edits: Edit[] = [];
     const known = new Set(tested);
     let throws = false;
@@ -2303,7 +2738,6 @@ export class ModuleAnalysis {
       if (node.kind === k.BinaryExpression) {
         const binary = node as Ast.BinaryExpression;
         const operator = binary.operatorToken.kind;
-        if (operator === k.InKeyword || operator === k.InstanceOfKeyword) throws = true;
         visit(binary.left);
         // `a && a.b`: the right operand only runs once the left one held.
         const added = operator === k.AmpersandAmpersandToken ? [...this.testedReferences(binary.left)].filter((ref) => !known.has(ref)) : [];
@@ -2394,7 +2828,7 @@ export class ModuleAnalysis {
     expression: Ast.Node,
     root: RootIR,
     timely: boolean,
-    context?: { when: string | undefined; unsure: boolean },
+    context?: { when: string | undefined; unsure: boolean; unmodeled: boolean },
   ): PassedValue | undefined {
     const node = this.skipOuter(expression);
     const literal = this.literalOf(node);
@@ -2403,8 +2837,11 @@ export class ModuleAnalysis {
       // Before `canHoist`, which rules out reassigned bindings too but says less.
       if (this.isReassigned(node)) return this.unknownPassed('written', node);
       if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
-      const expr = this.totalText(node);
-      if (expr === undefined) return this.unknownPassed('throws', node);
+      // A value that can throw other than on a missing object only runs where its guards hold.
+      const otherwise = this.throwsOtherwise(node);
+      const total = this.totalText(node, new Set(), true);
+      if (total === undefined || (otherwise && (!context || context.unsure || context.unmodeled))) return this.unknownPassed('throws', node);
+      const expr = otherwise && context?.when ? `${context.when} ? ${/^[\w$.?]+$/.test(total) ? total : `(${total})`} : undefined` : total;
       const text = this.text(node);
       const hint = /^[\w$.]+$/.test(text) ? text.split('.').pop() : undefined;
       let when = context?.when;
@@ -3236,11 +3673,13 @@ export class ModuleAnalysis {
       if (result) return result;
       // A function whose code is out of sight (a function-typed value, an overload), or
       // that sees no schema data in what it returns, can return data from anywhere,
-      // unless it is declared to return what it is given (`<T>(items: T[]) => T`).
+      // unless it is declared to return what it is given (`<T>(items: T[]) => T`), or
+      // a promise of it (`async <T>(make: () => Promise<T>) => await make()`).
       const typenames = this.carriedAt(call);
       if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
       const returned = fn ? this.checker.getReturnTypeOfSignature(this.checker.getSignatureFromDeclaration(fn)) : undefined;
-      if (!returned || !this.isGenericData(returned)) {
+      const awaited = returned && !this.isGenericData(returned) ? this.checker.getAwaitedType(returned) : undefined;
+      if (!returned || !(this.isGenericData(returned) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited)))) {
         const callee = this.text(call.expression);
         return {
           targets: EMPTY.targets,
@@ -3275,12 +3714,15 @@ export class ModuleAnalysis {
   // Return summaries: what calls of project functions give back
   // ---------------------------------------------------------------------------
 
-  /** Whether values of an object type may hold schema data in their properties. */
+  /** Whether values of an object type, or of one member of a union, may hold schema data in their properties. */
   private typeHolds(type: Sync.Type): boolean {
-    if (!(type.flags & this.host.backend.sync.TypeFlags.Object)) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Union))) return false;
     let holds = this.holding.get(type.id);
     if (holds === undefined) {
-      holds = this.recordSlots(type).length > 0;
+      holds = type.flags & TypeFlags.Union
+        ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHolds(member))
+        : this.recordSlots(type).length > 0;
       this.holding.set(type.id, holds);
     }
     return holds;
@@ -3300,7 +3742,7 @@ export class ModuleAnalysis {
     // Operations get their names in source order, whichever module asks first.
     this.prepare();
     this.summarizing.add(key);
-    const returns = this.returnsOf(fn);
+    const returns = this.returnsOf(fn).filter((node) => !this.primitiveOnly(node));
     this.prefetchTypes(returns);
     const summary = this.withQueryTypes(fn, name, this.summarize(fn, name, returns, [], 0), []);
     this.summarizing.delete(key);
@@ -3564,9 +4006,10 @@ export class ModuleAnalysis {
         arguments: [],
         start: call.getStart(this.sourceFile),
         end: call.end,
+        consumer: this.functionName(fn) ?? this.text(call.expression),
       };
       this.fragments.set(name, fragment);
-      this.consumers.set(fragment, this.functionName(fn) ?? this.text(call.expression));
+      this.consumers.set(fragment, fragment.consumer!);
       this.feeds.add(fn.getSourceFile().fileName);
     }
     return fragment;
@@ -3625,13 +4068,31 @@ export class ModuleAnalysis {
     return name;
   }
 
-  /** The name a callee is declared with, through imports under another name (`useState as state`). */
+  /**
+   * The name a callee is declared with, through imports and re-exports under another
+   * name (`useState as state`), namespaces (`R.state`) and literal keys (`R['state']`).
+   */
   private hookName(callee: Ast.Node): string | undefined {
     const k = this.kind;
-    if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
-    if (callee.kind !== k.Identifier) return undefined;
-    const text = (callee as Ast.Identifier).text;
-    let symbol = this.symbolAt(callee);
+    let name: Ast.Node;
+    let text: string | undefined;
+    if (callee.kind === k.Identifier) {
+      name = callee;
+      text = (callee as Ast.Identifier).text;
+    } else if (callee.kind === k.PropertyAccessExpression) {
+      name = (callee as Ast.PropertyAccessExpression).name;
+      text = (name as Ast.Identifier).text;
+    } else if (callee.kind === k.ElementAccessExpression) {
+      name = this.skipOuter((callee as Ast.ElementAccessExpression).argumentExpression);
+      text = this.literalKey(name);
+      if (text === undefined) return undefined;
+    } else {
+      return undefined;
+    }
+    let symbol = this.symbolAt(name);
+    if (!symbol && callee.kind === k.ElementAccessExpression) {
+      symbol = this.checker.getPropertyOfType(this.typeAt((callee as Ast.ElementAccessExpression).expression), text);
+    }
     if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
     return symbol?.name ?? text;
   }
@@ -4498,7 +4959,7 @@ export class ModuleAnalysis {
 
   /** `sink` for an already resolved value: schema data, an object literal or a props object. */
   private sinkValue(value: Value, expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth = 0): void {
-    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    const { TypeFlags } = this.host.backend.sync;
     if (this.isLoose(expected)) return;
     if (value.targets.length) this.selectExpected(value.targets, expected, site, unseen, depth);
     if (!value.members && !value.param && !value.lazy) return;
@@ -4532,12 +4993,29 @@ export class ModuleAnalysis {
         if (slot.length) this.selectExpected(slot, propertyType, site, unseen, depth + 1);
       }
     }
-    // Members only an index signature types (`Record<string, { text: string }>`).
-    const index = value.members && this.checker.getIndexTypeOfType(type, IndexKind.String);
-    if (index) {
-      const named = new Set(properties.map((property) => property.name));
-      for (const [name, nodes] of value.members!) if (!named.has(name)) for (const member of nodes) this.sink(member, index, unseen);
+    // Members only an index signature types (`Record<string, { text: string }>`,
+    // `Record<number, ...>`, `{ [key: \`item-${number}\`]: ... }`).
+    const named = new Set(properties.map((property) => property.name));
+    const unnamed = [...(value.members ?? [])].filter(([name]) => !named.has(name));
+    const infos = unnamed.length ? this.checker.getIndexInfosOfType(type) : [];
+    for (const [name, nodes] of infos.length ? unnamed : []) {
+      for (const info of this.indexInfosFor(infos, name)) for (const member of nodes) this.sink(member, info.valueType, unseen);
     }
+  }
+
+  /** The index signatures a property name is typed by: string ones, number ones for numeric names, matching patterns. */
+  private indexInfosFor(infos: readonly Sync.IndexInfo[], name: string): Sync.IndexInfo[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const numeric = name !== '' && String(Number(name)) === name;
+    return infos.filter((info) => {
+      const key = info.keyType;
+      if (key.flags & TypeFlags.String) return true;
+      if (key.flags & TypeFlags.Number) return numeric;
+      const literal = numeric
+        ? [this.checker.getStringLiteralType(name), this.checker.getNumberLiteralType(Number(name))]
+        : [this.checker.getStringLiteralType(name)];
+      return literal.some((candidate) => this.checker.isTypeAssignableTo(candidate, key));
+    });
   }
 
   /** An object type, or a union or intersection with one: what may hold schema data under a structural type. */
@@ -4752,7 +5230,8 @@ export class ModuleAnalysis {
   private sinkFlows(flows: readonly Ast.Node[]): void {
     const k = this.kind;
     const candidates = flows.filter(
-      (node) => node.kind !== k.ObjectLiteralExpression && node.kind !== k.ArrayLiteralExpression && !this.isFunctionLiteral(node),
+      (node) => node.kind !== k.ObjectLiteralExpression && node.kind !== k.ArrayLiteralExpression && !this.isFunctionLiteral(node) &&
+        !this.primitiveOnly(node),
     );
     this.prefetchTypes(candidates);
     for (const node of candidates) {

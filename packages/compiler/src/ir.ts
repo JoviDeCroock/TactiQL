@@ -212,6 +212,12 @@ export interface FragmentIR {
   arguments: FragmentArgument[];
   start: number;
   end: number;
+  /**
+   * Set on a consumer fragment, which holds what a call reads of the data the called
+   * function's own query fetches: that function's name. Linking merges its selections
+   * into the set it is spread on instead of printing it.
+   */
+  consumer?: string;
 }
 
 export type RootIR = OperationIR | FragmentIR;

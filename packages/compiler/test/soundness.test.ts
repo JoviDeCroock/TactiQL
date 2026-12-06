@@ -133,6 +133,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     ]);
   });
 
+  it('evaluates hoisted values that can throw only where the guards of their read hold', async () => {
+    expect((await run('throwing.ts', 'Divided', false, 0n)).value).toBe(false);
+    expect((await run('throwing.ts', 'Divided', true, 1n)).sent).toEqual([{ operation: 'throwing_DividedQuery', variables: { limit: 1, on: true } }]);
+    expect((await run('throwing.ts', 'Fallback', 5, 0n)).value).toBe(5);
+    expect((await run('throwing.ts', 'Fallback', undefined, 1n)).value).toBe(1);
+    expect((await run('throwing.ts', 'KeyIn', { o: 1 })).value).toBe(false);
+    expect((await run('throwing.ts', 'KeyIn', { o: { n: 1 } })).value).toBe(1);
+    expect((await run('throwing.ts', 'Template', Symbol('s'))).value).toBe(false);
+    expect((await run('throwing.ts', 'Template', 'ab')).value).toBe(2);
+    expect((await run('throwing.ts', 'Passed', false, 0n)).value).toBe(false);
+    expect((await run('throwing.ts', 'Passed', true, 1n)).value).toBe('avatar-1');
+    // Where the guards cannot be evaluated as the query starts: a loop, a call, `try`,
+    // an exit that is not an `if` of its own.
+    expect(errors('throwingErrors.ts')).toEqual(['8:29 NOGQL1015', '20:41 NOGQL1015', '28:29 NOGQL1015', '40:27 NOGQL1015']);
+    expect(compile('throwingErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "for (const on of [false])"');
+  });
+
   it('does not hoist values that are changed after the operation starts', async () => {
     expect(errors('writeErrors.ts')).toEqual([
       '8:27 NOGQL1004',
@@ -141,17 +158,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '26:27 NOGQL1004',
       '32:39 NOGQL1009',
       '36:128 NOGQL1009',
+      // Changed by a call: Object.assign, a function that writes to its parameter
+      // (directly or through another), an array method, defineProperty, Reflect.set.
+      '53:27 NOGQL1004',
+      '59:27 NOGQL1004',
+      '65:27 NOGQL1004',
+      '71:27 NOGQL1004',
+      '77:27 NOGQL1004',
+      '83:27 NOGQL1004',
+      // Changed through a destructured binding, an alias, and an imported object.
+      '91:27 NOGQL1004',
+      '98:27 NOGQL1004',
+      '105:27 NOGQL1004',
       // The required argument then has no value: reported as an invalid document too.
       '30:23 NOGQL2003',
       '36:18 NOGQL2003',
     ]);
-    const [incremented, , , imported] = compile('writeErrors.ts').diagnostics;
-    expect(incremented!.message).toContain('"p.limit" is changed at line 7 after that');
-    expect(imported!.message).toContain('"count" is a `let` its module can change at any time');
+    const diagnostics = compile('writeErrors.ts').diagnostics;
+    expect(diagnostics[0]!.message).toContain('"p.limit" is changed at line 7 after that');
+    expect(diagnostics[3]!.message).toContain('"count" is a `let` its module can change at any time');
+    expect(diagnostics[7]!.message).toContain('"p.n" is changed at line 58 after that');
+    expect(diagnostics[12]!.message).toContain('"p.o.n" is changed at line 90 after that');
+    expect(diagnostics[14]!.message).toContain('"defaults.n" is changed at line 104 after that');
     expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
+    // Changes before the query starts are done by then, through calls and other names too.
+    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_CalledBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'OtherArgument', { n: 1 }, { n: 1 })).sent).toEqual([{ operation: 'writes_OtherArgumentQuery', variables: { limit: 1 } }]);
+    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'writes_DestructuredBeforeQuery', variables: { limit: 2 } }]);
+    // A binding of the same name in an inner block is another object.
+    expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
 
   it('selects what every place a value is handed on to can read', async () => {
@@ -160,7 +198,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const positions = [
       'Annotation', 'Return', 'ArrowBody', 'Cast', 'Satisfies', 'ObjectMember', 'ShorthandMember', 'ArrayElement',
       'ArraySpread', 'CallArgument', 'NewArgument', 'Assignment', 'ParameterDefault', 'BindingDefault', 'Yield',
-      'Await', 'Union', 'IndexSignature', 'Computed', 'ComputedSpread', 'Bracket',
+      'Await', 'Union', 'IndexSignature', 'NumericIndex', 'PatternIndex', 'Computed', 'ComputedSpread', 'Bracket',
     ];
     for (const position of positions) {
       const { value } = await run('sinks.ts', position);
@@ -174,6 +212,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const name of ['JsxAttribute', 'JsxSpread', 'JsxChild', 'NewArgument']) {
       expect([name, /\btext\b/.test(jsx[`sinksJsx_${name}Query`]!)]).toEqual([name, true]);
     }
+  });
+
+  it('selects what each member of a union a value is handed on as can read', async () => {
+    expect((await run('unions.ts', 'PropertyUnion', true)).value).toBe('todo 1');
+    expect((await run('unions.ts', 'PropertyUnion', false)).value).toBe('todo 1');
+    expect(((await run('unions.ts', 'Discriminated', true)).value as { v: { text: string } }).v.text).toBe('todo 1');
+    expect(((await run('unions.ts', 'Discriminated', false)).value as { v: { name: string } }).v.name).toBe('user 0');
   });
 
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
@@ -192,10 +237,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(document('Current')).toContain('text @include(if: $show)');
   });
 
+  it('knows hooks through namespaces, re-exports under other names and literal keys', () => {
+    const { diagnostics, operations } = compile('rendersNamespace.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:18 NOGQL1001']);
+    expect(diagnostics[0]!.message).toContain('"useState" keeps its value across renders');
+    const document = (name: string) => operations.find((operation) => operation.name === `rendersNamespace_${name}Query`)!.document;
+    expect(document('NamespaceDeferred')).toMatch(/\btext\b(?! @include)/);
+    expect(document('BracketDeferred')).toMatch(/\btext\b(?! @include)/);
+  });
+
   it('reads what functions passed to a generic function return', async () => {
     expect((await run('factories.ts', 'Factory')).value).toBe('todo 2');
     expect((await run('factories.ts', 'InlineFactory')).value).toBe('todo 3');
     expect((await run('factories.ts', 'DeclaredFactory')).value).toBe('todo 2');
+    // Through an async wrapper that awaits what the callback returns.
+    expect((await run('factories.ts', 'AsyncFactory')).value).toBe('todo 2');
     expect(errors('factoryErrors.ts')).toEqual(['10:10 NOGQL1001']);
     expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
     expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');

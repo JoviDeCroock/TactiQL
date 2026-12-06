@@ -434,6 +434,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       file: context.display(fragment.file),
       arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
       document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
+      // What a call reads of a hook's data: merged into the hook's query, not spread.
+      ...(fragment.consumer ? { mergedInto: ownerOf(compiler, fragment).readsFrom ?? fragment.consumer } : {}),
     }));
 
   if (context.json) {
@@ -453,7 +455,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       const who = owner.function
         ? ` (${owner.function}${owner.readsFrom ? `, what it reads from ${owner.readsFrom}()` : ''})`
         : '';
-      lines.push(`# includes ${fragment.name} from ${context.display(fragment.file)}${who}`);
+      // A caller's reads of a hook's data are merged into the selection, not spread.
+      const verb = compiler.analyze(fragment.file)?.fragments.get(fragment.name)?.consumer ? 'merges' : 'includes';
+      lines.push(`# ${verb} ${fragment.name} from ${context.display(fragment.file)}${who}`);
     }
     console.log(`${lines.join('\n')}\n${operation.document}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
@@ -461,7 +465,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
     }
   }
-  for (const fragment of fragments) console.log(`# ${fragment.name} in ${fragment.file}\n${fragment.document}\n`);
+  for (const fragment of fragments) {
+    const merged = fragment.mergedInto ? ` (merged into the query of ${fragment.mergedInto}(), not sent as a fragment)` : '';
+    console.log(`# ${fragment.name} in ${fragment.file}${merged}\n${fragment.document}\n`);
+  }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
   return ok ? 0 : 1;
 }

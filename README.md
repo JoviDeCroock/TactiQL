@@ -130,7 +130,8 @@ of returning `undefined`. That catches what static analysis cannot see, such as 
 cast through `any` or code outside the TypeScript project. It is off when
 `NODE_ENV` is `production`, so bundlers remove it; `setRuntimeGuard(false)` from
 `@nogql/runtime` turns it off. The wrapped data cannot be copied by the structured
-clone algorithm (`structuredClone`, `postMessage`, IndexedDB): pass
+clone algorithm (`structuredClone`, `postMessage`, IndexedDB), which throws
+`DataCloneError: #<Object> could not be cloned` in development only: pass
 `unguarded(todo)` from `@nogql/runtime` to those, which is the data itself.
 
 ## Queries
@@ -180,6 +181,9 @@ bindings reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
+Arguments and the conditions around a read are computed again where the query starts:
+they are assumed stable and free of effects until the read (see [Assumptions](#assumptions)).
+
 ## Patterns
 
 The examples use the schema of `examples/todos`. Each pattern compiles as shown (a test
@@ -213,9 +217,8 @@ export function TodoRow({ todo }: { todo: Todo }) {
 
 ```graphql
 query useOpenTodosQuery($limit: Int) {
-  todos_27b4e5cb: todos(limit: $limit, status: OPEN) { id ...OpenTodos_useOpenTodos }
+  todos_27b4e5cb: todos(limit: $limit, status: OPEN) { id ...TodoRow_todo }
 }
-fragment OpenTodos_useOpenTodos on Todo { id ...TodoRow_todo }
 fragment TodoRow_todo on Todo { id text }
 ```
 
@@ -297,11 +300,19 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names.
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. A function returning an object (`const { todos } = useData(props)`) works per property.
-- **Custom hooks with their own query** (pattern 1): each direct call of the hook gets a fragment (`OpenTodos_useOpenTodos`) that the hook's query spreads, so the fields callers read are fetched by the hook. Call hooks by name: a hook stored in a variable and called later can't be tracked. Field arguments inside such reads must be constants; move dynamic ones into the hook.
+- **Custom hooks with their own query** (pattern 1): what each direct call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. Call hooks by name: a hook stored in a variable and called later can't be tracked. Field arguments inside such reads must be constants; move dynamic ones into the hook.
 - **Render props and callbacks:** `<List items={todos} renderItem={(todo) => <Row todo={todo} />} />` works when `List` is generic in the item type (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or comes from a library. A non-generic callee could call the function with any data, so that is an error (NOGQL1018). A callback that only needs some fields says so in its type: `onSelect: (todo: Pick<Todo, 'id' | 'status'>) => void` selects `id` and `status` where the callee calls it; or pass the id. For higher-order components, render the component where the data is passed to it.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
 
 Values that live across renders (`useState`, `useRef`, `useContext`, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id and look the object up in the current data (pattern 3).
+
+### Assumptions
+
+What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
+
+- **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, apart from the writes the compiler sees, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies.
+- **Code out of sight does not change what it is given.** The compiler sees assignments, `++`, `Object.assign`, `Object.defineProperty`, `Reflect.set`, array methods such as `push`, and project functions that write to their parameters. A call into a function whose body it cannot see (a library, a declaration) is assumed not to change its arguments. A function's writes to objects it reaches other than through its parameters (a module-level object, `this`) and writes through a callback's parameter (`items.forEach((item) => item.n++)`) or a `for...of` element are not seen either.
+- **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
 ## Mutations and subscriptions
 
@@ -470,8 +481,8 @@ with errors, 2 for a usage or config problem.
 component that needs an argument); `fix` is present only when the fix is certain.
 `print --json` adds `document`, `variables: [{ name, type, expression }]` and
 `fragments: [{ name, file, function, readsFrom? }]` to each operation: who contributes
-to it, down to the function (`readsFrom` names the hook whose query a caller's fragment
-reads). `why --json` returns a `kind`, the `read`, its `landings` (fragment or
+to it, down to the function (`readsFrom` names the hook whose query a caller's reads are
+merged into). `why --json` returns a `kind`, the `read`, its `landings` (fragment or
 operation, type, field, response key and path) and every operation that includes it
 with the fragments `via` which it does:
 

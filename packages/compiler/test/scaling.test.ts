@@ -35,7 +35,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
   };
 
   it('compiles a module with thousands of calls of a hook in linear time', async () => {
-    // 4000 calls in 600 functions: each call gets a consumer fragment of its own.
+    // 4000 calls in 600 functions: each call's reads are merged into the hook's query.
     const functions = Array.from({ length: 600 }, (_, n) => {
       const calls = Array.from({ length: n < 400 ? 7 : 6 }, () => 'useData().text');
       return `export function f${n}() { return [${calls.join(', ')}]; }`;
@@ -49,7 +49,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       const owner = compiler.transform(join(root, 'src', 'Owner.ts'))!;
       compiler.transform(join(root, 'src', 'Bulk.ts'));
       const elapsed = performance.now() - start;
-      expect(owner.operations[0]!.document).toContain('...Bulk_f599_useData_6');
+      // Every caller's reads are merged into the hook's selection: one field, no fragments.
+      expect(owner.diagnostics).toEqual([]);
+      expect(owner.operations[0]!.document).not.toContain('fragment');
+      expect(owner.operations[0]!.document).toMatch(/\btext\b/);
+      expect(owner.operations[0]!.fragments).toHaveLength(4000);
+      expect(elapsed).toBeLessThan(5_000);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('compiles hundreds of optional reads in one expression without asking for the type of each value', async () => {
+    // Each type the checker computes here walks the control flow of every `?.` before it.
+    const reads = Array.from({ length: 800 }, () => 'q.viewer?.name').join(', ');
+    const { root, compiler } = await compilerFor({
+      'Many.ts': `import { startQuery } from './graphql';\nexport function Many() { const q = startQuery(); return [${reads}]; }\n`,
+    });
+    try {
+      const start = performance.now();
+      const result = compiler.transform(join(root, 'src', 'Many.ts'))!;
+      const elapsed = performance.now() - start;
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/viewer \{ __typename id name \}/);
       expect(elapsed).toBeLessThan(5_000);
     } finally {
       compiler.close();
@@ -73,7 +95,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       const elapsed = performance.now() - start;
       expect(owner.diagnostics).toEqual([]);
       expect(owner.code).toBeDefined();
-      expect(owner.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/fragment Consumer0_C_useData on Todo \{[^}]*\bdone\b/);
+      expect(owner.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/todo[^{]*\{[^}]*\bdone\b/);
       expect(elapsed).toBeLessThan(5_000);
     } finally {
       compiler.close();
