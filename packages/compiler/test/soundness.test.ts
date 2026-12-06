@@ -290,6 +290,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(names).toContain('import { verifyArguments as $nogqlVerify$1 }');
     expect(names).toContain('let $nogqlReceiver$1;const $nogql_verifyNames_CollidesQuery$1 = ');
     expect(names).toContain('($nogql_param$1: string | null = null) => [{ after: $nogql_param$1 }, $nogql_param$1]');
+    // Spelled with Unicode escapes, they are the same names.
+    expect((await run('verifyEscapedNames.ts', 'Escaped')).value).toBe(1 + 40 + 1);
+    const escaped = compile('verifyEscapedNames.ts', true).code!;
+    expect(escaped).toContain('import { verifyArguments as $nogqlVerify$1 }');
+    expect(escaped).toContain('let $nogqlReceiver$1;');
   });
 
   it('sees writes through setters, constructor-stored fields, parameter defaults and callbacks a helper returns', async () => {

@@ -805,6 +805,8 @@ export class ModuleAnalysis {
   private checkedReads = new Map<string, CheckedRead>();
   /** Names the transform introduces, made unique in this module (see `binding`). */
   private bindings = new Map<string, string>();
+  /** The source with its Unicode escapes decoded, for `binding`; computed once, when first needed. */
+  private decoded: string | undefined;
   /** Whether the last `rewrites(..., true)` holds a receiver in `RECEIVER_BINDING`. */
   private holdsReceiver = false;
   private reported = new Set<string>();
@@ -8822,14 +8824,20 @@ export class ModuleAnalysis {
    * A name compiled code introduces (`$nogqlVerify`, an artifact, a page parameter),
    * unique in this module: the name itself, or with a `$1`, `$2` suffix when the source
    * uses it (as a parameter, a declaration, anywhere), so it is never shadowed and never
-   * declared twice.
+   * declared twice. Names are compared as they are decoded: `$nogql\u0056erify` is
+   * `$nogqlVerify`. Escapes are decoded everywhere, strings and comments included, which
+   * at worst picks a suffix that was not needed.
    */
   binding(base: string): string {
     let name = this.bindings.get(base);
     if (name) return name;
     const taken = new Set(this.bindings.values());
+    const text = (this.decoded ??= this.sourceFile.text.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g, (escape, braced?: string, short?: string) => {
+      const code = Number.parseInt(braced ?? short!, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : escape;
+    }));
     const used = (candidate: string) =>
-      taken.has(candidate) || new RegExp(`(?<![\\w$])${candidate.replace(/\$/g, '\\$')}(?![\\w$])`).test(this.sourceFile.text);
+      taken.has(candidate) || new RegExp(`(?<![\\w$])${candidate.replace(/\$/g, '\\$')}(?![\\w$])`).test(text);
     name = base;
     for (let index = 1; used(name); index++) name = `${base}$${index}`;
     this.bindings.set(base, name);
