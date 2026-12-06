@@ -36,7 +36,14 @@ function rootValue() {
   });
   return {
     todo: ({ id }: { id: string }) => todo(id),
-    todos: ({ limit }: { limit?: number | null }) => ['1', '2', '3'].slice(0, limit ?? undefined).map(todo),
+    todos: ({ limit, offset }: { limit?: number | null; offset?: number | null }) =>
+      ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit).map(todo),
+    todoPages: ({ first, after }: { first: number; after?: string | null }) => {
+      const ids = ['1', '2', '3'];
+      const start = after ? ids.indexOf(after) + 1 : 0;
+      const edges = ids.slice(start, start + first).map((id) => ({ cursor: id, node: todo(id) }));
+      return { edges, pageInfo: { hasNextPage: start + first < ids.length, endCursor: edges.at(-1)?.cursor ?? null } };
+    },
     viewer: () => user(0),
     addTodo: ({ text }: { text: string }) => ({ ...todo('9'), text }),
   };
@@ -98,13 +105,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       sent.push({ operation: artifact.name, variables: JSON.parse(JSON.stringify(variables ?? {})) });
       return null;
     };
+    // Every page, one after another, as the runtime loads them.
+    type Page = (query: unknown, param: unknown) => unknown;
+    const startPages = (artifact: Artifact, variablesOf: (param: unknown) => [Record<string, unknown>, unknown], page: Page, next: Page) => {
+      const pages: unknown[] = [];
+      for (let param: unknown = undefined, index = 0; index < 10; index++) {
+        const [variables, resolved] = variablesOf(param);
+        pages.push(page(execute(artifact, variables), resolved));
+        param = next(pages.at(-1), resolved);
+        if (param === undefined) break;
+      }
+      return { pages, hasMore: false, loading: false, error: undefined, loadMore: async () => {} };
+    };
     const source = stripTypeScriptTypes(
       code!
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription)[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages)[fn](...args);
     return { value, sent };
   };
 
@@ -260,5 +279,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   it('follows a binding declared again with var', async () => {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
+  });
+
+  it('fetches what is read through the pages of startPages(), page by page', async () => {
+    const cursor = await run('pages.ts', 'CursorFeed', 2, true);
+    expect(cursor.value).toEqual({ texts: ['todo 1', 'todo 2', 'todo 3'], viewer: 'user 0', authors: ['user 1', 'user 2', 'user 3'] });
+    expect(cursor.sent).toEqual([
+      { operation: 'pages_CursorFeed_feedPagesQuery', variables: { first: 2, after: null, include: true } },
+      { operation: 'pages_CursorFeed_feedPagesQuery', variables: { first: 2, after: '2', include: false } },
+    ]);
+    expect((await run('pages.ts', 'CursorFeed', 5, false)).value).toEqual({ texts: ['todo 1', 'todo 2', 'todo 3'], viewer: null, authors: ['user 1', 'user 2', 'user 3'] });
+    const offsets = await run('pages.ts', 'OffsetFeed', true);
+    expect(offsets.value).toEqual([false, true, false]);
+    expect(offsets.sent.map((sent) => sent.variables)).toEqual([
+      { offset: 0, showDone: true, not_showDone: false },
+      { offset: 2, showDone: true, not_showDone: false },
+    ]);
+    expect((await run('pages.ts', 'OffsetFeed', false)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
   });
 });

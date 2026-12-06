@@ -1,5 +1,5 @@
 type Query {
-  todos(limit: Int, filter: TodoFilter, status: Status): [Todo!]!
+  todos(limit: Int, offset: Int, filter: TodoFilter, status: Status): [Todo!]!
   todo(id: ID!): Todo
   node(id: ID!): Node
   search(text: String!): [SearchResult!]!

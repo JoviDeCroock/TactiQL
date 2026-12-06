@@ -553,6 +553,13 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
 | NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
 | NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
+| NOGQL1060 | `startPages()` is not given two inline functions | Write the page function and the next-parameter function inline in the call |
+| NOGQL1061 | An operation is started inside a `startPages()` function | Read the data from the page's query, or start the operation in the component |
+| NOGQL1062 | The query root of a page is used other than to read from it | Read the fields in the page function and return them |
+| NOGQL1063 | A `startPages()` function has a shape the runtime cannot call | Take `(query, param)` / `(page, param)` and return synchronously |
+| NOGQL1064 | The page function reads nothing from its query | Return what the page reads: `query.todos({ limit: 10, offset })` |
+| NOGQL1065 | The page parameter holds schema data | Make it a cursor, an offset or an id |
+| NOGQL1066 | `refetch()` is not given what `startQuery()` or `startPages()` returned | Refetch where the query starts; pass an `onRefresh` callback to children |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |
