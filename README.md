@@ -1031,6 +1031,18 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 
 - **Loading earlier pages** (`loadPrevious`) and polling.
 
+## Examples
+
+| Example | |
+| --- | --- |
+| [`examples/countries`](examples/countries) | The smallest: one screen against the public Countries API, a hook that owns a query with an input-object filter (React) |
+| [`examples/pokedex`](examples/pokedex) | PokéAPI's Hasura schema: infinite scroll with `startPages()`, `where` objects built from state, aggregates, details, a team (React) |
+| [`examples/rick-and-morty`](examples/rick-and-morty) | The Rick and Morty API: page-number pagination, filters in signals, a fragment per component, pages linked by id (Preact) |
+| [`examples/todos`](examples/todos) | Every feature on a schema of its own: mutations, optimistic updates, subscriptions, persisted operations, server rendering (React) |
+| [`examples/preact`](examples/preact) | The todos app with Preact |
+
+The first three run against public APIs that need no key; their tests replay recorded responses.
+
 ## Packages
 
 | Package | |
