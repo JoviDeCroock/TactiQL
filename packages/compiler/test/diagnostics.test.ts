@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -115,6 +116,40 @@ describe('one mistake, one diagnostic', () => {
       '11:31 NOGQL1003',
       '18:10 NOGQL1002',
     ]);
+  });
+});
+
+describe('an invalid document', () => {
+  it('is reported at the read it comes from, not as a compiler bug, when its fields can be traced', async () => {
+    // A field two members of a union return with different types: GraphQL rejects
+    // selecting it under one name, which the compiler does not alias around yet.
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-invalid-')));
+    try {
+      const schema = readFileSync(join(root, 'schema.graphql'), 'utf8')
+        .replace('  viewer: User\n', '  viewer: User\n  attachments: [Attachment!]!\n')
+        .concat('\ntype Photo { size: Int! }\ntype Note { size: String }\nunion Attachment = Photo | Note\n');
+      writeFileSync(join(project, 'schema.graphql'), schema);
+      writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
+      mkdirSync(join(project, 'src'));
+      const source = "import { startQuery } from './graphql';\n\nexport function Sizes() {\n  return startQuery().attachments.map((attachment) => attachment.size);\n}\n";
+      writeFileSync(join(project, 'src', 'sizes.ts'), source);
+      const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }));
+      try {
+        const [diagnostic, ...rest] = compiler.check().diagnostics;
+        expect(rest).toEqual([]);
+        expect(`${diagnostic!.line}:${diagnostic!.column} ${diagnostic!.code}`).toBe('4:55 NOGQL2003');
+        expect(diagnostic!.message).toBe(
+          'The query built for sizes_SizesQuery is not valid: Fields "size" conflict because they return conflicting types "String" and "Int!". ' +
+            'It comes from "attachment.size" here, which the compiler builds this part of the query from.',
+        );
+        expect(diagnostic!.help).toContain('the compiler does not give each type its own alias yet');
+        expect(diagnostic!.help).not.toContain('report');
+      } finally {
+        compiler.close();
+      }
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 });
 

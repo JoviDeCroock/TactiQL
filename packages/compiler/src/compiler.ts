@@ -718,6 +718,51 @@ export class Compiler implements AnalysisHost {
     return !args.some((argument) => argument.pos === node!.pos && argument.end === node!.end);
   }
 
+  /**
+   * An invalid document (NOGQL2003) at the code its invalid part comes from: the reads of
+   * the fields the error names, or the arguments sent as the variable it names. Undefined
+   * when none is found, and the error stays at the operation as unexplained.
+   */
+  private traceInvalid(operation: OperationIR, result: LinkResult, problem: LinkResult['problems'][number]): Diagnostic | undefined {
+    const files = [...new Set([operation.file, ...result.fragments.map((fragment) => fragment.file)])];
+    const sites: { file: string; start: number; end: number; text: string }[] = [];
+    for (const origin of problem.origins ?? []) {
+      for (const file of files) {
+        const analysis = this.analysisOf(file);
+        if (!analysis) continue;
+        const text = analysis.sourceText;
+        if ('variable' in origin) {
+          for (const site of analysis.argumentSites) {
+            if (site.root.name === origin.definition && site.variable?.name === origin.variable) sites.push({ file, start: site.start, end: site.end, text: text.slice(site.start, site.end) });
+          }
+        } else {
+          for (const read of analysis.readsLandingAt(origin.definition, origin.path)) sites.push({ file, start: read.start, end: read.end, text: text.slice(read.start, read.end) });
+        }
+      }
+    }
+    const unique = sites.filter((site, index) => sites.findIndex((other) => other.file === site.file && other.start === site.start && other.end === site.end) === index);
+    const [first, ...others] = unique;
+    if (!first) return undefined;
+    const name = operation.name;
+    // GraphQL's own advice (aliases) is for whoever writes the document, which here is the compiler.
+    const reason = problem.message.replace(/ Use different aliases on the fields to fetch both if this was intentional\.$/, '').replace(/\.?$/, '.');
+    const conflict = /conflict because they return conflicting types/.test(reason);
+    const diagnostic = this.analysisOf(first.file)!.diagnostic(
+      'error',
+      problem.code,
+      first.start,
+      first.end,
+      `${reason} It comes from "${first.text}" here${others.length ? ' (and the places listed as related)' : ''}, which the compiler builds this part of the query from.`,
+    );
+    if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also part of it: "${site.text}"`));
+    diagnostic.help = conflict
+      ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
+        'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
+        `that starts a query of its own. \`nogql print ${name}\` shows the document.`
+      : `Read this differently, so that the query no longer needs what GraphQL rejects. \`nogql print ${name}\` shows the document.`;
+    return diagnostic;
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
@@ -732,6 +777,10 @@ export class Compiler implements AnalysisHost {
       .some((file) => this.analysisOf(file)?.run().diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
     const problems = rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems;
     const diagnostics = problems.map((problem) => {
+      if (problem.code === codes.invalidDocument && !problem.at && problem.origins) {
+        const traced = this.traceInvalid(operation, result, problem);
+        if (traced) return traced;
+      }
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
       const diagnostic = analysis && at

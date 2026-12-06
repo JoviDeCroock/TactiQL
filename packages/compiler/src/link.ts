@@ -25,6 +25,10 @@ import {
   parseType,
   typeFromAST,
   validate,
+  visit,
+  type ASTNode,
+  type DocumentNode,
+  type GraphQLError,
   type GraphQLInputType,
   type GraphQLSchema,
 } from 'graphql';
@@ -75,6 +79,37 @@ export interface LinkProblem {
   related?: { file: string; start: number; end: number; message: string }[] | undefined;
   /** How to fix it here, in the terms of the code involved; the registry's recipes otherwise. */
   help?: string | undefined;
+  /** For an invalid document: the parts of it the error is about, to find the code they come from. */
+  origins?: DocumentOrigin[] | undefined;
+}
+
+/**
+ * A part of a generated document a validation error names: a field, by the definition
+ * (operation or fragment) it is in and its response path there, or a variable.
+ */
+export type DocumentOrigin = { definition: string; path: string[] } | { definition: string; variable: string };
+
+/** The fields and variables a validation error points at, by where they are in the document. */
+export function originsOf(document: DocumentNode, error: GraphQLError): DocumentOrigin[] {
+  const nodes = new Set<ASTNode>(error.nodes ?? []);
+  if (!nodes.size) return [];
+  const origins: DocumentOrigin[] = [];
+  let definition = '';
+  const at = (node: ASTNode, ancestors: readonly (ASTNode | readonly ASTNode[])[]) => {
+    if (!nodes.has(node)) return;
+    if (node.kind === 'VariableDefinition' || node.kind === 'Variable') {
+      origins.push({ definition, variable: node.kind === 'Variable' ? node.name.value : node.variable.name.value });
+      return;
+    }
+    const fields = [...ancestors, node].flatMap((each) => ('kind' in each && each.kind === 'Field' ? [each.alias?.value ?? each.name.value] : []));
+    origins.push({ definition, path: fields });
+  };
+  visit(document, {
+    OperationDefinition: (node) => void (definition = node.name?.value ?? ''),
+    FragmentDefinition: (node) => void (definition = node.name.value),
+    enter: (node, _key, _parent, _path, ancestors) => at(node, ancestors),
+  });
+  return origins;
 }
 
 export interface LinkResult {
@@ -622,21 +657,25 @@ class OperationLink {
     const label = native ? ' (with fragment arguments)' : '';
     try {
       const parsed = parse(document, { experimentalFragmentArguments: native });
-      for (const problem of validate(this.host.schema, parsed)) {
-        this.problem(codes.invalidDocument, `The query built for ${name}${label} is not valid: ${problem.message}`);
+      for (const error of validate(this.host.schema, parsed)) {
+        const problem = this.problem(codes.invalidDocument, `The query built for ${name}${label} is not valid: ${error.message}`);
+        const origins = originsOf(parsed, error);
+        if (origins.length && !problem.origins) problem.origins = origins;
       }
     } catch (cause) {
       this.problem(codes.invalidDocument, `The query built for ${name}${label} could not be parsed: ${(cause as Error).message}`);
     }
   }
 
-  private problem(code: string, message: string, at?: LinkProblem['at'], related?: LinkProblem['related'], help?: string): void {
+  private problem(code: string, message: string, at?: LinkProblem['at'], related?: LinkProblem['related'], help?: string): LinkProblem {
     const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
-    if (this.problems.has(id)) return;
+    const known = this.problems.get(id);
+    if (known) return known;
     const problem: LinkProblem = { code, message, at };
     if (related) problem.related = related;
     if (help) problem.help = help;
     this.problems.set(id, problem);
+    return problem;
   }
 
   /**

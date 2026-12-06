@@ -814,11 +814,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL2003: {
     title: 'The generated document is not valid GraphQL',
     explanation:
-      'The compiler validates every document it builds against the schema. This should not happen; it usually means two ' +
-      'reads produced conflicting selections the compiler could not merge.',
+      'The compiler validates every document it builds against the schema. When the invalid part comes from a read in ' +
+      'the code (a field two types of a union return with different types, say), the error is at that read and says how ' +
+      'to read it instead. At the operation, with no read to point at, it is a compiler bug.',
     recipes: [
       {
-        title: 'Inspect the document and report it',
+        title: 'At a read: read it differently; at the operation: inspect the document and report it',
         before: 'nogql check',
         after: 'nogql print <OperationName>   # look at the document, then report a bug with it',
       },

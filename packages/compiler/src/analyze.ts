@@ -10369,6 +10369,17 @@ export class ModuleAnalysis {
   }
 
   /** Every read that starts in a range of this module (a line), in source order. */
+  /** The reads whose field lands at a response path of an operation or fragment of this module. */
+  readsLandingAt(root: string, path: readonly string[]): ReadProvenance[] {
+    return [...this.provenance.values()]
+      .filter((entry) => !entry.untraced && entry.lands.some((land) => {
+        if (land.structural || land.root.name !== root) return false;
+        const at = responsePath(land.root.set, land.set);
+        return !!at && at.length + 1 === path.length && at.every((key, index) => key === path[index]) && land.key === path.at(-1);
+      }))
+      .sort((a, b) => a.at - b.at);
+  }
+
   readsIn(start: number, end: number): ReadProvenance[] {
     return [...this.provenance.values()]
       .filter((entry) => entry.at >= start && entry.at < end)

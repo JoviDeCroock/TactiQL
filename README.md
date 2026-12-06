@@ -1358,7 +1358,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
-| NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |
+| NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json` |
 | NOGQL2005 | Same fragment spread with different arguments | Pass the same values, or move one to its own query |
 
