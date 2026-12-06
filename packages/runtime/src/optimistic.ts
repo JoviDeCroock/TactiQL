@@ -586,7 +586,7 @@ export function received(client: Client, key: number, result: Received): void {
     // A cache answers some requests while they are being sent, before they pass the
     // exchanges' listener: numbered here, as they are answered.
     if (stamp.at < 0) stamp.at = ++store.clock;
-    at = stamp.at;
+    at = requestOf(state, stamp.at);
     state.pending.delete(at);
     seen(state, at);
     if (!result.error && result.data != null) state.cached = Math.max(state.cached, at);
@@ -621,7 +621,22 @@ export function answered(client: Client, key: number, result: Received): void {
   if (!store?.overlays.length || result.stale || result.error || result.data == null) return;
   if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
-  keyState(store, key).inCache.push(stamp?.run === store.run && stamp.at >= 0 ? stamp.at : -1);
+  const state = keyState(store, key);
+  state.inCache.push(stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at) : -1);
+}
+
+/**
+ * The request an answer from the network for a key answers, given the stamp of the
+ * operation its result carries. A normalized cache (Graphcache) gives the answer the
+ * latest operation it saw for the key, which may be one it meant to answer from its own
+ * data and never sent: the answer is then counted for the oldest request on its way,
+ * the one least likely to let an overlay go.
+ */
+function requestOf(state: KeyState, at: number): number {
+  if (state.pending.has(at)) return at;
+  let oldest = at;
+  for (const pending of state.pending) if (pending < oldest) oldest = pending;
+  return oldest;
 }
 
 /** The view received an answer itself: it no longer waits in the cache. */
