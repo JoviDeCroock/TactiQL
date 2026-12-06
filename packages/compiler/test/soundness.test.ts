@@ -336,6 +336,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(document('BracketDeferred')).toMatch(/\btext\b(?! @include)/);
   });
 
+  it('classifies a library hook and a built-in mutator however the callee is written', () => {
+    // Callee syntax: by name, a dot, a literal or template key, a key the checker knows,
+    // a const alias, an alias of a key, a destructured binding.
+    const syntaxes = ['Direct', 'Namespace', 'Bracket', 'TemplateKey', 'ConstKey', 'ConstAlias', 'AliasOfKey', 'Destructured'];
+    const { diagnostics, operations } = compile('rendersSyntax.ts');
+    const document = (name: string) => operations.find((operation) => operation.name === `rendersSyntax_${name}Query`)!.document;
+    for (const syntax of syntaxes) {
+      // What is read from an earlier render's value is fetched whatever the condition of the read.
+      expect([syntax, document(`Deferred${syntax}`)]).toEqual([syntax, expect.stringMatching(/\btext\b(?! @include)/)]);
+    }
+    // A hook that keeps its value across renders is rejected, each time.
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(syntaxes.map(() => 'NOGQL1001'));
+    expect(diagnostics.every((diagnostic) => diagnostic.message.includes('"useState" keeps its value across renders'))).toBe(true);
+    // Every way of calling Object.assign, Reflect.set and Array#push after the query starts.
+    const source = readFileSync(file('mutatorErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    expect(reads).toHaveLength(20);
+    expect(errors('mutatorErrors.ts')).toEqual(reads);
+  });
+
   it('reads what functions passed to a generic function return', async () => {
     expect((await run('factories.ts', 'Factory')).value).toBe('todo 2');
     expect((await run('factories.ts', 'InlineFactory')).value).toBe('todo 3');

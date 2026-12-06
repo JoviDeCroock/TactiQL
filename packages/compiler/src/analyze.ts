@@ -184,6 +184,15 @@ interface Value {
   result?: (() => Value) | undefined;
 }
 
+/** What a callee names (see `ModuleAnalysis.calleeTarget`). */
+interface CalleeTarget {
+  /** The node its symbol is looked up at: the identifier, the property name or the key. */
+  name: Ast.Node;
+  text: string;
+  receiver?: Ast.Node | undefined;
+  symbol?: Sync.Symbol | undefined;
+}
+
 interface ComputedMember {
   /** The key expression; undefined when it is out of this module (a call's result), so it may name anything. */
   key?: Ast.Node | undefined;
@@ -2403,9 +2412,7 @@ export class ModuleAnalysis {
    * Empty for code out of sight.
    */
   private calleeBodies(call: Ast.CallExpression): FnNode[] {
-    const name = this.calleeName(call);
-    let symbol = name && this.symbolAt(name);
-    if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+    const symbol = this.calleeTarget(call.expression)?.symbol;
     const declarations = (symbol?.declarations ?? []).filter((handle) => !isExternalPath(handle.path));
     if (symbol && !declarations.length) return [];
     const out: FnNode[] = [];
@@ -2448,18 +2455,20 @@ export class ModuleAnalysis {
       const place = node && this.placeOf(node, true);
       return place ? [{ place }] : [];
     };
-    const receiver = callee.kind === k.PropertyAccessExpression ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression) : undefined;
-    if (receiver) {
-      const name = (callee as Ast.PropertyAccessExpression).name.text;
-      if (receiver.kind === k.Identifier) {
-        const owner = (receiver as Ast.Identifier).text;
-        const changes = owner === 'Object' ? OBJECT_MUTATORS : owner === 'Reflect' ? REFLECT_MUTATORS : undefined;
-        if (changes?.has(name)) {
-          const declaration = this.declarationOf(receiver);
-          if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return whole(args[0]);
-        }
+    const receiver = callee.kind === k.PropertyAccessExpression || callee.kind === k.ElementAccessExpression
+      ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression)
+      : undefined;
+    // `Object.assign`, `Object['assign']`, `const { assign } = Object` aside, `const assign = Object.assign`.
+    const target = this.calleeTarget(callee);
+    if (target?.receiver) {
+      const name = target.text;
+      const owner = this.calleeTarget(target.receiver);
+      const changes = owner?.text === 'Object' ? OBJECT_MUTATORS : owner?.text === 'Reflect' ? REFLECT_MUTATORS : undefined;
+      if (owner && changes?.has(name)) {
+        const handle = owner.symbol && (owner.symbol.valueDeclaration ?? owner.symbol.declarations[0]);
+        if (!handle || isExternalPath(handle.path)) return whole(args[0]);
       }
-      if (ARRAY_MUTATORS.has(name) && this.isListValue(receiver)) return whole(receiver);
+      if (ARRAY_MUTATORS.has(name) && this.isListValue(target.receiver)) return whole(target.receiver);
     }
     const out: { place: Place; later?: boolean }[] = [];
     const callees = this.calleeBodies(call);
@@ -4489,9 +4498,12 @@ export class ModuleAnalysis {
       return this.calledFunctions(variable.initializer, depth + 1);
     };
     if (node.kind === k.Identifier) return fromDeclaration(this.declarationOf(node));
-    if (node.kind !== k.PropertyAccessExpression) return undefined;
+    if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return undefined;
     const access = node as Ast.PropertyAccessExpression;
-    const named = this.declarationOf(access.name);
+    const target = this.calleeTarget(node, 'literal');
+    if (!target) return undefined;
+    const handle = target.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
+    const named = handle?.resolve();
     if (named && this.isFnNode(named)) return named.body ? [named] : undefined; // a namespace import, a method
     // A property of a constant object literal.
     const object = this.skipOuter(access.expression);
@@ -4504,7 +4516,7 @@ export class ModuleAnalysis {
     for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
       // A spread after the property may replace it.
       if (property.kind === k.SpreadAssignment) value = undefined;
-      else if (this.nameOfProperty((property as Ast.PropertyAssignment).name) === access.name.text) {
+      else if (this.nameOfProperty((property as Ast.PropertyAssignment).name) === target.text) {
         value = property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
           : property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
           : undefined;
@@ -4521,10 +4533,8 @@ export class ModuleAnalysis {
   /** Whether a call names a function directly (through imports), the way its module finds its call sites. */
   private isDirectCall(call: Ast.CallExpression, fn: FnNode): boolean {
     const k = this.kind;
-    const callee = this.skipOuter(call.expression);
-    const name =
-      callee.kind === k.Identifier ? callee : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name : undefined;
-    const declaration = name && this.declarationOf(name);
+    const symbol = this.calleeTarget(call.expression, 'literal')?.symbol;
+    const declaration = (symbol?.valueDeclaration ?? symbol?.declarations[0])?.resolve();
     if (!declaration) return false;
     let target: Ast.Node | undefined = declaration;
     if (declaration.kind === k.VariableDeclaration) {
@@ -4559,12 +4569,13 @@ export class ModuleAnalysis {
     return [...this.branchesOf((node as Ast.ConditionalExpression).whenTrue), ...this.branchesOf((node as Ast.ConditionalExpression).whenFalse)];
   }
 
-  /** The name a callee is known by: `f` for `f` or `o.f`. */
+  /** The name a callee is known by: `f` for `f`, `o.f`, `o['f']` or `o[key]` (`const key = 'f'`). */
   private branchName(node: Ast.Node): string | undefined {
     const k = this.kind;
     const callee = this.skipOuter(node);
     if (callee.kind === k.Identifier) return (callee as Ast.Identifier).text;
     if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
+    if (callee.kind === k.ElementAccessExpression) return this.calleeTarget(callee, 'literal')?.text;
     return undefined;
   }
 
@@ -4732,31 +4743,81 @@ export class ModuleAnalysis {
 
   /**
    * The name a callee is declared with, through imports and re-exports under another
-   * name (`useState as state`), namespaces (`R.state`) and literal keys (`R['state']`).
+   * name (`useState as state`), namespaces (`R.state`), keys (`R['state']`, `R[key]`)
+   * and `const` aliases (see `calleeTarget`).
    */
   private hookName(callee: Ast.Node): string | undefined {
+    const target = this.calleeTarget(callee);
+    return target && (target.symbol?.name ?? target.text);
+  }
+
+  /**
+   * What a callee names, as every classification of calls sees it (library hooks,
+   * project hooks, built-in mutators): the binding or property it reads through dots
+   * (`o.f`), literal brackets (`o['f']`), keys the checker knows are one string
+   * (`o[key]` with `const key = 'f'`) and `const` aliases (`const f = o.f`), with its
+   * symbol through imports, namespaces and re-exports. `receiver` is what a property is
+   * read from. Undefined for a callee that names nothing the compiler can tell.
+   * Calls of project functions take only `literal` keys and no destructuring: the
+   * function's module finds its call sites by syntax (see `Compiler.callsThrough`), and
+   * both have to agree.
+   */
+  private calleeTarget(callee: Ast.Node, keys: 'literal' | 'typed' = 'typed', depth = 0): CalleeTarget | undefined {
     const k = this.kind;
+    const node = this.skipOuter(callee);
     let name: Ast.Node;
     let text: string | undefined;
-    if (callee.kind === k.Identifier) {
-      name = callee;
-      text = (callee as Ast.Identifier).text;
-    } else if (callee.kind === k.PropertyAccessExpression) {
-      name = (callee as Ast.PropertyAccessExpression).name;
+    let receiver: Ast.Node | undefined;
+    let literal = true;
+    if (node.kind === k.Identifier) {
+      name = node;
+      text = (node as Ast.Identifier).text;
+    } else if (node.kind === k.PropertyAccessExpression) {
+      name = (node as Ast.PropertyAccessExpression).name;
       text = (name as Ast.Identifier).text;
-    } else if (callee.kind === k.ElementAccessExpression) {
-      name = this.skipOuter((callee as Ast.ElementAccessExpression).argumentExpression);
+      receiver = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    } else if (node.kind === k.ElementAccessExpression) {
+      name = this.skipOuter((node as Ast.ElementAccessExpression).argumentExpression);
+      receiver = this.skipOuter((node as Ast.ElementAccessExpression).expression);
       text = this.literalKey(name);
-      if (text === undefined) return undefined;
+      if (text === undefined && keys === 'typed') {
+        literal = false;
+        const names = this.computedNames(name);
+        text = names?.length === 1 ? names[0] : undefined;
+      }
     } else {
       return undefined;
     }
-    let symbol = this.symbolAt(name);
-    if (!symbol && callee.kind === k.ElementAccessExpression) {
-      symbol = this.checker.getPropertyOfType(this.typeAt((callee as Ast.ElementAccessExpression).expression), text);
-    }
+    if (text === undefined) return undefined;
+    let symbol = literal ? this.symbolAt(name) : undefined;
+    if (!symbol && receiver) symbol = this.checker.getPropertyOfType(this.typeAt(receiver), text);
     if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
-    return symbol?.name ?? text;
+    // `const f = o.f`: what the alias was initialized with.
+    const handle = symbol && (symbol.valueDeclaration ?? symbol.declarations[0]);
+    const declaration = depth < 4 && handle && !isExternalPath(handle.path) ? handle.resolve() : undefined;
+    if (declaration?.kind === k.VariableDeclaration) {
+      const variable = declaration as Ast.VariableDeclaration;
+      const initializer = variable.initializer && this.skipOuter(variable.initializer);
+      if (initializer && variable.name.kind === k.Identifier && this.isConstName(variable.name) &&
+          (initializer.kind === k.Identifier || initializer.kind === k.PropertyAccessExpression || initializer.kind === k.ElementAccessExpression)) {
+        const aliased = this.calleeTarget(initializer, keys, depth + 1);
+        if (aliased) return aliased;
+      }
+    }
+    // `const { later } = R`: the property of what is destructured.
+    if (keys === 'typed' && declaration?.kind === k.BindingElement && declaration.parent?.kind === k.ObjectBindingPattern) {
+      const element = declaration as Ast.BindingElement;
+      const variable = declaration.parent.parent;
+      const initializer = variable?.kind === k.VariableDeclaration && (variable as Ast.VariableDeclaration).initializer;
+      const property = this.nameOfProperty(element.propertyName ?? element.name);
+      if (initializer && property !== undefined && !element.dotDotDotToken && this.isConstName(element.name)) {
+        const from = this.skipOuter(initializer);
+        let held = this.checker.getPropertyOfType(this.typeAt(from), property);
+        if (held && held.flags & this.host.backend.sync.SymbolFlags.Alias) held = this.facts.aliased(held);
+        return { name, text: property, receiver: from, symbol: held };
+      }
+    }
+    return { name, text, receiver, symbol };
   }
 
   /** Why a value that lives across renders is not traced, and what to do instead. */

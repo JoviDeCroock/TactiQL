@@ -1787,6 +1787,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
   });
 
+  it('adds what callers read to a hook\'s query however its call is written, and rejects calls its module cannot find', () => {
+    const { diagnostics } = compiler.transform(file('hooks/calleeSyntax.ts'))!;
+    // A key only the checker knows, and a destructured binding: the hook's module finds its
+    // callers by syntax, so these are errors, never a query without the field.
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['40:10 NOGQL1001', '47:10 NOGQL1001']);
+    const documents = Object.fromEntries(compiler.transform(file('hooks/calleeHooks.ts'))!.operations.map((operation) => [operation.name, operation.document]));
+    for (const syntax of ['Direct', 'Dotted', 'Bracket', 'TemplateKey', 'Aliased', 'Held', 'HeldBracket']) {
+      expect([syntax, /\btext\b/.test(documents[`calleeHooks_use${syntax}Query`]!)]).toEqual([syntax, true]);
+    }
+  });
+
   it('reports hook data read through indirect calls, and dynamic arguments in consumer fragments', () => {
     const { diagnostics } = compiler.transform(file('hooks/hookErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
@@ -1919,6 +1930,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'bindingErrors_UnfollowedQuery',
       'bindings_ReboundQuery',
       'byId_ByIdQuery',
+      'calleeHooks_useAliasedQuery',
+      'calleeHooks_useBracketQuery',
+      'calleeHooks_useConstKeyQuery',
+      'calleeHooks_useDestructuredQuery',
+      'calleeHooks_useDirectQuery',
+      'calleeHooks_useDottedQuery',
+      'calleeHooks_useHeldBracketQuery',
+      'calleeHooks_useHeldQuery',
+      'calleeHooks_useTemplateKeyQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
       'directive_viewerNameQuery',
@@ -1968,7 +1988,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'whyDestructured_DestructuredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([79, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([88, 5, 4]);
   });
 });
 
