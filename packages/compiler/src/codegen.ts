@@ -31,6 +31,8 @@ const BUILTIN_SCALARS: Record<string, string> = {
 
 /** Names of the entry points the generated module exports per root operation type. */
 export const START_QUERY = 'startQuery';
+export const START_PAGES = 'startPages';
+export const REFETCH = 'refetch';
 export const START_MUTATION = 'startMutation';
 export const START_SUBSCRIPTION = 'startSubscription';
 
@@ -148,6 +150,10 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   const subscriptionType = model.schema.getSubscriptionType();
   const entries = [`${START_QUERY} as $${START_QUERY}`];
   const optionTypes: string[] = [];
+  if (model.queryType) {
+    entries.push(`${START_PAGES} as $${START_PAGES}`, `${REFETCH} as $${REFETCH}`);
+    optionTypes.push('Pages as $Pages', 'QueryOptions as $QueryOptions', 'RefetchOptions as $RefetchOptions');
+  }
   if (mutationType) {
     entries.push(`${START_MUTATION} as $${START_MUTATION}`);
     optionTypes.push('MutationOptions as $MutationOptions');
@@ -188,11 +194,34 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   }
 
   if (model.queryType) {
+    const query = model.queryType;
     out += '/**\n';
     out += ' * Starts a query. Read fields off the returned object like plain data: the nogql\n';
     out += ' * compiler follows what you read and builds the GraphQL operation from it.\n';
     out += ' */\n';
-    out += `export const ${START_QUERY}: () => ${model.queryType} = $startQuery as never;\n`;
+    out += `export const ${START_QUERY}: (options?: $QueryOptions) => ${query} = $startQuery as never;\n`;
+    // A schema type called `Pages` keeps its name; the runtime's type is then only `$Pages`.
+    const pages = model.schema.getType('Pages') ? '$Pages' : 'Pages';
+    if (pages === 'Pages') {
+      out += '\n/** What `startPages()` returns: the pages loaded so far, and how to load the next one. */\n';
+      out += 'export type Pages<T> = $Pages<T>;\n';
+    }
+    // The page function is inferred whole, so its parameter gets its type from its
+    // annotation or default (`offset = 0`); a type parameter for it would be `unknown`.
+    out += '\n/** The page parameter of a `startPages()` page function, with its default applied. */\n';
+    out += 'type $PageParam<F> = F extends (query: never, param: infer P) => unknown ? Exclude<P, undefined> : undefined;\n';
+    out += '\n/**\n';
+    out += ' * Reads one list page by page. `page` reads one page from its query, given the page\n';
+    out += " * parameter (the first page gets the parameter's default); `next` returns the parameter\n";
+    out += ' * of the page after a page, or `undefined` when there is none. Write both inline.\n';
+    out += ' */\n';
+    out += `export const ${START_PAGES}: <F extends (query: ${query}) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => ` +
+      `$PageParam<F> | undefined) => ${pages}<ReturnType<F>> = $${START_PAGES} as never;\n`;
+    out += '\n/**\n';
+    out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';
+    out += ' * until the fresh data is in. Call it from an event handler or an effect.\n';
+    out += ' */\n';
+    out += `export const ${REFETCH}: (target: ${query} | ${pages}<unknown>, options?: $RefetchOptions) => globalThis.Promise<void> = $${REFETCH} as never;\n`;
   }
 
   if (mutationType) {

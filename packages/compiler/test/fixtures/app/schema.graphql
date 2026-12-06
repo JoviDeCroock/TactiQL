@@ -4,6 +4,22 @@ type Query {
   node(id: ID!): Node
   search(text: String!): [SearchResult!]!
   viewer: User
+  todoPages(first: Int!, after: String, status: Status): TodoConnection!
+}
+
+type TodoConnection {
+  edges: [TodoEdge!]!
+  pageInfo: PageInfo!
+}
+
+type TodoEdge {
+  cursor: String!
+  node: Todo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
 }
 
 interface Node {

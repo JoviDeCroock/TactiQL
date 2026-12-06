@@ -1916,8 +1916,46 @@ describe('schema module', () => {
 
   it('generates no executors for a query-only schema', () => {
     const code = generate('type Query { hello: String }');
-    expect(code).not.toMatch(/Mutation|Subscription|import type/);
-    expect(code.split('\n')[2]).toBe('import { startQuery as $startQuery } from "@nogql/runtime/react";');
+    expect(code).not.toMatch(/Mutation|Subscription/);
+    expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
+      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch } from "@nogql/runtime/react";
+      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions } from "@nogql/runtime/react";"
+    `);
+  });
+
+  it('generates startPages and refetch next to startQuery', () => {
+    const code = generate('type Query { hello: String }');
+    expect(code.slice(code.indexOf('/**\n * Starts a query'))).toMatchInlineSnapshot(`
+      "/**
+       * Starts a query. Read fields off the returned object like plain data: the nogql
+       * compiler follows what you read and builds the GraphQL operation from it.
+       */
+      export const startQuery: (options?: $QueryOptions) => Query = $startQuery as never;
+
+      /** What \`startPages()\` returns: the pages loaded so far, and how to load the next one. */
+      export type Pages<T> = $Pages<T>;
+
+      /** The page parameter of a \`startPages()\` page function, with its default applied. */
+      type $PageParam<F> = F extends (query: never, param: infer P) => unknown ? Exclude<P, undefined> : undefined;
+
+      /**
+       * Reads one list page by page. \`page\` reads one page from its query, given the page
+       * parameter (the first page gets the parameter's default); \`next\` returns the parameter
+       * of the page after a page, or \`undefined\` when there is none. Write both inline.
+       */
+      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | undefined) => Pages<ReturnType<F>> = $startPages as never;
+
+      /**
+       * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
+       * until the fresh data is in. Call it from an event handler or an effect.
+       */
+      export const refetch: (target: Query | Pages<unknown>, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+      "
+    `);
+    // A schema type called `Pages` keeps its name.
+    const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
+    expect(clash).not.toMatch(/export type Pages/);
+    expect(clash).toMatch(/=> \$Pages<ReturnType<F>>/);
   });
 
   it('generates executors for mutation and subscription roots', () => {
@@ -1937,8 +1975,8 @@ describe('schema module', () => {
       }
     `);
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { startQuery as $startQuery, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions } from "@nogql/runtime/react";"
+      "import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
+      import type { Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
