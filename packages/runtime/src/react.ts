@@ -5,7 +5,21 @@ import { createBindings } from './bindings.ts';
 
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
-export type { MutationOptions, OperationArtifact, Pages, QueryOptions, RefetchOptions, SubscriptionOptions } from './index.ts';
+export { connect, defineQuery } from './client.ts';
+export type {
+  Api,
+  Client,
+  FetchOptions,
+  MutationOptions,
+  OperationArtifact,
+  Pages,
+  QueryOptions,
+  RefetchOptions,
+  StreamOptions,
+  SubscriptionOptions,
+  WatchState,
+  Watching,
+} from './index.ts';
 
 interface Dispatcher {
   useState?: unknown;
