@@ -2,10 +2,10 @@
  * `connect(client)` without a component: fetch, watch, ad-hoc queries and subscriptions,
  * against a real GraphQL executor behind urql's document cache.
  */
-import { Client, CombinedError, subscriptionExchange } from '@urql/core';
+import { Client, CombinedError, cacheExchange, createRequest, fetchExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
 import { describe, expect, it } from 'vitest';
-import { connect, type CompiledDefinition, type WatchState } from '../src/client.ts';
-import { unguarded, type OperationArtifact } from '../src/index.ts';
+import { connect, preloaded, type CompiledDefinition, type WatchState } from '../src/client.ts';
+import { toDocument, unguarded, type OperationArtifact } from '../src/index.ts';
 import { createServer, until } from './scenarios.ts';
 
 interface Todo {
@@ -77,6 +77,116 @@ describe('connect(client)', () => {
     expect(await run()).toEqual(['t1', 't2', 't3']);
     // Uncompiled, it says so.
     await expect(api.query(() => 1)).rejects.toThrow(/compiled/);
+  });
+
+  it('hands an ad-hoc query\'s read the values captured by its own call', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const artifact = query('script_pageQuery', 'query script_pageQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }');
+    let limit = 1;
+    // What the compiler makes of api.query((q) => ({ count: q.todos({ limit }).length, limit })).
+    const run = () =>
+      api.query(artifact, () => [{ limit }, { limit }], (data: { todos_1: Todo[] }, { limit }: { limit: number }) => ({ count: data.todos_1.length, limit }));
+    const first = run();
+    limit = 2;
+    const second = run();
+    expect(await Promise.all([first, second])).toEqual([{ count: 1, limit: 1 }, { count: 2, limit: 2 }]);
+  });
+
+  it('preloads with a request whatever the client\'s default policy, and records a preload the cache answered', async () => {
+    const server = createServer();
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], requestPolicy: 'cache-only', fetch: server.fetch, preferGetMethod: false });
+    const api = connect(client);
+    await api.preload(todos, 2);
+    expect(server.requests).toEqual([{ operation: 'queries_todosQuery', variables: { limit: 2 } }]);
+    const key = (limit: number) => createRequest(toDocument(todos.artifact), { limit }).key;
+    expect(preloaded(client, key(2))).toBe('ready');
+    // Warm: no request, and still a preload a render with a network policy uses.
+    const warm = server.client();
+    await connect(warm).fetch(todos, 3);
+    await connect(warm).preload(todos, 3);
+    expect(preloaded(warm, key(3))).toBe('ready');
+    // A result with an error is not a preload, partial data or none.
+    server.partialFailure = true;
+    await api.preload(todos, 4);
+    expect(preloaded(client, key(4))).toBe('failed');
+    server.partialFailure = false;
+    server.fail = 1;
+    await api.preload(todos, 5);
+    expect(preloaded(client, key(5))).toBeUndefined();
+  });
+
+  it('starts no request for a watch its listener stopped or moved on while it was loading', async () => {
+    const server = createServer();
+    const client = server.client();
+    const loaded = (states: WatchState<Todo[]>[]) => until(() => expect(states.some((state) => !state.loading)).toBe(true));
+    const states: WatchState<Todo[]>[] = [];
+    let onLoading: (() => void) | undefined;
+    const stop = connect(client).watch(todos, 1, (state: WatchState<Todo[]>) => {
+      states.push(state);
+      if (state.loading && onLoading) {
+        const act = onLoading;
+        onLoading = undefined;
+        act();
+      }
+    });
+    await loaded(states);
+    onLoading = () => stop.update(3);
+    stop.update(2);
+    await until(() => expect(states.at(-1)).toMatchObject({ loading: false }));
+    expect(texts(states.at(-1)!.data)).toBe('t1 t2 t3');
+    onLoading = () => stop();
+    stop.update(4);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(server.requests.map((request) => request.variables.limit)).toEqual([1, 3]);
+  });
+
+  /** A subscription iterator over a transport the test drives. */
+  const stream = () => {
+    let sink: { next(result: ExecutionResult): void; complete(): void } | undefined;
+    let unsubscribed = 0;
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => void unsubscribed++ }) }) })],
+    });
+    const artifact: OperationArtifact = { kind: 'subscription', name: 'script_tickSubscription', id: 'tick', document: 'subscription script_tickSubscription { tick }' };
+    const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[Symbol.asyncIterator]();
+    return { iterator, sink: () => sink!, unsubscribed: () => unsubscribed };
+  };
+  const settled = <T>(promise: Promise<T>) => Promise.race([promise.then((value) => ({ value }), (error: Error) => ({ error: error.message })), new Promise((resolve) => setTimeout(() => resolve('pending'), 30))]);
+
+  it('settles concurrent reads of a subscription in order, and every one left when it is closed', async () => {
+    const { iterator, sink } = stream();
+    const reads = [iterator.next(), iterator.next(), iterator.next()];
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    sink().next({ data: { tick: 1 } });
+    sink().next({ data: { tick: 2 } });
+    expect(await settled(reads[0]!)).toEqual({ value: { done: false, value: 1 } });
+    expect(await settled(reads[1]!)).toEqual({ value: { done: false, value: 2 } });
+    expect(await settled(reads[2]!)).toBe('pending');
+    await iterator.return!();
+    expect(await settled(reads[2]!)).toEqual({ value: { done: true, value: undefined } });
+  });
+
+  it('ends a subscription\'s pending read when the stream completes', async () => {
+    const { iterator, sink, unsubscribed } = stream();
+    const read = iterator.next();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    sink().complete();
+    expect(await settled(read)).toEqual({ value: { done: true, value: undefined } });
+    expect(await iterator.next()).toEqual({ done: true, value: undefined });
+    expect(unsubscribed()).toBeLessThanOrEqual(1);
+  });
+
+  it('rejects one read with the error that ends a subscription, then is done', async () => {
+    for (const pending of [true, false]) {
+      const { iterator, sink } = stream();
+      const read = pending ? iterator.next() : undefined;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      sink().next({ errors: [{ message: 'boom' }] });
+      expect(await settled(read ?? iterator.next())).toEqual({ error: '[GraphQL] boom' });
+      expect(await settled(iterator.next())).toEqual({ value: { done: true, value: undefined } });
+    }
   });
 
   it('guards what a fetch returns: a field the compiler did not select throws in development', async () => {
