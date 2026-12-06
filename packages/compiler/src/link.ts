@@ -89,6 +89,11 @@ export interface LinkResult {
   /** Names of the fragments whose selections are merged where they are spread, never printed. */
   merged: string[];
   /**
+   * Where each merged fragment's fields landed: the operation, or the fragments as
+   * printed (specializations by their printed name), whose selection holds them.
+   */
+  mergedInto: Map<string, string[]>;
+  /**
    * The values each fragment's value arguments take in this operation (by fragment and
    * argument name), for fragments that every spread passes the same values to.
    */
@@ -504,6 +509,8 @@ class OperationLink {
   /** Fragments merged into a set at some spread, and those printed at another. */
   private readonly mergedNames = new Set<string>();
   private readonly printedNames = new Set<string>();
+  /** For each merged fragment, the roots (operation or fragment) whose set it was merged into. */
+  private readonly mergedRoots = new Map<string, Set<string>>();
   /** Fields that only callers of a hook read, merged in from consumer fragments (see `isMerged`). */
   private readonly consumerFields = new WeakSet<FieldNode>();
 
@@ -559,10 +566,30 @@ class OperationLink {
       variables,
       fragments: byKey(this.fragments),
       merged: [...this.mergedNames].filter((name) => !this.printedNames.has(name)).sort(),
+      mergedInto: this.landings(),
       bindings: new Map([...this.envs].flatMap(([name, known]) => (known ? [[name, known.env] as const] : []))),
       typenames: this.typenames(inlineSet),
       problems: [...this.problems.values()],
     };
+  }
+
+  /**
+   * Where each merged fragment landed, by printed name: a fragment merged into another
+   * merged one landed where that one did, and a fragment with arguments is printed as
+   * its specializations.
+   */
+  private landings(): Map<string, string[]> {
+    const printedAs = (name: string) => {
+      const names = [...this.inlineFragments.keys()].filter((printed) => (this.specializedFrom.get(printed) ?? printed) === name);
+      return names.length ? names : [name];
+    };
+    const resolve = (name: string, seen: Set<string>): string[] => {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      return [...(this.mergedRoots.get(name) ?? [])].flatMap((root) =>
+        root === this.operation.name ? [root] : this.mergedRoots.has(root) && !this.printedNames.has(root) ? resolve(root, seen) : printedAs(root));
+    };
+    return new Map([...this.mergedRoots.keys()].map((name) => [name, [...new Set(resolve(name, new Set()))].sort()]));
   }
 
   /** Object types of every selection set below the root, through the fragments it spreads. */
@@ -860,6 +887,8 @@ class OperationLink {
       if (!child) continue;
       if (this.isMerged(spread, child, env, set.type)) {
         this.mergedNames.add(child.name);
+        const roots = this.mergedRoots.get(child.name) ?? new Set<string>();
+        this.mergedRoots.set(child.name, roots.add(root.name));
         this.inline(child.set, child, new Map(), [...stack, child.name], out, seen, true);
         continue;
       }

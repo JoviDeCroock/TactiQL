@@ -117,10 +117,31 @@ describe('nogql CLI', () => {
     }]);
     // Callers' callbacks are merged into the query of the component that calls them.
     const { stdout } = nogql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
-    expect(stdout).toContain('# merges pickers_PickDone_onPick_todo from src/callbacks/pickers.tsx (PickDone, what Picker passes to onPick)');
-    expect(stdout).toContain('# pickers_PickDone_onPick_todo in src/callbacks/pickers.tsx (merged where Picker calls onPick, not sent as a fragment)');
+    expect(stdout).toContain('# merges pickers_PickDone_onPick_todo from src/callbacks/pickers.tsx (PickDone, what Picker passes to onPick) into PickerQuery');
+    expect(stdout).toContain(
+      '# pickers_PickDone_onPick_todo in src/callbacks/pickers.tsx (merged where Picker calls onPick: its fields are in PickerQuery; not sent as a fragment)',
+    );
     const printed = nogql('print', 'src/callbacks/pickers.tsx', '--json').json;
-    expect(printed.fragments[0]).toMatchObject({ name: 'pickers_PickDone_onPick_todo', calledBy: { function: 'Picker', as: 'onPick' } });
+    expect(printed.fragments[0]).toMatchObject({
+      name: 'pickers_PickDone_onPick_todo',
+      calledBy: { function: 'Picker', as: 'onPick' },
+      into: ['PickerQuery'],
+      sent: [],
+    });
+  });
+
+  it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
+    // Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
+    const { stdout } = nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
+    expect(stdout).toContain('# merges List_onSelect_t from src/callbacks/List.tsx (List, what Row passes to onSelect) into Row_todo\n');
+    expect(stdout).toContain('# Row_todo in src/callbacks/Row.tsx, as ListQuery sends it\nfragment Row_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
+    expect(stdout).not.toContain('...List_onSelect_t');
+    const { json } = nogql('print', 'src/callbacks/Row.tsx', '--json');
+    const row = json.fragments.find((fragment: { name: string }) => fragment.name === 'Row_todo');
+    expect(row.document).toContain('...List_onSelect_t');
+    expect(row.sent).toEqual([{ document: expect.stringContaining('  done\n'), operations: ['ListQuery'] }]);
+    const list = nogql('print', 'src/callbacks/List.tsx', '--json').json.operations.find((operation: { name: string }) => operation.name === 'ListQuery');
+    expect(list.fragments).toContainEqual(expect.objectContaining({ name: 'List_onSelect_t', merged: true, into: ['Row_todo'] }));
   });
 
   it('why: an untraceable read says which hop could not be followed', () => {

@@ -58,10 +58,12 @@ const COMMANDS: Record<string, Command> = {
     usage: 'nogql print [files-or-names...]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
-      'Arguments that are files select the operations and fragments of those modules (a fragment as written, with\n' +
-      'its arguments in the syntax of the fragment arguments RFC); other arguments select\n' +
-      'operations whose name contains them. With --json: name, kind, id, document, variables (with the source\n' +
-      'expression each is computed from) and the fragments each operation includes, with their modules.',
+      'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
+      'operations whose name contains them. A fragment prints as the operations that include it send it (what\n' +
+      'callers and callbacks read merged in, one copy per set of argument values); a merged fragment says where\n' +
+      'its fields landed. With --json: name, kind, id, document, variables (with the source expression each is\n' +
+      'computed from) and the fragments each operation includes, with their modules; each fragment as written\n' +
+      '(document, with its arguments in the syntax of the fragment arguments RFC) and as sent (sent).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -235,7 +237,12 @@ class Context {
         expression: variable.expr,
         ...(variable.default !== undefined ? { default: variable.default } : {}),
       })),
-      fragments: operation.fragments.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file), ...ownerOf(compiler, fragment) })),
+      fragments: operation.fragments.map((fragment) => ({
+        name: fragment.name,
+        file: this.display(fragment.file),
+        ...ownerOf(compiler, fragment),
+        ...(fragment.merged ? { merged: true, into: fragment.into ?? [] } : {}),
+      })),
     };
   }
 }
@@ -430,22 +437,43 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       !args.length || canonical.has(operation.file) || names.some((name) => operation.name.includes(name)),
   );
   // What a module fetches without starting a query is its fragments.
-  const fragments = [...canonical]
-    .flatMap((file) => [...compiler.analyze(file)!.fragments.values()])
-    .map((fragment) => {
-      const owner = ownerOf(compiler, fragment);
-      return {
-        name: fragment.name,
-        on: fragment.on,
-        file: context.display(fragment.file),
-        arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
-        document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
-        // What a call reads of a hook's data: merged into the hook's query, not spread.
-        ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
-        // What a callback reads of the data it is called with: merged where it is called.
-        ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
-      };
-    });
+  const written = [...canonical].flatMap((file) => [...compiler.analyze(file)!.fragments.values()]);
+  // The operations that include them, for what is sent: a fragment that spreads others
+  // is sent with those merged into it, and one with arguments as its specializations.
+  const including = written.length ? compiler.check().operations : [];
+  const fragments = written.map((fragment) => {
+    const owner = ownerOf(compiler, fragment);
+    const uses = including.flatMap((operation) =>
+      operation.fragments.filter((used) => used.name === fragment.name && used.file === fragment.file).map((used) => ({ operation, used })));
+    const sent = new Map<string, string[]>();
+    for (const { operation } of uses) {
+      for (const definition of sentDefinitions(operation.document, fragment.name)) {
+        sent.set(definition, [...(sent.get(definition) ?? []), operation.name]);
+      }
+    }
+    // Each root the fields landed in, with the operations where it did.
+    const landed = new Map<string, string[]>();
+    for (const { operation, used } of uses) {
+      for (const root of used.into ?? []) landed.set(root, [...(landed.get(root) ?? []), operation.name]);
+    }
+    const into = [...landed].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([root, operations]) =>
+      (operations.length === 1 && operations[0] === root ? root : `${root} (in ${operations.join(', ')})`));
+    return {
+      name: fragment.name,
+      on: fragment.on,
+      file: context.display(fragment.file),
+      arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
+      // As written; `sent` holds it as the operations that include it send it.
+      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
+      sent: [...sent].map(([document, operations]) => ({ document, operations })),
+      // What a call reads of a hook's data: merged into the hook's query, not spread.
+      ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
+      // What a callback reads of the data it is called with: merged where it is called.
+      ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
+      // Where a merged fragment's fields are: the operation, or the fragment as sent.
+      ...(into.length ? { into } : {}),
+    };
+  });
 
   if (context.json) {
     context.emit({
@@ -467,8 +495,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       const who = owner.function ? ` (${owner.function}${via})` : '';
       // A caller's reads of a hook's data, and a callback's reads of what it is called
       // with, are merged into the selection, not spread.
-      const verb = fragment.merged ? 'merges' : 'includes';
-      lines.push(`# ${verb} ${fragment.name} from ${context.display(fragment.file)}${who}`);
+      const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
+      lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
     }
     console.log(`${lines.join('\n')}\n${operation.document}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
@@ -477,13 +505,31 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     }
   }
   for (const fragment of fragments) {
+    const into = fragment.into ? `: its fields are in ${fragment.into.join(', ')}` : '';
     const merged = fragment.mergedInto
-      ? ` (merged into the query of ${fragment.mergedInto}(), not sent as a fragment)`
-      : fragment.calledBy ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}, not sent as a fragment)` : '';
-    console.log(`# ${fragment.name} in ${fragment.file}${merged}\n${fragment.document}\n`);
+      ? ` (merged into the query of ${fragment.mergedInto}()${into}; not sent as a fragment)`
+      : fragment.calledBy ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)` : '';
+    if (merged || !fragment.sent.length) {
+      const unused = merged ? '' : ' (no operation includes it yet; as written)';
+      console.log(`# ${fragment.name} in ${fragment.file}${merged}${unused}\n${fragment.document}\n`);
+      continue;
+    }
+    for (const { document, operations } of fragment.sent) {
+      console.log(`# ${fragment.name} in ${fragment.file}, as ${operations.join(', ')} send${operations.length > 1 ? '' : 's'} it\n${document}\n`);
+    }
   }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
   return ok ? 0 : 1;
+}
+
+/**
+ * The definitions of a fragment in an operation's document: itself, or its
+ * specializations (`Name_<hash>`) when it takes arguments.
+ */
+function sentDefinitions(document: string, name: string): string[] {
+  const escaped = name.replace(/[$]/g, '\\$&');
+  const head = new RegExp(`^fragment ${escaped}(?:_[0-9a-f]{8,})? on `);
+  return document.split(/\n\n(?=fragment )/).filter((part) => head.test(part)).map((part) => part.trimEnd());
 }
 
 function explainRead(context: Context, compiler: Compiler, spec: string | undefined): number {

@@ -52,9 +52,10 @@ export interface LinkedOperation {
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
-   * callers read of a hook's data, what a callback reads of the data it is called with).
+   * callers read of a hook's data, what a callback reads of the data it is called with),
+   * with `into`: the operation or printed fragments whose selection holds their fields.
    */
-  fragments: readonly { name: string; file: string; merged?: true }[];
+  fragments: readonly { name: string; file: string; merged?: true; into?: readonly string[] }[];
   diagnostics: readonly Diagnostic[];
 }
 
@@ -641,7 +642,9 @@ export class Compiler implements AnalysisHost {
       variables: result.variables,
       dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
-        result.merged.includes(fragment.name) ? { name: fragment.name, file: fragment.file, merged: true as const } : { name: fragment.name, file: fragment.file }),
+        result.merged.includes(fragment.name)
+          ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
+          : { name: fragment.name, file: fragment.file }),
       typenames: result.typenames,
       diagnostics,
     };
