@@ -2434,6 +2434,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
   });
 
+  it('passes fragment arguments from render callbacks written in the component that starts the query', () => {
+    const result = compiler.transform(file('flows/renderArgs.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const variables = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`)]));
+    expect(variables).toEqual({
+      renderArgs_HomeQuery: ['$first = first'],
+      renderArgs_NamedQuery: ['$first = first'],
+      renderArgs_SessionQuery: ['$first = first'],
+    });
+    // A function passed by the name of a const used once, its data from what is passed with it, reads like one written there.
+    expect(result.operations.find((operation) => operation.name === 'renderArgs_NamedQuery')!.document).not.toContain('renderArgs_render_todo');
+    // What stays an error points at the argument.
+    const { diagnostics } = compiler.transform(file('flows/renderArgErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.end - diagnostic.start}`)).toEqual([
+      '14:81 NOGQL1012 16',
+      '25:41 NOGQL1012 1',
+    ]);
+  });
+
   it('does not trace values kept across renders, and says how to keep a selection instead', () => {
     const { diagnostics } = compiler.transform(file('state.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([

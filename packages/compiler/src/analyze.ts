@@ -1602,7 +1602,11 @@ export class ModuleAnalysis {
    * `renderItem={cb}`, a function as children) is called from. Undefined when it is
    * not handed over that way.
    */
-  private callbackSite(fn: FnNode): { node: CallLike; index: number; name: string | undefined; path: readonly string[]; siblings: Ast.Node[]; receiver: Ast.Node | undefined } | undefined {
+  private callbackSite(fn: FnNode): {
+    node: CallLike; index: number; name: string | undefined; path: readonly string[]; siblings: Ast.Node[]; receiver: Ast.Node | undefined;
+    /** Passed by the name of the `const` that holds it (`todos.map(render)`). */
+    named?: true;
+  } | undefined {
     const k = this.kind;
     let node: Ast.Node = fn;
     let parent = node.parent;
@@ -1625,6 +1629,7 @@ export class ModuleAnalysis {
     // `const` of them passed once): the path to it from what is passed.
     const path: string[] = [];
     let own: Ast.Node[] = [];
+    let named = false;
     for (let depth = 0; depth < 8; depth++) {
       if (parent.kind === k.PropertyAssignment && parent.parent?.kind === k.ObjectLiteralExpression &&
           same((parent as Ast.PropertyAssignment).initializer, node)) {
@@ -1637,9 +1642,10 @@ export class ModuleAnalysis {
       } else if (parent.kind === k.ArrayLiteralExpression && path.length) {
         path.unshift(ELEMENT);
         node = parent;
-      } else if (parent.kind === k.VariableDeclaration && path.length && same((parent as Ast.VariableDeclaration).initializer, node)) {
+      } else if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
         const passed = this.onlyUse(parent as Ast.VariableDeclaration);
         if (!passed) return undefined;
+        named ||= !path.length;
         node = passed;
       } else if (path.length && (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression)) {
         node = parent;
@@ -1660,7 +1666,7 @@ export class ModuleAnalysis {
           ? (callee as Ast.PropertyAccessExpression).expression
           : undefined;
       const siblings = [...own, ...args.filter((arg) => !same(arg, argument) && arg.kind !== k.SpreadElement)];
-      return { node: call, index, name: path[0], path, siblings, receiver };
+      return { node: call, index, name: path[0], path, siblings, receiver, ...(named ? { named: true as const } : {}) };
     };
     if (this.isCallLike(parent)) return fromCall(parent, node);
     if (parent.kind !== k.JsxExpression) return undefined;
@@ -1680,7 +1686,7 @@ export class ModuleAnalysis {
     }
     const siblings = [...own, ...[...this.jsxAttributes(element)].filter(([other]) => other !== name).map(([, value]) => value)];
     if (name !== 'children') siblings.push(...this.jsxChildren(element));
-    return { node: element, index: 0, name, path: [name, ...path], siblings, receiver: undefined };
+    return { node: element, index: 0, name, path: [name, ...path], siblings, receiver: undefined, ...(named ? { named: true as const } : {}) };
   }
 
   /**
@@ -1736,6 +1742,14 @@ export class ModuleAnalysis {
     if (this.pagesOf(fn)) return undefined;
     const found = this.callbackSite(fn);
     if (!found) return undefined;
+    const callback = this.callbackAt(fn, found);
+    // A function passed by the name of its `const` (`edges.map(render)`) is followed like
+    // one written there only when its data comes from what is passed alongside; otherwise
+    // it owns a fragment, as a named function does.
+    return found.named && !callback?.sources ? undefined : callback;
+  }
+
+  private callbackAt(fn: Ast.ArrowFunction | Ast.FunctionExpression, found: NonNullable<ReturnType<ModuleAnalysis['callbackSite']>>): Callback | undefined {
     this.prefetchTypes([...found.siblings, ...fn.parameters]);
     // A function passed alongside (`make={() => todo}`) passes on what it returns.
     const siblings = this.returnSources(found.siblings);
@@ -8689,13 +8703,11 @@ export class ModuleAnalysis {
       target = this.calleeFunction(node);
       if (target) this.bindHeldCallbacks(node as Ast.CallExpression, target, holders);
     }
-    for (const input of inputs) {
-      if (input.spread || this.isFunctionLiteral(this.skipOuter(input.expression))) continue;
-      const type = this.withoutNullish(this.typeAt(input.expression));
-      if (!this.checker.isArrayType(type) && !this.checker.isTupleType(type)) continue;
+    // Lists handed to a function of this project: callbacks in their items.
+    const lists = inputs.filter((input) => !input.spread && !this.primitiveOnly(input.expression) && !this.isFunctionLiteral(this.skipOuter(input.expression)));
+    if (lists.length) {
       if (target === null) target = this.calleeFunction(node);
-      if (!target) break;
-      this.bindListedCallbacks(node, target, input);
+      if (target) for (const input of lists) if (this.facts.isList(this.withoutNullish(this.typeAt(input.expression)))) this.bindListedCallbacks(node, target, input);
     }
     for (const input of [...inputs, ...literals]) {
       const expression = this.skipOuter(input.expression);
