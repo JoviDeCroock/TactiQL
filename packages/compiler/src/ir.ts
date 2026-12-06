@@ -64,6 +64,11 @@ export interface SpreadNode {
   end: number;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
   bindings?: readonly Argument[] | undefined;
+  /**
+   * Spread where a callback is called with the data: the compiler's own bookkeeping of
+   * what the callback reads, merged into the set when it can be (see `isMerged` in link.ts).
+   */
+  merge?: true | undefined;
 }
 
 /**

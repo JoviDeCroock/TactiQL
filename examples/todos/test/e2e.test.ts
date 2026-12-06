@@ -160,6 +160,8 @@ describe('example app, compiled by the vite plugin', () => {
     // Toggling refetched the list.
     expect(result.loaded).not.toContain('<s>Write the compiler</s>');
     expect(result.toggled).toContain('<s>Write the compiler</s>');
+    // TodoItem passed the todo itself to the list's callback, which read it.
+    expect(result.toggled).toContain('<p>Marked “Write the compiler” done</p>');
     const [toggled] = find(requests, documents.manifest, 'mutation TodoItem_toggleTodoMutation');
     expect(toggled!.variables).toEqual({ id: 't1' });
   });

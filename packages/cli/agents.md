@@ -9,9 +9,9 @@ write: a compiler reads the TypeScript and writes the queries from what the code
    schema's `Query` type. Every property you read on it, however far the value travels,
    becomes a field of the query of the function that called `startQuery()`.
 2. Fields with arguments are methods: `query.todos({ limit: 10 })`, `user.avatar({ size: 24 })`.
-3. A parameter typed with a schema type (`{ todo }: { todo: Todo }`) is a fragment: passing
-   data to it (a call or JSX) spreads its fields into the caller's query. `Todo | undefined`
-   and `Todo | null` are fragments too.
+3. A parameter typed with a schema type (`{ todo }: { todo: Todo }`, also `Todo | null`) is a
+   fragment: passing data to it (a call or JSX) spreads its fields into the caller's query. What
+   a callback prop reads (`onSelect={(t) => go(t.id)}`) is selected where the callee calls it.
 4. A parameter typed structurally (`{ author }: { author: { name: string } }`) accepts schema
    data and plain objects. It selects exactly the fields its type names, where data is passed.
 5. A function (a hook) may start a query and return its data. The hook owns the query: one
@@ -152,9 +152,7 @@ the result (`const { status } = await mutation.toggleTodo({ id })`) so they are 
 - Read schema data only from `startQuery()`, an executor result, or a parameter of the
   function you are in; casts, `any` and module variables cannot be traced (NOGQL1001).
 - Write field arguments as an object literal, at the call (NOGQL1002, NOGQL1003).
-- A callback that receives schema data: type it with the fields it reads
-  (`onSelect: (todo: Pick<Todo, 'id' | 'status'>) => void`) or pass the id. A render prop:
-  make the callee generic (`<T>(items: T[], render: (item: T) => ...)`) (NOGQL1007, NOGQL1018).
+- Pass a callback written inline or by name, and call it, not a copy kept for later (NOGQL1055).
 - Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010).
 
 ## Workflow

@@ -93,6 +93,26 @@ export interface AnalysisHost {
   functionWritesFor(fn: FnNode): FunctionWrites;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
   batch<T>(requests: readonly Generator<unknown, T, any>[]): T[];
+  /**
+   * The functions project code passes for a function-typed parameter of `fn` (at
+   * `index`, then `path` into it), followed through components that pass it on.
+   */
+  bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders;
+  /** `file:line:column` of a node anywhere in the project, for messages. */
+  position(node: Ast.Node): string;
+}
+
+/** The functions callers bind to a callback parameter, as far as the compiler can find them. */
+export interface Binders {
+  readonly fns: readonly FnNode[];
+  /** The chain of components passing the callback on is longer than the compiler follows. */
+  readonly overflow: boolean;
+}
+
+/** What is passed for a callback parameter at one call: functions, and parameters of the caller passed on. */
+export interface Passed {
+  fns: FnNode[];
+  params: { fn: FnNode; index: number; path: readonly string[] }[];
 }
 
 /** A direct call of a function that returns data of its own query, in another module or this one. */
@@ -174,8 +194,24 @@ interface Value {
   result?: (() => Value) | undefined;
 }
 
-/** Where a callback's parameters get their data from, or why they cannot be traced. */
-type Callback = { readonly sources: readonly Ast.Node[]; readonly why?: undefined } | { readonly sources?: undefined; readonly why: string };
+/**
+ * Where a callback's parameters get their data from, or why they cannot be traced, or
+ * that a project function calls it (`bound`): then its parameters are fragments, spread
+ * where that function calls it.
+ */
+type Callback =
+  | { readonly sources: readonly Ast.Node[]; readonly why?: undefined; readonly bound?: undefined }
+  | { readonly sources?: undefined; readonly why: string; readonly bound?: undefined }
+  | { readonly sources?: undefined; readonly why?: undefined; readonly bound: BoundSite };
+
+/** Where a function literal is handed to a project function that calls it. */
+interface BoundSite {
+  /** The function it is handed to. */
+  callee: FnNode;
+  node: CallLike;
+  index: number;
+  path: readonly string[];
+}
 
 /** A way a binding is written after its declaration, as far as the compiler can follow it. */
 type Write =
@@ -250,6 +286,8 @@ export interface FunctionWrites {
 }
 
 const NO_WRITES: FunctionWrites = { parameters: [], self: [], outer: [], callbacks: [] };
+/** How many components or functions a callback may be passed on through before it is called. */
+export const MAX_CALLBACK_HOPS = 8;
 
 /** Paths are cut here: a write to a prefix covers whatever is below it. */
 const MAX_PLACE_DEPTH = 6;
@@ -549,6 +587,7 @@ export class ModuleAnalysis {
     | undefined;
   private erasures = new Map<string, string | null>();
   private bases: Map<string, string> | undefined;
+  private boundNames: Map<string, string> | undefined;
 
   constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
     this.host = host;
@@ -944,7 +983,17 @@ export class ModuleAnalysis {
     const k = this.kind;
     let node: Ast.Node = fn;
     let parent = node.parent;
-    while (parent && (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression)) {
+    // `cond ? (a) => ... : (b) => ...`, `props.onSelect ?? ((todo) => ...)`: either may be the one passed.
+    const passesOn = (outer: Ast.Node, inner: Ast.Node): boolean => {
+      if (outer.kind === k.ParenthesizedExpression || outer.kind === k.AsExpression || outer.kind === k.SatisfiesExpression) return true;
+      if (outer.kind === k.ConditionalExpression) return !same((outer as Ast.ConditionalExpression).condition, inner);
+      if (outer.kind !== k.BinaryExpression) return false;
+      const binary = outer as Ast.BinaryExpression;
+      const operator = binary.operatorToken.kind;
+      if (operator === k.AmpersandAmpersandToken) return same(binary.right, inner);
+      return operator === k.QuestionQuestionToken || operator === k.BarBarToken;
+    };
+    while (parent && passesOn(parent, node)) {
       node = parent;
       parent = node.parent;
     }
@@ -1031,7 +1080,8 @@ export class ModuleAnalysis {
     const carrying = (node: Ast.Node) => this.carriedAt(node).length > 0;
     const unseen = () => (typeof siblings === 'string' && fn.parameters.some((parameter) => carrying(parameter)) ? { why: siblings } : undefined);
 
-    if (this.isExternalCallLike(site.node)) {
+    // A project component wrapped by a library (`memo(function Row() { ... })`) is that component.
+    if (this.isExternalCallLike(site.node) && !this.calleeFunction(site.node)) {
       const sources = site.receiver && carrying(site.receiver) ? [site.receiver] : [];
       if (fn.parameters.some((parameter) => !parameter.type)) {
         const why = unseen();
@@ -1047,13 +1097,16 @@ export class ModuleAnalysis {
       .filter(({ parameter, slots }) => !slots || slots.length || this.carriedAt(parameter).length);
     if (!receiving.length) return undefined;
 
-    const declared = this.expectedAt({ node: site.node, fn: undefined, entry: undefined }, site.index, site.name, fn);
+    const target = this.calleeFunction(site.node);
+    const declared = this.expectedAt({ node: site.node, fn: target, entry: undefined }, site.index, site.name, fn);
     const callable = declared && this.constraintOf(this.withoutNullish(declared));
     if (!callable || callable.flags & this.host.backend.sync.TypeFlags.TypeParameter) return undefined;
     const signatures = this.callSignaturesOf(callable);
     if (!signatures.length) return undefined;
 
     const callee = this.calleeText(site.node);
+    let fixedCount = 0;
+    let first: { parameter: Ast.ParameterDeclaration; fixed: string | true; expected: Sync.Type } | undefined;
     for (const { parameter, index, slots } of receiving) {
       for (const signature of signatures) {
         const expected = this.checker.getParameterType(signature, index);
@@ -1065,15 +1118,30 @@ export class ModuleAnalysis {
             })
           : !this.isGenericData(expected);
         if (!fixed) continue;
-        const what = typeof fixed === 'string' ? `"${fixed}" of "${this.text(parameter.name)}"` : `"${this.text(parameter.name)}"`;
-        return {
-          why:
-            `"${callee}" declares ${what} as ${this.checker.typeToString(expected)}, so it may call this function with such data from anywhere. ` +
-            `For a callback, declare only the fields it reads (${this.pickHint(this.facts.direct(this.withoutNullish(expected))[0])}, naming ` +
-            `the fields this function uses: those are selected where "${callee}" calls it) or pass the id. For a render prop, make "${callee}" generic in it ` +
-            `(<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead`,
-        };
+        fixedCount++;
+        first ??= { parameter, fixed, expected };
+        break;
       }
+    }
+    if (first) {
+      // A project function that calls it with data of fixed types: what it reads is
+      // spread where that function calls it (see `spreadBinders`). When only some of its
+      // parameters are, the others would get data from what is passed alongside, which
+      // that function does not hand to it.
+      if (target && fixedCount === receiving.length) {
+        return { bound: { callee: target, node: site.node, index: site.index, path: site.name === undefined ? [] : [site.name] } };
+      }
+      const { parameter, fixed, expected } = first;
+      const what = typeof fixed === 'string' ? `"${fixed}" of "${this.text(parameter.name)}"` : `"${this.text(parameter.name)}"`;
+      return {
+        why: target
+          ? `"${callee}" declares ${what} as ${this.checker.typeToString(expected)}, and the other parameters of this function as type parameters, ` +
+            `which it can only fill with data given to it here. Declare all of them with their types, or all of them generic`
+          : `"${callee}" declares ${what} as ${this.checker.typeToString(expected)}, and its code is out of sight, so it may call this function ` +
+            `with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this ` +
+            `function reads (${this.pickHint(this.facts.direct(this.withoutNullish(expected))[0])}: those are selected where "${callee}" calls it), ` +
+            `or make "${callee}" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here`,
+      };
     }
     const why = unseen();
     if (why) return why;
@@ -1181,19 +1249,24 @@ export class ModuleAnalysis {
     entry = null;
     this.entries.set(key, entry);
 
-    if (!fn.body || this.callbackOf(fn) || this.reducerOf(fn)) return undefined;
+    const callback = fn.body ? this.callbackOf(fn) : undefined;
+    if (!fn.body || (callback && !callback.bound) || this.reducerOf(fn)) return undefined;
     const { TypeFlags } = this.host.backend.sync;
     const slots: Slot[] = [];
     let name: string | undefined;
+    let prefix: string | undefined;
     const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
-      name ??= this.functionName(fn);
-      if (!name) return;
+      if (prefix === undefined) {
+        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.functionName(fn);
+        if (!name) return;
+        prefix = callback?.bound ? name : this.qualifiedName(name);
+      }
       const on = this.schema.typeConditionFor(carried);
       if (!on) {
         this.report('error', codes.typeCondition, node, `No GraphQL type covers ${carried.join(' | ')}, so "${label}" cannot become a fragment.`);
         return;
       }
-      slots.push({ index, path, on, fragment: `${this.qualifiedName(name)}_${graphqlName(label)}` });
+      slots.push({ index, path, on, fragment: `${prefix}_${graphqlName(label)}` });
     };
 
     fn.parameters.forEach((parameter, index) => {
@@ -1215,6 +1288,44 @@ export class ModuleAnalysis {
     entry = { file: this.file, name: name!, slots };
     this.entries.set(key, entry);
     return entry;
+  }
+
+  /**
+   * Name of a function literal handed to a project function that calls it:
+   * `<Module>_<function>_<prop or callee>`, with an ordinal when the function hands over
+   * more than one under that name. Only syntax goes into it.
+   */
+  private boundName(fn: Ast.ArrowFunction | Ast.FunctionExpression, bound: BoundSite): string {
+    const bases = this.boundBases();
+    return bases.get(keyOf(fn)) ?? `${this.qualifiedName(this.ownerName(fn))}_${graphqlName(bound.path[0] ?? this.calleeText(bound.node))}`;
+  }
+
+  /** The named function a node is in, or the module. */
+  private ownerName(node: Ast.Node): string | undefined {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (!this.isFnNode(parent)) continue;
+      const name = this.functionName(parent);
+      if (name) return name;
+    }
+    return undefined;
+  }
+
+  /** `boundName` of every function literal handed to a call or JSX element, in source order. */
+  private boundBases(): ReadonlyMap<string, string> {
+    if (this.boundNames) return this.boundNames;
+    const names = new Map<string, string>();
+    const ordinals = new Map<string, number>();
+    this.prepare();
+    for (const fn of this.functions) {
+      if (!this.isFunctionLiteral(fn)) continue;
+      const site = this.callbackSite(fn);
+      if (!site) continue;
+      const base = `${this.qualifiedName(this.ownerName(fn))}_${graphqlName(site.name ?? this.calleeText(site.node))}`;
+      const ordinal = (ordinals.get(base) ?? 0) + 1;
+      ordinals.set(base, ordinal);
+      names.set(keyOf(fn), ordinal > 1 ? `${base}_${ordinal}` : base);
+    }
+    return (this.boundNames = names);
   }
 
   private fragmentFor(fn: FnNode, slot: Slot): FragmentIR {
@@ -4112,6 +4223,9 @@ export class ModuleAnalysis {
       const results = this.calledFunctions(callee)?.map((fn) => this.callResult(call, fn));
       if (results?.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
     }
+    // A callback parameter: what the functions bound to it return.
+    const slot = this.callbackSlot(call);
+    if (slot) return this.callbackResult(call, slot.param);
 
     // A project function: what it returns says where the data comes from.
     const signature = this.signatureOf(call);
@@ -5100,7 +5214,7 @@ export class ModuleAnalysis {
       this.report('error', codes.callbackData, parameter, `Cannot tell which query the data in "${this.text(parameter.name)}" comes from: ${callback.why}.`);
       return { targets: EMPTY.targets, why: REPORTED };
     }
-    if (callback) {
+    if (callback && !callback.bound) {
       const typenames = this.carriedAt(parameter);
       const sources = this.union(callback.sources ?? []).targets;
       if (typenames.length) {
@@ -5240,10 +5354,11 @@ export class ModuleAnalysis {
    * so, whose other arguments bind the fragment's arguments; without it (a function
    * handed over by reference) nothing is known about them.
    */
-  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined): void {
+  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false): void {
     const possible = this.schema.possibleTypes(slot.on);
     for (const target of this.compatible(targets, possible)) {
-      const cond = target.late ? null : this.conditionOf(site, target.root);
+      // A callback runs whenever it is called, not where it is passed: fetched regardless.
+      const cond = target.late || merge ? null : this.conditionOf(site, target.root);
       const passed = call ? this.passedValues(call, entry, target.root) : UNKNOWN_PASSED;
       // Spreads passing different values stay apart; linking decides whether they differ
       // in a way the fragment cares about.
@@ -5256,7 +5371,7 @@ export class ModuleAnalysis {
       if (existing) existing.cond = mergeCondition(existing.cond, cond);
       else {
         const start = site.getStart(this.sourceFile);
-        target.set.spreads.set(key, { name: slot.fragment, file: entry.file, cond, passed, start, end: site.end });
+        target.set.spreads.set(key, { name: slot.fragment, file: entry.file, cond, passed, start, end: site.end, ...(merge ? { merge: true as const } : {}) });
       }
     }
   }
@@ -5325,9 +5440,16 @@ export class ModuleAnalysis {
   private spreadsFor(node: CallLike): void {
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
+    // A callback parameter called with schema data: what the functions bound to it read.
+    const slot = this.callbackSlot(node);
+    if (slot) this.spreadBinders(node as Ast.CallExpression, slot.param, slot.fixed);
     // Only calls that are handed schema data, or objects that may hold some, can need a fragment.
-    const relevant = inputs.filter((input) => input.spread || this.carriedAt(input.expression).length || this.mayHoldSchema(input.expression));
+    const relevant = inputs.filter((input) =>
+      !(slot && !input.spread && slot.fixed.includes(input.index)) &&
+      (input.spread || this.carriedAt(input.expression).length || this.mayHoldSchema(input.expression)));
     this.spreadsByReference(node, inputs, receiver);
+    this.passCallbacks(node, inputs, receiver);
+    this.bindCallbacks(node, inputs);
     if (!relevant.length) return;
 
     if (relevant.length) {
@@ -5395,6 +5517,9 @@ export class ModuleAnalysis {
       const signatures = this.callSignaturesOf(callable);
       const callee = this.calleeText(node);
       const label = this.text(expression);
+      // A project function calls it with data of fixed types: that function's side spreads
+      // what it reads where it calls it (see `bindCallbacks`).
+      const target = this.calleeFunction(node);
       for (const slot of entry.slots) {
         const fixed = signatures.some((signature) => {
           let expected: Sync.Type | undefined = this.checker.getParameterType(signature, slot.index);
@@ -5402,11 +5527,13 @@ export class ModuleAnalysis {
           if (slot.path.length) expected = this.checker.getTypeOfPropertyOfType(this.withoutNullish(expected), slot.path[0]!);
           return !expected || !this.isGenericData(expected);
         });
+        if (fixed && target) continue;
         if (fixed) {
           this.report('error', codes.callbackData, expression,
-            `"${callee}" may call "${label}" with ${slot.on} data from anywhere, so the compiler cannot tell which query to add ` +
-            `the fields "${label}" reads to. Make "${callee}" generic in that data (<T>(items: T[], render: (item: T) => ...)) ` +
-            `so it can only pass on data given to it here, or render "${label}" where the data is.`);
+            `"${callee}" may call "${label}" with ${slot.on} data from anywhere, and its code is out of sight, so the compiler cannot tell ` +
+            `which query to add the fields "${label}" reads to. Call a function of this project whose code the compiler can see, make ` +
+            `"${callee}" generic in that data (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, ` +
+            `or render "${label}" where the data is.`);
           return;
         }
         const sources = [receiver, ...others].filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0);
@@ -5420,6 +5547,389 @@ export class ModuleAnalysis {
         this.addSpread(this.compatible(this.union(sources).targets, this.schema.possibleTypes(slot.on)), slot, entry, node, undefined);
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Callbacks: functions handed to project code that calls them with schema data
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The parameter of the function around an expression that it is, as a path: a
+   * parameter, `props.onSelect`, `onSelect` destructured from props, or a `const` holding
+   * one (`const { onSelect } = props`, `useCallback(onSelect, [onSelect])`). Syntax only,
+   * so it works in functions without fragments too.
+   */
+  private paramPathOf(expression: Ast.Node, depth = 0): ParamPath | undefined {
+    const k = this.kind;
+    if (depth > 8) return undefined;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.PropertyAccessExpression) {
+      const access = node as Ast.PropertyAccessExpression;
+      const base = this.paramPathOf(access.expression, depth + 1);
+      return base && { ...base, path: [...base.path, access.name.text] };
+    }
+    if (node.kind === k.CallExpression) {
+      const call = node as Ast.CallExpression;
+      const passed = call.arguments[0];
+      return passed && this.hookName(this.skipOuter(call.expression)) === 'useCallback' ? this.paramPathOf(passed, depth + 1) : undefined;
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    return this.paramPathAt(declaration, depth + 1);
+  }
+
+  private paramPathAt(declaration: Ast.Node, depth: number): ParamPath | undefined {
+    const k = this.kind;
+    if (depth > 8) return undefined;
+    if (declaration.kind === k.Parameter) {
+      const fn = declaration.parent;
+      if (!this.isFnNode(fn) || (declaration as Ast.ParameterDeclaration).dotDotDotToken) return undefined;
+      const index = fn.parameters.findIndex((parameter) => same(parameter, declaration));
+      return index < 0 ? undefined : { fn, index, path: [] };
+    }
+    if (declaration.kind === k.VariableDeclaration) {
+      const variable = declaration as Ast.VariableDeclaration;
+      if (!variable.initializer || !this.isConstName(variable.name)) return undefined;
+      return this.paramPathOf(variable.initializer, depth + 1);
+    }
+    if (declaration.kind !== k.BindingElement || declaration.parent.kind !== k.ObjectBindingPattern) return undefined;
+    const element = declaration as Ast.BindingElement;
+    // `...rest` is the same object, less some properties.
+    const segment = element.dotDotDotToken ? undefined : this.nameOfProperty(element.propertyName ?? element.name);
+    if (!element.dotDotDotToken && segment === undefined) return undefined;
+    const base = this.paramPathAt(element.parent.parent, depth + 1);
+    return base && (segment === undefined ? base : { ...base, path: [...base.path, segment] });
+  }
+
+  /**
+   * The parameters of a function type that take schema data of fixed types
+   * (`(todo: Todo) => void`, `(info: { item: Todo }) => ...`): what a function passed for
+   * it reads of them can only be known from its own code. Parameters typed generically
+   * (`(item: T) => ...`) or only structurally (`Pick<Todo, 'id'>`) are not among them.
+   */
+  private fixedDataParameters(type: Sync.Type): readonly number[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const callable = this.withoutNullish(this.constraintOf(type));
+    if (!(callable.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection)) || this.isLoose(callable)) return [];
+    const out = new Set<number>();
+    for (const signature of this.callSignaturesOf(callable)) {
+      signature.parameters.forEach((_, index) => {
+        const expected = this.checker.getParameterType(signature, index);
+        if (this.isGenericData(expected) || this.isLoose(expected)) return;
+        if (this.facts.carried(expected).length || this.recordSlots(expected).length) out.add(index);
+      });
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+
+  /** A call of a callback parameter with schema data of fixed types: `onSelect(todo)`, `props.renderItem(item)`. */
+  private callbackSlot(node: CallLike): { param: ParamPath; fixed: readonly number[] } | undefined {
+    const k = this.kind;
+    if (node.kind !== k.CallExpression) return undefined;
+    const callee = (node as Ast.CallExpression).expression;
+    const inner = this.skipOuter(callee);
+    if (inner.kind === k.PropertyAccessExpression) {
+      // A method of schema data or of a list (`todo.comments(...)`, `props.todos.map(...)`) is no callback.
+      const receiver = this.typeAt((inner as Ast.PropertyAccessExpression).expression);
+      if (this.facts.direct(receiver).length || this.isListValue((inner as Ast.PropertyAccessExpression).expression)) return undefined;
+    }
+    const param = this.paramPathOf(callee);
+    if (!param?.fn.body) return undefined;
+    const fixed = this.fixedDataParameters(this.typeAt(callee));
+    return fixed.length ? { param, fixed } : undefined;
+  }
+
+  /** What a call passes for a parameter of the function it calls: argument `index`, then `path` into it. */
+  private passedAt(call: Ast.CallExpression, index: number, path: readonly string[]): Value {
+    const arg = call.arguments[index];
+    if (!arg || arg.kind === this.kind.SpreadElement) return EMPTY;
+    let value = this.resolve(arg);
+    for (const segment of path) {
+      if (value.why && !value.targets.length) break;
+      value = this.memberOf(value, segment, arg, undefined);
+    }
+    return value;
+  }
+
+  /**
+   * `onSelect(todo)`, where `onSelect` is a parameter: the fragments of every function
+   * the project binds to it (`<Row onSelect={(t) => ...} />`, found through `bindersOf`)
+   * are spread on what is passed, merged into it when the document is linked. What the
+   * declared parameter types name structurally is selected here too.
+   */
+  private spreadBinders(call: Ast.CallExpression, param: ParamPath, fixed: readonly number[]): void {
+    const binders = this.host.bindersOf(param.fn, param.index, param.path);
+    if (binders.overflow) {
+      this.report('error', codes.callbackUnbound, call.expression,
+        `"${this.text(call.expression)}" is passed on through more than ${MAX_CALLBACK_HOPS} components or functions before it gets here, which the ` +
+        'compiler does not follow, so what the functions passed for it read cannot be added to the query. Pass the callback on fewer times.');
+    }
+    for (const fn of binders.fns) {
+      const entry = this.host.entryFor(fn);
+      for (const slot of entry?.slots ?? []) {
+        if (!fixed.includes(slot.index)) continue;
+        const value = this.passedAt(call, slot.index, slot.path);
+        if (value.targets.length) this.addSpread(value.targets, slot, entry!, call, call, true);
+      }
+    }
+    const signature = this.checker.getResolvedSignature(call);
+    for (const index of fixed) {
+      const arg = call.arguments[index];
+      if (!arg || arg.kind === this.kind.SpreadElement) continue;
+      this.sink(arg, this.checker.getParameterType(signature, index), undefined);
+    }
+  }
+
+  /**
+   * What calling a callback parameter returns (`const picked = props.pick(todos)`): what
+   * each function bound to it returns of its parameters, replayed on what this call
+   * passes. Data a bound function gets from elsewhere cannot be added to, so it is an
+   * error. With no function bound in the project, the result can only be checked by the
+   * development guard: it reads from what this call passes, as a library function's would.
+   */
+  private callbackResult(call: Ast.CallExpression, param: ParamPath): Value {
+    const typenames = this.carriedAt(call);
+    if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
+    const values: Value[] = [];
+    for (const fn of this.host.bindersOf(param.fn, param.index, param.path).fns) {
+      for (const returned of this.host.summaryFor(fn)) {
+        if (returned.kind === 'opaque' || returned.kind === 'query') {
+          if (returned.kind === 'opaque' && returned.why === REPORTED) return { targets: EMPTY.targets, why: REPORTED };
+          const at = this.host.position(fn);
+          this.report('error', codes.callbackReturn, call,
+            `"${this.text(call.expression)}" returns what the function passed for it returns, and the one at ${at} returns data it does not ` +
+            `get through its parameters${returned.kind === 'opaque' ? ` (${returned.why})` : ''}, so the fields read from the result here cannot ` +
+            `be added to its query. Return data from what "${this.text(call.expression)}" is called with, or read the fields in that function.`);
+          return { targets: EMPTY.targets, why: REPORTED };
+        }
+        values.push(this.fromReturned(returned, call, fn, []));
+      }
+    }
+    if (values.length) return this.mergeLost(values);
+    const passed = this.returnSources(call.arguments);
+    if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
+    const targets = this.compatible(this.union(passed).targets, typenames);
+    return targets.length ? { targets } : EMPTY;
+  }
+
+  /**
+   * A callback parameter handed on (`todos.forEach(visit)`, `items.map(renderItem)`,
+   * `<List items={todos} renderItem={renderItem} />` with a generic `List`): the callee
+   * can only call it with what it is given here, so the fragments of the functions bound
+   * to it are spread on that. A project function that calls it with data of fixed types
+   * finds the functions bound to it itself, through this call (see `callbacksPassed`).
+   */
+  private passCallbacks(node: CallLike, inputs: readonly Input[], receiver: Ast.Node | undefined): void {
+    const k = this.kind;
+    let target: FnNode | undefined | null = null;
+    for (const input of inputs) {
+      if (input.spread) continue;
+      const expression = this.skipOuter(input.expression);
+      if (expression.kind !== k.Identifier && expression.kind !== k.PropertyAccessExpression && expression.kind !== k.CallExpression) continue;
+      const param = this.paramPathOf(expression);
+      if (!param?.fn.body) continue;
+      const fixed = this.fixedDataParameters(this.typeAt(input.expression));
+      if (!fixed.length) continue;
+      if (target === null) target = this.calleeFunction(node);
+      const declared = this.expectedAt({ node, fn: target, entry: undefined }, input.index, input.name, input.expression);
+      if (target && declared && this.fixedDataParameters(declared).length) {
+        this.feeds.add(target.getSourceFile().fileName);
+        continue;
+      }
+      // `useCallback(onSelect, [onSelect])` is the callback itself (see `paramPathOf`).
+      if (this.isCallLike(node) && this.hookName(this.skipOuter(node.expression)) === 'useCallback') continue;
+      if (!declared || this.isLoose(this.withoutNullish(this.constraintOf(declared)))) continue;
+      const binders = this.host.bindersOf(param.fn, param.index, param.path).fns;
+      if (!binders.length) continue;
+      const callee = this.calleeText(node);
+      const label = this.text(input.expression);
+      const others = inputs.filter((other) => other !== input && !other.spread && !this.isFunctionLiteral(this.skipOuter(other.expression)));
+      const sources = [receiver, ...others.map((other) => other.expression)].filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0);
+      if (!sources.length) {
+        this.report('error', codes.callbackData, input.expression,
+          `"${callee}" may call "${label}" with data from anywhere: nothing passed to it alongside carries the data, and its code is out of sight ` +
+          `or does not say which data it passes. Call "${label}" here with the data, or pass it to a function of this project that does.`);
+        continue;
+      }
+      const value = this.union(sources);
+      if (!value.targets.length) {
+        this.untraceable(input.expression, value.why);
+        continue;
+      }
+      for (const fn of binders) {
+        const entry = this.host.entryFor(fn);
+        for (const slot of entry?.slots ?? []) this.addSpread(value.targets, slot, entry!, input.expression, undefined, true);
+      }
+    }
+  }
+
+  /**
+   * Functions handed to a project function that calls them with schema data of fixed
+   * types (`onSelect={(todo) => ...}`): that function's side spreads what they read
+   * where it calls them (see `spreadBinders`), finding them through `callbacksPassed`.
+   * What it cannot find there is an error here, or its reads would not be fetched.
+   */
+  private bindCallbacks(node: CallLike, inputs: readonly Input[]): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const k = this.kind;
+    let target: FnNode | undefined | null = null;
+    // Function literals handed to calls are not among the inputs (see `spreadsFor`).
+    const literals: Input[] = this.isCallLike(node)
+      ? (node.arguments ?? []).flatMap((arg, index) => (this.isFunctionLiteral(this.skipOuter(arg)) ? [{ index, name: undefined, expression: arg, spread: false }] : []))
+      : [];
+    const callable = (expression: Ast.Node) => {
+      const type = this.typeAt(expression);
+      return !!(type.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection)) && !this.carriedAt(expression).length &&
+        this.callSignaturesOf(type).length > 0;
+    };
+    for (const input of [...inputs, ...literals]) {
+      const expression = this.skipOuter(input.expression);
+      if (input.spread) {
+        if (expression.kind === k.ObjectLiteralExpression) continue; // its properties are followed one by one
+        const param = this.paramPathOf(expression);
+        if (target === null) target = this.calleeFunction(node);
+        if (!target) return;
+        if (param) {
+          this.feeds.add(target.getSourceFile().fileName);
+          continue;
+        }
+        // A spread the compiler cannot follow must not hand over a callback of fixed data.
+        const given = this.withoutNullish(this.typeAt(input.expression));
+        if (!(given.flags & TypeFlags.Object)) continue;
+        for (const property of this.checker.getPropertiesOfType(given)) {
+          const declared = this.expectedAt({ node, fn: target, entry: undefined }, input.index, property.name, input.expression);
+          if (!declared || !this.fixedDataParameters(declared).length) continue;
+          this.report('error', codes.callbackUnbound, input.expression,
+            `Cannot see which function "${this.text(input.expression)}" passes as "${property.name}": "${this.calleeText(node)}" calls it with ` +
+            `schema data, and what that function reads has to be added to the query. Pass "${property.name}" explicitly after the spread.`);
+        }
+        continue;
+      }
+      if (this.isFunctionLiteral(expression) ? false : !callable(input.expression)) continue;
+      if (target === null) target = this.calleeFunction(node);
+      if (!target) return;
+      const declared = this.expectedAt({ node, fn: target, entry: undefined }, input.index, input.name, input.expression);
+      if (!declared || !this.fixedDataParameters(declared).length) continue;
+      const passed = this.callbacksIn(input.expression);
+      if (passed.fns.length || passed.params.length) this.feeds.add(target.getSourceFile().fileName);
+      const callee = this.calleeText(node);
+      const label = input.name === undefined ? `argument ${input.index + 1}` : `"${input.name}"`;
+      if (passed.unknown) {
+        this.report('error', codes.callbackUnbound, passed.unknown,
+          `Cannot see which function "${this.text(passed.unknown)}" is: "${callee}" calls what is passed as ${label} with schema data, and what ` +
+          'that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.');
+      }
+      if (!passed.fns.length) continue;
+      const found = this.host.bindersOf(target, input.index, input.name === undefined ? [] : [input.name]);
+      for (const fn of passed.fns) {
+        if (found.fns.some((other) => same(other, fn) && other.getSourceFile().fileName === fn.getSourceFile().fileName)) continue;
+        this.report('error', codes.callbackUnbound, input.expression,
+          found.overflow
+            ? `"${callee}" passes what it gets as ${label} on through more than ${MAX_CALLBACK_HOPS} components or functions, which the compiler ` +
+              'does not follow, so what this function reads cannot be added to the query. Pass the callback on fewer times.'
+            : `"${callee}" calls what is passed as ${label} with schema data, but the compiler cannot connect this call of "${callee}" to its code ` +
+              `(it is called through a variable or a wrapper written in this project), so what this function reads would not be fetched. ` +
+              `Call or render "${callee}" by its name.`);
+        break;
+      }
+    }
+  }
+
+  /**
+   * The functions an expression handed over as a callback may be, the parameters of the
+   * function around it that it passes on, and the first part the compiler cannot tell.
+   */
+  private callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (this.isFunctionLiteral(node)) {
+      out.fns.push(node);
+      return out;
+    }
+    if (depth < 8 && node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      this.callbacksIn(conditional.whenTrue, out, depth + 1);
+      return this.callbacksIn(conditional.whenFalse, out, depth + 1);
+    }
+    if (depth < 8 && node.kind === k.BinaryExpression) {
+      const binary = node as Ast.BinaryExpression;
+      const operator = binary.operatorToken.kind;
+      if (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken) {
+        if (operator !== k.AmpersandAmpersandToken) this.callbacksIn(binary.left, out, depth + 1);
+        return this.callbacksIn(binary.right, out, depth + 1);
+      }
+    }
+    const param = this.paramPathOf(node);
+    if (param) {
+      out.params.push(param);
+      return out;
+    }
+    if (depth < 8 && node.kind === k.Identifier) {
+      // `const onSelect = compact ? selectId : selectAll`: whichever it holds.
+      const declaration = this.declarationOf(node);
+      const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (initializer && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+        const inner = this.skipOuter(initializer);
+        if (inner.kind === k.ConditionalExpression || inner.kind === k.BinaryExpression) return this.callbacksIn(inner, out, depth + 1);
+      }
+    }
+    const fn = this.functionFromExpression(node);
+    if (fn) {
+      out.fns.push(fn);
+      return out;
+    }
+    // `null`, `undefined`, a flag: no function.
+    if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= node;
+    return out;
+  }
+
+  /**
+   * What a call or JSX element of this module passes for a callback parameter of the
+   * function it calls (argument `index`, then `path` into it): for `bindersOf`, which
+   * collects the functions bound to a callback across the project.
+   */
+  callbacksPassed(node: CallLike, index: number, path: readonly string[]): Passed {
+    const k = this.kind;
+    const out: Passed = { fns: [], params: [] };
+    const descend = (expression: Ast.Node, rest: readonly string[]): void => {
+      if (!rest.length) {
+        const found = this.callbacksIn(expression);
+        out.fns.push(...found.fns);
+        out.params.push(...found.params);
+        return;
+      }
+      const node = this.skipOuter(expression);
+      if (node.kind === k.ObjectLiteralExpression) {
+        for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+          if (property.kind === k.SpreadAssignment) descend((property as Ast.SpreadAssignment).expression, rest);
+        }
+        const value = this.objectProperties(node)?.get(rest[0]!);
+        if (value) descend(value, rest.slice(1));
+        return;
+      }
+      const param = this.paramPathOf(node);
+      if (param) out.params.push({ ...param, path: [...param.path, ...rest] });
+    };
+    if (this.isCallLike(node)) {
+      const arg = node.arguments?.[index];
+      if (arg && arg.kind !== k.SpreadElement) descend(arg, path);
+      return out;
+    }
+    const [name, ...rest] = path;
+    if (index !== 0 || name === undefined) return out;
+    for (const attribute of node.attributes.properties) {
+      if (attribute.kind === k.JsxSpreadAttribute) {
+        descend((attribute as Ast.JsxSpreadAttribute).expression, path);
+        continue;
+      }
+      const { name: attributeName, initializer } = attribute as Ast.JsxAttribute;
+      if (attributeName.kind !== k.Identifier || (attributeName as Ast.Identifier).text !== name) continue;
+      const expression = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
+      if (expression) descend(expression, rest);
+    }
+    if (name === 'children') for (const child of this.jsxChildren(node)) descend(child, rest);
+    return out;
   }
 
   /** Spreads a slot's fragment on the data an expression passes for it. */
@@ -6050,6 +6560,16 @@ export class ModuleAnalysis {
       const name = input.spread ? undefined : this.nameNodeOf(input.expression);
       return name && !this.carriedAt(input.expression).length ? [name] : [];
     })));
+    // Callbacks are found by what a callee and the values handed to it are declared as
+    // (see `callbackSlot`, `passCallbacks`, `bindCallbacks`): look those names up together.
+    this.prefetchSymbols(calls.flatMap((call) => {
+      const callee = this.isCallLike(call) ? call.expression : call.tagName;
+      const expressions = [callee, ...this.callInputs(call).inputs.filter((input) => !input.spread).map((input) => input.expression)];
+      return expressions.flatMap((expression) => {
+        const name = this.nameNodeOf(expression);
+        return name ? [name, this.rootOf(expression)] : [];
+      });
+    }));
     for (const call of calls) this.spreadsFor(call);
     for (const store of stores) this.storeInProperty(store);
     this.sinkFlows(flows);
@@ -6185,11 +6705,23 @@ export class ModuleAnalysis {
 
   /**
    * Who a fragment of this module belongs to, for `print`: the function whose reads it
-   * holds and, for a consumer fragment, the function whose query it is read from.
+   * holds and, for a consumer fragment, the function whose query it is read from. For a
+   * function literal handed to a project function that calls it, that function and the
+   * parameter it is passed as (`calledBy`), and the named function it is written in.
    */
-  ownerOf(fragment: FragmentIR): { function: string | undefined; readsFrom: string | undefined } {
+  ownerOf(fragment: FragmentIR): {
+    function: string | undefined;
+    readsFrom: string | undefined;
+    calledBy?: { function: string; as: string } | undefined;
+  } {
     const readsFrom = this.consumers.get(fragment);
     let fn = this.fragmentFns.get(fragment);
+    const bound = fn && this.callbackOf(fn)?.bound;
+    if (fn && bound) {
+      const callee = this.functionName(bound.callee) ?? this.calleeText(bound.node);
+      const as = bound.path.length ? bound.path.join('.') : `argument ${bound.index + 1}`;
+      return { function: this.ownerName(fn) ?? this.moduleName, readsFrom, calledBy: { function: callee, as } };
+    }
     if (!fn) {
       // A consumer fragment spans the call it reads from: the owner is the function around it.
       const find = (node: Ast.Node): Ast.Node | undefined => {

@@ -322,6 +322,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
   });
 
+  it('fetches what callbacks read of the data the function they are passed to calls them with', async () => {
+    expect((await run('callbacks.ts', 'Selected')).value).toEqual(['todo 1', false, 'todo 2', true]);
+    expect((await run('callbacks.ts', 'RenderProp')).value).toEqual(['0: user 1', '1: user 2']);
+    // Passed on through two functions, the second time in a rest spread.
+    expect((await run('callbacks.ts', 'Chain')).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
+    // The callee starts the query: what every caller reads is in it.
+    expect((await run('callbacks.ts', 'PickDone')).value).toEqual([false]);
+    expect((await run('callbacks.ts', 'PickAuthor')).value).toEqual(['user 1']);
+    // Handed to a list method by reference; an optional one, called with `?.`.
+    expect((await run('callbacks.ts', 'MapByReference', true)).value).toEqual(['todo 1', 'todo 2', 'u1', 'u2']);
+    expect((await run('callbacks.ts', 'MapByReference', false)).value).toEqual(['todo 1', 'todo 2']);
+    // What a callback returns of what it is given, read by the callee.
+    expect((await run('callbacks.ts', 'Chosen')).value).toBe('todo 2');
+    // Called by a fragment function with the data of a mutation result.
+    expect((await run('callbacks.ts', 'Added')).value).toBe('new by user 9');
+  });
+
   it('follows a binding declared again with var', async () => {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');

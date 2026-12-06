@@ -83,6 +83,8 @@ export interface LinkResult {
   variables: VariableDef[];
   /** Fragments the documents are built from (before specialization), by name. */
   fragments: FragmentIR[];
+  /** Names of the fragments whose selections are merged where they are spread, never printed. */
+  merged: string[];
   /**
    * Every object type the response can contain, sorted. Caches use them to know which
    * results a mutation may change, even when a list came back empty.
@@ -485,6 +487,9 @@ class OperationLink {
   private readonly spreadRoots = new Map<SpreadNode, RootIR>();
   private readonly nativeFragments = new Map<string, FragmentIR>();
   private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
+  /** Fragments merged into a set at some spread, and those printed at another. */
+  private readonly mergedNames = new Set<string>();
+  private readonly printedNames = new Set<string>();
 
   constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode) {
     this.linker = linker;
@@ -530,6 +535,7 @@ class OperationLink {
       native,
       variables,
       fragments: byKey(this.fragments),
+      merged: [...this.mergedNames].filter((name) => !this.printedNames.has(name)).sort(),
       typenames: this.typenames(inlineSet),
       problems: [...this.problems.values()],
     };
@@ -788,10 +794,12 @@ class OperationLink {
     for (const spread of bySite(set)) {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
-      if (this.isMerged(spread, child, env)) {
+      if (this.isMerged(spread, child, env, set.type)) {
+        this.mergedNames.add(child.name);
         this.inline(child.set, child, new Map(), [...stack, child.name], out, seen);
         continue;
       }
+      this.printedNames.add(child.name);
       const args = this.linker.argumentsOf(child);
       const bindings = this.bindingsOf(spread, child, root);
       const childEnv = new Map<string, ArgValue | undefined>();
@@ -825,13 +833,16 @@ class OperationLink {
   /**
    * Whether a spread's fragment is merged into the set it is spread on rather than
    * printed: a consumer fragment, which is the compiler's own bookkeeping of what a
-   * call reads of a function's query, not a component's. Spread unconditionally (the
-   * compiler spreads them so) and without arguments, its fields land in the same
-   * response object either way. Merged, any number of callers make one selection, and
-   * one that reads what is already selected leaves the document as it is.
+   * call reads of a function's query, not a component's, or what a callback reads of
+   * the data it is called with, spread where it is called (on a set of its own type).
+   * Spread unconditionally (the compiler spreads them so) and without arguments, its
+   * fields land in the same response object either way. Merged, any number of callers
+   * make one selection, and one that reads what is already selected leaves the document
+   * as it is.
    */
-  private isMerged(spread: SpreadNode, child: FragmentIR, env: Env | undefined): boolean {
-    return child.consumer !== undefined && resolveInclude(spread.include, env) === undefined && !this.linker.argumentsOf(child).length;
+  private isMerged(spread: SpreadNode, child: FragmentIR, env: Env | undefined, type: string): boolean {
+    const bookkeeping = child.consumer !== undefined || (spread.merge === true && child.on === type);
+    return bookkeeping && resolveInclude(spread.include, env) === undefined && !this.linker.argumentsOf(child).length;
   }
 
   /** A field read again into a set that selects it: one selection, included whenever either is. */
@@ -959,7 +970,7 @@ class OperationLink {
     for (const spread of bySite(set)) {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
-      if (this.isMerged(spread, child, undefined)) {
+      if (this.isMerged(spread, child, undefined, set.type)) {
         this.native(child.set, child, [...stack, child.name], out);
         continue;
       }

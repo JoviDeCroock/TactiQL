@@ -102,6 +102,27 @@ describe('nogql CLI', () => {
     expect(human.stdout).toContain('in query TodoListQuery via TodoItem_todo → TodoItem_Author_user: data.todos_');
   });
 
+  it('why and print: what a callback reads lands where the component it is passed to calls it', () => {
+    // `t.done` in the callback List passes to Row as onSelect.
+    const { status, json } = nogql('why', 'src/callbacks/List.tsx:10:82', '--json');
+    expect(status).toBe(0);
+    expect(json.read).toMatchObject({ field: 'done', text: 't.done' });
+    expect(json.landings).toEqual([
+      { root: { kind: 'fragment', name: 'List_onSelect_t', file: 'src/callbacks/List.tsx' }, on: 'Todo', field: 'done', key: 'done', path: ['done'] },
+    ]);
+    expect(json.operations).toEqual([{
+      operation: { name: 'ListQuery', kind: 'query', id: expect.any(String), file: 'src/callbacks/List.tsx' },
+      via: ['Row_todo', 'List_onSelect_t'],
+      path: [expect.stringMatching(/^todos_/), 'done'],
+    }]);
+    // Callers' callbacks are merged into the query of the component that calls them.
+    const { stdout } = nogql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
+    expect(stdout).toContain('# merges pickers_PickDone_onPick_todo from src/callbacks/pickers.tsx (PickDone, what Picker passes to onPick)');
+    expect(stdout).toContain('# pickers_PickDone_onPick_todo in src/callbacks/pickers.tsx (merged where Picker calls onPick, not sent as a fragment)');
+    const printed = nogql('print', 'src/callbacks/pickers.tsx', '--json').json;
+    expect(printed.fragments[0]).toMatchObject({ name: 'pickers_PickDone_onPick_todo', calledBy: { function: 'Picker', as: 'onPick' } });
+  });
+
   it('why: an untraceable read says which hop could not be followed', () => {
     const { status, json } = nogql('why', 'src/errors.ts:7:15', '--json');
     expect(status).toBe(1);
