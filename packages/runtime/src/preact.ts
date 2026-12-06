@@ -1,5 +1,5 @@
 import { options } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { useClient, useQuery } from '@urql/preact';
 import { createBindings } from './bindings.ts';
 
@@ -38,5 +38,6 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   useClient,
   useState,
   useEffect,
+  useLayoutEffect,
   isRendering: () => rendering,
 });

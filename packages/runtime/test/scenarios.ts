@@ -21,6 +21,8 @@ export interface Bindings {
 export interface View {
   h(type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): unknown;
   Suspense: unknown;
+  StrictMode?: unknown;
+  transition?(update: () => void): void;
   /** An error boundary that renders `error: <message>`. */
   Boundary: unknown;
   /** Renders a tree into a fresh container, replacing what was rendered before. */
@@ -35,7 +37,7 @@ const schema = buildSchema(`
     todoPages(first: Int!, after: String, prefix: String): TodoConnection!
     todoList(offset: Int!, limit: Int!): [Todo!]!
   }
-  type Todo { id: ID! text: String! }
+  type Todo { id: ID! text: String }
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
@@ -48,8 +50,13 @@ export function createServer(count = 7) {
     todos: Array.from({ length: count }, (_, index) => ({ id: `t${index + 1}`, text: `t${index + 1}` })),
     /** Every request, by operation name and variables. */
     requests: [] as { operation: string; variables: Record<string, unknown> }[],
+    responses: 0,
     /** The next this many queries fail. */
     fail: 0,
+    /** Queries with these variables fail. */
+    failIf: (_variables: Record<string, unknown>) => false,
+    /** The resolver of `text` throws for the first and third todo: a result with data and errors. */
+    partialFailure: false,
     /** Milliseconds each response takes, by request number. */
     delay: (_request: number, _variables: Record<string, unknown>) => 5,
     /** Changes every todo's text: a refetch shows it. */
@@ -84,11 +91,27 @@ export function createServer(count = 7) {
     const number = server.requests.push({ operation: body.operationName, variables });
     await new Promise((resolve) => setTimeout(resolve, server.delay(number, variables)));
     const mutation = body.query.trimStart().startsWith('mutation');
-    if (!mutation && server.fail > 0) {
-      server.fail--;
+    if (!mutation && (server.fail > 0 || server.failIf(variables))) {
+      if (server.fail > 0) server.fail--;
       return Response.json({ errors: [{ message: 'The server is down' }] });
     }
-    const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: variables });
+    const result = await execute({
+      schema,
+      document: parse(body.query),
+      rootValue,
+      variableValues: variables,
+      fieldResolver(source, args, context, info) {
+        if (server.partialFailure && info.parentType.name === 'Todo' && info.fieldName === 'text' && source === server.todos[0]) {
+          throw new Error('Text resolver failed');
+        }
+        if (server.partialFailure && info.parentType.name === 'Todo' && info.fieldName === 'text' && source === server.todos[2]) {
+          throw new Error('Text resolver failed');
+        }
+        const value = source[info.fieldName];
+        return typeof value === 'function' ? value.call(source, args, context, info) : value;
+      },
+    });
+    server.responses++;
     return Response.json(result);
   };
   return server;
@@ -272,7 +295,8 @@ export function scenarios(view: View, bindings: Bindings): void {
     const server = createServer();
     const client = start(server, h(Todos, { limit: 2, policy: 'network-only' }));
     await until(() => expect(view.text()).toBe('t1,t2'));
-    // Preact runs effects after paint, where urql subscribes again (and fetches, with network-only).
+    // urql's Suspense mode subscribes once to suspend and again when the component
+    // mounts; with network-only the second subscription fetches again (README, Refetching).
     await sleep(100);
     const requests = server.requests.length;
     // Rendering again with the same policy does not start the query over.
@@ -429,4 +453,286 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(view.text()).toBe('t1!,t2!,t3!,t4! +');
     view.unmount();
   });
+  it('coalesces overlapping refetches of every loaded page', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    const target = seen.feed!;
+    server.requests.length = 0;
+    server.delay = () => 40;
+    const first = refetch(target);
+    await until(() => expect(server.requests).toHaveLength(2));
+    const second = refetch(target);
+    await Promise.all([first, second]);
+    expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2']);
+  });
+
+  it('refetches an offset feed from scratch after a prefix insertion', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.todos.unshift({ id: 't0', text: 't0' });
+    server.delay = (_number, vars) => vars.offset === 0 ? 2 : 80;
+    seen.renders = [];
+    await refetch(seen.feed);
+    await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
+    expect(seen.renders.every((ids) => new Set(ids).size === ids.length)).toBe(true);
+  });
+
+  it('handles the next cursor disappearing while loading more', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.delay = (_number, vars) => vars.after === null ? 5 : 90;
+    const more = seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2 + …'));
+    server.todos.length = 1;
+    await refetch(seen.feed);
+    await more;
+    await until(() => expect(view.text()).toBe('t1'));
+  });
+
+  it('retires old pages after they shrink to zero', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.todos.length = 0;
+    await refetch(seen.feed);
+    await until(() => expect(view.text()).toBe(''));
+    expect(seen.feed!.pages).toHaveLength(1);
+    expect(seen.feed!.hasMore).toBe(false);
+  });
+
+  it('keeps a failed later offset refetch from showing duplicate items', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.todos.shift();
+    server.requests.length = 0;
+    server.delay = (_number, vars) => vars.offset === 0 ? 5 : 80;
+    seen.renders = [];
+    const refreshed = refetch(seen.feed).then(() => undefined, (reason: CombinedError) => reason);
+    await until(() => expect(server.requests.some(({ variables }) => variables.offset === 2)).toBe(true));
+    server.fail = 1;
+    expect(await refreshed).toMatchObject({ name: 'CombinedError' });
+    await sleep(50);
+    expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
+    // The list on screen stays, all of it, and the next refetch brings the new one.
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    await refetch(seen.feed);
+    await until(() => expect(view.text()).toBe('t2,t3,t4,t5 +'));
+  });
+
+  it('keeps the list when the cache refreshes a later page and it fails, sets error, and loadMore retries', async () => {
+    const server = createServer();
+    let remove!: (id: string) => Promise<unknown>;
+    function Remover() {
+      const mutation = startMutation();
+      remove = (id) => mutation(removeMutation, 'removeTodo', { id });
+      return null;
+    }
+    start(server, [h(List, { key: 'list' }), h(Remover, { key: 'remover' })]);
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.delay = (_number, variables) => (variables.offset === 0 ? 5 : 30);
+    server.failIf = (variables) => variables.offset === 2;
+    seen.renders = [];
+    await remove('t1');
+    await until(() => expect(seen.feed!.error?.message).toContain('The server is down'));
+    await sleep(30);
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
+    server.failIf = () => false;
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t2,t3,t4,t5 +'));
+    expect(seen.feed!.error).toBeUndefined();
+  });
+
+  it('a refetch of pages with partial data rejects and keeps the list', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.revise('!');
+    server.partialFailure = true;
+    await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'CombinedError' });
+    await sleep(30);
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    server.partialFailure = false;
+    await refetch(seen.feed);
+    await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
+  });
+
+  it('a first load with partial data shows it and does not throw', async () => {
+    const server = createServer();
+    server.partialFailure = true;
+    start(server, h(Todos, { limit: 3 }));
+    await until(() => expect(view.text()).toBe(',t2,'));
+  });
+
+  it('keeps an offset feed contiguous if loadMore overlaps a refetch', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.requests.length = 0;
+    server.delay = (_number, vars) => vars.offset === 4 ? 1 : 100;
+    seen.renders = [];
+    const refreshed = refetch(seen.feed);
+    await until(() => expect(server.requests).toHaveLength(1));
+    const more = seen.feed!.loadMore();
+    await more;
+    server.todos.unshift({ id: 't0', text: 't0' });
+    await refreshed;
+    await until(() => expect(seen.feed!.loading).toBe(false));
+    await sleep(50);
+    expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
+    expect(view.text()).toBe('t0,t1,t2,t3,t4,t5 +');
+  });
+  it('keeps the previous query data on a refetch with partial GraphQL errors', async () => {
+    const server = createServer();
+    start(server, h(Todos, { limit: 2 }));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    server.revise('!');
+    server.partialFailure = true;
+    await expect(refetch(seen.query)).rejects.toMatchObject({ name: 'CombinedError' });
+    await sleep(50);
+    expect(view.text()).toBe('t1,t2');
+  });
+
+  it('treats a partially failed later page as a failed loadMore', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.partialFailure = true;
+    await seen.feed!.loadMore();
+    await until(() => expect(seen.feed!.loading).toBe(false));
+    await until(() => expect(view.text()).toBe('t1,t2 + !'));
+    server.partialFailure = false;
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+  });
+
+  it('recomputes the chain when a capture used in next changes', async () => {
+    const server = createServer();
+    function CappedList({ cap }: { cap: number }) {
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset, limit: 2 }, offset],
+        (query) => (query as { todoList: Todo[] }).todoList,
+        (page, offset) => ((page as Todo[]).length === 2 && (offset as number) + 2 < cap ? (offset as number) + 2 : undefined),
+      );
+      seen.feed = feed as Pages<unknown>;
+      return h('p', null, `${feed.pages.flat().map((todo) => todo.text).join(',')}${feed.hasMore ? ' +' : ''}`);
+    }
+    const client = start(server, h(CappedList, { cap: 6 }));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    view.render(app(client, h(CappedList, { cap: 2 })));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+  });
+
+
+  it('settles an outstanding load on unmount', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.delay = () => 100;
+    const pending = seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2 + …'));
+    view.unmount();
+    await pending;
+  });
+
+  it('keeps a cursor feed contiguous if its next cursor changes while loading', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.delay = (_number, vars) => vars.after === 't2' ? 100 : 10;
+    const pending = seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2 + …'));
+    server.todos.shift();
+    await refetch(seen.feed);
+    await pending;
+    await until(() => expect(view.text()).toBe('t2,t3,t4,t5 +'));
+    expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
+  });
+
+  it('loads two identical feeds concurrently, then expands only the requested feed', async () => {
+    const server = createServer();
+    start(server, [h(Feed, { key: 'a' }), h(Feed, { key: 'b' })]);
+    await until(() => expect(view.text()).toBe('t1,t2 +t1,t2 +'));
+    expect(server.requests).toHaveLength(1);
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2 +t1,t2,t3,t4 +'));
+  });
+
+  if (view.StrictMode) it('keeps pages mounted and refetchable under React StrictMode', async () => {
+    const server = createServer();
+    start(server, h(view.StrictMode, null, h(Feed, null)));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.revise('!');
+    await refetch(seen.feed);
+    await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
+  });
+
+  it('waits for the fresh feed result using cache-and-network', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.revise('!');
+    server.requests.length = 0;
+    server.delay = () => 40;
+    const pending = refetch(seen.feed, { requestPolicy: 'cache-and-network' });
+    await sleep(20);
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    await pending;
+    await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
+    expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2']);
+  });
+
+  if (view.transition) it('refetches the query currently committed during a pending React transition', async () => {
+    const server = createServer();
+    const client = start(server, h(Todos, { limit: 2 }));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    const current = seen.query;
+    server.requests.length = 0;
+    server.delay = (_number, vars) => (vars.limit === 3 ? 200 : 10);
+    view.transition!(() => view.render(app(client, h(Todos, { limit: 3 }))));
+    await until(() => expect(server.requests.map(({ variables }) => variables.limit)).toEqual([3]));
+    expect(view.text()).toBe('t1,t2');
+    await refetch(current);
+    expect(server.requests.map(({ variables }) => variables.limit)).toEqual([3, 2]);
+  });
+
+  if (view.transition) it('refetches the feed currently committed during a pending React transition', async () => {
+    const server = createServer();
+    const client = start(server, h(Feed, { prefix: 't' }));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    const current = seen.feed!;
+    server.requests.length = 0;
+    server.delay = (_number, vars) => vars.prefix === 't1' ? 200 : 10;
+    view.transition!(() => view.render(app(client, h(Feed, { prefix: 't1' }))));
+    await until(() => expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1']));
+    expect(view.text()).toBe('t1,t2 +');
+    await refetch(current);
+    expect(server.requests.map(({ variables }) => variables.prefix)).toEqual(['t1', 't']);
+  });
+
 }

@@ -40,6 +40,11 @@ export interface UrqlHooks {
   useClient(): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
+  /**
+   * An effect that runs when the render is committed, before paint: what a call site
+   * registers there is what is on screen. Falls back to `useEffect`.
+   */
+  useLayoutEffect?(effect: () => () => void, deps: readonly unknown[]): void;
   /** Whether a component is rendering right now, for the development check in `refetch`. */
   isRendering?(): boolean;
 }
@@ -122,13 +127,12 @@ interface Fetch {
 
 /** A `startQuery()` call site: what it asks for now, and the last data it showed. */
 interface QuerySite {
-  /**
-   * Rendered and not unmounted since. Preact cleans up the effects of a component that
-   * suspends and runs them again only after it paints the new data, so a site counts
-   * from its render on, not from its effect.
-   */
+  /** Committed and not unmounted since. */
   live: boolean;
-  /** The request of the latest render. */
+  /**
+   * The request of the render committed last: what is on screen. A render that is not
+   * committed (a pending React transition) does not change it.
+   */
   request: Fetch | undefined;
   /** The data of the latest result that had some, and the request it belongs to. */
   good: { key: number; data: unknown } | undefined;
@@ -246,10 +250,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     root.sites.add(site);
   };
 
+  const useLayoutEffect = hooks.useLayoutEffect ?? hooks.useEffect;
+
   const pages = createPages({
     useClient: hooks.useClient,
     useState: hooks.useState,
     useEffect: hooks.useEffect,
+    useLayoutEffect,
     awaitResult,
     handOut,
     queryContext: (artifact) => queryContext(artifact),
@@ -336,13 +343,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const { key } = createRequest(query, variables);
       const [result] = hooks.useQuery({ query, variables, context });
       const [site] = hooks.useState<QuerySite>(() => ({ live: false, request: undefined, good: undefined }));
-      hooks.useEffect(() => {
-        site.live = true;
-        return () => void (site.live = false);
-      }, [site]);
-      site.live = true;
       const request: Fetch = { client, query, variables, key, context };
-      site.request = request;
+      // `refetch` acts on what is on screen: the request is registered when the render commits.
+      useLayoutEffect(() => {
+        site.live = true;
+        site.request = request;
+        return () => void (site.live = false);
+      }, [site, client, query, key, context]);
 
       let data: unknown;
       if (result.operation?.key !== key) {
@@ -352,11 +359,14 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         const awaitedResult = awaitResult(client, query, variables, key, context);
         if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
         data = awaitedResult.data;
-      } else if (result.error && result.data == null) {
-        // A refetch that failed keeps what is on screen; a first load goes to the error boundary.
-        if (site.good?.key !== key) throw result.error;
+      } else if (result.error && site.good?.key === key) {
+        // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is on screen.
         data = site.good.data;
+      } else if (result.error && result.data == null) {
+        // A first load that failed goes to the error boundary.
+        throw result.error;
       } else {
+        // A first load with partial data shows it, as urql hands it out.
         data = result.data;
       }
       site.good = { key, data };
