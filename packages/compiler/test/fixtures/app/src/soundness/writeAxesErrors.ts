@@ -16,21 +16,6 @@ function bump(o: Box) {
 function identity<T>(o: T) {
   return o;
 }
-function visit(o: Box, cb: (v: Box) => void) {
-  cb(o);
-}
-function visitHeld(o: Box, options: { cb: (v: Box) => void }) {
-  options.cb(o);
-}
-function visitBracket(o: Box, options: { cb: (v: Box) => void }) {
-  options['cb'](o);
-}
-function visitDestructured(o: Box, { cb }: { cb: (v: Box) => void }) {
-  cb(o);
-}
-function makeBump() {
-  return (v: Box) => v.n++;
-}
 class Bump {
   constructor(o: Box) {
     o.n++;
@@ -80,13 +65,5 @@ export function NewInherited(p: Box) { const q = startQuery(); new Derived(p); r
 export async function AsyncNotAwaited(p: Box) { void bumpLater(p); const q = startQuery(); await Promise.resolve(); return q.todos({ limit: p.n }).length; }
 export function Generator(p: Box) { const steps = bumpLazily(p); const q = startQuery(); steps.next(); return q.todos({ limit: p.n }).length; }
 
-// Where the writing callback sits: passed directly, in a property (dotted, bracket,
-// destructured), as a method, returned by a helper, after a spread argument.
-export function CallbackDirect(p: Box) { const q = startQuery(); visit(p, (v) => v.n++); return q.todos({ limit: p.n }).length; }
-export function CallbackProperty(p: Box) { const q = startQuery(); visitHeld(p, { cb: (v) => v.n++ }); return q.todos({ limit: p.n }).length; }
-export function CallbackBracket(p: Box) { const q = startQuery(); visitBracket(p, { cb: (v) => v.n++ }); return q.todos({ limit: p.n }).length; }
-export function CallbackDestructured(p: Box) { const q = startQuery(); visitDestructured(p, { cb: (v) => v.n++ }); return q.todos({ limit: p.n }).length; }
-export function CallbackMethod(p: Box) { const q = startQuery(); visitHeld(p, { cb(v) { v.n++; } }); return q.todos({ limit: p.n }).length; }
-export function CallbackConst(p: Box) { const options = { cb: (v: Box) => void v.n++ }; const q = startQuery(); visitHeld(p, options); return q.todos({ limit: p.n }).length; }
-export function CallbackReturned(p: Box) { const q = startQuery(); visit(p, makeBump()); return q.todos({ limit: p.n }).length; }
+// After a spread argument. (Where a writing callback a helper runs sits: see callbacksCaught.ts.)
 export function ExplicitAfterSpread(p: Box) { const first: [Box] = [{ n: 1 }]; const q = startQuery(); bumpLast(...first, p); return q.todos({ limit: p.n }).length; }

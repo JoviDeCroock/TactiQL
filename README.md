@@ -184,10 +184,11 @@ a reference to one of those functions taken before the first query returned. Pas
 `unguarded(todo)` from `@nogql/runtime` there, which is the data itself.
 
 Arguments get the same net. The compiler moves argument values to where the query
-starts and proves that nothing changes them before the read; in development (the Vite
-plugin in `serve`, or `compiler.transform(file, code, { verify: true })`) the compiled
-read also computes them where you wrote them and throws when they differ from what the
-query was started with, naming the operation, the argument and both values. It
+starts and rejects the writes it sees change them before the read; in development and
+tests (the Vite plugin in `serve`, which includes Vitest, or `verify: true`, see
+[Assumptions](#assumptions)) the compiled read also computes them where you wrote them and
+throws when they differ from what the query was started with, naming the operation, the
+argument and both values. It
 compares with the values as they were sent, so an input object changed in place
 afterwards counts as a change; a read off a copy of the data (`{ ...todo }`) is not
 checked. Inside a component that receives data it compares with the value the parent
@@ -266,13 +267,42 @@ reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
-One rule covers values that change after the query starts: **nothing may write a property
-of the same name between the start of the query and the read, unless it is clearly another
-object.** `limit: p.n` is stale after `x.n++` whatever `x` is (another name for `p`, an
-element of a list `p` is in, what a function returned), unless `x` is a literal, a copy
-(`{ ...p }`, `p.filter(...)`, `structuredClone(p)`) or a local the component never hands
-on. The error points at the write (`` `x.n++` at line 12 may change "p.n" after that ``):
-compute the final value first, or change a copy. See [Assumptions](#assumptions).
+**An argument is computed when the query starts. Do not change what it reads before the
+read** (components must be pure anyway). The compiler rejects the cases it can see: a write
+after `startQuery()` to the value an argument reads, or to a property on the way to it,
+through the binding itself or another name it follows for certain (`const a = p`,
+`const { o } = p`, a copy or literal that holds it, `items.forEach((item) => ...)`, a
+function of the project that writes its parameter). The error is at the write
+(`` `p.n++` at line 12 changes "p.n" after that ``): compute the final value first, or
+change a copy. Writing a property of the same name on another object compiles (a canvas, a
+ref, an event, a draft, `{ ...p }`, a class instance made in the render), and so does a
+write after the read or on a way out before it. In development and tests nogql checks every
+argument at the read and throws if it changed, naming the operation, the argument and both
+values: that catches what the compiler cannot see, so keep it on in your tests (see
+[Assumptions](#assumptions)).
+
+```tsx error NOGQL1004
+// src/Bumped.tsx
+import { startQuery } from './graphql';
+
+export function Bumped({ filter }: { filter: { limit: number } }) {
+  const q = startQuery();
+  filter.limit++; // NOGQL1004: changes what the argument reads after the query starts
+  return q.todos({ limit: filter.limit }).length;
+}
+```
+
+```tsx
+// src/Sized.tsx
+import { startQuery } from './graphql';
+
+export function Sized({ limit }: { limit: number }) {
+  const q = startQuery();
+  const style = { limit: 0 };
+  style.limit = limit * 2; // another object: fine
+  return <p style={{ width: style.limit }}>{q.todos({ limit }).length}</p>;
+}
+```
 
 ```tsx error NOGQL1004
 // src/Limited.tsx
@@ -555,9 +585,20 @@ Values that live across renders (`useState`, `useRef`, `useContext`, store hooks
 
 What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
 
-- **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, apart from the writes the compiler sees, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies. In development a broken assumption throws at the read instead of fetching with stale values (see [the rules](#the-rules)).
-- **Writes are found by name.** Nothing may write a property of the same name between the start of the query and the read, unless it is clearly another object. A value depends on each name on its way (`p.opts.size`: `opts` and `size`) and, when it is an object, on every name inside it; an element read (`items[i]`) depends on every element and on `length`. A write is an assignment, `++`, `delete`, a destructuring assignment, `Object.assign`, `Object.defineProperty`, `Reflect.set`, a computed key that may be the name, an array method such as `push` on a list, and whatever a project function, getter, setter or field initializer writes when it runs in that window (a function passed by name or called through `call` or `apply` too), wherever the object came from: an alias, a container, a closure, a generator, a built-in's result. Clearly another object means one made after the query starts (a literal, `new`, a copy such as `{ ...x }`, `filter`, `slice`, `with`, `Array.from`: the container is new, and what is in it only when that was made new too; `structuredClone` and `JSON.parse` copy everything) or one made earlier that the code never hands to anything else. Two parameters may be one object. A function made in the component counts unless nothing uses it before the read (a handler only returned or passed to JSX after it). Writes before the query starts, in the same function, are done by then; an async function's writes after its first `await` happen when it resumes.
-- **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time.
+- **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies. Components and hooks must be pure while they render anyway, so code that changes props, state or module data between `startQuery()` and a read is already broken; objects made during the render are the ones to change.
+- **The compiler rejects the writes it can see land on an argument.** A write between the start of the query and the read is an error (NOGQL1004, at the write) when it lands on the value an argument reads, on a property on the way to it (`p.opts = x` for `p.opts.size`) or inside it (`p.filter.done = true` for `filter: p.filter`), and the compiler can tell it is that object: the binding itself; a `const`, a `let` never assigned again, or a destructured name for it; a member of a literal or of a spread copy that holds it; what a project function returns of its parameter, `Object.assign` or `Object.freeze` of their target, `list.sort()` of the list, `list.at(0)`; an element in `for...of` or in an array method's callback; and a project function, method, getter, setter or constructor that writes its parameter, `this` or a module-level object. A write is an assignment, `++`, `delete`, a destructuring assignment, `Object.assign`, `Object.defineProperty`, `Reflect.set`, or a method such as `push` (a list's `length` and its elements change each other). A write after the read, or in a block that returns or throws before it, does not count; writes before the query starts are done by then. Everything else compiles and is left to the argument check: a `let` assigned another object on some ways only, an object kept in a container or a closure, a generator, a proxy, a bound function, a callback a helper calls, a getter or setter reached through brackets, a constructor that returns what it is given, two parameters that are one object.
+- **The argument check is on in development and in tests.** It is the guarantee for what the compiler cannot see: the compiled read computes each argument again where you wrote it and throws when it differs from what the query was started with. Vitest with `@nogql/vite-plugin` has it (Vitest runs a Vite dev server, where `verify` defaults to on). With another runner, or a test of compiled output, compile with `verify: true`: `nogql({ verify: true })` for the Vite plugin and `@nogql/unplugin`, `nogql transform --verify`, `compiler.transform(file, code, { verify: true })`. Keep `NODE_ENV` other than `production` there and leave the runtime guard on. Variables are compared as JSON, so a different `File` in a multipart upload is not detected.
+
+  ```ts fragment
+  // vitest.config.ts
+  import nogql from '@nogql/vite-plugin';
+  import { defineConfig } from 'vitest/config';
+
+  export default defineConfig({ plugins: [nogql({ verify: true })], test: { environment: 'jsdom' } });
+  ```
+
+- **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. That costs a little over-fetching and is never an error.
+- **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
 ## Mutations and subscriptions
@@ -1335,7 +1376,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1001 | Read cannot be traced to a query | Take the data as a parameter, or read it from `startQuery()` |
 | NOGQL1002 | Field with arguments read without calling it | Call it: `todo.comments({ first: 2 })`, or `todo.comments()` when no argument is required |
 | NOGQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, not `query.todos(args)` |
-| NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()`, or start a second query in a child |
+| NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` and leave what it reads alone until the read (change a copy), or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
 | NOGQL1006 | Fragment function has no name | Name the function (reserved: today an anonymous function's reads are NOGQL1001) |
 | NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call; hand code out of sight only the values it needs |
