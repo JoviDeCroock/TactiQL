@@ -1,0 +1,2360 @@
+{
+ "TypeFilterQuery {}": {
+  "data": {
+   "type_9f5d2d44": [
+    {
+     "__typename": "type",
+     "id": 1,
+     "name": "normal",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 131
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 2,
+     "name": "fighting",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 73
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 3,
+     "name": "flying",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 109
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 4,
+     "name": "poison",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 83
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 5,
+     "name": "ground",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 75
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 6,
+     "name": "rock",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 74
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 7,
+     "name": "bug",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 92
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 8,
+     "name": "ghost",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 65
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 9,
+     "name": "steel",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 65
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 10,
+     "name": "fire",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 81
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 11,
+     "name": "water",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 154
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 12,
+     "name": "grass",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 127
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 13,
+     "name": "electric",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 69
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 14,
+     "name": "psychic",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 102
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 15,
+     "name": "ice",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 48
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 16,
+     "name": "dragon",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 70
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 17,
+     "name": "dark",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 69
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 18,
+     "name": "fairy",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 64
+      }
+     }
+    },
+    {
+     "__typename": "type",
+     "id": 19,
+     "name": "stellar",
+     "pokemontypes_aggregate_1ec1083c": {
+      "__typename": "pokemontype_aggregate",
+      "aggregate": {
+       "__typename": "pokemontype_aggregate_fields",
+       "count": 0
+      }
+     }
+    }
+   ]
+  }
+ },
+ "usePokedexPagesQuery {\"_ilike\":\"%%\",\"limit\":25,\"offset\":0,\"pokemontypes\":{}}": {
+  "data": {
+   "pokemon_de0435d5": [
+    {
+     "__typename": "pokemon",
+     "id": 1,
+     "name": "bulbasaur",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 1,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 1,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 2,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 2,
+     "name": "ivysaur",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 2,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/2.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 3,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 4,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 3,
+     "name": "venusaur",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 3,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/3.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 5,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 6,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 4,
+     "name": "charmander",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 4,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 7,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 5,
+     "name": "charmeleon",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 5,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/5.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 8,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 6,
+     "name": "charizard",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 6,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/6.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 9,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 10,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 7,
+     "name": "squirtle",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 7,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/7.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 11,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 11,
+        "name": "water"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 8,
+     "name": "wartortle",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 8,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/8.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 12,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 11,
+        "name": "water"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 9,
+     "name": "blastoise",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 9,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/9.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 13,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 11,
+        "name": "water"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 10,
+     "name": "caterpie",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 10,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/10.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 14,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 11,
+     "name": "metapod",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 11,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/11.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 15,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 12,
+     "name": "butterfree",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 12,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/12.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 16,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 17,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 13,
+     "name": "weedle",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 13,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/13.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 18,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 19,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 14,
+     "name": "kakuna",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 14,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/14.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 20,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 21,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 15,
+     "name": "beedrill",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 15,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/15.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 22,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 23,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 16,
+     "name": "pidgey",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 16,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/16.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 24,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 25,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 17,
+     "name": "pidgeotto",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 17,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/17.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 26,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 27,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 18,
+     "name": "pidgeot",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 18,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/18.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 28,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 29,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 19,
+     "name": "rattata",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 19,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/19.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 30,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 20,
+     "name": "raticate",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 20,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/20.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 31,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 21,
+     "name": "spearow",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 21,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/21.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 32,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 33,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 22,
+     "name": "fearow",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 22,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/22.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 34,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 35,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 23,
+     "name": "ekans",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 23,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/23.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 36,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 24,
+     "name": "arbok",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 24,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/24.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 37,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 25,
+     "name": "pikachu",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 25,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 38,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 13,
+        "name": "electric"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "usePokedexPagesQuery {\"_ilike\":\"%%\",\"limit\":25,\"offset\":24,\"pokemontypes\":{}}": {
+  "data": {
+   "pokemon_de0435d5": [
+    {
+     "__typename": "pokemon",
+     "id": 25,
+     "name": "pikachu",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 25,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 38,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 13,
+        "name": "electric"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 26,
+     "name": "raichu",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 26,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/26.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 39,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 13,
+        "name": "electric"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 27,
+     "name": "sandshrew",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 27,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/27.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 40,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 5,
+        "name": "ground"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 28,
+     "name": "sandslash",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 28,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/28.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 41,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 5,
+        "name": "ground"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 29,
+     "name": "nidoran-f",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 29,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/29.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 42,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 30,
+     "name": "nidorina",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 30,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/30.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 43,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 31,
+     "name": "nidoqueen",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 31,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/31.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 44,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 45,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 5,
+        "name": "ground"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 32,
+     "name": "nidoran-m",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 32,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/32.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 46,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 33,
+     "name": "nidorino",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 33,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/33.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 47,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 34,
+     "name": "nidoking",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 34,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/34.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 48,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 49,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 5,
+        "name": "ground"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 35,
+     "name": "clefairy",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 35,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/35.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 50,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 18,
+        "name": "fairy"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 36,
+     "name": "clefable",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 36,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/36.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 51,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 18,
+        "name": "fairy"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 37,
+     "name": "vulpix",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 37,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/37.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 52,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 38,
+     "name": "ninetales",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 38,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/38.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 53,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 39,
+     "name": "jigglypuff",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 39,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/39.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 54,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 55,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 18,
+        "name": "fairy"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 40,
+     "name": "wigglytuff",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 40,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/40.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 56,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 1,
+        "name": "normal"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 57,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 18,
+        "name": "fairy"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 41,
+     "name": "zubat",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 41,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/41.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 58,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 59,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 42,
+     "name": "golbat",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 42,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/42.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 60,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 61,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 43,
+     "name": "oddish",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 43,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/43.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 62,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 63,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 44,
+     "name": "gloom",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 44,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/44.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 64,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 65,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 45,
+     "name": "vileplume",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 45,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/45.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 66,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 67,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 46,
+     "name": "paras",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 46,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/46.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 68,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 69,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 47,
+     "name": "parasect",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 47,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/47.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 70,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 71,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 12,
+        "name": "grass"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 48,
+     "name": "venonat",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 48,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/48.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 72,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 73,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 49,
+     "name": "venomoth",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 49,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/49.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 74,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 75,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "usePokedexPagesQuery {\"_ilike\":\"%char%\",\"limit\":25,\"offset\":0,\"pokemontypes\":{}}": {
+  "data": {
+   "pokemon_de0435d5": [
+    {
+     "__typename": "pokemon",
+     "id": 4,
+     "name": "charmander",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 4,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 7,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 5,
+     "name": "charmeleon",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 5,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/5.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 8,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 6,
+     "name": "charizard",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 6,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/6.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 9,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 10,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 390,
+     "name": "chimchar",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 390,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/390.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 573,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 737,
+     "name": "charjabug",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 737,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/737.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 1095,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 7,
+        "name": "bug"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 1096,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 13,
+        "name": "electric"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 935,
+     "name": "charcadet",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 935,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/935.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 1394,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 1025,
+     "name": "pecharunt",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 1025,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1025.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 1550,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 4,
+        "name": "poison"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 1551,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 8,
+        "name": "ghost"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "usePokedexPagesQuery {\"_ilike\":\"%char%\",\"limit\":25,\"offset\":0,\"pokemontypes\":{\"type\":{\"name\":{\"_eq\":\"fire\"}}}}": {
+  "data": {
+   "pokemon_de0435d5": [
+    {
+     "__typename": "pokemon",
+     "id": 4,
+     "name": "charmander",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 4,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 7,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 5,
+     "name": "charmeleon",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 5,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/5.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 8,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 6,
+     "name": "charizard",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 6,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/6.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 9,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      },
+      {
+       "__typename": "pokemontype",
+       "id": 10,
+       "slot": 2,
+       "type": {
+        "__typename": "type",
+        "id": 3,
+        "name": "flying"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 390,
+     "name": "chimchar",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 390,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/390.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 573,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    },
+    {
+     "__typename": "pokemon",
+     "id": 935,
+     "name": "charcadet",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 935,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/935.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 1394,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "PokemonDetailsQuery {\"_eq\":4}": {
+  "data": {
+   "pokemon_3314ebc2": [
+    {
+     "__typename": "pokemon",
+     "height": 6,
+     "id": 4,
+     "name": "charmander",
+     "pokemonabilities": [
+      {
+       "__typename": "pokemonability",
+       "ability": {
+        "__typename": "ability",
+        "id": 66,
+        "name": "blaze"
+       },
+       "id": 7,
+       "is_hidden": false
+      },
+      {
+       "__typename": "pokemonability",
+       "ability": {
+        "__typename": "ability",
+        "id": 94,
+        "name": "solar-power"
+       },
+       "id": 8,
+       "is_hidden": true
+      }
+     ],
+     "pokemonspecy": {
+      "__typename": "pokemonspecies",
+      "evolutionchain": {
+       "__typename": "evolutionchain",
+       "id": 2,
+       "pokemonspecies_f43cb486": [
+        {
+         "__typename": "pokemonspecies",
+         "id": 4,
+         "name": "charmander"
+        },
+        {
+         "__typename": "pokemonspecies",
+         "id": 5,
+         "name": "charmeleon"
+        },
+        {
+         "__typename": "pokemonspecies",
+         "id": 6,
+         "name": "charizard"
+        }
+       ]
+      },
+      "id": 4
+     },
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 4,
+       "sprites_6e2ecd67": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/4.png"
+      }
+     ],
+     "pokemonstats": [
+      {
+       "__typename": "pokemonstat",
+       "id": 19,
+       "base_stat": 39,
+       "stat": {
+        "__typename": "stat",
+        "id": 1,
+        "name": "hp"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 20,
+       "base_stat": 52,
+       "stat": {
+        "__typename": "stat",
+        "id": 2,
+        "name": "attack"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 21,
+       "base_stat": 43,
+       "stat": {
+        "__typename": "stat",
+        "id": 3,
+        "name": "defense"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 22,
+       "base_stat": 60,
+       "stat": {
+        "__typename": "stat",
+        "id": 4,
+        "name": "special-attack"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 23,
+       "base_stat": 50,
+       "stat": {
+        "__typename": "stat",
+        "id": 5,
+        "name": "special-defense"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 24,
+       "base_stat": 65,
+       "stat": {
+        "__typename": "stat",
+        "id": 6,
+        "name": "speed"
+       }
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 7,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ],
+     "weight": 85
+    }
+   ]
+  }
+ },
+ "PokemonDetailsQuery {\"_eq\":5}": {
+  "data": {
+   "pokemon_3314ebc2": [
+    {
+     "__typename": "pokemon",
+     "height": 11,
+     "id": 5,
+     "name": "charmeleon",
+     "pokemonabilities": [
+      {
+       "__typename": "pokemonability",
+       "ability": {
+        "__typename": "ability",
+        "id": 66,
+        "name": "blaze"
+       },
+       "id": 9,
+       "is_hidden": false
+      },
+      {
+       "__typename": "pokemonability",
+       "ability": {
+        "__typename": "ability",
+        "id": 94,
+        "name": "solar-power"
+       },
+       "id": 10,
+       "is_hidden": true
+      }
+     ],
+     "pokemonspecy": {
+      "__typename": "pokemonspecies",
+      "evolutionchain": {
+       "__typename": "evolutionchain",
+       "id": 2,
+       "pokemonspecies_f43cb486": [
+        {
+         "__typename": "pokemonspecies",
+         "id": 4,
+         "name": "charmander"
+        },
+        {
+         "__typename": "pokemonspecies",
+         "id": 5,
+         "name": "charmeleon"
+        },
+        {
+         "__typename": "pokemonspecies",
+         "id": 6,
+         "name": "charizard"
+        }
+       ]
+      },
+      "id": 5
+     },
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 5,
+       "sprites_6e2ecd67": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/5.png"
+      }
+     ],
+     "pokemonstats": [
+      {
+       "__typename": "pokemonstat",
+       "id": 25,
+       "base_stat": 58,
+       "stat": {
+        "__typename": "stat",
+        "id": 1,
+        "name": "hp"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 26,
+       "base_stat": 64,
+       "stat": {
+        "__typename": "stat",
+        "id": 2,
+        "name": "attack"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 27,
+       "base_stat": 58,
+       "stat": {
+        "__typename": "stat",
+        "id": 3,
+        "name": "defense"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 28,
+       "base_stat": 80,
+       "stat": {
+        "__typename": "stat",
+        "id": 4,
+        "name": "special-attack"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 29,
+       "base_stat": 65,
+       "stat": {
+        "__typename": "stat",
+        "id": 5,
+        "name": "special-defense"
+       }
+      },
+      {
+       "__typename": "pokemonstat",
+       "id": 30,
+       "base_stat": 80,
+       "stat": {
+        "__typename": "stat",
+        "id": 6,
+        "name": "speed"
+       }
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 8,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ],
+     "weight": 190
+    }
+   ]
+  }
+ },
+ "TeamQuery {\"_in\":[4]}": {
+  "data": {
+   "pokemon_31a85f4c": [
+    {
+     "__typename": "pokemon",
+     "id": 4,
+     "name": "charmander",
+     "pokemonsprites_e398fa63": [
+      {
+       "__typename": "pokemonsprites",
+       "id": 4,
+       "sprites_ebb04606": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png"
+      }
+     ],
+     "pokemontypes_af21fb99": [
+      {
+       "__typename": "pokemontype",
+       "id": 7,
+       "slot": 1,
+       "type": {
+        "__typename": "type",
+        "id": 10,
+        "name": "fire"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

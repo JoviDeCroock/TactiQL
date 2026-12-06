@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>nogql pokédex</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 1rem; }
+      main { display: grid; grid-template-columns: 1fr 22rem; gap: 1rem; }
+      h1, form { grid-column: 1 / -1; }
+      aside { grid-column: 2; grid-row: 3 / span 2; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.5rem; padding: 0; list-style: none; }
+      .card { border: 1px solid #ddd; border-radius: 0.5rem; padding: 0.5rem; text-align: center; }
+      .card .open { display: block; width: 100%; border: 0; background: none; cursor: pointer; }
+      .type { display: inline-block; margin: 0.1rem; padding: 0 0.4rem; border-radius: 1rem; background: #eee; font-size: 0.8rem; }
+      .evolution { display: flex; gap: 1rem; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
