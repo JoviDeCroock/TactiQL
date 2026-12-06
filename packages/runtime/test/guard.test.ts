@@ -161,6 +161,23 @@ describe('the development check of hoisted arguments', () => {
     expect(sent).toEqual({ filter: { done: false } });
   });
 
+  it('compares values as the request sends them: a Date changed in place afterwards is caught', () => {
+    const since = new Date('2025-01-01T00:00:00Z');
+    const query = guardData({ todos_12345678: [] }, filtered, { since, filter: { after: new Date('2025-02-01T00:00:00Z') } }) as any;
+    const check = () => query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['since', 'since', 'filter', 'filter'], { since, filter: { after: new Date('2025-02-01T00:00:00Z') } })];
+    expect(check()).toEqual([]);
+    since.setUTCDate(2);
+    expect(check).toThrow(
+      'with since = "2025-01-02T00:00:00.000Z", but FilteredQuery was started with $since = "2025-01-01T00:00:00.000Z" for it',
+    );
+    // Anything with toJSON is compared by what it writes; undefined entries are left out, as in JSON.
+    const money = { amount: 1, toJSON: () => '1 EUR' };
+    const sent = sentVariables({ price: money, tags: [undefined, 'a'], filter: { done: undefined } });
+    expect(sent).toEqual({ price: '1 EUR', tags: [null, 'a'], filter: {} });
+    money.amount = 2;
+    expect(sent.price).toBe('1 EUR');
+  });
+
   it('compares numbers as they are sent: -0 is 0, NaN is NaN', () => {
     const query = guardData({ todos_12345678: [] }, filtered, { limit: 0, ratio: NaN }) as any;
     expect(query[verifyArguments(query, 'todos_12345678', ['FilteredQuery'], ['limit', 'limit', 'ratio', 'ratio'], { limit: -0, ratio: NaN })]).toEqual([]);
