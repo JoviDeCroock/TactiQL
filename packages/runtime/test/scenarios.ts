@@ -733,24 +733,6 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toContain('error: [GraphQL] The server is down'));
   });
 
-  for (const [what, child, shown] of [['query', () => h(Todos, { limit: 2 }), 't1,t2'], ['first page', () => h(Feed, null), 't1,t2 +']] as const) {
-    it(`a retry after a failed ${what} asks again, and nothing asks while the error is shown`, async () => {
-      const server = createServer();
-      server.failIf = () => true;
-      const client = server.client();
-      // A retry: the error boundary is reset (here: mounted again), and so is what it holds.
-      const tree = (attempt: number) => h(bindings.Provider, { value: client }, h(Boundary, { key: attempt }, h(Suspense, { fallback: h(Fallback, null) }, child())));
-      view.render(tree(1));
-      await until(() => expect(view.text()).toBe('error: [GraphQL] The server is down'));
-      await sleep(30);
-      expect(server.requests).toHaveLength(1);
-      server.failIf = () => false;
-      view.render(tree(2));
-      await until(() => expect(view.text()).toBe(shown));
-      expect(server.requests).toHaveLength(2);
-    });
-  }
-
   it('keeps an offset feed contiguous if loadMore overlaps a refetch', async () => {
     const server = createServer();
     start(server, h(List, null));

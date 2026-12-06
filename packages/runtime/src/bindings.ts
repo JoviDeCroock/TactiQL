@@ -114,8 +114,6 @@ export interface Bindings {
 interface Awaited {
   promise: Promise<void>;
   result: OperationResult | undefined;
-  /** A failure without data was handed out, and is let go after this task. */
-  failing?: boolean;
 }
 
 /**
@@ -245,7 +243,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
 
     let requests = awaited.get(client);
     if (!requests) awaited.set(client, (requests = new Map()));
-    const pending = requests;
     let entry = requests.get(key);
     if (!entry) {
       const started: Awaited = { result: undefined, promise: undefined! };
@@ -256,17 +253,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       requests.set(key, (entry = started));
     }
     if (!entry.result) throw entry.promise;
-    // A failure without data goes to an error boundary, and no call site mounts to let it go.
-    // It is handed to every render of this task (React renders once more before giving up,
-    // and siblings under the boundary get it too), then let go: a retry (the boundary is
-    // reset, the component mounts again) asks again instead of getting the failure forever.
-    if (entry.result.error && entry.result.data == null && !entry.failing) {
-      const failed = entry;
-      failed.failing = true;
-      setTimeout(() => {
-        if (pending.get(key) === failed) pending.delete(key);
-      });
-    }
     // Every render that asks for it gets the result until one of them commits. React
     // keeps no state of a component that suspends before it mounts: each retry starts
     // over and asks again, and so does every sibling under the same boundary. Handing
@@ -458,16 +444,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // and another call site waiting for the same request may have taken it since; asking
         // again would start the request over, and then that call site the same.
         data = site.good.data;
-      } else if (result.operation?.key !== key || (!site.good && result.data == null && (result.stale || !result.error))) {
+      } else if (result.operation?.key !== key) {
         // A binding can hand back the previous result while new variables load. Its shape
         // belongs to those earlier variables (an @include may have been off), so the reads
         // this render makes could be missing from it: wait for the right result instead.
         // Outside Suspense mode the hook has no result at all until the request is in.
-        // A component mounting anew after a failed first load (an error boundary's retry)
-        // gets that failure from urql's hook again, stale and without asking, and then an
-        // empty result: it asks the network itself.
-        const retry = !site.good && result.operation?.key === key && result.stale && !!result.error;
-        const awaitedResult = awaitResult(client, query, variables, key, retry ? { ...context, requestPolicy: 'network-only' } : context);
+        const awaitedResult = awaitResult(client, query, variables, key, context);
         if (awaitedResult.error && awaitedResult.data == null) throw awaitedResult.error;
         data = awaitedResult.data;
       } else if (result.error && site.good?.key === key) {
