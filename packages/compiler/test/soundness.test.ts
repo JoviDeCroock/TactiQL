@@ -239,6 +239,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
   });
 
+  it('merges what callers read from a hook\'s mutation or subscription result into its operation', async () => {
+    // A returned function that performs the mutation, alone and in an object.
+    expect((await run('executorHooks.ts', 'Add')).value).toBe('9');
+    // The fixture server has no updateTodo: it resolves to null.
+    expect((await run('executorHooks.ts', 'Actions')).value).toEqual(['y', undefined]);
+    const operations = compile('executorHooks.ts').operations;
+    const fragments = (name: string) => operations.find((operation) => operation.name === `executorHooks_${name}`)!.fragments.map((fragment) => fragment.name);
+    // A returned event and a reducer's value; callers in another module too.
+    expect(fragments('useLatest_todoAddedSubscription')).toEqual(['executorCallers_Elsewhere_useLatest', 'executorHooks_Latest_useLatest']);
+    expect(fragments('useAll_todoAddedSubscription')).toEqual(['executorHooks_All_useAll']);
+    expect(fragments('useAddTodo_addTodoMutation')).toEqual(['executorCallers_Elsewhere_useAddTodo_result', 'executorHooks_Add_useAddTodo_result']);
+    const document = (name: string) => operations.find((operation) => operation.name === `executorHooks_${name}`)!.document.replace(/\s+/g, ' ');
+    expect(document('useLatest_todoAddedSubscription')).toContain('todoAdded(authorId: $authorId) { __typename author { __typename name } text }');
+    expect(document('useAll_todoAddedSubscription')).toContain('todoAdded(authorId: $authorId) { __typename done }');
+    expect(document('update_updateTodoMutation')).toContain('updateTodo(input: {id: $id}) { __typename done text }');
+    expect(compile('../hooks/executorCallers.ts').diagnostics).toEqual([]);
+  });
+
   it('selects what every place a value is handed on to can read', async () => {
     // Each function returns the value as the place it was handed to holds it; the
     // test reads `text` from it, out of the compiler's sight, through the guard.

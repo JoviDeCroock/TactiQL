@@ -119,13 +119,21 @@ export interface ReturnStep {
 export type Returned =
   | { readonly kind: 'slot'; readonly index: number; readonly path: readonly string[]; readonly steps: readonly ReturnStep[] }
   | { readonly kind: 'object'; readonly members: ReadonlyMap<string, readonly Returned[]> }
-  /** Data of the function's own query: each caller reads it through a consumer fragment. */
+  /**
+   * Data of the function's own operation (a query, a mutation, a subscription): each
+   * caller reads it through a consumer fragment.
+   */
   | { readonly kind: 'query'; readonly on: string }
+  /** A function it makes (`return (text) => mutation.addTodo({ text })`): what calling it returns. */
+  | { readonly kind: 'function'; readonly returns: readonly Returned[] }
   | { readonly kind: 'opaque'; readonly why: string };
+
+/** The member path segment for what a returned function returns when it is called. */
+const CALLED = '()';
 
 /** The consumer fragment of a call for what the callee returns at a member path. */
 export const consumerName = (base: string, path: readonly string[]): string =>
-  path.length ? `${base}_${path.map(graphqlName).join('_')}` : base;
+  path.length ? `${base}_${path.map((segment) => (segment === CALLED ? 'result' : graphqlName(segment))).join('_')}` : base;
 
 /** Where selections made on a value end up. */
 interface Target {
@@ -160,6 +168,8 @@ interface Value {
   open?: boolean | undefined;
   /** Properties of an object returned by a call, computed when read (see `Returned`). */
   lazy?: ReadonlyMap<string, () => Value> | undefined;
+  /** A function returned by a call: what calling it returns (see `Returned`). */
+  result?: (() => Value) | undefined;
 }
 
 /** Where a callback's parameters get their data from, or why they cannot be traced. */
@@ -3736,8 +3746,10 @@ export class ModuleAnalysis {
     let members: Map<string, Ast.Node[]> | undefined;
     let lazy: Map<string, (() => Value)[]> | undefined;
     let open = false;
+    const results: (() => Value)[] = [];
     for (const value of values) {
       targets.push(...value.targets);
+      if (value.result) results.push(value.result);
       if (value.members) {
         members ??= new Map();
         for (const [name, nodes] of value.members) members.set(name, [...(members.get(name) ?? []), ...nodes]);
@@ -3747,6 +3759,10 @@ export class ModuleAnalysis {
         for (const [name, get] of value.lazy) lazy.set(name, [...(lazy.get(name) ?? []), get]);
       }
       open ||= !!value.open || !!value.param;
+    }
+    if (results.length) {
+      const result = memo(() => this.mergeLost(results.map((get) => get())));
+      return { ...this.mergeValues(values.map(({ result: _, ...value }) => value)), result };
     }
     if (lazy && members) {
       // Rare (an object literal or a call's result): read through both.
@@ -4032,6 +4048,12 @@ export class ModuleAnalysis {
       }
     }
 
+    // A function a call returned (`const add = useAddTodo(); add('x')`): what calling it returns.
+    if (this.isCallResult(callee)) {
+      const made = this.resolve(callee);
+      if (made.result) return made.result();
+    }
+
     // Either of two functions (`(mine ? useViewer : useOther)()`): what either returns.
     if (callee.kind === k.ConditionalExpression) {
       const results = this.calledFunctions(callee)?.map((fn) => this.callResult(call, fn));
@@ -4133,9 +4155,20 @@ export class ModuleAnalysis {
     return summary;
   }
 
+  /** A function literal `fn` returns, or a function declared in it that it returns by name. */
+  private madeFunction(fn: FnNode, node: Ast.Node): FnNode | undefined {
+    const k = this.kind;
+    const expression = this.skipOuter(node);
+    if (this.isFunctionLiteral(expression)) return expression;
+    if (expression.kind !== k.Identifier) return undefined;
+    const made = this.functionFromDeclaration(this.declarationOf(expression));
+    return made && !same(made, fn) && made.getSourceFile().fileName === this.file && within(made, fn) ? made : undefined;
+  }
+
   /** Fills in the type each member path of the function's own query data is on. */
   private withQueryTypes(fn: FnNode, name: string, items: readonly Returned[], path: readonly string[]): Returned[] {
     return items.map((item): Returned => {
+      if (item.kind === 'function') return { kind: 'function', returns: this.withQueryTypes(fn, name, item.returns, [...path, CALLED]) };
       if (item.kind === 'object') {
         const members = new Map<string, readonly Returned[]>();
         for (const [member, nested] of item.members) members.set(member, this.withQueryTypes(fn, name, nested, [...path, member]));
@@ -4154,8 +4187,18 @@ export class ModuleAnalysis {
   private summarize(fn: FnNode, name: string, nodes: readonly Ast.Node[], path: readonly string[], depth: number): Returned[] {
     const out: Returned[] = [];
     for (const node of nodes) {
+      // A function it makes: callers read what calling it returns.
+      const made = depth < 4 ? this.madeFunction(fn, node) : undefined;
+      if (made) {
+        const returns = this.returnsOf(made).filter((returned) => !this.primitiveOnly(returned));
+        this.prefetchTypes(returns);
+        const items = this.summarize(fn, name, returns, [...path, CALLED], depth + 1);
+        if (items.length) out.push({ kind: 'function', returns: items });
+        continue;
+      }
       const carried = this.carriedAt(node).length > 0;
-      if (!carried && !this.typeHolds(this.typeAt(node))) continue;
+      // An object literal may hold functions it makes, which no type says carry data.
+      if (!carried && !this.typeHolds(this.typeAt(node)) && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression) continue;
       this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
     }
     return out;
@@ -4176,9 +4219,9 @@ export class ModuleAnalysis {
     let own = false;
     for (const target of value.targets) {
       const root = target.root;
-      // Data of a query this module starts, or that a function it calls returns (a
+      // Data of an operation this module starts, or that a function it calls returns (a
       // consumer fragment): callers read it through consumer fragments of their own.
-      if ((root.kind === 'operation' && root.operation === 'query') || (root.kind === 'fragment' && this.consumers.has(root))) {
+      if (root.kind === 'operation' || (root.kind === 'fragment' && this.consumers.has(root))) {
         let byPath = this.ownReturns.get(keyOf(fn));
         if (!byPath) this.ownReturns.set(keyOf(fn), (byPath = new Map()));
         const pathKey = path.join('.');
@@ -4192,11 +4235,7 @@ export class ModuleAnalysis {
       const slot = owned ? this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === root.name) : undefined;
       const steps = slot && this.stepsTo(root.set, target.set);
       if (!slot || !steps) {
-        opaque(
-          root.kind === 'operation'
-            ? `"${name}" returns the result of a ${root.operation}, which only it can read`
-            : `"${name}" returns data it does not get through its parameters`,
-        );
+        opaque(`"${name}" returns data it does not get through its parameters`);
         continue;
       }
       if (steps.some((step) => step.args.some(dependsOnVariable))) {
@@ -4267,6 +4306,10 @@ export class ModuleAnalysis {
           why: `"${this.text(call.expression)}" runs "${name}", which returns data of its own query, and only calls the compiler can follow ` +
             `to it get their reads added to that query: call it by name (${name}(...)), through a const, a property of a const object, or a conditional`,
         };
+      }
+      case 'function': {
+        const result = memo(() => this.mergeLost(returned.returns.map((item) => this.fromReturned(item, call, fn, [...path, CALLED]))));
+        return { targets: EMPTY.targets, result };
       }
       case 'object': {
         const lazy = new Map<string, () => Value>();
@@ -4505,11 +4548,31 @@ export class ModuleAnalysis {
           for (const item of items) {
             if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on);
             else if (item.kind === 'object') for (const [name, nested] of item.members) visit(nested, [...path, name]);
+            else if (item.kind === 'function') visit(item.returns, [...path, CALLED]);
           }
         };
         visit(this.host.summaryFor(fn), []);
       }
     }
+  }
+
+  /**
+   * Whether a callee may be a function another call returned: that call itself, a
+   * binding it initializes (`const add = useAddTodo()`, `const { add } = useActions()`),
+   * or a property of one.
+   */
+  private isCallResult(callee: Ast.Node, depth = 0): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(callee);
+    if (node.kind === k.CallExpression || node.kind === k.AwaitExpression) return true;
+    if (node.kind === k.PropertyAccessExpression) return depth < 4 && this.isCallResult((node as Ast.PropertyAccessExpression).expression, depth + 1);
+    if (node.kind !== k.Identifier) return false;
+    let declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file) return false;
+    while (declaration.kind === k.BindingElement) declaration = declaration.parent.parent;
+    if (declaration.kind !== k.VariableDeclaration) return false;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    return !!initializer && depth < 4 && this.isCallResult(initializer, depth + 1);
   }
 
   /** The project functions a call runs, as `resolveCall` follows them: each branch of a conditional callee, or its signature's. */

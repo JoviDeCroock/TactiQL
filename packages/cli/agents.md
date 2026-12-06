@@ -18,7 +18,7 @@ write: a compiler reads the TypeScript and writes the queries from what the code
    operation, named after the hook. What each caller reads from the result is merged into
    the hook's query (`nogql print` and `nogql why` name the caller it came from).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })`
-   call site is its own operation; what you read from the awaited result is what it selects.
+   call is an operation selecting what is read from its result (also when a hook returns it).
 7. Arguments that are not literals become variables, computed where the query starts.
    Conditional reads (`show && todo.comments(...)`) become `@include`.
 8. Data is read-only server data. Keep local state next to it: `{ ...todo, editing }`.
