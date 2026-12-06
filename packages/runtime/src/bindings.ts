@@ -380,7 +380,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         () =>
           optimism.watch(client, {
             shown: () => (site.good ? [[site.good.key, site.good.data] as const] : []),
-            loading: () => site.loading,
+            // A refetch of ours is on its way even when the binding did not render its stale result.
+            loading: (key) => site.loading || !!running.get(client)?.has(key),
             changed: () => {
               const good = site.good;
               if (good && optimism.patch(client, good.key, good.data) !== site.handed) site.update();

@@ -10,10 +10,13 @@
  * data at least as new as the mutation: data that agrees with it (rule 1), data from a
  * request sent after the mutation settled (rule 2), or no one showing the query any
  * more (rule 3). A query with data from before that disagrees, and nothing newer on
- * its way, is requested again (rule 4, and the fetch that swallowed the cache's
+ * its way, is requested again, once (rule 4, and the fetch that swallowed the cache's
  * refetch: urql drops a request for a query that is in flight already). While a
- * request from before is still on its way, the overlay stays, so its late answer
- * cannot bring the old value back.
+ * request from before is still on its way, the overlay stays, even over data that
+ * agrees, so its late answer cannot bring the old value back. And while an earlier
+ * mutation that writes the same field is still running, a confirmed overlay stays
+ * over it: letting go would show the earlier one's value again. When that one
+ * settles, the later overlay needs data from after that, as if it had just settled.
  *
  * That needs to know which request a result answers: urql can have two requests for
  * one query in flight (a fetch, and the refetch the cache asks for once a mutation
@@ -21,8 +24,17 @@
  * gives each query operation a stamp that its result carries along (the operation's
  * context is copied, not replaced, on the way through the exchanges), and numbers it
  * when it reaches the exchanges on the client's `operations$`. Requests from before
- * the first overlay carry no stamp; whether one may still be on its way is known from
- * what the views last received (stale, or still fetching).
+ * the first overlay carry no stamp, and neither do requests of code that does not go
+ * through the client's methods; stamps of an earlier run of overlays are as good as
+ * none. Such a request is from before, and whether one may still be on its way is known
+ * from what the views last received (stale, or still fetching) and from seeing it pass.
+ *
+ * Nothing here repeats without new input: a result is classified once, as it arrives;
+ * a key is requested again only when nothing newer is on its way, and at most once per
+ * overlay and settle (of the overlay's own mutation, or of an earlier one it covers)
+ * that reaches the network; one urql drops because the key is in flight is asked again
+ * only after that request answers, which is new input. The reviews a settle schedules
+ * run once.
  *
  * With no overlay, nothing of this runs: `patch` returns the data it is given, and the
  * client is left as it is.
@@ -62,19 +74,23 @@ interface Entity {
 interface Overlay {
   /** Order of the mutation's start: later overlays win per field. */
   readonly seq: number;
-  /** Bumped when the values change (the server's replace the literal's), for memoization. */
-  rev: number;
   readonly name: string;
   readonly shape: OptimisticShape;
   readonly literal: unknown;
   entities: Map<string, Entity>;
   confirmed: boolean;
-  /** The store's clock when the mutation's result came out of the exchanges. */
+  /**
+   * The store's clock when the mutation's result came out of the exchanges, or when an
+   * earlier mutation that writes the same fields settled after that: data has to be
+   * newer than this to replace the overlay.
+   */
   settled: number;
   /** Once confirmed: the query keys it still applies to. */
   readonly held: Set<number>;
   /** Per held key: how many results from requests sent after the mutation settled arrived. */
   readonly later: Map<number, number>;
+  /** Keys requested again since `settled`: each at most once. */
+  readonly asked: Set<number>;
 }
 
 /** What the store knows about the requests of one query key, by the store's clock. */
@@ -87,9 +103,13 @@ interface KeyState {
   answer: number;
 }
 
-/** What a query operation carries in its context while the store is active: when it reached the exchanges. */
+/**
+ * What a query operation carries in its context while the store is active: which run of
+ * overlays stamped it, and when it reached the exchanges (-1 until it does).
+ */
 interface Stamp {
   at: number;
+  readonly run: number;
 }
 
 /**
@@ -115,13 +135,19 @@ interface Store {
   readonly views: Set<View>;
   /** Counts the operations seen on `operations$` while active. */
   clock: number;
+  /** Counts the times the store became active: stamps of an earlier run are not numbered any more. */
+  run: number;
   keys: Map<number, KeyState>;
   /** Stops listening to `operations$` and stamping operations; set while there are overlays. */
   stop: (() => void) | undefined;
   /** Key fields by typename, over every overlay: how to recognize their objects in data. */
   typenames: Map<string, readonly string[]>;
-  /** Keys asked again because a result from before a mutation disagreed with it. */
-  readonly reexecuting: Set<number>;
+  /**
+   * Keys asked again because a result from before a mutation disagreed with it, with
+   * the overlays that asked: the ask counts for them once its request is sent (urql
+   * drops it when a request for the key is in flight; that one's answer comes first).
+   */
+  readonly reexecuting: Map<number, Overlay[]>;
   notifying: boolean;
 }
 
@@ -137,10 +163,11 @@ function storeOf(client: Client): Store {
       version: 0,
       views: new Set(),
       clock: 0,
+      run: 0,
       keys: new Map(),
       stop: undefined,
       typenames: new Map(),
-      reexecuting: new Set(),
+      reexecuting: new Map(),
       notifying: false,
     };
     stores.set(client, store);
@@ -205,32 +232,28 @@ function rebuildTypenames(store: Store): void {
 // Patching
 // ---------------------------------------------------------------------------
 
-interface Field {
-  value: unknown;
-  /** Which overlay, at which revision, the value comes from. */
-  tag: string;
-}
-
 interface Merged {
-  fields: Map<string, Map<string, Field>>;
+  /** Per object, per field: the value of the latest overlay that writes it. */
+  fields: Map<string, Map<string, unknown>>;
   entities: Map<string, Entity>;
 }
 
 /** The overlays' fields per object, later overlays winning per field. */
 function merge(overlays: readonly Overlay[]): Merged {
-  const fields = new Map<string, Map<string, Field>>();
+  const fields = new Map<string, Map<string, unknown>>();
   const entities = new Map<string, Entity>();
   for (const overlay of overlays) {
     for (const [key, entity] of overlay.entities) {
       entities.set(key, entity);
       let merged = fields.get(key);
       if (!merged) fields.set(key, (merged = new Map()));
-      for (const [name, value] of entity.fields) merged.set(name, { value, tag: `${overlay.seq}.${overlay.rev}` });
+      for (const [name, value] of entity.fields) merged.set(name, value);
     }
   }
   return { fields, entities };
 }
 
+/** Equality by value, for JSON data, overlay values and `Ref`s. */
 function equal(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
@@ -254,9 +277,10 @@ const entityOf = (object: Record<string, unknown>, typenames: ReadonlyMap<string
  * select. A field that points at another object of the overlay points there when the
  * data already shows that object, or when the overlay has every field the data's
  * object has (which is what the query selected there); otherwise it stays.
- * `used` collects which overlay values were applied, for memoization.
+ * `used` collects the overlay values applied, and where, for memoization: the result
+ * is a function of the data and of `used`, so equal `used` means an equal result.
  */
-function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, readonly string[]>, used: string[]): unknown {
+function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, readonly string[]>, used: unknown[]): unknown {
   const visit = (value: unknown): unknown => {
     if (Array.isArray(value)) {
       let out: unknown[] = value;
@@ -276,11 +300,11 @@ function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, rea
       const current = value[name];
       const field = fields?.get(name);
       let next: unknown;
-      if (!field) next = visit(current);
-      else if (field.value instanceof Ref) next = point(field, current);
+      if (!fields?.has(name)) next = visit(current);
+      else if (field instanceof Ref) next = point(field, current);
       else {
-        used.push(`${key}\u0000${name}\u0000${field.tag}`);
-        next = equal(field.value, current) ? current : field.value;
+        used.push(key, name, field);
+        next = equal(field, current) ? current : field;
       }
       if (next === current) continue;
       if (out === value) out = { ...value };
@@ -289,13 +313,13 @@ function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, rea
     return out;
   };
 
-  const point = (field: Field, current: unknown): unknown => {
-    const target = (field.value as Ref).entity;
+  const point = (field: Ref, current: unknown): unknown => {
+    const target = field.entity;
     if (!isObject(current)) return current;
     if (entityOf(current, typenames) === target) return visit(current);
     const built = build(target, current);
     if (built === undefined) return visit(current);
-    used.push(`${target}\u0000\u0000${field.tag}`);
+    used.push(field);
     return built;
   };
 
@@ -309,14 +333,14 @@ function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, rea
       if (name === '__typename') out[name] = entity.typename;
       else if (Object.hasOwn(entity.keys, name)) out[name] = entity.keys[name];
       else {
-        const field = fields?.get(name);
-        if (!field) return undefined;
-        used.push(`${target}\u0000${name}\u0000${field.tag}`);
-        if (!(field.value instanceof Ref)) out[name] = field.value;
+        if (!fields?.has(name)) return undefined;
+        const field = fields.get(name);
+        used.push(target, name, field);
+        if (!(field instanceof Ref)) out[name] = field;
         else {
           const nested = template[name];
           if (!isObject(nested)) return undefined;
-          const child = entityOf(nested, typenames) === field.value.entity ? visit(nested) : build(field.value.entity, nested);
+          const child = entityOf(nested, typenames) === field.entity ? visit(nested) : build(field.entity, nested);
           if (child === undefined) return undefined;
           out[name] = child;
         }
@@ -346,15 +370,16 @@ const patchWith = (store: Store, data: unknown, overlays: readonly Overlay[]): u
 interface Memo {
   version: number;
   key: number;
-  fingerprint: string;
+  used: unknown[];
   value: unknown;
 }
 const memos = new WeakMap<object, Memo>();
 
 /**
  * The data a query key shows: its response data with the overlays that apply to it.
- * The same object as long as the same overlay values apply, so memoized components
- * and effect dependencies do not churn; `data` itself when none does.
+ * The same object as long as equal overlay values apply (whichever overlay they come
+ * from, pending or confirmed), so memoized components and effect dependencies do not
+ * churn; `data` itself when none does.
  */
 export function patch(client: Client, key: number, data: unknown): unknown {
   const store = stores.get(client);
@@ -362,14 +387,13 @@ export function patch(client: Client, key: number, data: unknown): unknown {
   const memo = memos.get(data);
   if (memo && memo.version === store.version && memo.key === key) return memo.value;
   const overlays = applicable(store, key);
-  const used: string[] = [];
+  const used: unknown[] = [];
   const value = overlays.length ? apply(data, merge(overlays), store.typenames, used) : data;
-  const fingerprint = used.join('\u0001');
-  if (memo && memo.key === key && memo.fingerprint === fingerprint) {
+  if (memo && memo.key === key && equal(memo.used, used)) {
     memo.version = store.version;
     return memo.value;
   }
-  memos.set(data, { version: store.version, key, fingerprint, value });
+  memos.set(data, { version: store.version, key, used, value });
   return value;
 }
 
@@ -410,12 +434,13 @@ const NETWORK = new Set(['network-only', 'cache-and-network']);
 function activate(store: Store): void {
   if (store.stop) return;
   const { client } = store;
+  const run = ++store.run;
   // What may still be on its way from before: the views know whether they are waiting.
   for (const view of store.views) {
     for (const [key] of view.shown()) if (view.loading(key)) keyState(store, key).unknown = true;
   }
   const stamp = (operation: Operation): Operation =>
-    operation.kind === 'query' ? makeOperation(operation.kind, operation, { nogqlStamp: { at: -1 } satisfies Stamp }) : operation;
+    operation.kind === 'query' ? makeOperation(operation.kind, operation, { nogqlStamp: { at: -1, run } satisfies Stamp }) : operation;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const stamped = {
@@ -431,13 +456,7 @@ function activate(store: Store): void {
     if (signal === 0) ended = true;
     else if (signal.tag === 0) (talkback = signal[0] as (signal: number) => void)(0);
     else if (!ended) {
-      const operation = signal[0] as Operation;
-      const at = operation.kind === 'query' ? (operation.context.nogqlStamp as Stamp | undefined) : undefined;
-      if (at) {
-        at.at = ++store.clock;
-        if (NETWORK.has(operation.context.requestPolicy)) keyState(store, operation.key).pending.add(at.at);
-        store.reexecuting.delete(operation.key);
-      }
+      passed(store, run, signal[0] as Operation);
       talkback?.(0);
     }
   });
@@ -449,6 +468,27 @@ function activate(store: Store): void {
       talkback?.(1);
     }
   };
+}
+
+/** An operation reached the exchanges while the store is active (run `run`). */
+function passed(store: Store, run: number, operation: Operation): void {
+  // A teardown says nothing: a binding that subscribes again can still get the answer
+  // of a request that was in flight.
+  if (operation.kind !== 'query') return;
+  const stamp = operation.context.nogqlStamp as Stamp | undefined;
+  const network = NETWORK.has(operation.context.requestPolicy);
+  if (stamp?.run === run) {
+    // Numbered every time it is sent: urql sends an operation again when it is subscribed to again.
+    stamp.at = ++store.clock;
+    if (network) keyState(store, operation.key).pending.add(stamp.at);
+  } else if (network) {
+    // Not stamped by this run (code that kept an operation from before, or a stamp of an
+    // earlier run that was sent only now): it cannot be ordered, so it counts as from before.
+    keyState(store, operation.key).unknown = true;
+  }
+  // A request for a key asked again went out: newer data is on its way, the ask is spent.
+  for (const overlay of store.reexecuting.get(operation.key) ?? []) overlay.asked.add(operation.key);
+  store.reexecuting.delete(operation.key);
 }
 
 function deactivate(store: Store): void {
@@ -473,13 +513,19 @@ export interface Received {
 export function received(client: Client, key: number, result: Received): void {
   const store = stores.get(client);
   if (!store?.overlays.length || result.stale) return;
-  const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
-  // A cache answers some requests while they are being sent, before they are numbered.
-  if (stamp && stamp.at < 0) return void queueMicrotask(() => received(client, key, result));
   const state = keyState(store, key);
-  const at = stamp ? stamp.at : -1;
-  state.pending.delete(at);
-  if (!stamp) state.unknown = false;
+  const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
+  let at = -1;
+  if (stamp?.run === store.run) {
+    // A cache answers some requests while they are being sent, before they pass the
+    // exchanges' listener: numbered here, as they are answered.
+    if (stamp.at < 0) stamp.at = ++store.clock;
+    at = stamp.at;
+    state.pending.delete(at);
+  } else {
+    // From before this run of overlays, or sent past the client's methods: from before.
+    state.unknown = false;
+  }
   // urql drops a request for a key that is in flight already: one asked for again may
   // have been swallowed by the request that answered now, and is asked for once more.
   store.reexecuting.delete(key);
@@ -496,33 +542,54 @@ export function received(client: Client, key: number, result: Received): void {
  * Decides, for each confirmed overlay a key holds, whether the data the key shows now
  * lets it go: data from a request sent after the mutation settled (rule 2), or data
  * that agrees with it (rule 1), as long as no request from before is still on its way
- * to overwrite it. Data from before that disagrees, with nothing newer on its way,
- * asks for the key again: that covers a fetch that swallowed the cache's refetch, and
- * a query the cache did not refetch (rule 4: it may have no subscription yet, or no
- * cache that knows the mutation's types), at the cost of one request.
+ * to overwrite it, and no earlier mutation that writes the same fields is still running.
+ * Data from before that disagrees, with nothing newer on its way, asks for the key
+ * again, once: that covers a fetch that swallowed the cache's refetch, and a query the
+ * cache did not refetch (rule 4: it may have no subscription yet, or no cache that
+ * knows the mutation's types), at the cost of one request.
  */
 function review(store: Store, key: number, data: unknown): void {
   const state = keyState(store, key);
   let changed = false;
   for (const overlay of [...store.overlays].reverse()) {
-    if (!overlay.confirmed || !overlay.held.has(key)) continue;
-    const before = state.unknown || [...state.pending].some((at) => at <= overlay.settled);
+    if (!overlay.confirmed || !overlay.held.has(key) || covering(store, overlay)) continue;
     // A request from before that is never seen answering (its result came in the same
     // render as another) holds an overlay only until a second answer from after.
-    if (before && (overlay.later.get(key) ?? 0) < 2) continue;
+    if (before(state, overlay) && (overlay.later.get(key) ?? 0) < 2) continue;
     const coming = [...state.pending].some((at) => at > overlay.settled);
     if (state.answer > overlay.settled || agrees(store, overlay, key, data)) {
       overlay.held.delete(key);
       overlay.later.delete(key);
       changed = true;
-    } else if (!coming && !store.reexecuting.has(key)) {
+    } else if (!coming && !overlay.asked.has(key) && !store.reexecuting.get(key)?.includes(overlay)) {
       // Ask again, and keep the overlay until that is in.
-      store.reexecuting.add(key);
-      setTimeout(() => reexecute(store, key), 0);
+      const asking = store.reexecuting.get(key);
+      if (asking) asking.push(overlay);
+      else {
+        store.reexecuting.set(key, [overlay]);
+        setTimeout(() => reexecute(store, key), 0);
+      }
     }
   }
   if (changed) update(store);
 }
+
+/** Whether a request sent before the overlay settled may still answer for the key. */
+const before = (state: KeyState, overlay: Overlay): boolean =>
+  state.unknown || [...state.pending].some((at) => at <= overlay.settled);
+
+/** Whether two overlays write a field of the same object. */
+function overlaps(a: Overlay, b: Overlay): boolean {
+  for (const [key, entity] of a.entities) {
+    const other = b.entities.get(key);
+    if (other && [...entity.fields.keys()].some((name) => other.fields.has(name))) return true;
+  }
+  return false;
+}
+
+/** Whether an earlier mutation still running writes what the overlay writes: letting go would show its value. */
+const covering = (store: Store, overlay: Overlay): boolean =>
+  store.overlays.some((other) => other.seq < overlay.seq && !other.confirmed && overlaps(other, overlay));
 
 function reexecute(store: Store, key: number): void {
   if (!store.reexecuting.has(key)) return;
@@ -603,7 +670,6 @@ export function start(client: Client, artifact: OperationArtifact, shape: Optimi
   collect(literal, literal, shape, entities);
   const overlay: Overlay = {
     seq: ++sequence,
-    rev: 0,
     name: artifact.name,
     shape,
     literal,
@@ -612,6 +678,7 @@ export function start(client: Client, artifact: OperationArtifact, shape: Optimi
     settled: 0,
     held: new Set(),
     later: new Map(),
+    asked: new Set(),
   };
   activate(store);
   store.overlays.push(overlay);
@@ -628,9 +695,11 @@ export function start(client: Client, artifact: OperationArtifact, shape: Optimi
     fail() {
       if (done) return;
       done = true;
+      const covered = coveredBy(store, overlay);
       store.overlays = store.overlays.filter((candidate) => candidate !== overlay);
       rebuildTypenames(store);
       if (!store.overlays.length) deactivate(store);
+      for (const later of covered) resettle(store, later);
       update(store);
     },
   };
@@ -639,14 +708,15 @@ export function start(client: Client, artifact: OperationArtifact, shape: Optimi
 /**
  * The mutation's result came out of the exchanges (the cache has seen it; refetches it
  * causes are sent after this). The overlay takes the server's values and holds every
- * key whose data does not agree with them yet.
+ * key whose data does not agree with them yet, or that a request from before may
+ * still overwrite.
  */
 function confirm(store: Store, overlay: Overlay, value: unknown): void {
+  const covered = coveredBy(store, overlay);
   overlay.settled = store.clock;
   const entities = new Map<string, Entity>();
   collect(overlay.literal, value, overlay.shape, entities);
   overlay.entities = entities;
-  overlay.rev++;
   overlay.confirmed = true;
   rebuildTypenames(store);
   const shown = new Map<number, unknown>();
@@ -654,18 +724,42 @@ function confirm(store: Store, overlay: Overlay, value: unknown): void {
   for (const [key, data] of shown) {
     // As pending, the overlay applied to the key; whether it still has to, is the question.
     overlay.held.add(key);
-    if (agrees(store, overlay, key, data)) overlay.held.delete(key);
+    if (!before(keyState(store, key), overlay) && agrees(store, overlay, key, data)) overlay.held.delete(key);
   }
+  for (const later of covered) resettle(store, later);
   update(store);
-  // Refetches the cache asks for go out in a microtask; after them, a key with nothing
-  // on its way would not get newer data (rule 4).
+  recheck(store, overlay, shown);
+}
+
+/** The confirmed later overlays that kept covering this one's fields while it ran. */
+const coveredBy = (store: Store, overlay: Overlay): Overlay[] =>
+  store.overlays.filter((other) => other.seq > overlay.seq && other.confirmed && overlaps(overlay, other));
+
+/**
+ * An earlier mutation that a confirmed overlay covered settled: what the server holds
+ * now depends on the order it ran both in, so the overlay needs data from after this,
+ * as if its own mutation had just settled.
+ */
+function resettle(store: Store, overlay: Overlay): void {
+  if (!store.overlays.includes(overlay)) return;
+  overlay.settled = store.clock;
+  overlay.later.clear();
+  overlay.asked.clear();
+  recheck(store, overlay, new Map());
+}
+
+/**
+ * Reviews the keys an overlay holds once the refetches the cache asks for went out (in
+ * a microtask): after them, a key with nothing on its way would not get newer data
+ * (rule 4). Keys no view shows any more are let go (rule 3).
+ */
+function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unknown>): void {
   setTimeout(() => {
     if (!store.overlays.includes(overlay)) return;
-    for (const key of [...overlay.held]) {
-      let data = shown.get(key);
-      for (const view of store.views) for (const [candidate, now] of view.shown()) if (candidate === key) data = now;
-      review(store, key, data);
-    }
+    const now = new Map(shown);
+    for (const view of store.views) for (const [key, data] of view.shown()) now.set(key, data);
+    for (const key of [...overlay.held]) if (now.has(key)) review(store, key, now.get(key));
+    sweep(store);
   }, 0);
 }
 
