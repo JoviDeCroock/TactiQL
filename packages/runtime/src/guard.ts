@@ -141,16 +141,19 @@ const HANDLER: ProxyHandler<object> = {
  * and nothing is left behind for another. A receiver the guard does not wrap (a copy of
  * the data), production, and `setRuntimeGuard(false)` make it a plain read of the key.
  */
-export function verifyArguments(receiver: unknown, key: string, roots: readonly string[], paths: readonly string[], args: unknown): string {
+export function verifyArguments(receiver: unknown, key: string, roots: readonly Root[], paths: readonly string[], args: unknown): string {
   if (process.env.NODE_ENV === 'production' || !enabled) return key;
   const target = typeof receiver === 'object' && receiver !== null ? guarded.get(receiver) : undefined;
   if (target) verify({ key, roots, paths, args }, origins.get(target)!);
   return key;
 }
 
+/** An operation by name, or a fragment with the places inside it of the object a read is made on. */
+type Root = string | readonly string[];
+
 interface Check {
   key: string;
-  roots: readonly string[];
+  roots: readonly Root[];
   paths: readonly string[];
   args: unknown;
 }
@@ -201,23 +204,38 @@ function isPlain(value: unknown): value is object {
   return prototype === Object.prototype || prototype === Array.prototype || prototype === null;
 }
 
+/** No binding can be told for this read: the check skips it. */
+const UNKNOWN = Symbol('unknown');
+
 /**
- * How a fragment the operation spreads with different values binds an argument for the
- * data at `path`: the spread nearest above it (the longest response path it starts with,
- * list indexes left out). Data under no spread of it binds nothing.
+ * How a fragment the operation spreads with different values binds an argument for a
+ * read made on the data at `path` (list indexes left out): through each spread whose
+ * response path, followed by the place of the receiver inside the fragment (`places`,
+ * which the compiler knows for each read), is exactly that path. When the spreads that
+ * fit bind it differently, or the compiler gave no place, which one the data came from
+ * cannot be told, and the check skips it rather than guess. Data under no spread of it
+ * binds nothing.
  */
-function spreadBinding(artifact: OperationArtifact, root: string, name: string, path: readonly string[]) {
+function spreadBinding(artifact: OperationArtifact, root: string, places: readonly string[], name: string, path: readonly string[]) {
   const spreads = artifact.verify?.spreads?.[root];
   if (!spreads) return undefined;
+  if (!places.length || places.includes('?')) return UNKNOWN;
   // Response keys are GraphQL names, which never start with a digit; list indexes do.
-  const keys = path.filter((step) => !/^\d/.test(step));
-  let best: (typeof spreads)[number] | undefined;
+  const keys = path.filter((step) => !/^\d/.test(step)).join('.');
+  let found: Bound | undefined;
+  let fits = false;
   for (const spread of spreads) {
-    if (spread.path.length > keys.length || (best && best.path.length >= spread.path.length)) continue;
-    if (spread.path.every((key, index) => keys[index] === key)) best = spread;
+    const at = spread.path.join('.');
+    if (!places.some((place) => [at, place].filter(Boolean).join('.') === keys)) continue;
+    const bound = spread.args[name];
+    if (fits && JSON.stringify(bound) !== JSON.stringify(found)) return UNKNOWN;
+    fits = true;
+    found = bound;
   }
-  return best?.args[name];
+  return found;
 }
+
+type Bound = { variable: string } | { value: unknown };
 
 function verify(check: Check, origin: Origin): void {
   const { artifact, variables } = origin.run;
@@ -228,15 +246,18 @@ function verify(check: Check, origin: Origin): void {
     const path = check.paths[index]!;
     const name = check.paths[index + 1]!;
     let expected: { value: unknown; variable: string | undefined } | undefined;
-    for (const root of check.roots) {
+    let unknown = false;
+    for (const entry of check.roots) {
+      const [root, ...places] = typeof entry === 'string' ? [entry] : entry;
       if (root === artifact.name) {
         if ((variables && Object.hasOwn(variables, name)) || (defaults && Object.hasOwn(defaults, name))) expected = { value: sentValue(name), variable: name };
       } else {
         // A fragment argument: the value or variable the operation binds it to, when it binds one.
-        const bound = artifact.verify?.fragments?.[root]?.[name] ?? spreadBinding(artifact, root, name, origin.path);
-        if (bound) expected = 'variable' in bound ? { value: sentValue(bound.variable), variable: bound.variable } : { value: bound.value, variable: undefined };
+        const bound = artifact.verify?.fragments?.[root!]?.[name] ?? spreadBinding(artifact, root!, places, name, origin.path);
+        if (bound === UNKNOWN) unknown = true;
+        else if (bound) expected = 'variable' in bound ? { value: sentValue(bound.variable), variable: bound.variable } : { value: bound.value, variable: undefined };
       }
-      if (expected) break;
+      if (expected || unknown) break;
     }
     if (!expected) continue;
     let actual = check.args;

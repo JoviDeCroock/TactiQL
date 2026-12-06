@@ -94,10 +94,29 @@ interface CheckedRead {
   readonly access: Ast.Node;
   readonly call: Ast.CallExpression;
   readonly key: string;
-  /** Operations and fragments the read selects in; variables are theirs. */
-  readonly roots: Set<string>;
+  /**
+   * Operations and fragments the read selects in; variables are theirs. For a fragment,
+   * the response paths inside it of the object the read is made on (`author.todos`, ''
+   * for the fragment's own object): a fragment spread with different values at several
+   * places is told apart at runtime by where the receiver is, spread path plus this.
+   */
+  readonly roots: Map<string, Set<string>>;
   /** Pairs of a path into the argument object (`filter.status`) and the variable sent for it. */
   readonly paths: readonly string[];
+}
+
+/** The response keys from `root` down to `set` (inline fragments add none); undefined when `set` is not under it. */
+function responsePath(root: SelectionSet, set: SelectionSet): string[] | undefined {
+  if (root === set) return [];
+  for (const inline of root.inline.values()) {
+    const found = responsePath(inline, set);
+    if (found) return found;
+  }
+  for (const field of root.fields.values()) {
+    const found = field.set && responsePath(field.set, set);
+    if (found) return [field.key, ...found];
+  }
+  return undefined;
 }
 
 /** Each variable in printed arguments, with the path to its value in the argument object. */
@@ -5365,7 +5384,7 @@ export class ModuleAnalysis {
         const key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName);
         if (definition.args.length && call) {
           this.rewriteFieldCall(access, call, key);
-          this.recordCheck(access, call, key, args, target.root);
+          this.recordCheck(access, call, key, args, target.root, set);
         }
 
         let field = set.fields.get(key);
@@ -5403,14 +5422,20 @@ export class ModuleAnalysis {
   }
 
   /** Remembers a read whose arguments hoist values, for the development check (see `rewrites`). */
-  private recordCheck(access: Ast.Node, call: Ast.CallExpression, key: string, args: readonly Argument[], root: RootIR): void {
+  private recordCheck(access: Ast.Node, call: Ast.CallExpression, key: string, args: readonly Argument[], root: RootIR, set: SelectionSet): void {
     const paths = variablePaths(args);
     if (!paths.length) return;
     const id = keyOf(access);
-    const known = this.checkedReads.get(id);
+    let known = this.checkedReads.get(id);
     // Equal keys mean equal printed arguments, so the same variables at the same paths.
-    if (known && known.key === key) known.roots.add(root.name);
-    else if (!known) this.checkedReads.set(id, { access, call, key, roots: new Set([root.name]), paths });
+    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), paths }));
+    else if (known.key !== key) return;
+    let places = known.roots.get(root.name);
+    if (!places) known.roots.set(root.name, (places = new Set()));
+    if (root.kind !== 'fragment') return;
+    const place = responsePath(root.set, set);
+    // A set that is not found has no place to tell spreads apart by: the runtime skips the check there.
+    places.add(place === undefined ? '?' : place.join('.'));
   }
 
   /** Compiled code reads the response key instead of calling the field. */
@@ -8961,7 +8986,9 @@ export class ModuleAnalysis {
     const named = plain.kind === k.Identifier || plain.kind === k.ThisKeyword;
     const held = named ? this.text(plain) : this.binding(RECEIVER_BINDING);
     const first = call.arguments[0];
-    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify([...read.roots].sort())}, ${JSON.stringify(read.paths)}, ${first ? text(first) : 'undefined'})`;
+    // An operation by its name; a fragment with the places of the receiver inside it.
+    const roots = [...read.roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, places]) => (places.size ? [name, ...[...places].sort()] : name));
+    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify(roots)}, ${JSON.stringify(read.paths)}, ${first ? text(first) : 'undefined'})`;
     let index = check;
     if (access.kind === k.ElementAccessExpression) {
       const argument = (access as Ast.ElementAccessExpression).argumentExpression;

@@ -24,7 +24,8 @@ function rootValue() {
     id: `u${n}`,
     name: `user ${n}`,
     avatar: ({ size }: { size: number }) => `avatar-${size}`,
-    todos: () => [],
+    // The author of todo 1 wrote todo 1: data nested in itself, for fragments spread at several depths.
+    todos: () => (n === 1 ? [todo('1')] : []),
   });
   const todo = (id: string) => ({
     id,
@@ -236,6 +237,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     );
     await expect(run('verify.ts', 'FragmentTwice', { a: 1, b: 3 }, (o: { b: number }) => void o.b--)).rejects.toThrow(
       /at todo_\w+ with first = 2, but verify_FragmentTwiceQuery was started with \$b = 3 for it/,
+    );
+    // Spread on an object and on one inside it, the read made below both: each read
+    // against the spread its receiver is under, not the deepest spread above it.
+    expect((await run('verify.ts', 'FragmentNested', { a: 1, b: 3 }, () => {})).value).toEqual([1, 3]);
+    await expect(run('verify.ts', 'FragmentNested', { a: 1, b: 3 }, (o: { a: number }) => void o.a++)).rejects.toThrow(
+      /at todo_\w+\.author\.todos\.0 with first = 2, but verify_FragmentNestedQuery was started with \$a = 1 for it/,
+    );
+    await expect(run('verify.ts', 'FragmentNested', { a: 1, b: 3 }, (o: { b: number }) => void o.b++)).rejects.toThrow(
+      /at todo_\w+\.author\.todos\.0\.author\.todos\.0 with first = 4, but verify_FragmentNestedQuery was started with \$b = 3 for it/,
     );
     // A guard that changed: the field is not in the response, and the message says why.
     await expect(run('verify.ts', 'Guarded', { show: false }, touch)).rejects.toThrow(

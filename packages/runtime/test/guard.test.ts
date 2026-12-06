@@ -153,7 +153,8 @@ describe('the development check of hoisted arguments', () => {
     };
     const todo = () => ({ comments_87654321: [] });
     const query = guardData({ todo_11111111: todo(), todo_22222222: todo(), todos_33333333: [todo(), todo()] }, twice, { a: 1, b: 3 }) as any;
-    const read = (todo: any, args: Record<string, unknown>) => todo[verifyArguments(todo, 'comments_87654321', ['Detail_todo'], Object.keys(args).flatMap((key) => [key, key]), args)];
+    // The compiler passes where the receiver is inside the fragment: here the fragment's own object.
+    const read = (todo: any, args: Record<string, unknown>) => todo[verifyArguments(todo, 'comments_87654321', [['Detail_todo', '']], Object.keys(args).flatMap((key) => [key, key]), args)];
     expect(read(query.todo_11111111, { first: 1, size: 2 })).toEqual([]);
     expect(read(query.todo_22222222, { first: 3 })).toEqual([]);
     expect(read(query.todos_33333333[1], { first: 5 })).toEqual([]);
@@ -162,6 +163,35 @@ describe('the development check of hoisted arguments', () => {
     expect(() => read(query.todos_33333333[0], { first: 1 })).toThrow(/at todos_33333333\.0 with first = 1, but TwiceQuery was started with 5 for it/);
     // An argument every spread binds alike is checked wherever the data is.
     expect(() => read(query.todo_22222222, { size: 4 })).toThrow(/with size = 4, but TwiceQuery was started with 2 for it/);
+  });
+
+  it('tells spreads apart by the spread path followed by the place of the receiver, not by the longest prefix', () => {
+    // detail(todo, $a) and detail(todo.author.todos[0], $b), where detail reads todo.author.todos[0].comments({ first }).
+    const nested: OperationArtifact = {
+      kind: 'query',
+      name: 'NestedQuery',
+      id: 'nested',
+      verify: {
+        spreads: {
+          Detail_todo: [
+            { path: ['todo_1'], args: { first: { variable: 'a' } } },
+            { path: ['todo_1', 'author', 'todos'], args: { first: { variable: 'b' } } },
+          ],
+        },
+      },
+    };
+    const inner = { comments_2: [] };
+    const outer = { comments_2: [], author: { todos: [inner] } };
+    const query = guardData({ todo_1: { author: { todos: [outer] } } }, nested, { a: 1, b: 3 }) as any;
+    const read = (todo: any, first: number, places = ['author.todos']) => todo[verifyArguments(todo, 'comments_2', [['Detail_todo', ...places]], ['first', 'first'], { first })];
+    const first = query.todo_1.author.todos[0];
+    expect(read(first, 1)).toEqual([]);
+    expect(read(first.author.todos[0], 3)).toEqual([]);
+    expect(() => read(first, 3)).toThrow(/at todo_1\.author\.todos\.0 with first = 3, but NestedQuery was started with \$a = 1 for it/);
+    expect(() => read(first.author.todos[0], 1)).toThrow(/with first = 1, but NestedQuery was started with \$b = 3 for it/);
+    // Two places that fit spreads binding different values, or no place: the check skips rather than guess.
+    expect(read(first, 3, ['', 'author.todos'])).toEqual([]);
+    expect(read(first, 3, [])).toEqual([]);
   });
 
   it('is a plain read of the key on data the guard does not wrap, and leaves nothing behind for later reads', async () => {
