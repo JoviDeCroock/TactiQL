@@ -229,6 +229,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { limit: 1 } }]);
   });
 
+  it('sees writes through every other name for an object, and only those', async () => {
+    // Table: each way to reach p.o through another name (destructured, a rest or spread
+    // copy, a literal holding it, an alias, a helper's result, a let) times each way to
+    // change it (assigned, ++, a helper, Object.assign, inside an object passed on, a
+    // spread tuple). Then lets assigned a new object only on some ways to the write.
+    const source = readFileSync(file('aliasWriteErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    expect(reads).toHaveLength(13 * 6 + 4);
+    expect(errors('aliasWriteErrors.ts')).toEqual(reads);
+    // Writes that cannot change what the query read: they send the value the source reads.
+    const p = () => ({ o: { n: 1 }, n: 1 });
+    const limit = async (name: string, ...args: unknown[]) => (await run('aliasWrites.ts', name, ...args)).sent[0]!.variables!.limit;
+    for (const name of ['AssignOther', 'ReflectOther', 'DefineOther', 'CopyOwn', 'CopyAssigned', 'CopyPassed', 'ReassignedInLoop']) {
+      expect([name, await limit(name, p())]).toEqual([name, 1]);
+    }
+    for (const name of ['RestOwn', 'WrapperOwn']) expect([name, await limit(name, p())]).toEqual([name, 1]);
+    expect(await limit('ArrayCopyPushed', [{ n: 1 }])).toBe(1);
+    expect(await limit('Reassigned', p())).toBe(2);
+    expect(await limit('ReassignedInBlock', p(), true)).toBe(1);
+  });
+
   it('follows overloaded functions and methods into their implementation', async () => {
     expect((await run('overloads.ts', 'Overloaded')).value).toBe('todo 1');
     expect((await run('overloads.ts', 'OverloadedMethod')).value).toBe('user 2');
@@ -349,10 +370,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // A hook that keeps its value across renders is rejected, each time.
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(syntaxes.map(() => 'NOGQL1001'));
     expect(diagnostics.every((diagnostic) => diagnostic.message.includes('"useState" keeps its value across renders'))).toBe(true);
-    // Every way of calling Object.assign, Reflect.set and Array#push after the query starts.
+    // Every way of calling Object.assign, Reflect.set and Array#push after the query starts,
+    // and a mutator called on a union of array types.
     const source = readFileSync(file('mutatorErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
-    expect(reads).toHaveLength(20);
+    expect(reads).toHaveLength(22);
     expect(errors('mutatorErrors.ts')).toEqual(reads);
   });
 

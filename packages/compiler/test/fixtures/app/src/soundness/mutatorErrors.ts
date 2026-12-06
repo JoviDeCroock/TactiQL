@@ -132,3 +132,16 @@ export function PushConstKey(p: number[]) {
   p[PUSH](2);
   return q.todos({ limit: p.length }).length;
 }
+
+// An array whose type is a union of array types.
+export function PopUnion(p: string[] | number[]) {
+  const q = startQuery();
+  p.pop();
+  return q.todos({ limit: p.length }).length;
+}
+
+export function PopUnionBracket(p: string[] | number[] | undefined) {
+  const q = startQuery();
+  p?.['pop']();
+  return q.todos({ limit: p?.length }).length;
+}
