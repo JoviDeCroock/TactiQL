@@ -6144,6 +6144,18 @@ export class ModuleAnalysis {
         if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Property) {
           out.push({ start: node.getStart(this.sourceFile), end: node.end, at, callEnd: this.callOf(node)?.end, field: name.text, declarations: declarationKeys(symbol) });
         }
+      } else if (node.kind === k.BindingElement && node.parent.kind === k.ObjectBindingPattern && !this.provenance.has(keyOf(node))) {
+        // `{ name }` destructured from a structurally typed value: a read of its property.
+        const element = node as Ast.BindingElement;
+        const key: Ast.Node | undefined = element.propertyName ?? element.name;
+        const field = element.dotDotDotToken || !key ? undefined : this.nameOfProperty(key);
+        const at = key ? key.getStart(this.sourceFile) : -1;
+        if (field !== undefined && at >= start && at <= end) {
+          const symbol = this.checker.getPropertyOfType(this.checker.getNonNullableType(this.typeAt(element.parent)), field);
+          if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Property) {
+            out.push({ start: node.getStart(this.sourceFile), end: node.end, at, callEnd: undefined, field, declarations: declarationKeys(symbol) });
+          }
+        }
       }
       node.forEachChild(visit);
     };

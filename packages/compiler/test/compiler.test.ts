@@ -12,6 +12,7 @@ import {
   resolveConfig,
   type BackendName,
   type LinkedOperation,
+  why,
 } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -1426,6 +1427,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(name).toContain('Two different fragments are named "Row_t"');
   });
 
+  it('explains a destructured read of a structurally typed value by where it is selected', () => {
+    const at = (line: number, column: number) => {
+      const result = why(compiler, file('whyDestructured.tsx'), line, column)!;
+      return [result.kind, result.read?.field, result.selectedAt.map((site) => `${site.line}:${site.column} ${site.on}.${site.field}`)];
+    };
+    // `{ name }`, `{ author: { name: who } }`, `[{ text }]`.
+    expect(at(5, 16)).toEqual(['structural', 'name', ['20:36 User.name']]);
+    expect(at(9, 29)).toEqual(['structural', 'name', ['20:69 User.name']]);
+    expect(at(13, 19)).toEqual(['structural', 'text', ['20:92 Todo.text']]);
+  });
+
   it('selects what structurally typed places can read, and follows copies and object literals', () => {
     expect(documents('sinks.tsx')).toMatchInlineSnapshot(`
       "query sinks_StructuralQuery {
@@ -1953,9 +1965,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'useTodos_useDashboardQuery',
       'useTodos_useViewerQuery',
       'variables_filteredQuery',
+      'whyDestructured_DestructuredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([78, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([79, 5, 4]);
   });
 });
 
