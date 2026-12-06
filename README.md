@@ -1224,6 +1224,10 @@ help: Receive the data as a parameter instead of loading it some other way:
         ...
 ```
 
+Data lost once is reported once: when several reads follow from the same lost value (a
+context, one library call), NOGQL1001 is at the first, and the others are listed as
+related locations, which the same fix resolves.
+
 With `--json`, a command prints exactly one JSON object on stdout, with `durationMs`,
 and nothing on stderr unless it failed to run. The exit code is 0 without errors, 1
 with errors, 2 for a usage or config problem. A usage or config problem is in the same

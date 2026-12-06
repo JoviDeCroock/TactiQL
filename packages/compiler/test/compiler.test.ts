@@ -2747,7 +2747,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         "7:16 NOGQL1060",
         "83:86 NOGQL1066",
         "92:11 NOGQL1001",
-        "92:47 NOGQL1001",
       ]
     `);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;

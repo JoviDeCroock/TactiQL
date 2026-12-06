@@ -91,6 +91,22 @@ describe('one mistake, one diagnostic', () => {
     expect(compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
   });
 
+  it('reports data lost once, however often it is read, with the other reads as related', () => {
+    // A value from useContext read four times, through a nested object and a callback of map().
+    const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['15:12 NOGQL1001']);
+    const [diagnostic] = diagnostics;
+    expect(diagnostic!.message).toContain('"useContext" keeps its value across renders');
+    expect(diagnostic!.message).toContain('The same data is read in 5 other places (listed as related), which this fixes too.');
+    expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
+      '16:39 also read here, from the same data: "todo"',
+      '17:14 also read here, from the same data: "todo"',
+      '17:14 also read here, from the same data: "todo.author"',
+      '18:8 also read here, from the same data: "todo"',
+      '18:57 also read here, from the same data: "comment"',
+    ]);
+  });
+
   it('does not report reads of a field whose arguments were rejected', () => {
     const diagnostics = compiler.transform(file('cascade/objectArgument.tsx'))!.diagnostics;
     // `query.todos(args)` read through map() and through destructuring, and `user?.avatar.length`.

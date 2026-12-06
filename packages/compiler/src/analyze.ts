@@ -905,6 +905,8 @@ export class ModuleAnalysis {
   private throwingCalls = new Map<string, boolean>();
   /** The guards each condition `conditionOf` builds tests, in the order they hold. */
   private conjuncts = new Map<string, readonly string[]>();
+  /** NOGQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */
+  private untracedOrigins = new Map<Diagnostic, string>();
   /** The variable name of a guard (`!!(shown.value)` → `shown`), by its text. */
   private guardNames = new Map<string, string>();
   /** Field write summaries of this module's functions, and those being computed (see `fieldWrites`). */
@@ -6549,6 +6551,73 @@ export class ModuleAnalysis {
     const at = lost ?? this.lossIn(node);
     if (read && field !== undefined) this.recordUntraced(read, field, node, at);
     if (why === REPORTED) return;
+    const count = this.diagnostics.length;
+    this.reportUntraceable(node, why, at);
+    // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
+    if (this.diagnostics.length > count) this.untracedOrigins.set(this.diagnostics[count]!, this.originOf(node));
+  }
+
+  /**
+   * Where the data an untraceable expression holds was made: walking in through member
+   * reads, method calls on them, `const` bindings and the parameters of callbacks of
+   * array methods (`todos.map((todo) => ...)` is `todos`), the innermost expression or
+   * declaration reached. Reads of one value from `useContext(...)` share it.
+   */
+  private originOf(expression: Ast.Node): string {
+    const k = this.kind;
+    let node = this.skipOuter(expression);
+    for (let steps = 0; steps < 32; steps++) {
+      if (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+        node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+      } else if (node.kind === k.CallExpression && this.skipOuter((node as Ast.CallExpression).expression).kind === k.PropertyAccessExpression) {
+        node = this.skipOuter(((node as Ast.CallExpression).expression as Ast.PropertyAccessExpression).expression);
+      } else if (node.kind === k.Identifier) {
+        const declaration = this.declarationOf(node);
+        if (!declaration || declaration.getSourceFile().fileName !== this.file) break;
+        if (declaration.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer &&
+            this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+          node = this.skipOuter((declaration as Ast.VariableDeclaration).initializer!);
+          continue;
+        }
+        const fn = declaration.kind === k.Parameter ? declaration.parent : undefined;
+        const call = fn && this.isFunctionLiteral(fn) ? fn.parent : undefined;
+        if (call?.kind === k.CallExpression && this.skipOuter((call as Ast.CallExpression).expression).kind === k.PropertyAccessExpression) {
+          node = this.skipOuter(((call as Ast.CallExpression).expression as Ast.PropertyAccessExpression).expression);
+          continue;
+        }
+        node = declaration;
+        break;
+      } else break;
+    }
+    return `${node.getStart(this.sourceFile)}:${node.end}`;
+  }
+
+  /**
+   * NOGQL1001 once per origin (see `originOf`): the first read in the module says why, and
+   * the others are listed with it, so one lost value is one diagnostic however often it
+   * is read.
+   */
+  private groupUntraced(): void {
+    const groups = new Map<string, Diagnostic[]>();
+    for (const [diagnostic, origin] of this.untracedOrigins) groups.set(origin, [...(groups.get(origin) ?? []), diagnostic]);
+    const dropped = new Set<Diagnostic>();
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      const [first, ...rest] = [...group].sort((a, b) => a.start - b.start || a.end - b.end);
+      const also = rest.map((other) => ({
+        file: this.file, start: other.start, end: other.end, line: other.line, column: other.column,
+        message: `also read here, from the same data: "${this.sourceFile.text.slice(other.start, other.end)}"`,
+      }));
+      first!.related = [...(first!.related ?? []), ...also];
+      first!.message += ` The same data is read in ${rest.length} other place${rest.length > 1 ? 's' : ''} (listed as related), which this fixes too.`;
+      for (const other of rest) dropped.add(other);
+    }
+    if (!dropped.size) return;
+    const kept = this.diagnostics.filter((diagnostic) => !dropped.has(diagnostic));
+    this.diagnostics.splice(0, this.diagnostics.length, ...kept);
+  }
+
+  private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
     const reason = why ? `: ${why}.` : '.';
     const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.';
@@ -9993,6 +10062,7 @@ export class ModuleAnalysis {
     for (const operation of this.operations) this.finalize(operation);
     for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
     this.edits.push(...this.aliasEdits.values());
+    this.groupUntraced();
     return this;
   }
 
