@@ -292,6 +292,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(names).toContain('($nogql_param$1: string | null = null) => [{ after: $nogql_param$1 }, $nogql_param$1]');
   });
 
+  it('sees writes through setters, constructor-stored fields, parameter defaults and callbacks a helper returns', async () => {
+    const source = readFileSync(file('staleReviewErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    expect(reads).toHaveLength(4);
+    expect(errors('staleReviewErrors.ts')).toEqual(reads);
+    // A getter that may throw runs before the read, like a call that may.
+    expect(errors('throwingGetterErrors.ts')).toEqual(['15:27 NOGQL1015']);
+    expect(compile('throwingGetterErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "void o.check;"');
+  });
+
+  it('compiles the sound programs of the last review: unawaited async writes, callback keys and getters, helpers, index signatures', async () => {
+    const p = { n: 1 };
+    // The async function writes after the read, when the caller awaits.
+    expect((await run('reviewAccepted.ts', 'Unawaited', p)).value).toEqual([1, 2]);
+    for (const fn of ['ComputedKey', 'ComputedKeyOverride', 'GetterAlias', 'GetterMethod', 'Returned']) {
+      expect([fn, (await run('reviewAccepted.ts', fn)).value]).toEqual([fn, 'todo 1']);
+    }
+    expect((await run('reviewAccepted.ts', 'IndexSignature', 'item')).value).toBe('todo 1');
+    expect((await run('reviewAccepted.ts', 'IndexSignatureMixed', 'item')).value).toBe('todo 1');
+    expect((await run('reviewAccepted.ts', 'IndexSignatureMixed', 'other')).value).toBe('other');
+    expect((await run('reviewAccepted.ts', 'Asserted', 2)).value).toEqual([2, 2]);
+  });
+
   it('rejects every stale argument of the last review, which the development check caught before', async () => {
     // Before the static fixes these compiled and threw at the read in development
     // (the commit adding the check runs them so); now each is an error.
