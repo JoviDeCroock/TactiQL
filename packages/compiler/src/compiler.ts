@@ -21,7 +21,7 @@ import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
-import { identityFields } from './optimistic.ts';
+import { identityFields, nullableShapes } from './optimistic.ts';
 import { artifactBinding, type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
@@ -698,6 +698,10 @@ export class Compiler implements AnalysisHost {
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
+      if (linked.kind === 'query') {
+        const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
+        if (nullable) artifact.nullable = nullable;
+      }
       declarations += `const ${artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);

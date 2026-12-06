@@ -552,7 +552,10 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
 - `optimistic` is the value to show while the mutation runs: the object it returns, with
   its key fields (`id`, the `keyFields` config) and the fields that change. Every query
   and page that has that object shows it at once; only components whose data changes
-  re-render. Nested objects work the same way, each with its own `id`.
+  re-render. Nested objects work the same way, each with its own `id`; one written where
+  a query has `null` (assigning an author) shows there when it has every field that
+  query selects on it, and the query keeps its `null` until the mutation returns
+  otherwise.
 - Every field written in it is selected, so the server's answer replaces each one. When
   the mutation fails, the value is taken back and the call rejects (with urql's document
   cache, the queries that show its types refresh, as after any mutation: a failed one

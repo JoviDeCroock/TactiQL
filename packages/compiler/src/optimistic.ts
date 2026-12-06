@@ -10,10 +10,24 @@
  * an `optimistic` the compiler cannot read (one round trip for their types, one for
  * their properties).
  */
-import { getNamedType, getNullableType, isCompositeType, isListType, type GraphQLField } from 'graphql';
+import {
+  getNamedType,
+  getNullableType,
+  isCompositeType,
+  isListType,
+  isNonNullType,
+  isObjectType,
+  Kind,
+  parse,
+  type FieldNode,
+  type FragmentDefinitionNode,
+  type GraphQLField,
+  type GraphQLObjectType,
+  type SelectionSetNode,
+} from 'graphql';
 import type { Ast, Sync } from './backend.ts';
 import { codes } from './diagnostics.ts';
-import { createSelectionSet, type OptimisticShape, type SelectionSet } from './ir.ts';
+import { createSelectionSet, type NullableShape, type OptimisticShape, type SelectionSet } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
 
 /** What the analysis of a module lends the optimistic literal's analysis. */
@@ -308,4 +322,89 @@ function inlineSet(set: SelectionSet, type: string): SelectionSet {
   let inline = set.inline.get(type);
   if (!inline) set.inline.set(type, (inline = createSelectionSet(type)));
   return inline;
+}
+
+/**
+ * For a query's artifact: what it selects under each nullable object field that an
+ * optimistic value could fill in while the query has `null` there (an author being
+ * assigned), by response path (response keys from the root, lists left out). The
+ * runtime only knows a result's shape from its data, and `null` has none: with this,
+ * it shows the overlay's object when the overlay has every key the query selects
+ * there, and keeps the `null` otherwise.
+ *
+ * Only fields an optimistic value can write a nested object into: without arguments,
+ * on an object type with key fields, of an object type with key fields. Fragments are
+ * flattened for that type, and selections under `@include`/`@skip` count as selected,
+ * so a shape never has fewer keys than the data could: the runtime then asks the
+ * overlay for more, never shows less. A field below whose type is abstract has no one
+ * shape: its path is left out.
+ */
+export function nullableShapes(
+  schema: SchemaModel,
+  document: string,
+  keyFieldsOf: (type: string) => readonly string[],
+): Record<string, NullableShape> | undefined {
+  const parsed = parse(document, { noLocation: true });
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
+  const operation = parsed.definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
+  const root = schema.schema.getQueryType();
+  if (!operation || operation.operation !== 'query' || !root) return undefined;
+
+  const applies = (condition: string | undefined, type: GraphQLObjectType) =>
+    !condition || condition === type.name || (schema.isAbstract(condition) && schema.possibleTypes(condition).includes(type.name));
+  /** The fields selected on `type` by these selection sets, by response key. */
+  const collect = (type: GraphQLObjectType, sets: readonly (SelectionSetNode | undefined)[]) => {
+    const fields = new Map<string, FieldNode[]>();
+    const visit = (set: SelectionSetNode | undefined, seen: Set<string>) => {
+      for (const selection of set?.selections ?? []) {
+        if (selection.kind === Kind.FIELD) {
+          const key = selection.alias?.value ?? selection.name.value;
+          fields.set(key, [...(fields.get(key) ?? []), selection]);
+        } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+          if (applies(selection.typeCondition?.name.value, type)) visit(selection.selectionSet, seen);
+        } else {
+          const fragment = fragments.get(selection.name.value);
+          if (fragment && !seen.has(fragment.name.value) && applies(fragment.typeCondition.name.value, type)) {
+            visit(fragment.selectionSet, new Set([...seen, fragment.name.value]));
+          }
+        }
+      }
+    };
+    for (const set of sets) visit(set, new Set());
+    return fields;
+  };
+  const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[]): NullableShape | undefined => {
+    const shape: Record<string, 0 | NullableShape> = {};
+    for (const [key, fields] of collect(type, nodes.map((node) => node.selectionSet))) {
+      const definition = type.getFields()[fields[0]!.name.value];
+      const named = definition && getNamedType(definition.type);
+      if (!named || !isCompositeType(named) || isListType(getNullableType(definition.type))) shape[key] = 0;
+      else if (!isObjectType(named)) return undefined;
+      else {
+        const nested = shapeOf(named, fields);
+        if (!nested) return undefined;
+        shape[key] = nested;
+      }
+    }
+    return shape;
+  };
+
+  const shapes: Record<string, NullableShape> = {};
+  const walk = (type: GraphQLObjectType, sets: readonly (SelectionSetNode | undefined)[], path: string) => {
+    const keyed = keyFieldsOf(type.name).length > 0;
+    for (const [key, fields] of collect(type, sets)) {
+      const definition = type.getFields()[fields[0]!.name.value];
+      const named = definition && getNamedType(definition.type);
+      if (!named || !isObjectType(named)) continue;
+      const at = path ? `${path}.${key}` : key;
+      if (keyed && !definition.args.length && !isNonNullType(definition.type) && !isListType(definition.type) && keyFieldsOf(named.name).length) {
+        const shape = shapeOf(named, fields);
+        if (shape) shapes[at] = shape;
+      }
+      walk(named, fields.map((field) => field.selectionSet), at);
+    }
+  };
+  walk(root, [operation.selectionSet], '');
+  return Object.keys(shapes).length ? shapes : undefined;
 }

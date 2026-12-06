@@ -1,5 +1,5 @@
 import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
-import type { OptimisticShape } from './optimistic.ts';
+import type { NullableShape, OptimisticShape } from './optimistic.ts';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -33,9 +33,14 @@ export interface OperationArtifact {
    * names in query data, without looking at the schema at runtime.
    */
   optimistic?: OptimisticShape;
+  /**
+   * Set on a query: what it selects under each nullable object field an optimistic
+   * value could fill in while it is `null`, by response path (lists left out).
+   */
+  nullable?: Readonly<Record<string, NullableShape>>;
 }
 
-export type { OptimisticShape };
+export type { NullableShape, OptimisticShape };
 
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
 

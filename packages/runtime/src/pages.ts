@@ -182,7 +182,7 @@ export function createPages(host: PagesHost) {
   const valueOf = (feed: Feed, page: Page, callbacks: Callbacks): unknown => {
     const good = page.good!;
     // Optimistic overlays patch the page's data; the memo holds while the same ones apply.
-    const data = optimism.patch(feed.client, page.key, good.data);
+    const data = optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
     if (page.memo?.good === good && page.memo.data === data && page.memo.page === callbacks.page) return page.memo.value;
     const value = callbacks.page(host.handOut(data, feed.artifact, page.variables), page.param);
     page.memo = { good, data, page: callbacks.page, value };
@@ -217,7 +217,7 @@ export function createPages(host: PagesHost) {
     let values: unknown[] | undefined;
     shown.sources.forEach((source, index) => {
       const { page, good } = source;
-      const data = optimism.patch(feed.client, page.key, good.data);
+      const data = optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
       if (data === source.data) return;
       sources ??= [...shown.sources];
       values ??= [...shown.values];
@@ -496,8 +496,8 @@ export function createPages(host: PagesHost) {
 
   /** Whether the overlays now patch a page's data, or a result on screen, differently than when it was handed out. */
   const patchedAnew = (feed: Feed): boolean =>
-    feed.pages.some((page) => page.good && page.memo && optimism.patch(feed.client, page.key, page.good.data) !== page.memo.data) ||
-    !!feed.shown?.sources.some((source) => optimism.patch(feed.client, source.page.key, source.good.data) !== source.data);
+    feed.pages.some((page) => page.good && page.memo && optimism.patch(feed.client, page.key, page.good.data, feed.artifact.nullable) !== page.memo.data) ||
+    !!feed.shown?.sources.some((source) => optimism.patch(feed.client, source.page.key, source.good.data, feed.artifact.nullable) !== source.data);
 
   const activate = (feed: Feed) => {
     feed.active = true;

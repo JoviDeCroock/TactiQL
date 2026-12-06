@@ -56,6 +56,14 @@ export interface OptimisticShape {
   readonly fields?: Readonly<Record<string, OptimisticShape>>;
 }
 
+/** What a query selects under a nullable object field, by response key: 0 for a leaf or a list, the shape below for an object. */
+export interface NullableShape {
+  readonly [key: string]: 0 | NullableShape;
+}
+
+/** A query's shapes per nullable object field, by response path (see `OperationArtifact.nullable`). */
+type Shapes = Readonly<Record<string, NullableShape>>;
+
 /** A field whose value is another object of the overlay, by its entity key. */
 class Ref {
   readonly entity: string;
@@ -142,6 +150,8 @@ interface Store {
   stop: (() => void) | undefined;
   /** Key fields by typename, over every overlay: how to recognize their objects in data. */
   typenames: Map<string, readonly string[]>;
+  /** The nullable shapes of the query each key belongs to, as `patch` was given them. */
+  shapes: Map<number, Shapes | undefined>;
   /**
    * Keys asked again because a result from before a mutation disagreed with it, with
    * the overlays that asked: the ask counts for them once its request is sent (urql
@@ -167,6 +177,7 @@ function storeOf(client: Client): Store {
       keys: new Map(),
       stop: undefined,
       typenames: new Map(),
+      shapes: new Map(),
       reexecuting: new Map(),
       notifying: false,
     };
@@ -276,16 +287,26 @@ const entityOf = (object: Record<string, unknown>, typenames: ReadonlyMap<string
  * Only fields the data has are written, so a query never gets a field it did not
  * select. A field that points at another object of the overlay points there when the
  * data already shows that object, or when the overlay has every field the data's
- * object has (which is what the query selected there); otherwise it stays.
- * `used` collects the overlay values applied, and where, for memoization: the result
- * is a function of the data and of `used`, so equal `used` means an equal result.
+ * object has (which is what the query selected there); otherwise it stays. Where the
+ * data has `null`, the query's shape there (`shapes`, by response path) says what it
+ * selected. `used` collects the overlay values applied, and where, for memoization:
+ * the result is a function of the data and of `used`, so equal `used` means an equal
+ * result.
  */
-function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, readonly string[]>, used: unknown[]): unknown {
-  const visit = (value: unknown): unknown => {
+function apply(
+  data: unknown,
+  merged: Merged,
+  typenames: ReadonlyMap<string, readonly string[]>,
+  shapes: Shapes | undefined,
+  used: unknown[],
+): unknown {
+  const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
+
+  const visit = (value: unknown, path: string): unknown => {
     if (Array.isArray(value)) {
       let out: unknown[] = value;
       for (let index = 0; index < value.length; index++) {
-        const next = visit(value[index]);
+        const next = visit(value[index], path);
         if (next === value[index]) continue;
         if (out === value) out = value.slice();
         out[index] = next;
@@ -300,8 +321,8 @@ function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, rea
       const current = value[name];
       const field = fields?.get(name);
       let next: unknown;
-      if (!fields?.has(name)) next = visit(current);
-      else if (field instanceof Ref) next = point(field, current);
+      if (!fields?.has(name)) next = visit(current, at(path, name));
+      else if (field instanceof Ref) next = point(field, current, at(path, name));
       else {
         used.push(key, name, field);
         next = equal(field, current) ? current : field;
@@ -313,18 +334,22 @@ function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, rea
     return out;
   };
 
-  const point = (field: Ref, current: unknown): unknown => {
+  const point = (field: Ref, current: unknown, path: string): unknown => {
     const target = field.entity;
-    if (!isObject(current)) return current;
-    if (entityOf(current, typenames) === target) return visit(current);
-    const built = build(target, current);
-    if (built === undefined) return visit(current);
+    const form: Readonly<Record<string, unknown>> | undefined = isObject(current) ? current : current === null ? shapes?.[path] : undefined;
+    if (!form) return current;
+    if (isObject(current) && entityOf(current, typenames) === target) return visit(current, path);
+    const built = build(target, form, path);
+    if (built === undefined) return form === current ? visit(current, path) : current;
     used.push(field);
     return built;
   };
 
-  /** The overlay's object `target` with exactly the fields `template` has, if the overlay has them all. */
-  const build = (target: string, template: Record<string, unknown>): Record<string, unknown> | undefined => {
+  /**
+   * The overlay's object `target` with exactly the keys `template` has (the data's
+   * object, or the query's shape where the data has none), if the overlay has them all.
+   */
+  const build = (target: string, template: Readonly<Record<string, unknown>>, path: string): Record<string, unknown> | undefined => {
     const entity = merged.entities.get(target);
     if (!entity) return undefined;
     const fields = merged.fields.get(target);
@@ -338,9 +363,11 @@ function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, rea
         used.push(target, name, field);
         if (!(field instanceof Ref)) out[name] = field;
         else {
+          const where = at(path, name);
           const nested = template[name];
-          if (!isObject(nested)) return undefined;
-          const child = entityOf(nested, typenames) === field.entity ? visit(nested) : build(field.entity, nested);
+          const form: Readonly<Record<string, unknown>> | undefined = isObject(nested) ? nested : nested === null ? shapes?.[where] : undefined;
+          if (!form) return undefined;
+          const child = isObject(nested) && entityOf(nested, typenames) === field.entity ? visit(nested, where) : build(field.entity, form, where);
           if (child === undefined) return undefined;
           out[name] = child;
         }
@@ -349,7 +376,7 @@ function apply(data: unknown, merged: Merged, typenames: ReadonlyMap<string, rea
     return out;
   };
 
-  return visit(data);
+  return visit(data, '');
 }
 
 /** Whether data has any object the entities name. */
@@ -364,8 +391,8 @@ function contains(data: unknown, entities: ReadonlyMap<string, Entity>, typename
 const applicable = (store: Store, key: number, except?: Overlay, confirmedOnly = false): Overlay[] =>
   store.overlays.filter((overlay) => overlay !== except && (overlay.confirmed ? overlay.held.has(key) : !confirmedOnly));
 
-const patchWith = (store: Store, data: unknown, overlays: readonly Overlay[]): unknown =>
-  overlays.length ? apply(data, merge(overlays), store.typenames, []) : data;
+const patchWith = (store: Store, key: number, data: unknown, overlays: readonly Overlay[]): unknown =>
+  overlays.length ? apply(data, merge(overlays), store.typenames, store.shapes.get(key), []) : data;
 
 interface Memo {
   version: number;
@@ -381,14 +408,15 @@ const memos = new WeakMap<object, Memo>();
  * from, pending or confirmed), so memoized components and effect dependencies do not
  * churn; `data` itself when none does.
  */
-export function patch(client: Client, key: number, data: unknown): unknown {
+export function patch(client: Client, key: number, data: unknown, shapes?: Shapes): unknown {
   const store = stores.get(client);
   if (!store?.overlays.length || typeof data !== 'object' || data === null) return data;
+  store.shapes.set(key, shapes);
   const memo = memos.get(data);
   if (memo && memo.version === store.version && memo.key === key) return memo.value;
   const overlays = applicable(store, key);
   const used: unknown[] = [];
-  const value = overlays.length ? apply(data, merge(overlays), store.typenames, used) : data;
+  const value = overlays.length ? apply(data, merge(overlays), store.typenames, shapes, used) : data;
   if (memo && memo.key === key && equal(memo.used, used)) {
     memo.version = store.version;
     return memo.value;
@@ -495,6 +523,7 @@ function deactivate(store: Store): void {
   store.stop?.();
   store.stop = undefined;
   store.keys = new Map();
+  store.shapes = new Map();
   store.reexecuting.clear();
 }
 
@@ -607,9 +636,9 @@ function reexecute(store: Store, key: number): void {
  */
 function agrees(store: Store, overlay: Overlay, key: number, data: unknown): boolean {
   const others = applicable(store, key, overlay);
-  if (!equal(patchWith(store, data, [...others, overlay].sort(bySeq)), patchWith(store, data, others))) return false;
+  if (!equal(patchWith(store, key, data, [...others, overlay].sort(bySeq)), patchWith(store, key, data, others))) return false;
   const confirmed = applicable(store, key, overlay, true);
-  return equal(patchWith(store, data, [...confirmed, overlay].sort(bySeq)), patchWith(store, data, confirmed));
+  return equal(patchWith(store, key, data, [...confirmed, overlay].sort(bySeq)), patchWith(store, key, data, confirmed));
 }
 
 const bySeq = (a: Overlay, b: Overlay) => a.seq - b.seq;

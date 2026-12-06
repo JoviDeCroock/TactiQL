@@ -384,7 +384,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             loading: (key) => site.loading || !!running.get(client)?.has(key),
             changed: () => {
               const good = site.good;
-              if (good && optimism.patch(client, good.key, good.data) !== site.handed) site.update();
+              if (good && optimism.patch(client, good.key, good.data, artifact.nullable) !== site.handed) site.update();
             },
             reexecute: () => {
               const request = site.request;
@@ -419,7 +419,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         data = result.data;
       }
       site.good = { key, data };
-      const patched = optimism.patch(client, key, data);
+      const patched = optimism.patch(client, key, data, artifact.nullable);
       site.handed = patched;
       const value = handOut(patched, artifact, variables);
       remember(value, patched, site, request);

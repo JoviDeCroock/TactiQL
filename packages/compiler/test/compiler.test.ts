@@ -1171,6 +1171,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
   });
 
+  it('tells the runtime what a query selects under a nullable object an optimistic value can fill in', () => {
+    // Todo.author is nullable, and both Todo and User have an id; fragments are flattened, list levels left out.
+    const { code } = compiler.transform(file('TodoList.tsx'))!;
+    expect(code!.split('\n')[0]!.match(/"nullable":\{.*?\}\}+/g)).toMatchInlineSnapshot(`
+      [
+        ""nullable":{"todos_334311d8.author":{"__typename":0,"name":0}}}",
+      ]
+    `);
+  });
+
   it('reports optimistic values it cannot read or show', () => {
     expect(compiler.transform(file('executors/optimisticErrors.tsx'))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`

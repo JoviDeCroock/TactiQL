@@ -632,6 +632,43 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     expect(todosAfter(server, 2).length).toBeGreaterThan(0);
   });
 
+  it('shows a nested object written over null when it has every key the query selects there, and keeps null otherwise', async () => {
+    const server = createServer();
+    const answer = gate();
+    server.hold = ({ operation }) => (operation === 'AssignMutation' ? answer.promise : undefined);
+    // What the compiler tells the runtime about a query's nullable objects: the keys it selects there.
+    const detail: OperationArtifact = {
+      ...query('AuthorQuery', 'query AuthorQuery { todo(id: "t1") { __typename id author { __typename id name } } }'),
+      nullable: { 'todo.author': { __typename: 0, id: 0, name: 0 } },
+    };
+    const more: OperationArtifact = {
+      ...query('HandleQuery', 'query HandleQuery { todo(id: "t1") { __typename id author { __typename id name handle: name } } }'),
+      nullable: { 'todo.author': { __typename: 0, id: 0, name: 0, handle: 0 } },
+    };
+    const assign: OperationArtifact = {
+      ...mutation('AssignMutation', 'mutation AssignMutation($id: ID!, $author: ID) { assign(id: $id, author: $author) { __typename id author { __typename id name } } }'),
+      optimistic: { keys: { Todo: ['id'] }, fields: { author: { keys: { User: ['id'] } } } },
+    };
+    function Author() {
+      return h('p', null, startQuery(detail).todo!.author?.name ?? 'unassigned');
+    }
+    function Handle() {
+      const author = startQuery(more).todo!.author as { handle: string } | null;
+      return h('p', null, author ? ` @${author.handle}` : ' nobody');
+    }
+    start(server.client(), h(Author, { key: 'author' }), h(Handle, { key: 'handle' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('unassigned nobody'));
+    const done = seen.mutate(assign, 'assign', { id: 't1', author: 'u1' }, { optimistic: { id: 't1', author: { id: 'u1', name: 'optimistic' } } });
+    try {
+      // The second query selects a key the optimistic value does not have: it keeps its null.
+      await until(() => expect(text()).toBe('optimistic nobody'), 200);
+    } finally {
+      answer.release();
+      await done;
+    }
+    await until(() => expect(text()).toBe('confirmed @confirmed'));
+  });
+
   it('keeps every loaded page when the mutation that changed what the next-page callback reads fails', async () => {
     const server = createServer();
     const answer = gate();
