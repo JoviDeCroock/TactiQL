@@ -486,4 +486,81 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     ]);
     expect((await run('pages.ts', 'OffsetFeed', false)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
   });
+
+  it.each([
+    ['At', [], 'todo 1'],
+    ['Spread', [], ['todo 1']],
+    ['Loop', [], ['user 1']],
+    ['Reduce', [], 6],
+    ['ObjectParam', [2], [[['todo 1','todo 2'], ['todo 3']], 'user 0']],
+    ['CapturedGuard', [2, true], [['todo 1','todo 2','todo 3'], 'user 0']],
+    ['CapturedGuard', [2, false], [['todo 1','todo 2','todo 3'], undefined]],
+    ['HookTwoCallers', [], ['todo 1', true]],
+    ['LocallyBoundGuard', [true], ['user 1','user 2','todo 3']],
+    ['LocallyBoundGuard', [false], ['todo 1','todo 2','todo 3']],
+    ['NextGuardOutside', [true], ['1','2','3']],
+    ['NextGuardOutside', [false], ['1','2','3']],
+    ['ComputedReturn', [], ['todo 1','todo 2','user 3']],
+    ['ShadowedGuard', [1], ['todo 1','todo 2','todo 3']],
+    ['ShadowedGuard', [0], [false, true, false]],
+    ['DestructuredShadowedGuard', [1], ['todo 1','todo 2','todo 3']],
+    ['ShadowedHookGuard', [0], [false, true]],
+    ['CaptureViaArgument', [true], [false,true]],
+    ['CapturedFragmentArg', [16], ['avatar-16','avatar-16','avatar-16']],
+    ['ExtractedRest', [], ['todo 3']],
+    ['ParamGuardUnknownName', [2], ['1','2','3']],
+    ['ParamInFragmentArgument', [], ['1','2','3']],
+    ['ConditionalDefault', [2], ['todo 1','todo 2','todo 3']],
+    ['StructuredSpread', [], ['todo 1','todo 2','todo 3']],
+    ['ParamInPageFragment', [], ['avatar-5','avatar-7']],
+  ] as const)('review: %s(%j)', async (fn, args, expected) => {
+    expect((await run(`pages-review-${fn}.ts`, fn, ...args)).value).toEqual(expected);
+  });
+  it('binds the second function\'s page parameter, and values computed from it, to page variables', async () => {
+    const [document] = Object.values(documents('pages-review-ParamInFragmentArgument.ts'));
+    expect(document).toContain('author @include(if: $include)');
+    expect(document).toContain('avatar(size: $size)');
+    const { value, sent } = await run('pages-review-ParamInFragmentArgument.ts', 'ParamInFragmentArgument');
+    expect(value).toEqual(['1', '2', '3']);
+    expect(sent.map(({ variables }) => variables)).toEqual([
+      { offset: 0, include: true, size: 5 },
+      { offset: 2, include: false, size: 0 },
+    ]);
+  });
+
+  it('keeps a value of the component named like the page parameter apart from it', async () => {
+    for (const name of ['ShadowedGuard', 'DestructuredShadowedGuard']) {
+      const [document] = Object.values(documents(`pages-review-${name}.ts`));
+      expect([name, document]).toEqual([name, expect.stringContaining('text @include(if: $include)')]);
+      const { sent } = await run(`pages-review-${name}.ts`, name, 1);
+      expect(sent.map(({ variables }) => variables)).toEqual([
+        { offset: 0, include: true, include_2: false },
+        { offset: 2, include: true, include_2: false },
+      ]);
+    }
+  });
+
+  it.each([
+    ['pagesArrayMethods.ts', {
+      Slice: ['todo 3'], Filter: ['todo 1', 'todo 2'], At: ['todo 3'], ToReversed: ['todo 3', 'todo 1', 'todo 2'],
+      Concat: ['todo 1', 'todo 2', 'todo 3', 'todo 1', 'todo 2', 'todo 3'], SpreadArray: ['todo 1', 'todo 2', 'todo 3'],
+      ForOf: ['todo 1', 'todo 2', 'todo 3'], ReduceSpread: ['todo 1', 'todo 2', 'todo 3'], ReduceConcat: ['todo 1', 'todo 2', 'todo 3'],
+      Find: 'todo 3', Entries: ['todo 1', 'todo 3'],
+    }],
+    ['pagesArrayMethodsStructured.ts', {
+      Slice: ['todo 1', 'todo 2', 'todo 3'], Filter: ['todo 1', 'todo 2', 'todo 3'], At: ['todo 1', 'todo 2'],
+      ToReversed: ['todo 3', 'todo 1', 'todo 2'], Concat: ['todo 1', 'todo 2', 'todo 3', 'todo 1', 'todo 2', 'todo 3'],
+      SpreadArray: ['todo 1', 'todo 2', 'todo 3'], ForOf: ['todo 1', 'todo 2', 'todo 3'], Find: 'todo 1',
+    }],
+  ] as const)('follows feed.pages through array methods that keep its pages (%s)', async (name, expected) => {
+    // With the development guard on, a field the reads need and the document lacks throws.
+    expect(compile(name).diagnostics).toEqual([]);
+    const values: Record<string, unknown> = {};
+    for (const fn of Object.keys(expected)) values[fn] = (await run(name, fn)).value;
+    expect(values).toEqual(expected);
+  });
+
+  it.each(['StructuredRest', 'StructuredReduce'])('diagnoses untraced fields in %s', (name) => {
+    expect(compile(`pages-review-${name}.ts`).diagnostics.map(({ code }) => code)).toEqual(['NOGQL1001']);
+  });
 });

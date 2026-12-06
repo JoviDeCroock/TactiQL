@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useClient, useQuery } from 'urql';
 import { createBindings } from './bindings.ts';
 
@@ -30,5 +30,7 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   useClient,
   useState,
   useEffect,
+  // Layout effects never run on the server, where React 18 warns about them.
+  useLayoutEffect: typeof document === 'undefined' ? useEffect : useLayoutEffect,
   isRendering,
 });

@@ -233,7 +233,7 @@ Both functions inline: the page from its query and the page parameter (its defau
 first page's), then the next parameter or `undefined`. Offsets: `(query, offset = 0) => ...`,
 `(page, offset) => (page.length === 10 ? offset + 10 : undefined)`. The first page suspends;
 `loadMore()` sets `loading`, then `error`, keeping `pages`. Pages stay current; a mutation
-returning a `Todo` refetches each.
+returning a `Todo` refetches each, and the list changes only once all agree.
 
 ## Costs to know
 

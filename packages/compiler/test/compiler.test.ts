@@ -2397,11 +2397,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const code = body('pages/Feed.tsx');
     const calls = code.split('\n').filter((line) => line.includes('startPages($nogql'));
     expect(calls.join('\n')).toMatchInlineSnapshot(`
-      "  const feed = startPages($nogql_Feed_feedPagesQuery, (after: string | null = null) => [{ after: after, status: status }, after], (query, after: string | null = null) => query.todoPages_4c2f651e,
-        const feed = startPages($nogql_Feed_Offsets_feedPagesQuery, (offset = 0) => [{ offset: offset }, offset], (query, offset = 0) => query.todos_dcffc55c,
-        const open = startPages($nogql_Feed_Board_openPagesQuery, (after: string | null = null) => [{ first: size, after: after, include: !!(after === null) }, after], (query, after: string | null = null) => ({
-        const done = startPages($nogql_Feed_Board_donePagesQuery, ($nogql_param: { after: string | null; first: number } = { after: null, first: size }) => { const { after, first } = $nogql_param; return [{ first: first, after: after }, $nogql_param]; }, (query, { after, first }: { after: string | null; first: number } = { after: null, first: size }) =>
-        const feed = startPages($nogql_Feed_Discussed_feedPagesQuery, (offset = 0) => [{ offset: offset, first: first }, offset], (query, offset = 0) => query.todos_92e396f8,"
+      "  const feed = startPages($nogql_Feed_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param, status: status }, $nogql_param], (query, after: string | null = null) => query.todoPages_4c2f651e,
+        const feed = startPages($nogql_Feed_Offsets_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param }, $nogql_param], (query, offset = 0) => query.todos_dcffc55c,
+        const open = startPages($nogql_Feed_Board_openPagesQuery, ($nogql_param: string | null = null) => [{ first: size, after: $nogql_param, include: !!($nogql_param === null) }, $nogql_param], (query, after: string | null = null) => ({
+        const done = startPages($nogql_Feed_Board_donePagesQuery, ($nogql_param: { after: string | null; first: number } = { after: null, first: size }) => { const { after: $nogql_p_after, first: $nogql_p_first } = $nogql_param; return [{ first: $nogql_p_first, after: $nogql_p_after }, $nogql_param]; }, (query, { after, first }: { after: string | null; first: number } = { after: null, first: size }) =>
+        const feed = startPages($nogql_Feed_Discussed_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param, first: first }, $nogql_param], (query, offset = 0) => query.todos_92e396f8,"
     `);
   });
 

@@ -475,6 +475,8 @@ const RENDER_HOOKS = new Set(['useMemo', 'useCallback', 'useDeferredValue']);
 
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
 const REPORTED = 'reported';
+/** The page parameter in the function compiled code passes to compute a page's variables. */
+const PAGE_PARAM = '$nogql_param';
 
 /** What a value that is still being resolved contributes to itself: nothing. */
 const CYCLE: Value = Object.freeze({ targets: EMPTY.targets });
@@ -673,6 +675,8 @@ export class ModuleAnalysis {
   /** Variables of mutation/subscription arguments, evaluated where they are written. */
   private inPlace = new Map<VariableDef, Ast.Node>();
   private hoistable = new Map<string, boolean>();
+  /** `startPages()` calls whose second function's destructured page parameter a variable reads (see `pageParamText`). */
+  private nextBound = new Set<PagesMeta>();
   private aliasEdits = new Map<string, Edit>();
   private reported = new Set<string>();
   private functions: FnNode[] = [];
@@ -2283,8 +2287,12 @@ export class ModuleAnalysis {
         if (binding && name && this.writesOf(name).length) return false;
         // In a page function, the page parameter is known for each page; its locals are not.
         if (meta.pages && within(declaration, meta.pages.page)) return !!meta.pages.param && within(declaration, meta.pages.param);
-        // The variables are computed in a function of the page parameter, where its names shadow others.
-        if (meta.pages?.param && this.namesBoundBy(meta.pages.param.name).has((node as Ast.Identifier).text)) return false;
+        // In the second function, so is its parameter: the parameter of the page it reads,
+        // with the default applied (a default of its own is not evaluated there).
+        if (meta.pages && within(declaration, meta.pages.next)) {
+          const own = meta.pages.next.parameters[1];
+          return !!meta.pages.param && !!own && within(declaration, own.name) && !this.hasDefaults(own);
+        }
         if (meta.boundary && !within(declaration, meta.boundary)) return true;
         if (!meta.boundary && (declaration.kind === k.FunctionDeclaration || declaration.kind === k.ClassDeclaration)) return true;
         return declaration.end <= meta.callStart;
@@ -2336,21 +2344,72 @@ export class ModuleAnalysis {
     return false;
   }
 
-  /** The names a parameter or binding pattern declares. */
-  private namesBoundBy(name: Ast.Node): Set<string> {
+  /** Whether a parameter has a default value, its own or one inside its destructuring. */
+  private hasDefaults(parameter: Ast.ParameterDeclaration): boolean {
     const k = this.kind;
-    const out = new Set<string>();
-    const visit = (node: Ast.Node) => {
-      if (node.kind === k.Identifier) out.add((node as Ast.Identifier).text);
-      else if (node.kind === k.ObjectBindingPattern || node.kind === k.ArrayBindingPattern) {
-        for (const element of (node as Ast.ObjectBindingPattern).elements) {
-          const name = element.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
-          if (name) visit(name);
-        }
-      }
+    if (parameter.initializer) return true;
+    const visit = (node: Ast.Node): boolean => {
+      if (node.kind !== k.ObjectBindingPattern && node.kind !== k.ArrayBindingPattern) return false;
+      return (node as Ast.ObjectBindingPattern).elements.some((element) =>
+        element.kind === k.BindingElement && (!!(element as Ast.BindingElement).initializer || visit((element as Ast.BindingElement).name!)));
     };
-    visit(name);
-    return out;
+    return visit(parameter.name);
+  }
+
+  /**
+   * What a name bound by a page parameter is called in the function computing a page's
+   * variables (see `queryEdit`): it takes the parameter as `$nogql_param`, so that
+   * a value of the component with the same name is not shadowed there. The second
+   * function's parameter is the same value. Undefined for any other name.
+   */
+  private pageParamText(identifier: Ast.Node): string | undefined {
+    const k = this.kind;
+    const declaration = this.declarationOf(identifier);
+    if (!declaration || (declaration.kind !== k.Parameter && declaration.kind !== k.BindingElement)) return undefined;
+    let parameter: Ast.Node | undefined = declaration;
+    while (parameter && parameter.kind !== k.Parameter) parameter = parameter.parent;
+    const pages = parameter?.parent && this.pagesOf(parameter.parent);
+    if (!pages?.meta.param) return undefined;
+    const own = pages.role === 0 ? pages.meta.param : pages.meta.next.parameters[1];
+    if (!own || !same(own, parameter)) return undefined;
+    if (own.name.kind === k.Identifier) return PAGE_PARAM;
+    if (pages.role === 1) this.nextBound.add(pages.meta);
+    return `${pages.role === 0 ? '$nogql_p_' : '$nogql_n_'}${(identifier as Ast.Identifier).text}`;
+  }
+
+  /** Edits that rename the names a page parameter binds within a range (see `pageParamText`). */
+  private pageParamEdits(root: Ast.Node): Edit[] {
+    const k = this.kind;
+    const edits: Edit[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Identifier) {
+        const parent = node.parent;
+        // Property names are not references: `p.offset`, `{ offset: 1 }`, `{ offset: x } = ...`.
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) return;
+        if (parent?.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).name, node)) return;
+        if (parent?.kind === k.BindingElement && (parent as Ast.BindingElement).propertyName && same((parent as Ast.BindingElement).propertyName!, node)) return;
+        const renamed = this.pageParamText(node);
+        if (renamed === undefined) return;
+        const start = node.getStart(this.sourceFile);
+        const text = (node as Ast.Identifier).text;
+        // `{ offset }` keeps its key: `{ offset: $nogql_param }`.
+        const shorthand = parent && !same(node, root) && (parent.kind === k.ShorthandPropertyAssignment ||
+          (parent.kind === k.BindingElement && !(parent as Ast.BindingElement).propertyName &&
+            !(parent as Ast.BindingElement).dotDotDotToken && parent.parent?.kind === k.ObjectBindingPattern));
+        edits.push({ start, end: node.end, text: shorthand ? `${text}: ${renamed}` : renamed });
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(root);
+    return edits;
+  }
+
+  /** Source text of an expression evaluated where a page's variables are computed. */
+  private hoistText(expression: Ast.Node): string {
+    const edits = this.pageParamEdits(expression);
+    if (!edits.length) return this.text(expression);
+    return this.textWithEdits(expression.getStart(this.sourceFile), expression.end, edits);
   }
 
   /** A function literal passed to an array method (`todos.map(...)`), which runs it right away. */
@@ -2454,7 +2513,7 @@ export class ModuleAnalysis {
 
     let child = access;
     let node = access.parent;
-    for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page); child = node, node = node.parent) {
+    for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page) && !same(node, meta.pages?.next); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node) && !throughFunctions) return undefined;
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
@@ -2822,7 +2881,7 @@ export class ModuleAnalysis {
     const text = this.text(expression);
     if (this.isInPlace(expression, operation)) return { text, guarded: false };
     const otherwise = this.throwsOtherwise(expression);
-    if (!otherwise && !this.mayThrow(expression)) return { text, guarded: this.mayBeNullish(this.skipOuter(expression)) };
+    if (!otherwise && !this.mayThrow(expression)) return { text: this.hoistText(expression), guarded: this.mayBeNullish(this.skipOuter(expression)) };
     const where = operation.operation === 'query' ? `query starts (${START_QUERY}() runs)` : `${operation.operation} is sent`;
     // What narrows the value in the source (an early exit, a `switch`, a type guard) has
     // not run yet where it is computed: optional chaining keeps it from throwing there.
@@ -2850,7 +2909,7 @@ export class ModuleAnalysis {
       }
       return undefined;
     }
-    if (!guards.hoisted.length) return { text: safe, guarded: !otherwise || safe !== text || this.mayBeNullish(this.skipOuter(expression)) };
+    if (!guards.hoisted.length) return { text: safe, guarded: !otherwise || safe !== this.hoistText(expression) || this.mayBeNullish(this.skipOuter(expression)) };
     // References the guards test before the value is computed are not nullish there.
     const known = new Set<string>();
     for (const { expression: guard, positive, nullish } of guards.hoisted) {
@@ -4058,8 +4117,9 @@ export class ModuleAnalysis {
   private isTimely(site: Ast.Node, root: RootIR): boolean {
     const boundary = root.kind === 'operation' ? this.operationMeta.get(root)?.boundary : this.fragmentFns.get(root);
     if (boundary && !within(site, boundary)) return false;
-    const page = root.kind === 'operation' ? this.operationMeta.get(root)?.pages?.page : undefined;
-    for (let node = site.parent; node && !same(node, boundary) && !same(node, page); node = node.parent) {
+    // The functions of `startPages()` run once per page, with what the page was requested with.
+    const pages = root.kind === 'operation' ? this.operationMeta.get(root)?.pages : undefined;
+    for (let node = site.parent; node && !same(node, boundary) && !same(node, pages?.page) && !same(node, pages?.next); node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return false;
     }
     return true;
@@ -4110,7 +4170,7 @@ export class ModuleAnalysis {
     };
     let child = site;
     let node = site.parent;
-    for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page); child = node, node = node.parent) {
+    for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page) && !same(node, meta.pages?.next); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true, unmodeled: true };
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
@@ -4232,7 +4292,7 @@ export class ModuleAnalysis {
     };
     visit(expression);
     if (throws) return undefined;
-    return this.textWithEdits(expression.getStart(this.sourceFile), expression.end, edits);
+    return this.textWithEdits(expression.getStart(this.sourceFile), expression.end, [...edits, ...this.pageParamEdits(expression)]);
   }
 
   /** References an expression being truthy proves present: `a` and `a.b` in `a && a.b`. */
@@ -4315,12 +4375,13 @@ export class ModuleAnalysis {
       }
       const expr = otherwise && context?.when ? `${context.when} ? ${/^[\w$.?]+$/.test(total) ? total : `(${total})`} : undefined` : total;
       const text = this.text(node);
+      const plain = this.hoistText(node);
       const hint = /^[\w$.]+$/.test(text) ? text.split('.').pop() : undefined;
       let when = context?.when;
       // A value that may be missing where the query starts although no guard on the way
       // says so was narrowed by something else (an early exit): it is only used where
       // it is there.
-      if (when === undefined && !context?.unsure && (expr !== text || this.mayBeNullish(node))) {
+      if (when === undefined && !context?.unsure && (expr !== plain || this.mayBeNullish(node))) {
         when = `${/^[\w$.?]+$/.test(expr) ? expr : `(${expr})`} != null`;
       }
       return { kind: 'hoist', expr, hint, timely, when, unsure: context?.unsure ?? false };
@@ -7896,13 +7957,25 @@ export class ModuleAnalysis {
     if (!next) return { start: operation.argsStart, end: operation.end, text: `(${binding}${object ? `, ${object}` : ''})` };
     let text = object ?? 'undefined';
     if (meta.pages) {
+      // The page parameter is `$nogql_param` here, and the names it binds are renamed
+      // (see `pageParamText`), so the values the component captures keep their names.
       const param = meta.pages.param;
       const entries = object ?? '{}';
+      const bindings: string[] = [];
+      const bind = (parameter: Ast.ParameterDeclaration) => {
+        const pattern = parameter.name;
+        const renamed = this.textWithEdits(pattern.getStart(this.sourceFile), pattern.end, this.pageParamEdits(pattern));
+        bindings.push(`const ${renamed} = ${PAGE_PARAM};`);
+      };
+      if (param && param.name.kind !== this.kind.Identifier) bind(param);
+      const nextParam = meta.pages.next.parameters[1];
+      if (nextParam && this.nextBound.has(meta.pages)) bind(nextParam);
       if (!param) text = `() => [${entries}, undefined]`;
-      else if (param.name.kind === this.kind.Identifier) text = `(${this.text(param)}) => [${entries}, ${this.text(param.name)}]`;
       else {
-        const rest = this.sourceFile.text.slice(param.name.end, param.end);
-        text = `($nogql_param${rest}) => { const ${this.text(param.name)} = $nogql_param; return [${entries}, $nogql_param]; }`;
+        const head = `${PAGE_PARAM}${this.sourceFile.text.slice(param.name.end, param.end)}`;
+        text = bindings.length
+          ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${PAGE_PARAM}]; }`
+          : `(${head}) => [${entries}, ${PAGE_PARAM}]`;
       }
     }
     return { start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` };

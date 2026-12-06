@@ -549,15 +549,22 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   the old render's data.
 - When it fails, the promise rejects with urql's `CombinedError` and the last good data
   stays. Only a query's first load throws to an error boundary.
-- Every mounted component that started the query refetches its current request (its
-  current variables). Call it from an event handler or an effect; while rendering it
-  throws in development.
+- A result with errors is a failure, also when it has partial data (a field's resolver
+  threw): it never replaces data already on screen, whether it answers a refetch, new data
+  after a mutation, or a page. A first load with partial data shows it as urql hands it
+  out (the failed fields are `null`) and does not throw; a first load without data throws.
+- Every mounted component that started the query refetches the request it has on screen
+  (its committed variables: a render React has not committed yet, like a pending
+  transition, does not count). Call it from an event handler or an effect; while
+  rendering it throws in development.
 - You rarely need it after a mutation: lists that can contain what the mutation returns
   refetch by themselves ([the cache](#the-cache)).
 
 `startQuery({ requestPolicy })` picks urql's request policy for the query:
 `'cache-first'` (the default), `'cache-and-network'` or `'network-only'`. It is the only
-option; it is passed through as written.
+option; it is passed through as written. With `'network-only'` and `'cache-and-network'`
+a component's first mount sends the query twice: urql's Suspense mode subscribes once to
+suspend and again when the component mounts, and both go to the network.
 
 ## Pagination
 
@@ -623,7 +630,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_dcffc55c: todos(limit: 10
   (NOGQL1004); conditions on them become `@include`.
 - The second function gets a page and its parameter and returns the next page's
   parameter, or `undefined` when there is none. What it reads from the page is selected;
-  keep it free of effects. Both functions are written inline (NOGQL1060) and start no
+  keep it free of effects. Its parameter is the page's own parameter, so a fragment
+  argument or a condition computed from it is a page variable too. Both functions are written inline (NOGQL1060) and start no
   other operation (NOGQL1061). The page parameter is a cursor, an offset or an id, never
   schema data (NOGQL1065).
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
@@ -632,16 +640,27 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_dcffc55c: todos(limit: 10
 - The first page suspends, and its errors go to an error boundary. `loadMore()` does
   not suspend: it sets `loading`, then `error` when the page fails (the pages stay; call
   it again to retry), and resolves when the page is in or failed; it never rejects.
-  Calls while a page loads share it.
+  Calls while a page loads share it. A page with partial data (a field failed) is a page
+  that failed.
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
   says there is no more drops the pages after it. A list never has an item twice.
+- No page is shown from a request sent before the request of a page ahead of it: such a
+  page may predate an insertion or removal that moved items across its boundary, so it is
+  requested again first. Pages refreshed together (by the cache, after a mutation) are
+  shown together. A page loaded with `loadMore()` while the list is being refetched is
+  requested again against the refetched pages before it is shown.
+- When a page fails to refresh, the whole list on screen stays as it was until the page
+  is in: `error` is set (during `refetch(feed)` its promise rejects instead), and
+  `loadMore()` or another `refetch(feed)` asks for the page again.
 - When a captured value changes (`query.todoPages({ first, after, status })` with a new
-  `status`), the list starts over from the first page, which suspends.
-- `refetch(feed)` loads the pages again from the first, up to as many as are loaded
-  (fewer when the list got shorter), and shows the new list once all are in. When it
-  fails it rejects; pages already refetched may show their new data.
+  `status`), the list starts over from the first page, which suspends. The second function
+  runs with each render's values: when what it says about the loaded pages changes (a
+  lower cap), the list is cut or reloaded from the first page whose parameter differs.
+- `refetch(feed)` loads the pages again from the first, one after the other, up to as many
+  as are loaded (fewer when the list got shorter), and shows the new list once all are in.
+  Calls while one runs share it. When it fails it rejects, and the list stays as it was.
 - Costs: one request per page, and with urql's document cache a mutation that returns a
   type the pages contain refetches every loaded page.
 - To preload the first page outside a component, pass its artifact to `fetchQuery()` with
