@@ -59,3 +59,9 @@ export function EnclosingDefault(props: { options?: { show: boolean } }) {
   const todo = startQuery().todo({ id: '1' });
   return todo && [Enclosing(todo), <Aliased todo={todo} />, Nested(todo, {}), Enclosing(todo, props.options)];
 }
+
+// The same fragment directly and through a component passing its prop on.
+export function GuardBoth(props: { show?: boolean | null }) {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && [<Shown todo={todo} show={props.show} />, <Forward todo={todo} show={props.show} />];
+}

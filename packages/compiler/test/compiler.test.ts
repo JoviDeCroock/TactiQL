@@ -636,7 +636,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
    * sends for `props` (as JSON, so `undefined` is left out) and returns the data of
    * `todo(id: "1")`, which both documents must agree on.
    */
-  const executeTodo = (operation: LinkedOperation, props: Record<string, unknown> | undefined) => {
+  const executeTodo = (operation: LinkedOperation, props: Record<string, unknown> | undefined, widened = false) => {
     const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     const todo = {
       id: '1',
@@ -655,9 +655,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ].map((document) => executeSync({ schema, document, rootValue: { todo: () => todo }, variableValues }));
     for (const result of results) expect(result.errors).toBeUndefined();
     const [inline, persisted] = results.map((result) => JSON.parse(JSON.stringify(result.data)));
-    expect(persisted).toEqual(inline);
-    return Object.values(inline as Record<string, Record<string, unknown>>)[0]!;
+    if (!widened) expect(persisted).toEqual(inline);
+    return Object.values((widened ? persisted : inline) as Record<string, Record<string, unknown>>)[0]!;
   };
+  /** The data of the native document, which may fetch more where guards widened. */
+  const executeTodoNative = (operation: LinkedOperation, props: Record<string, unknown> | undefined) =>
+    executeTodo(operation, props, true);
 
   it('lets undefined take the receiving default before a guard is tested', () => {
     for (const name of ['argDefaults_GuardDefaultQuery', 'argDefaults_GuardForwardQuery']) {
@@ -734,6 +737,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const [unsure] = bindingErrors().filter((each) => each.line === 37);
     expect(`${unsure?.column} ${unsure?.code}`).toBe('40 NOGQL1012');
     expect(unsure!.message).toContain('only runs behind a condition the query cannot evaluate when it starts');
+  });
+
+  it('compares fragment arguments where fragments meet, through wrappers too', () => {
+    // Values: an error at the second wrapper, naming the first.
+    const [wrapped] = bindingErrors().filter((each) => each.line === 50);
+    expect(`${wrapped?.column} ${wrapped?.code}`).toBe('51 NOGQL2005');
+    expect(wrapped!.message).toContain(
+      'The same object gets comments(first: 1) through argBindingErrors_One_todo (argBindingErrors.tsx:50:30) and comments(first: 2) through argBindingErrors_Two_todo',
+    );
+    // Guards: the native document widens them wherever they meet, so it stays valid.
+    const wrappers = operation('argBindings.tsx', 'argBindings_GuardWrappersQuery', 'native');
+    expect(wrappers.persistedDocument.match(/\.\.\.argBindings_Flag_todo\(on: true\)/g)).toHaveLength(2);
+    expect(wrappers.document).toContain('text\n');
+    const both = operation('argDefaults.tsx', 'argDefaults_GuardBothQuery', 'native');
+    expect(both.persistedDocument.match(/\.\.\.argDefaults_Shown_todo\(show: true\)/g)).toHaveLength(2);
+    expect(executeTodoNative(both, { show: false }).text).toBe('todo 1');
   });
 
   it('picks up edited files', () => {
@@ -952,13 +971,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argBindingErrors_MutatedQuery',
       'argBindingErrors_ReassignedQuery',
       'argBindingErrors_UnsureQuery',
+      'argBindingErrors_WrappedQuery',
       'argBindings_ComputedKeysQuery',
       'argBindings_DottedKeysQuery',
+      'argBindings_GuardWrappersQuery',
       'argBindings_HashClashQuery',
       'argBindings_OptionalQuery',
       'argBindings_ReadOrderQuery',
       'argBindings_ReassignedQuery',
       'argDefaults_EnclosingDefaultQuery',
+      'argDefaults_GuardBothQuery',
       'argDefaults_GuardDefaultQuery',
       'argDefaults_GuardForwardQuery',
       'argDefaults_ValueDefaultQuery',
@@ -987,7 +1009,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([37, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([40, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

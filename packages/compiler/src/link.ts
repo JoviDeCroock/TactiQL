@@ -18,6 +18,7 @@ import {
   isInputObjectType,
   isListType,
   isNonNullType,
+  isObjectType,
   parse,
   parseType,
   typeFromAST,
@@ -36,6 +37,7 @@ import {
   type Argument,
   type ArgSlot,
   type ArgValue,
+  type FieldNode,
   type FragmentArgument,
   type FragmentIR,
   type JsLiteral,
@@ -48,7 +50,7 @@ import {
   type VariableDef,
 } from './ir.ts';
 import { literalToValue, truthy } from './literal.ts';
-import { printFragment, printOperation, printValue } from './print.ts';
+import { printArguments, printFragment, printOperation, printValue } from './print.ts';
 
 export type FragmentArgumentsMode = 'inline' | 'native';
 
@@ -104,6 +106,79 @@ const bySite = (set: SelectionSet): SpreadNode[] =>
 /** Map key a linked spread prints under; sorting by it sorts by the printed line. */
 const spreadKey = (spread: SpreadNode): string =>
   spread.name + (spread.include === undefined ? '' : ` @include(if: $${spread.include})`);
+
+/** A field that ends up in a response object, and the spread of the set it came through. */
+interface ReachedField {
+  readonly field: FieldNode;
+  /** The type the field is selected on. */
+  readonly parent: string;
+  readonly via: SpreadNode | undefined;
+}
+
+/** What a selection set puts into its response object, through fragments too. */
+interface Flat {
+  readonly fields: Map<string, ReachedField[]>;
+  /** Every fragment spread applying to the object, with the spread of the set it came through. */
+  readonly spreads: { node: SpreadNode; via: SpreadNode | undefined }[];
+}
+
+/** Everything that ends up in one response object. */
+type ResponseObject = Flat;
+
+function flatten(set: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>, memo: Map<SelectionSet, Flat>): Flat {
+  const known = memo.get(set);
+  if (known) return known;
+  const flat: Flat = { fields: new Map(), spreads: [] };
+  memo.set(set, flat);
+  const add = (key: string, reached: ReachedField) => {
+    const list = flat.fields.get(key);
+    if (list) list.push(reached);
+    else flat.fields.set(key, [reached]);
+  };
+  for (const [key, field] of set.fields) add(key, { field, parent: set.type, via: undefined });
+  for (const inline of set.inline.values()) {
+    const inner = flatten(inline, fragments, memo);
+    for (const [key, list] of inner.fields) for (const reached of list) add(key, reached);
+    flat.spreads.push(...inner.spreads);
+  }
+  for (const node of set.spreads.values()) {
+    flat.spreads.push({ node, via: undefined });
+    const fragment = fragments.get(node.name);
+    if (!fragment) continue;
+    const inner = flatten(fragment.set, fragments, memo);
+    for (const [key, list] of inner.fields) for (const reached of list) add(key, { ...reached, via: node });
+    for (const spread of inner.spreads) flat.spreads.push({ node: spread.node, via: node });
+  }
+  return flat;
+}
+
+/**
+ * Visits the response objects selection sets build together, from the outside in:
+ * fields with one response key merge into one object, whichever fragment they come
+ * from. `via` is the spread of the outermost sets everything came through.
+ */
+function visitObjects(
+  groups: readonly { set: SelectionSet; via: SpreadNode | undefined }[],
+  fragments: ReadonlyMap<string, FragmentIR>,
+  memo: Map<SelectionSet, Flat>,
+  visit: (object: ResponseObject) => void,
+): void {
+  const object: ResponseObject = { fields: new Map(), spreads: [] };
+  for (const { set, via } of groups) {
+    const flat = flatten(set, fragments, memo);
+    for (const [key, list] of flat.fields) {
+      const merged = object.fields.get(key) ?? [];
+      for (const reached of list) merged.push({ ...reached, via: via ?? reached.via });
+      object.fields.set(key, merged);
+    }
+    for (const spread of flat.spreads) object.spreads.push({ node: spread.node, via: via ?? spread.via });
+  }
+  visit(object);
+  for (const list of object.fields.values()) {
+    const children = list.flatMap(({ field, via }) => (field.set ? [{ set: field.set, via }] : []));
+    if (children.length) visitObjects(children, fragments, memo, visit);
+  }
+}
 
 /** A fragment specialized for one set of argument values, and the spreads that use it. */
 interface Specialization {
@@ -391,6 +466,10 @@ class OperationLink {
   private readonly fragments = new Map<string, FragmentIR>();
   private readonly inlineFragments = new Map<string, FragmentIR>();
   private readonly specializations = new Map<string, Specialization>();
+  /** The fragment each specialization was made from, by the specialization's name. */
+  private readonly specializedFrom = new Map<string, string>();
+  /** The root whose selections each spread (of either document) was written in. */
+  private readonly spreadRoots = new Map<SpreadNode, RootIR>();
   private readonly nativeFragments = new Map<string, FragmentIR>();
   private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
 
@@ -406,7 +485,12 @@ class OperationLink {
     const operation = this.operation;
     const inlineSet = this.inline(operation.set, operation, undefined, []);
     this.nameSpecializations();
-    const nativeSet = this.mode === 'native' ? this.native(operation.set, operation, []) : undefined;
+    this.checkMerged(inlineSet);
+    let nativeSet: SelectionSet | undefined;
+    if (this.mode === 'native') {
+      nativeSet = this.native(operation.set, operation, []);
+      this.widenNative(nativeSet);
+    }
 
     // Folding constant guards can leave a variable unused, which GraphQL rejects.
     const inlineUsed = usedVariables(inlineSet);
@@ -678,6 +762,7 @@ class OperationLink {
         fragment.set = this.inline(child.set, child, childEnv, [...stack, child.name]);
       }
       const node: SpreadNode = { ...spread, name: id, include, bindings: undefined };
+      this.spreadRoots.set(node, root);
       specialization.uses.push({ set: out, node });
       out.spreads.set(spreadKey(node), node);
     }
@@ -713,6 +798,7 @@ class OperationLink {
     const sets = new Set<SelectionSet>();
     for (const [specialization, name] of named) {
       specialization.fragment.name = name;
+      this.specializedFrom.set(name, specialization.child.name);
       this.inlineFragments.set(name, specialization.fragment);
       for (const { set, node } of specialization.uses) {
         node.name = name;
@@ -727,8 +813,58 @@ class OperationLink {
   }
 
   /**
+   * Fields of one response object must agree on their arguments, however they got
+   * there: two wrappers can pass different values to the same child fragment. Each
+   * root's selections are checked, comparing what came through different spreads of
+   * that root (what came through one spread is checked in that fragment).
+   */
+  private checkMerged(inlineSet: SelectionSet): void {
+    const memo = new Map<SelectionSet, Flat>();
+    const roots: [SelectionSet, RootIR][] = [[inlineSet, this.operation]];
+    for (const specialization of this.specializations.values()) roots.push([specialization.fragment.set, specialization.child]);
+    for (const [set, root] of roots) {
+      visitObjects([{ set, via: undefined }], this.inlineFragments, memo, (object) => {
+        for (const list of object.fields.values()) this.checkField(list, root);
+      });
+    }
+  }
+
+  private checkField(list: readonly ReachedField[], root: RootIR): void {
+    const printedArgs = (reached: ReachedField) => printArguments(reached.field.args);
+    const origin = (via: SpreadNode | undefined) => via && this.specializedFrom.get(via.name);
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const [a, b] = [list[i]!, list[j]!];
+        if (a.via === b.via || printedArgs(a) === printedArgs(b) || this.exclusive(a.parent, b.parent)) continue;
+        // Spreads of one fragment side by side are reported by `checkConflict`.
+        if (origin(a.via) !== undefined && origin(a.via) === origin(b.via)) continue;
+        const [first, second] = (a.via?.start ?? -1) <= (b.via?.start ?? -1) ? [a, b] : [b, a];
+        const describe = (reached: ReachedField) =>
+          reached.via
+            ? `through ${origin(reached.via) ?? reached.via.name} (${this.host.position(root.file, reached.via.start)})`
+            : `by ${root.name} itself`;
+        const field = `${first.field.name}${printedArgs(first)}`;
+        const other = `${second.field.name}${printedArgs(second)}`;
+        this.problem(codes.argumentConflict,
+          `The same object gets ${field} ${describe(first)} and ${other} ${describe(second)}: one field cannot be read with ` +
+          'two sets of arguments. Pass the same values, or move one of them to its own query.',
+          second.via && { file: root.file, start: second.via.start, end: second.via.end });
+        return;
+      }
+    }
+  }
+
+  /** Two object types never describe the same object. */
+  private exclusive(a: string, b: string): boolean {
+    if (a === b) return false;
+    const [typeA, typeB] = [this.host.schema.getType(a), this.host.schema.getType(b)];
+    return isObjectType(typeA) && isObjectType(typeB);
+  }
+
+  /**
    * A copy of a selection set for the RFC syntax: spreads carry their arguments and
-   * every fragment is printed once, with its variable definitions.
+   * every fragment is printed once. Which arguments each fragment declares is settled
+   * by `widenNative`, once guards that cannot be passed as they are have widened.
    */
   private native(set: SelectionSet, root: RootIR, stack: readonly string[]): SelectionSet {
     const out = createSelectionSet(set.type);
@@ -737,47 +873,107 @@ class OperationLink {
     }
     for (const [type, inner] of set.inline) out.inline.set(type, this.native(inner, root, stack));
 
-    // GraphQL rejects two spreads of a fragment with different arguments in one
-    // selection set. Value differences are errors already; guards that differ widen.
-    const groups = new Map<string, { child: FragmentIR; bindings: Map<string, ArgValue | undefined>; spreads: SpreadNode[] }>();
     for (const spread of bySite(set)) {
       const child = this.resolve(spread, stack);
       if (!child) continue;
       const bindings = this.bindingsOf(spread, child, root);
-      const group = groups.get(child.name);
-      if (!group) {
-        groups.set(child.name, { child, bindings: new Map(bindings), spreads: [spread] });
-      } else {
-        group.spreads.push(spread);
-        for (const arg of this.linker.argumentsOf(child)) {
-          if (arg.use !== 'value' && printed(group.bindings.get(arg.name)) !== printed(bindings.get(arg.name))) {
-            group.bindings.set(arg.name, TRUE);
-          }
-        }
+      const args: Argument[] = [];
+      for (const arg of this.linker.argumentsOf(child)) {
+        const value = bindings.get(arg.name);
+        if (value) args.push({ name: arg.name, value });
       }
+      const node: SpreadNode = { ...spread, bindings: args };
+      this.spreadRoots.set(node, root);
+      out.spreads.set(`${spreadKey(node)} ${out.spreads.size}`, node);
       if (!this.nativeFragments.has(child.name)) {
         const copy: FragmentIR = { ...child, arguments: [], set: createSelectionSet(child.on) };
         this.nativeFragments.set(child.name, copy);
         copy.set = this.native(child.set, child, [...stack, child.name]);
-        // A guard widened above can leave an argument passed through unused, and
-        // GraphQL rejects unused variables: declare only the ones the body uses.
-        const used = usedVariables(copy.set);
-        copy.arguments = this.linker.argumentsOf(child).filter((arg) => used.has(arg.name));
-      }
-    }
-    for (const { child, bindings, spreads } of groups.values()) {
-      const declared = new Set(this.nativeFragments.get(child.name)!.arguments.map((arg) => arg.name));
-      const args: Argument[] = [];
-      for (const arg of this.linker.argumentsOf(child)) {
-        const value = bindings.get(arg.name);
-        if (value && declared.has(arg.name)) args.push({ name: arg.name, value });
-      }
-      for (const spread of spreads) {
-        const node: SpreadNode = { ...spread, bindings: args };
-        out.spreads.set(spreadKey(node), node);
       }
     }
     return out;
   }
-}
 
+  /**
+   * GraphQL rejects one fragment reaching one object through spreads whose arguments
+   * differ, or read variables of the fragments around them (which it cannot compare),
+   * wherever those spreads are. Guard arguments that do so widen to \`true\` in every
+   * such spread, until none does; values that differ are reported by \`checkMerged\`.
+   * Then each fragment declares the arguments its body still uses, and spreads pass
+   * only those.
+   */
+  private widenNative(nativeSet: SelectionSet): void {
+    const memo = new Map<SelectionSet, Flat>();
+    const local = (node: SpreadNode, value: ArgValue) => {
+      if (this.spreadRoots.get(node)?.kind !== 'fragment') return false;
+      const used = new Set<string>();
+      collectVariables(value, used);
+      return used.size > 0;
+    };
+    for (let changed = true; changed; ) {
+      changed = false;
+      visitObjects([{ set: nativeSet, via: undefined }], this.nativeFragments, memo, (object) => {
+        const byFragment = new Map<string, SpreadNode[]>();
+        for (const { node } of object.spreads) {
+          const list = byFragment.get(node.name) ?? [];
+          if (!list.includes(node)) list.push(node);
+          byFragment.set(node.name, list);
+        }
+        for (const [name, nodes] of byFragment) {
+          if (nodes.length < 2) continue;
+          const child = this.fragments.get(name);
+          if (!child) continue;
+          for (const arg of this.linker.argumentsOf(child)) {
+            if (arg.use === 'value') continue;
+            const values = nodes.map((node) => node.bindings?.find((binding) => binding.name === arg.name)?.value);
+            const texts = new Set(values.map(printed));
+            // The same variable of the same fragment is the same value; of two, it may not be.
+            const scoped = nodes.some((node, index) => values[index] !== undefined && local(node, values[index]!)) &&
+              new Set(nodes.map((node) => this.spreadRoots.get(node))).size > 1;
+            if (texts.size < 2 && !scoped) continue;
+            for (const node of nodes) {
+              const others = (node.bindings ?? []).filter((binding) => binding.name !== arg.name);
+              const current = node.bindings?.find((binding) => binding.name === arg.name);
+              if (current?.value.kind === 'constant' && current.value.text === 'true') continue;
+              node.bindings = [...others, { name: arg.name, value: TRUE }].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+              changed = true;
+            }
+          }
+        }
+      });
+    }
+
+    // A guard widened can leave an argument a fragment passes on unused, and GraphQL
+    // rejects unused variables: declare only what the body uses, until that settles.
+    const sets: SelectionSet[] = [nativeSet, ...[...this.nativeFragments.values()].map((fragment) => fragment.set)];
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const [name, copy] of this.nativeFragments) {
+        const used = usedVariables(copy.set);
+        const declared = this.linker.argumentsOf(this.fragments.get(name)!).filter((arg) => used.has(arg.name));
+        if (declared.length !== copy.arguments.length) changed = true;
+        copy.arguments = declared;
+      }
+      for (const set of sets) {
+        walkSelectionSets(set, (inner) => {
+          for (const node of inner.spreads.values()) {
+            const declared = new Set(this.nativeFragments.get(node.name)?.arguments.map((arg) => arg.name));
+            const kept = (node.bindings ?? []).filter((binding) => declared.has(binding.name));
+            if (kept.length !== node.bindings?.length) {
+              node.bindings = kept;
+              changed = true;
+            }
+          }
+        });
+      }
+    }
+    // Spreads that now print the same are one.
+    for (const set of sets) {
+      walkSelectionSets(set, (inner) => {
+        const nodes = [...inner.spreads.values()];
+        inner.spreads.clear();
+        for (const node of nodes) inner.spreads.set(spreadKey(node) + printArguments(node.bindings ?? []), node);
+      });
+    }
+  }
+}

@@ -72,3 +72,17 @@ export function Optional(props?: { show: boolean; size: number }) {
   const todo = startQuery().todo({ id: '1' });
   return props && todo && [<Flag todo={todo} on={props.show} />, <Sized todo={todo} size={props.size} />];
 }
+
+// One fragment reaches one object through two wrappers with different guards.
+function On({ todo }: { todo: Todo }) {
+  return <Flag todo={todo} on={true} />;
+}
+
+function Off({ todo }: { todo: Todo }) {
+  return <Flag todo={todo} on={false} />;
+}
+
+export function GuardWrappers() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && [<On todo={todo} />, <Off todo={todo} />];
+}
