@@ -579,6 +579,8 @@ const RENDER_HOOKS = new Set(['useMemo', 'useCallback', 'useDeferredValue']);
 
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
 const REPORTED = 'reported';
+/** Argument names that cannot name a variable. */
+const RESERVED = new Set(['break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'let', 'static', 'await']);
 /** The page parameter in the function compiled code passes to compute a page's variables. */
 const PAGE_PARAM = '$nogql_param';
 
@@ -823,6 +825,11 @@ export class ModuleAnalysis {
   private nextBound = new Set<PagesMeta>();
   private aliasEdits = new Map<string, Edit>();
   private checkedReads = new Map<string, CheckedRead>();
+  /**
+   * Reads of fields whose arguments were rejected (NOGQL1002, NOGQL1003): the field is
+   * not selected, and what is read from it would only repeat that error as NOGQL1001.
+   */
+  private rejectedFields = new Set<string>();
   /** Names the transform introduces, made unique in this module (see `binding`). */
   private bindings = new Map<string, string>();
   /** The source with its Unicode escapes decoded, for `binding`; computed once, when first needed. */
@@ -5168,7 +5175,11 @@ export class ModuleAnalysis {
         ` "${this.text(written.reference)}" is changed ${written.write ? `at line ${this.lineOf(written.write)}` : 'through another name'} ` +
         `after that, so the value would be stale where it is read. Compute the final value first, or pass it in as it should be sent.`;
       const pages = this.operationMeta.get(root)!.pages;
+      // A call is never moved to where the query starts, whatever it calls: that is the
+      // reason to give, not what its callee is bound to.
+      const call = root.operation === 'query' ? this.firstCall(expression) : undefined;
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change);
+      else if (call) this.callNotHoisted(expression, call, hint, !!pages);
       else if (pages) {
         const param = pages.param ? `the page parameter ("${this.text(pages.param.name)}"), ` : '';
         this.report('error', codes.notHoistable, expression,
@@ -5360,10 +5371,14 @@ export class ModuleAnalysis {
           if (!call) {
             this.report('error', codes.argsNotCalled, access,
               `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).`, this.callFix(definition, access));
+            this.rejectedFields.add(keyOf(access));
             continue;
           }
           const printed = this.fieldArguments(definition, call, target.root);
-          if (printed === undefined) continue;
+          if (printed === undefined) {
+            this.rejectedFields.add(keyOf(access));
+            continue;
+          }
           args = printed;
         }
         const key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName);
@@ -5623,7 +5638,7 @@ export class ModuleAnalysis {
     if (base.targets.length && (name === '__typename' || this.schema.isFieldName(name))) {
       const typenames = [...new Set(base.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort();
       if (typenames.some((typename) => name === '__typename' || this.schema.field(typename, name)) && !(receiver && this.isListValue(receiver))) {
-        return { targets: this.selectField(base.targets, typenames, name, access) };
+        return this.fieldValue(this.selectField(base.targets, typenames, name, access), access);
       }
     }
     if (base.param) return this.paramMember(base.param, name, access);
@@ -5758,14 +5773,15 @@ export class ModuleAnalysis {
       const base = this.resolve(receiver);
       if (!base.targets.length) {
         this.untraceable(receiver, base.why, access, name, base.lost);
-        return EMPTY;
+        // What is read from data whose error is reported already only repeats it.
+        return base.why === REPORTED ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;
       }
       // A type the targets cannot be (`isUser(todo)` on a Todo): reading it selects nothing.
       if (name !== '__typename' && !base.targets.some((target) =>
         this.schema.possibleTypes(target.set.type).some((typename) => typenames.includes(typename) && this.schema.field(typename, name)))) {
         return this.impossibleRead(base, access, receiver, name, typenames);
       }
-      return { targets: this.selectField(base.targets, typenames, name, access) };
+      return this.fieldValue(this.selectField(base.targets, typenames, name, access), access);
     }
     const base = this.resolve(receiver);
     const member = this.memberOf(base, name, access, receiver);
@@ -6904,6 +6920,42 @@ export class ModuleAnalysis {
     return found;
   }
 
+  /** The first call in an expression, outside the functions written in it. */
+  private firstCall(expression: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found || this.isFnNode(node)) return;
+      if (node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression) {
+        found = node;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** NOGQL1004 for an argument that calls a function: compute it first, then pass the result. */
+  private callNotHoisted(expression: Ast.Node, call: Ast.Node, hint: string, pages: boolean): void {
+    const text = this.text(expression);
+    const callee = this.text((call as Ast.CallExpression).expression ?? (call as Ast.TaggedTemplateExpression).tag);
+    // Named after the argument (a GraphQL name), unless the expression already uses it.
+    const name = /^[A-Za-z_]\w*$/.test(hint) && !new RegExp(`\\b${hint}\\b`).test(text) && !RESERVED.has(hint) ? hint : `${/^[A-Za-z_]\w*$/.test(hint) ? hint : 'value'}Value`;
+    const when = pages ? 'a page is requested' : `${START_QUERY}() runs`;
+    const before = pages ? `${START_PAGES}()` : `${START_QUERY}()`;
+    this.report('error', codes.notHoistable, expression,
+      `"${text}" must be known when ${when}, but it calls ${callee}(), and calls are not moved to where the query starts. ` +
+      `Compute the value before ${before} (const ${name} = ${text};) and pass ${name} instead.`,
+      {
+        help:
+          `Compute the value before the query starts, and pass the result:\n` +
+          `  - const query = ${before};\n  - ... { ${hint}: ${text} } ...\n` +
+          `  + const ${name} = ${text};\n  + const query = ${before};\n  + ... { ${hint}: ${name} } ...\n` +
+          `When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.`,
+      });
+  }
+
   /** The first binding in an expression that is assigned after it is declared, if any. */
   private reassignedBinding(expression: Ast.Node): Ast.Identifier | undefined {
     const k = this.kind;
@@ -7142,9 +7194,14 @@ export class ModuleAnalysis {
     if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
     if (!source.targets.length) {
       this.untraceable(element, source.why, element, name);
-      return EMPTY;
+      return source.why === REPORTED ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;
     }
-    return { targets: this.selectField(source.targets, typenames, name, element) };
+    return this.fieldValue(this.selectField(source.targets, typenames, name, element), element);
+  }
+
+  /** What a field read selects; nothing, already reported, when its arguments were rejected. */
+  private fieldValue(targets: readonly Target[], access: Ast.Node): Value {
+    return !targets.length && this.rejectedFields.has(keyOf(access)) ? { targets, why: REPORTED } : { targets };
   }
 
   private resolveParameter(parameter: Ast.ParameterDeclaration): Value {
@@ -7193,10 +7250,12 @@ export class ModuleAnalysis {
     }
     if (callback && !callback.bound) {
       const typenames = this.carriedAt(parameter);
-      const sources = this.union(callback.sources ?? []).targets;
+      const source = this.union(callback.sources ?? []);
+      const sources = source.targets;
       if (typenames.length) {
         const targets = this.compatible(sources, typenames);
-        return targets.length ? { targets } : EMPTY;
+        // Elements of data whose error is reported already (a rejected field call).
+        return targets.length ? { targets } : source.why === REPORTED ? { targets, why: REPORTED } : EMPTY;
       }
       // An object of data (`renderItem={({ item }) => ...}`): each property reads from
       // the data passed alongside that it can hold.

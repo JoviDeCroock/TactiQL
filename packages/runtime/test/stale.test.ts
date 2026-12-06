@@ -62,7 +62,20 @@ describe('startQuery', () => {
 });
 
 describe('stripped documents', () => {
-  it('says that ids-only artifacts need a production build', () => {
-    expect(() => toDocument({ kind: 'query', name: 'ViewerQuery', id: 'b'.repeat(64) })).toThrow(/only works in\s+production builds/);
+  it('says that ids-only artifacts need NODE_ENV=production, which NODE_ENV it saw, and the fixes', () => {
+    const artifact = { kind: 'query' as const, name: 'ViewerQuery', id: 'b'.repeat(64) };
+    const previous = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'development';
+      expect(() => toDocument(artifact)).toThrow(
+        'nogql: ViewerQuery was compiled without its document (persisted.stripDocuments), which only works where NODE_ENV is ' +
+          '"production", and NODE_ENV is "development" here. Run it with NODE_ENV=production, or build it without stripDocuments ' +
+          "(stripDocuments: 'production' strips production builds only).",
+      );
+      delete process.env.NODE_ENV;
+      expect(() => toDocument({ ...artifact })).toThrow('and NODE_ENV is not set here.');
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
   });
 });

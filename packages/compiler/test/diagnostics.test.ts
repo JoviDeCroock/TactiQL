@@ -70,6 +70,37 @@ describe('diagnostics', () => {
   });
 });
 
+describe('one mistake, one diagnostic', () => {
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+  });
+  afterAll(() => compiler.close());
+
+  it('says a call in an argument is not moved to the query start, without an invalid document after it', () => {
+    const diagnostics = compiler.transform(file('cascade/numberArgument.tsx'))!.diagnostics;
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
+    const [diagnostic] = diagnostics;
+    expect(diagnostic!.message).toBe(
+      '"String(Number(id))" must be known when startQuery() runs, but it calls String(), and calls are not moved to where the query ' +
+        'starts. Compute the value before startQuery() (const idValue = String(Number(id));) and pass idValue instead.',
+    );
+    expect(diagnostic!.message).not.toContain('`let`');
+    expect(diagnostic!.help).toContain('+ const idValue = String(Number(id));\n  + const query = startQuery();');
+    expect(compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
+  });
+
+  it('does not report reads of a field whose arguments were rejected', () => {
+    const diagnostics = compiler.transform(file('cascade/objectArgument.tsx'))!.diagnostics;
+    // `query.todos(args)` read through map() and through destructuring, and `user?.avatar.length`.
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '5:29 NOGQL1003',
+      '11:31 NOGQL1003',
+      '18:10 NOGQL1002',
+    ]);
+  });
+});
+
 describe('README', () => {
   it('lists every documented code in its table of errors', () => {
     const readme = readFileSync(join(root, '..', '..', '..', '..', '..', 'README.md'), 'utf8');

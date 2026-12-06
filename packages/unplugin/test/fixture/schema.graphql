@@ -1,0 +1,15 @@
+type Query {
+  viewer: User
+  todos(limit: Int): [Todo!]!
+}
+
+type User {
+  id: ID!
+  name: String!
+}
+
+type Todo {
+  id: ID!
+  text: String!
+  done: Boolean!
+}

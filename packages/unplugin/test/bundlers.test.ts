@@ -1,0 +1,165 @@
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+import { rolldown } from 'rolldown';
+import { afterAll, describe, expect, it } from 'vitest';
+import nogqlEsbuild from '../src/esbuild.ts';
+import nogqlRolldown from '../src/rolldown.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-unplugin-')));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** A copy of the fixture project: builds generate its schema module and write into it. */
+function project(name: string): string {
+  const root = join(scratch, name);
+  cpSync(join(here, 'fixture'), root, { recursive: true });
+  return root;
+}
+
+/** The operations compiled into a bundle, by the name of their constant. */
+function artifacts(code: string): Record<string, { kind: string; name: string; id: string; document?: string; typenames?: string[] }> {
+  const found: Record<string, never> = {};
+  for (const [, name, json] of code.matchAll(/(?:const|var) (\$nogql_\w+) = (\{[\s\S]*?\});/g)) found[name!] = JSON.parse(json!) as never;
+  return found;
+}
+
+describe('esbuild', () => {
+  it('compiles the project and writes the manifest; strips documents in a production build', async () => {
+    const root = project('esbuild');
+    const build = (production: boolean) => esbuild.build({
+      absWorkingDir: root,
+      entryPoints: ['src/app.ts'],
+      bundle: true,
+      format: 'esm',
+      outdir: 'dist',
+      external: ['@nogql/runtime/*'],
+      ...(production ? { define: { 'process.env.NODE_ENV': '"production"' } } : {}),
+      plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql', persisted: { manifest: 'dist/operations.json', stripDocuments: 'production' } } })],
+      logLevel: 'silent',
+    });
+
+    await build(false);
+    const code = readFileSync(join(root, 'dist', 'app.js'), 'utf8');
+    // `startQuery()` got its operation and variables; the fragment of `describeTodo` is spread.
+    const compiled = artifacts(code);
+    expect(Object.keys(compiled)).toEqual(['$nogql_app_viewerNameQuery', '$nogql_app_todoLinesQuery']);
+    expect(compiled.$nogql_app_todoLinesQuery).toMatchObject({ kind: 'query', id: expect.stringMatching(/^[0-9a-f]{64}$/), typenames: ['Todo'] });
+    expect(compiled.$nogql_app_todoLinesQuery!.document).toMatchInlineSnapshot(`
+      "query app_todoLinesQuery($limit: Int) {
+        todos_10fafee0: todos(limit: $limit) {
+          __typename
+          id
+          ...todo_describeTodo_todo
+        }
+      }
+
+      fragment todo_describeTodo_todo on Todo {
+        __typename
+        id
+        text
+      }
+      "
+    `);
+    expect(code).toContain('startQuery($nogql_app_viewerNameQuery)');
+    expect(code).toContain('startQuery($nogql_app_todoLinesQuery, { limit })');
+    // Field calls read the aliased response key.
+    expect(code).toContain('query.todos_10fafee0.map(');
+    const manifest = JSON.parse(readFileSync(join(root, 'dist', 'operations.json'), 'utf8'));
+    expect(manifest).toEqual({
+      [compiled.$nogql_app_viewerNameQuery!.id]: compiled.$nogql_app_viewerNameQuery!.document,
+      [compiled.$nogql_app_todoLinesQuery!.id]: compiled.$nogql_app_todoLinesQuery!.document,
+    });
+
+    await build(true);
+    const stripped = artifacts(readFileSync(join(root, 'dist', 'app.js'), 'utf8'));
+    expect(stripped.$nogql_app_todoLinesQuery).toEqual({ ...compiled.$nogql_app_todoLinesQuery, document: undefined });
+    expect(Object.values(stripped).some((artifact) => 'document' in artifact)).toBe(false);
+  });
+
+  it('fails the build with the diagnostic, its position and code frame', async () => {
+    const root = project('esbuild-errors');
+    const result = esbuild.build({
+      absWorkingDir: root,
+      entryPoints: ['src/broken.ts'],
+      bundle: true,
+      write: false,
+      external: ['@nogql/runtime/*'],
+      plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql', persisted: { manifest: 'dist/operations.json' } } })],
+      logLevel: 'silent',
+    });
+    const failure = await result.then(() => undefined, (error: esbuild.BuildFailure) => error);
+    expect(failure?.errors).toHaveLength(1);
+    const [error] = failure!.errors;
+    expect(error!.text).toContain('NOGQL1003: Arguments of "todos" must be written as an object literal');
+    expect(error!.text).toContain('5 |   return query.todos(args).map((todo) => todo.text);');
+    expect(error!.location).toMatchObject({ file: 'src/broken.ts', line: 5, column: 21 });
+    // One mistake, one error: the reads of what it returns are not reported again.
+    expect(error!.text).not.toContain('NOGQL1001');
+    expect(existsSync(join(root, 'dist', 'operations.json'))).toBe(false);
+  });
+
+  it('follows changes between rebuilds in watch mode', async () => {
+    const root = project('esbuild-watch');
+    const context = await esbuild.context({
+      absWorkingDir: root,
+      entryPoints: ['src/app.ts'],
+      bundle: true,
+      format: 'esm',
+      outdir: 'dist',
+      external: ['@nogql/runtime/*'],
+      plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql' } })],
+      logLevel: 'silent',
+    });
+    try {
+      await context.rebuild();
+      expect(readFileSync(join(root, 'dist', 'app.js'), 'utf8')).not.toContain('done');
+      // A fragment module changes: the query that spreads it changes with it.
+      writeFileSync(join(root, 'src', 'todo.ts'), readFileSync(join(root, 'src', 'todo.ts'), 'utf8').replace('todo.text', '`${todo.done ? "x" : " "} ${todo.text}`'));
+      await context.rebuild();
+      expect(artifacts(readFileSync(join(root, 'dist', 'app.js'), 'utf8')).$nogql_app_todoLinesQuery!.document)
+        .toContain('fragment todo_describeTodo_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
+    } finally {
+      await context.dispose();
+    }
+  });
+});
+
+describe('rolldown', () => {
+  it('compiles the project and emits the manifest into the output when it is inside it', async () => {
+    const root = project('rolldown');
+    const bundle = await rolldown({
+      cwd: root,
+      input: join(root, 'src', 'app.ts'),
+      external: [/^@nogql\/runtime/],
+      plugins: [nogqlRolldown({ root, config: { schema: 'schema.graphql', persisted: { manifest: 'dist/persisted/operations.json' } } })],
+    });
+    const { output } = await bundle.write({ dir: join(root, 'dist'), format: 'esm' });
+    await bundle.close();
+    const chunk = output.find((file) => file.type === 'chunk')!;
+    expect(Object.keys(artifacts(chunk.code))).toEqual(['$nogql_app_viewerNameQuery', '$nogql_app_todoLinesQuery']);
+    expect(chunk.code).toContain('startQuery($nogql_app_todoLinesQuery, { limit })');
+    const asset = output.find((file) => file.type === 'asset')!;
+    expect(asset.fileName).toBe('persisted/operations.json');
+    expect(Object.keys(JSON.parse(readFileSync(join(root, 'dist', 'persisted', 'operations.json'), 'utf8')))).toHaveLength(2);
+  });
+
+  it('writes a manifest outside the output to its path, and fails on diagnostics', async () => {
+    const root = project('rolldown-outside');
+    const plugins = () => [nogqlRolldown({ root, config: { schema: 'schema.graphql', persisted: { manifest: 'server/operations.json' } } })];
+    const bundle = await rolldown({ cwd: root, input: join(root, 'src', 'app.ts'), external: [/^@nogql\/runtime/], plugins: plugins() });
+    const { output } = await bundle.write({ dir: join(root, 'dist'), format: 'esm' });
+    await bundle.close();
+    expect(output.filter((file) => file.type === 'asset')).toEqual([]);
+    expect(readdirSync(join(root, 'server'))).toEqual(['operations.json']);
+
+    const failure = await rolldown({ cwd: root, input: join(root, 'src', 'broken.ts'), external: [/^@nogql\/runtime/], plugins: plugins() })
+      .then(async (broken) => {
+        await broken.generate({ format: 'esm' });
+      })
+      .then(() => undefined, (error: Error) => error);
+    expect(failure?.message).toContain('NOGQL1003: Arguments of "todos" must be written as an object literal');
+  });
+});

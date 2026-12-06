@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
+import { Kind, parse, type SelectionNode } from 'graphql';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -17,7 +18,7 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
-import type { ResolvedConfig } from './config.ts';
+import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
@@ -77,6 +78,12 @@ export interface TransformOptions {
    * are the same either way. The Vite plugin turns it on in `serve`.
    */
   verify?: boolean;
+  /**
+   * Leave the document text out of the compiled module (only the id ships). Defaults to
+   * `persisted.stripDocuments === true`; build tools decide `'production'` (see
+   * `stripsDocuments` in `build.ts`).
+   */
+  stripDocuments?: boolean;
 }
 
 export interface CheckResult {
@@ -102,6 +109,32 @@ export interface UpdateOptions {
   /** In-memory contents that take precedence over what is on disk. */
   overlay?: Readonly<Record<string, string>>;
 }
+
+/**
+ * The root fields of an operation document, by response key: what tools read the data
+ * by, without parsing the document themselves.
+ */
+export function rootFieldsOf(document: string): { key: string; field: string }[] {
+  const operation = parse(document).definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
+  const fields: { key: string; field: string }[] = [];
+  const visit = (selections: readonly SelectionNode[]) => {
+    for (const selection of selections) {
+      if (selection.kind === Kind.FIELD && selection.name.value !== '__typename') {
+        fields.push({ key: selection.alias?.value ?? selection.name.value, field: selection.name.value });
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        visit(selection.selectionSet.selections);
+      }
+    }
+  };
+  if (operation?.kind === Kind.OPERATION_DEFINITION) visit(operation.selectionSet.selections);
+  return fields;
+}
+
+/** Methods of arrays whose callbacks the analysis follows where they are passed. */
+const ARRAY_METHODS = new Set([
+  'map', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every', 'forEach',
+  'reduce', 'reduceRight', 'sort', 'toSorted',
+]);
 
 /** A problem at a spread site shows up for every operation that includes it: report it once. */
 function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
@@ -156,6 +189,35 @@ export class Compiler implements AnalysisHost {
     this.api = new backend.sync.API({ cwd: config.root });
     this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
     this.bind();
+    this.checkRuntime();
+  }
+
+  /**
+   * The generated module imports the runtime's functions and option types from the
+   * configured `runtime`: a module that lacks one of them is a config error, not a type
+   * error (TS2305) to find in the generated file.
+   */
+  private checkRuntime(): void {
+    const k = this.backend.ast.SyntaxKind;
+    const generated = this.program.getSourceFile(this.config.output)!;
+    const missing = new Set<string>();
+    for (const statement of generated.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      // One that is not installed (yet) is the type checker's TS2307, which says so plainly.
+      const module = this.checker.getSymbolAtLocation(declaration.moduleSpecifier);
+      if (!module) continue;
+      const exported = new Set(this.checker.getExportsOfModule(module).map((symbol) => symbol.name));
+      const bindings = declaration.importClause?.namedBindings;
+      if (!bindings || bindings.kind !== k.NamedImports) continue;
+      for (const element of (bindings as Ast.NamedImports).elements) {
+        const name = (element.propertyName ?? element.name).text;
+        if (!exported.has(name)) missing.add(name);
+      }
+    }
+    if (missing.size) {
+      throw new Error(`nogql: the runtime "${this.config.runtime}" does not export ${[...missing].join(', ')}, which the generated module imports. ${runtimeHelp()}`);
+    }
   }
 
   static async create(config: ResolvedConfig): Promise<Compiler> {
@@ -258,6 +320,14 @@ export class Compiler implements AnalysisHost {
 
   private isProjectSource(file: string): boolean {
     return /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test(file) && !file.includes('/node_modules/') && file !== this.config.output;
+  }
+
+  /**
+   * Every file of the project outside `node_modules`: its sources, declaration files and
+   * the generated schema module (what a copy of the project needs to compile).
+   */
+  projectFiles(): string[] {
+    return this.program.getSourceFileNames().filter((file) => !file.includes('/node_modules/'));
   }
 
   /** Source files of the project that may contain selections. */
@@ -618,6 +688,36 @@ export class Compiler implements AnalysisHost {
     return [...seen].sort();
   }
 
+  /**
+   * Whether an operation can include a fragment. The analysis gives a function literal
+   * passed straight to a call one when its parameter holds schema data; when that call is
+   * an array method (`pages.flatMap((page) => page.list)`), whose callback the compiler
+   * follows where it is passed, the reads land in the selection of the data it is called
+   * with, and nothing ever spreads the fragment.
+   */
+  spreadable(fragment: FragmentIR): boolean {
+    const analysis = this.analyze(fragment.file);
+    if (!analysis || fragment.consumer || analysis.ownerOf(fragment).calledBy) return true;
+    const k = this.backend.ast.SyntaxKind;
+    const sourceFile = this.program.getSourceFile(fragment.file);
+    if (!sourceFile) return true;
+    const find = (node: Ast.Node): Ast.Node | undefined => {
+      if (node.getStart(sourceFile) === fragment.start && node.end === fragment.end &&
+          (node.kind === k.ArrowFunction || node.kind === k.FunctionExpression)) return node;
+      if (node.pos > fragment.start || node.end < fragment.end) return undefined;
+      return node.forEachChild(find);
+    };
+    let node = find(sourceFile);
+    if (!node) return true;
+    while (node.parent?.kind === k.ParenthesizedExpression) node = node.parent;
+    const call = node.parent;
+    if (!call || call.kind !== k.CallExpression) return true;
+    const { expression, arguments: args } = call as Ast.CallExpression;
+    // A wrapper (`memo((props) => ...)`) is seen through to a component that is rendered.
+    if (expression.kind !== k.PropertyAccessExpression || !ARRAY_METHODS.has((expression as Ast.PropertyAccessExpression).name.text)) return true;
+    return !args.some((argument) => argument.pos === node!.pos && argument.end === node!.end);
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
@@ -625,7 +725,13 @@ export class Compiler implements AnalysisHost {
 
     const owner = this.analysisOf(operation.file)!;
     const result = this.linker.link(operation, this.config.fragmentArguments);
-    const diagnostics = result.problems.map((problem) => {
+    // A read the analysis rejected (an argument it could not move to the query start, a
+    // field called without its arguments) leaves the document incomplete: validating it
+    // only repeats that error as a compiler bug. The error at the read is the one to fix.
+    const rejected = [operation.file, ...result.fragments.map((fragment) => fragment.file)]
+      .some((file) => this.analysisOf(file)?.run().diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
+    const problems = rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems;
+    const diagnostics = problems.map((problem) => {
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
       const diagnostic = analysis && at
@@ -692,7 +798,7 @@ export class Compiler implements AnalysisHost {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }
 
-    const strip = this.config.persisted?.stripDocuments ?? false;
+    const strip = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
     const verify = !!options.verify;
     let declarations = '';
     const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));

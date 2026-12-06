@@ -67,9 +67,11 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
     // urql's development build checks each operation against its document, and would
     // fail on a stripped one with an error that does not say why.
     if (!artifact.document && process.env.NODE_ENV !== 'production') {
+      const observed = process.env.NODE_ENV === undefined ? 'not set' : `"${process.env.NODE_ENV}"`;
       throw new Error(
-        `nogql: ${artifact.name} was compiled without its document (persisted.stripDocuments), which only works in ` +
-          'production builds. Strip documents in production only; the Vite plugin does that for you.',
+        `nogql: ${artifact.name} was compiled without its document (persisted.stripDocuments), which only works where ` +
+          `NODE_ENV is "production", and NODE_ENV is ${observed} here. Run it with NODE_ENV=production, or build it without ` +
+          `stripDocuments (stripDocuments: 'production' strips production builds only).`,
       );
     }
     document = artifact.document
