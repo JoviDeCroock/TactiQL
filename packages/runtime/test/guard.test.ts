@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { guardData } from '../src/guard.ts';
-import { setRuntimeGuard, unguarded, type OperationArtifact } from '../src/index.ts';
+import { setRuntimeGuard, unguarded, verifyArguments, type OperationArtifact } from '../src/index.ts';
 
 const artifact: OperationArtifact = { kind: 'query', name: 'TodoListQuery', id: 'list' };
 
@@ -98,5 +98,49 @@ describe('the development guard', () => {
     } finally {
       process.env.NODE_ENV = previous;
     }
+  });
+});
+
+describe('the development check of hoisted arguments', () => {
+  const filtered: OperationArtifact = {
+    kind: 'query',
+    name: 'FilteredQuery',
+    id: 'filtered',
+    verify: { fragments: { Row_todo: { first: { variable: 'count' }, size: { value: 2 } } } },
+  };
+  const variables = { filter: { done: true, ids: ['1', '2'] }, count: 3 };
+  const data = () => guardData({ todos_12345678: [{ comments_87654321: [] }] }, filtered, variables) as any;
+  const read = (args: unknown, roots = ['FilteredQuery'], paths = ['filter', 'filter']) => data()[verifyArguments('todos_12345678', roots, paths, args)];
+
+  it('compares input objects and lists by their entries, leaving out undefined ones', () => {
+    expect(read({ filter: { done: true, ids: ['1', '2'], text: undefined } })).toHaveLength(1);
+    expect(() => read({ filter: { done: true, ids: ['1'] } })).toThrow(
+      'nogql: "todos" is read from the data of FilteredQuery with filter = {"done":true,"ids":["1"]}, but FilteredQuery was started with $filter = {"done":true,"ids":["1","2"]} for it',
+    );
+    expect(() => read({ filter: null })).toThrow(/with filter = null, but/);
+  });
+
+  it('checks a read inside a fragment against what the operation binds its argument to', () => {
+    const todo = data().todos_12345678[0];
+    expect(todo[verifyArguments('comments_87654321', ['Row_todo'], ['first', 'first', 'size', 'size'], { first: 3, size: 2 })]).toEqual([]);
+    expect(() => todo[verifyArguments('comments_87654321', ['Row_todo'], ['first', 'first'], { first: 4 })]).toThrow(
+      /with first = 4, but FilteredQuery was started with \$count = 3 for it/,
+    );
+    expect(() => todo[verifyArguments('comments_87654321', ['Row_todo'], ['size', 'size'], { size: 5 })]).toThrow(/with size = 5, but FilteredQuery was started with 2 for it/);
+    // A fragment the operation binds no values for, or binds differently at two spreads, is not checked.
+    expect(todo[verifyArguments('comments_87654321', ['Other_todo'], ['first', 'first'], { first: 4 })]).toEqual([]);
+  });
+
+  it('is a plain read of the key on data the guard does not wrap, and leaves nothing behind for later reads', async () => {
+    const plain = { todos_12345678: [] };
+    expect(plain[verifyArguments('todos_12345678', ['FilteredQuery'], ['filter', 'filter'], { filter: null }) as 'todos_12345678']).toEqual([]);
+    const guarded = data();
+    expect(guarded.toJSON).toBeUndefined();
+    expect(guarded.todos_12345678).toHaveLength(1);
+    void plain[verifyArguments('todos_12345678', ['FilteredQuery'], ['filter', 'filter'], { filter: null }) as 'todos_12345678'];
+    await Promise.resolve();
+    expect(data().todos_12345678).toHaveLength(1);
+    setRuntimeGuard(false);
+    expect(read({ filter: null })).toHaveLength(1);
   });
 });

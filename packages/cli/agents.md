@@ -41,6 +41,8 @@ Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are comput
 where the query starts: keep them stable and free of effects until the read (no changing
 getters, no proxies). Library calls are assumed not to change their arguments. An argument
 that can throw (`a / b` on bigints, `key in obj`) must be guarded by values known at the start.
+In development the compiled read checks each such value against what the query was
+started with and throws on a difference: compute it before the query starts instead.
 
 ## Patterns
 

@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
-import { scenarios } from './scenarios.ts';
+import { scenarios, type View } from './scenarios.ts';
+import { verifyScenarios } from './verify-scenarios.ts';
 
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
@@ -25,25 +26,28 @@ class Boundary extends Component<{ children?: unknown }, { error: Error | undefi
 let root: ReturnType<typeof createRoot> | undefined;
 let container: HTMLElement | undefined;
 
+const view: View = {
+  h: createElement as never,
+  Suspense,
+  Boundary,
+  render(tree) {
+    if (!root) {
+      container = window.document.createElement('div') as unknown as HTMLElement;
+      root = createRoot(container);
+    }
+    root.render(tree as never);
+  },
+  text: () => container?.textContent ?? '',
+  unmount() {
+    root?.unmount();
+    root = undefined;
+  },
+};
+
 describe('refetch and startPages (React)', () => {
-  scenarios(
-    {
-      h: createElement as never,
-      Suspense,
-      Boundary,
-      render(tree) {
-        if (!root) {
-          container = window.document.createElement('div') as unknown as HTMLElement;
-          root = createRoot(container);
-        }
-        root.render(tree as never);
-      },
-      text: () => container?.textContent ?? '',
-      unmount() {
-        root?.unmount();
-        root = undefined;
-      },
-    },
-    bindings,
-  );
+  scenarios(view, bindings);
+});
+
+describe('the development check of hoisted arguments (React)', () => {
+  verifyScenarios(view, bindings);
 });

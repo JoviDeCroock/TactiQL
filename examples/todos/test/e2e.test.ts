@@ -41,7 +41,8 @@ async function buildApp(name: string, stripDocuments: boolean, mode: Mode): Prom
     configFile: false,
     logLevel: 'silent',
     plugins: [
-      nogql({ config: { schema: 'schema.graphql', persisted: { stripDocuments, manifest: manifestFile } } }),
+      // Development builds check hoisted arguments at their reads, as `serve` does.
+      nogql({ config: { schema: 'schema.graphql', persisted: { stripDocuments, manifest: manifestFile } }, verify: mode === 'development' }),
       react(),
     ],
     build: {
@@ -101,6 +102,9 @@ describe('example app, compiled by the vite plugin', () => {
     // every read of the app is in the response.
     const chunks = readdirSync(join(documents.outDir, 'assets')).map((file) => readFileSync(join(documents.outDir, 'assets', file), 'utf8'));
     expect(chunks.some((chunk) => chunk.includes('was read from the data of'))).toBe(true);
+    // Hoisted arguments are checked where they are read.
+    const app = [readFileSync(join(documents.outDir, 'entry-server.js'), 'utf8'), ...chunks].join('\n');
+    expect(app).toMatch(/\[verifyArguments\("todos_[0-9a-f]{8}"/);
 
     // Root fields, and a variable hoisted from props.
     expect(html).toContain('Signed in as <!-- -->Ada');

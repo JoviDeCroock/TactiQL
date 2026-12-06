@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
-import { scenarios } from './scenarios.ts';
+import { scenarios, type View } from './scenarios.ts';
+import { verifyScenarios } from './verify-scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -23,22 +24,25 @@ class Boundary extends Component<{ children?: unknown }, { error: Error | undefi
 
 let container: Element | undefined;
 
+const view: View = {
+  h: h as never,
+  Suspense,
+  Boundary,
+  render(tree) {
+    container ??= window.document.createElement('div') as unknown as Element;
+    render(tree as never, container);
+  },
+  text: () => container?.textContent ?? '',
+  unmount() {
+    if (container) render(null, container);
+    container = undefined;
+  },
+};
+
 describe('refetch and startPages (Preact)', () => {
-  scenarios(
-    {
-      h: h as never,
-      Suspense,
-      Boundary,
-      render(tree) {
-        container ??= window.document.createElement('div') as unknown as Element;
-        render(tree as never, container);
-      },
-      text: () => container?.textContent ?? '',
-      unmount() {
-        if (container) render(null, container);
-        container = undefined;
-      },
-    },
-    bindings,
-  );
+  scenarios(view, bindings);
+});
+
+describe('the development check of hoisted arguments (Preact)', () => {
+  verifyScenarios(view, bindings);
 });

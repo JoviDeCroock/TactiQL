@@ -153,7 +153,14 @@ let pending: Check | undefined;
  * plain read of the key.
  */
 export function verifyArguments(key: string, roots: readonly string[], paths: readonly string[], args: unknown): string {
-  if (process.env.NODE_ENV !== 'production' && enabled) pending = { key, roots, paths, args };
+  if (process.env.NODE_ENV === 'production' || !enabled) return key;
+  // A receiver that is not guarded (a copy of the data) leaves the check unclaimed: the
+  // next guarded read of any key drops it, and so does the end of this task.
+  const check: Check = { key, roots, paths, args };
+  pending = check;
+  queueMicrotask(() => {
+    if (pending === check) pending = undefined;
+  });
   return key;
 }
 
