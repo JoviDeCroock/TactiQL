@@ -1,0 +1,82 @@
+/**
+ * Scaling: compile time grows linearly with the size of a module and of the project.
+ * The budgets are generous (about five times what a laptop needs); work that grows
+ * with the square of the number of calls blows through them at these sizes.
+ */
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+
+const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
+
+/** A project with the fixture's schema and the given modules under `src/`. */
+function project(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'nogql-scaling-'));
+  mkdirSync(join(root, 'src'));
+  for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, name), join(root, name));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', name), text);
+  return root;
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  const compilerFor = async (files: Record<string, string>) => {
+    const root = project(files);
+    roots.push(root);
+    return { root, compiler: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })) };
+  };
+
+  it('compiles a module with thousands of calls of a hook in linear time', async () => {
+    // 4000 calls in 600 functions: each call gets a consumer fragment of its own.
+    const functions = Array.from({ length: 600 }, (_, n) => {
+      const calls = Array.from({ length: n < 400 ? 7 : 6 }, () => 'useData().text');
+      return `export function f${n}() { return [${calls.join(', ')}]; }`;
+    });
+    const { root, compiler } = await compilerFor({
+      'Owner.ts': HOOK,
+      'Bulk.ts': `import { useData } from './Owner';\n${functions.join('\n')}\n`,
+    });
+    try {
+      const start = performance.now();
+      const owner = compiler.transform(join(root, 'src', 'Owner.ts'))!;
+      compiler.transform(join(root, 'src', 'Bulk.ts'));
+      const elapsed = performance.now() - start;
+      expect(owner.operations[0]!.document).toContain('...Bulk_f599_useData_6');
+      expect(elapsed).toBeLessThan(5_000);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('recompiles a hook used by hundreds of modules in linear time when one caller changes', async () => {
+    const files: Record<string, string> = { 'Owner.ts': HOOK };
+    for (let n = 0; n < 200; n++) files[`Consumer${n}.ts`] = `import { useData } from './Owner';\nexport function C() { return useData().text; }\n`;
+    const { root, compiler } = await compilerFor(files);
+    const path = (name: string) => join(root, 'src', name);
+    try {
+      const start = performance.now();
+      compiler.transform(path('Owner.ts'));
+      for (let n = 0; n < 200; n++) compiler.transform(path(`Consumer${n}.ts`));
+      // One caller reads another field: the hook's query changes.
+      writeFileSync(path('Consumer0.ts'), `import { useData } from './Owner';\nexport function C() { const data = useData(); return [data.text, data.done]; }\n`);
+      compiler.update({ changed: [path('Consumer0.ts')] });
+      compiler.transform(path('Consumer0.ts'));
+      const owner = compiler.transform(path('Owner.ts'))!;
+      const elapsed = performance.now() - start;
+      expect(owner.diagnostics).toEqual([]);
+      expect(owner.code).toBeDefined();
+      expect(owner.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/fragment Consumer0_C_useData on Todo \{[^}]*\bdone\b/);
+      expect(elapsed).toBeLessThan(5_000);
+    } finally {
+      compiler.close();
+    }
+  });
+});

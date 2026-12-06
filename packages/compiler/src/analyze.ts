@@ -414,6 +414,7 @@ export class ModuleAnalysis {
     | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; flows: Ast.Node[]; casts: Ast.Node[] }
     | undefined;
   private erasures = new Map<string, string | null>();
+  private bases: Map<string, string> | undefined;
 
   constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
     this.host = host;
@@ -3462,31 +3463,51 @@ export class ModuleAnalysis {
    */
   consumerBase(call: Ast.CallExpression, fn: FnNode): string | undefined {
     if (!this.isDirectCall(call, fn)) return undefined;
+    return this.consumerBases().get(keyOf(call));
+  }
+
+  /** The consumer base name of every call in the module that names its callee, computed in one pass. */
+  private consumerBases(): ReadonlyMap<string, string> {
+    if (this.bases) return this.bases;
     const k = this.kind;
-    const { calls } = this.prepare();
-    const calleeName = (node: Ast.CallExpression) => {
-      const callee = this.skipOuter(node.expression);
-      if (callee.kind === k.Identifier) return (callee as Ast.Identifier).text;
-      if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
-      return undefined;
+    const bases = new Map<string, string>();
+    const ordinals = new Map<string, number>();
+    const owners = new Map<string, string | undefined>();
+    // The named function a call is in, by the key of the function it is directly in.
+    const ownerName = (node: Ast.Node): string | undefined => {
+      let parent = node.parent;
+      while (parent && !this.isFnNode(parent)) parent = parent.parent;
+      if (!parent) return undefined;
+      const key = keyOf(parent);
+      if (owners.has(key)) return owners.get(key);
+      const name = this.functionName(parent) ?? ownerName(parent);
+      owners.set(key, name);
+      return name;
     };
-    const owner = (node: Ast.Node) => {
+    const ownerKey = (node: Ast.Node): string => {
       for (let parent = node.parent; parent; parent = parent.parent) {
-        if (this.isFnNode(parent) && this.functionName(parent)) return parent;
+        if (this.isFnNode(parent) && this.functionName(parent)) return keyOf(parent);
       }
-      return undefined;
+      return '';
     };
-    const name = calleeName(call)!;
-    const fnOwner = owner(call);
-    let ordinal = 1;
-    for (const other of calls) {
-      if (other.kind !== k.CallExpression || other.pos >= call.pos) continue;
-      if (calleeName(other as Ast.CallExpression) !== name) continue;
-      const otherOwner = owner(other);
-      if (otherOwner === fnOwner || (otherOwner && fnOwner && same(otherOwner, fnOwner))) ordinal++;
+    // Calls are collected in source order, so ordinals count the calls before each one.
+    for (const call of this.prepare().calls) {
+      if (call.kind !== k.CallExpression) continue;
+      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+      const name =
+        callee.kind === k.Identifier
+          ? (callee as Ast.Identifier).text
+          : callee.kind === k.PropertyAccessExpression
+            ? (callee as Ast.PropertyAccessExpression).name.text
+            : undefined;
+      if (name === undefined) continue;
+      const counter = `${ownerKey(call)}:${name}`;
+      const ordinal = (ordinals.get(counter) ?? 0) + 1;
+      ordinals.set(counter, ordinal);
+      const base = `${this.qualifiedName(ownerName(call))}_${graphqlName(name)}`;
+      bases.set(keyOf(call), ordinal > 1 ? `${base}_${ordinal}` : base);
     }
-    const base = `${this.qualifiedName(fnOwner && this.functionName(fnOwner))}_${graphqlName(name)}`;
-    return ordinal > 1 ? `${base}_${ordinal}` : base;
+    return (this.bases = bases);
   }
 
   /** The fragment a direct call reads what `fn` returns at a member path through. */
