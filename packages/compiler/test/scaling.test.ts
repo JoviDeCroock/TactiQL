@@ -60,6 +60,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     }
   });
 
+  it('asks the checker about a module in a few round trips, not one per call', async () => {
+    // Every request is a synchronous round trip to the checker process: on plain code,
+    // one per call or argument used to be most of the time a check took.
+    const helpers = Array.from({ length: 20 }, (_, k) => `export function helper${k}(values: readonly number[], factor = ${k}): number[] {
+  const out: number[] = [];
+  for (const value of values) out.push(value * factor + ${k});
+  return out.filter((v) => v % 2 === 0).map((v) => Math.round(v / 3));
+}`).join('\n');
+    const files: Record<string, string> = { 'Owner.ts': HOOK };
+    for (let n = 0; n < 20; n++) files[`util${n}.ts`] = helpers;
+    const { root, compiler } = await compilerFor(files);
+    try {
+      let requests = 0;
+      const transport = (compiler as unknown as { api: { client: { transport: { requestSync: (...args: unknown[]) => unknown } } } }).api.client.transport;
+      const send = transport.requestSync.bind(transport);
+      transport.requestSync = (...args: unknown[]) => (requests++, send(...args));
+      for (let n = 0; n < 20; n++) compiler.analyze(join(root, 'src', `util${n}.ts`));
+      expect(requests / 20).toBeLessThan(15);
+    } finally {
+      compiler.close();
+    }
+  });
+
   it('compiles hundreds of optional reads in one expression without asking for the type of each value', async () => {
     // Each type the checker computes here walks the control flow of every `?.` before it.
     const reads = Array.from({ length: 800 }, () => 'q.viewer?.name').join(', ');
