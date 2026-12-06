@@ -245,21 +245,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       .toEqual(compile('verify.ts').operations.map((operation) => [operation.id, operation.document]));
   });
 
-  it('catches in development every stale argument of the last review', async () => {
-    const stale = /the value changed after that/;
+  it('rejects every stale argument of the last review, which the development check caught before', async () => {
+    // Before the static fixes these compiled and threw at the read in development
+    // (the commit adding the check runs them so); now each is an error.
+    const source = readFileSync(file('staleReproducers.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    expect(reads).toHaveLength(6);
+    expect(errors('staleReproducers.ts')).toEqual(reads);
+  });
+
+  it('sees writes along every syntactic axis: dotted or bracket, object or array pattern, direct, alias or returned, call or new, sync or async', async () => {
+    const source = readFileSync(file('writeAxesErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => {
+      const at = line.indexOf('q.todos({ limit: ');
+      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
+    });
+    expect(reads).toHaveLength(25);
+    expect(errors('writeAxesErrors.ts')).toEqual(reads);
     const p = () => ({ n: 1 });
-    for (const [fn, ...args] of [
-      ['BracketForEach', [{ n: 1 }]],
-      ['SpreadThenExplicit', p()],
-      ['CallbackInObject', p()],
-      ['CallbackReturned', p()],
-      ['UncaughtAsync', p()],
-      ['Constructor', p()],
-    ] as [string, ...unknown[]][]) {
-      await expect(run('staleReproducers.ts', fn, ...args), fn).rejects.toThrow(stale);
+    for (const [fn, limit] of [['NewBefore', 2], ['AwaitedBefore', 2], ['AsyncBeforeAwait', 2], ['CallbackBefore', 2], ['CallbackOverridden', 1]] as const) {
+      expect([fn, (await run('writeAxes.ts', fn, p())).sent[0]!.variables]).toEqual([fn, { limit }]);
     }
-    // The guard is not decided where the query starts: the field is fetched regardless.
-    expect((await run('staleReproducers.ts', 'BracketGuard')).value).toBe('todo 1');
+    expect((await run('writeAxes.ts', 'OtherObject', p(), p())).sent[0]!.variables).toEqual({ limit: 1 });
   });
 
   it('does not hoist values that are changed after the operation starts', async () => {
@@ -524,6 +531,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('callbacks.ts', 'Chosen')).value).toBe('todo 2');
     // Called by a fragment function with the data of a mutation result.
     expect((await run('callbacks.ts', 'Added')).value).toBe('new by user 9');
+  });
+
+  it('finds a callback in an object however the object is written, and only the one that runs', async () => {
+    for (const fn of ['Held', 'Method', 'Getter', 'ComputedKey', 'SpreadConst', 'Overridden', 'OverriddenBySpread', 'Member', 'TupleSpread']) {
+      expect([fn, (await run('callbackObjects.ts', fn)).value]).toEqual([fn, 'todo 1']);
+    }
+    // An overridden callback never runs: it adds nothing to the document.
+    expect(documents('callbackObjects.ts').callbackObjects_firstQuery).not.toContain('author');
+    expect(errors('callbackObjectErrors.ts')).toEqual([
+      // A computed key that may be "cb", and objects from code out of sight.
+      '11:56 NOGQL1001',
+      '11:36 NOGQL1055',
+      '15:15 NOGQL1055',
+      '19:20 NOGQL1055',
+    ]);
   });
 
   it('follows a binding declared again with var', async () => {

@@ -148,6 +148,14 @@ export interface Passed {
   params: { fn: FnNode; index: number; path: readonly string[] }[];
 }
 
+/** What a property of an object may hold (see `ModuleAnalysis.propertyValues`). */
+interface PropertyValues {
+  values: Ast.Node[];
+  params: ParamPath[];
+  unknown: Ast.Node | undefined;
+  definite: boolean;
+}
+
 /** A direct call of a function that returns data of its own query, in another module or this one. */
 export interface Consumer {
   readonly file: string;
@@ -333,6 +341,8 @@ export interface ParameterWrite {
   readonly rest?: true | undefined;
   /** In a callback's source: the path ends at an unknown key, nothing is added below it. */
   readonly closed?: true | undefined;
+  /** Written after the function first suspends (an `await`): at any time, unless the caller waits for it. */
+  readonly later?: true | undefined;
 }
 
 /**
@@ -343,6 +353,8 @@ export interface ParameterWrite {
  */
 export interface CallbackCall {
   readonly callback: number;
+  /** Where in that parameter the function is: `['onDone']` for `options.onDone(...)`. */
+  readonly path?: readonly string[];
   /** Undefined: any parameter, or with neither `from` nor `outer`, a call that hands it no object. */
   readonly parameter: number | undefined;
   readonly from?: ParameterWrite | undefined;
@@ -358,6 +370,9 @@ export interface FunctionWrites {
   /** Places it reaches other than through its parameters: module-level, imported and captured bindings. */
   readonly outer: readonly Place[];
   readonly callbacks: readonly CallbackCall[];
+  /** Of `self` and `outer`, those written after the function first suspends (see `ParameterWrite.later`). */
+  readonly laterSelf?: readonly (readonly string[])[];
+  readonly laterOuter?: readonly Place[];
 }
 
 const NO_WRITES: FunctionWrites = { parameters: [], self: [], outer: [], callbacks: [] };
@@ -1290,7 +1305,31 @@ export class ModuleAnalysis {
     }
     // `{ 1: x }` and `{ 0x1: x }` both name the property "1".
     if (name.kind === k.NumericLiteral) return String(Number((name as Ast.NumericLiteral).text));
+    // `{ ['cb']: x }` is `{ cb: x }`.
+    if (name.kind === k.ComputedPropertyName) {
+      const expression = this.skipOuter((name as Ast.ComputedPropertyName).expression);
+      if (expression.kind === k.StringLiteral || expression.kind === k.NoSubstitutionTemplateLiteral || expression.kind === k.NumericLiteral) {
+        return this.nameOfProperty(expression);
+      }
+    }
     return undefined;
+  }
+
+  /**
+   * A member access as a callee or receiver is classified: `o.f`, `o?.f` and `o['f']`
+   * (a literal key) are the same member `f` of `o`. A computed key has no name.
+   */
+  private calleeMember(node: Ast.Node): { receiver: Ast.Node; name: string | undefined; nameNode: Ast.Node } | undefined {
+    const k = this.kind;
+    const member = this.skipOuter(node);
+    if (member.kind === k.PropertyAccessExpression) {
+      const access = member as Ast.PropertyAccessExpression;
+      return { receiver: this.skipOuter(access.expression), name: access.name.text, nameNode: access.name };
+    }
+    if (member.kind !== k.ElementAccessExpression) return undefined;
+    const access = member as Ast.ElementAccessExpression;
+    const key = this.skipOuter(access.argumentExpression);
+    return { receiver: this.skipOuter(access.expression), name: this.literalKey(key), nameNode: key };
   }
 
   private accessName(access: Ast.Node): string | undefined {
@@ -1340,6 +1379,12 @@ export class ModuleAnalysis {
           return this.nameOfProperty((parent as Ast.PropertyAssignment).name);
         case k.ExportAssignment:
           return this.moduleName;
+        case k.ReturnStatement: {
+          // `get onSelect() { return (todo) => ... }`: the getter's name.
+          let owner: Ast.Node | undefined = parent.parent;
+          while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
+          return owner?.kind === k.GetAccessor ? this.nameOfProperty((owner as Ast.GetAccessorDeclaration).name) : undefined;
+        }
       }
       return undefined;
     }
@@ -1838,8 +1883,9 @@ export class ModuleAnalysis {
     const callee = this.skipOuter(call.expression);
     const k = this.kind;
     let nameNode: Ast.Node;
+    const member = this.calleeMember(callee);
     if (callee.kind === k.Identifier) nameNode = callee;
-    else if (callee.kind === k.PropertyAccessExpression) nameNode = (callee as Ast.PropertyAccessExpression).name;
+    else if (member?.name !== undefined) nameNode = member.nameNode;
     else return undefined;
     let symbol = this.symbolAt(nameNode);
     if (!symbol) return undefined;
@@ -2388,9 +2434,9 @@ export class ModuleAnalysis {
     const parent = fn.parent;
     if (!this.isFunctionLiteral(fn) || !parent || parent.kind !== this.kind.CallExpression) return false;
     const call = parent as Ast.CallExpression;
-    const callee = this.skipOuter(call.expression);
-    if (callee.kind !== this.kind.PropertyAccessExpression || !call.arguments.some((arg) => same(arg, fn))) return false;
-    const receiver = this.checker.getNonNullableType(this.typeAt((callee as Ast.PropertyAccessExpression).expression));
+    const member = this.calleeMember(call.expression);
+    if (!member || !call.arguments.some((arg) => same(arg, fn))) return false;
+    const receiver = this.checker.getNonNullableType(this.typeAt(member.receiver));
     return this.facts.isList(receiver);
   }
 
@@ -3285,7 +3331,7 @@ export class ModuleAnalysis {
       }
     };
     const aliases: Ast.Node[] = [];
-    const calls: Ast.CallExpression[] = [];
+    const calls: (Ast.CallExpression | Ast.NewExpression)[] = [];
     const isReference = (node: Ast.Node) =>
       node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression;
     // What is assigned to: a binding (`x = ...`) or a property (`p.n++`, `p.items[i] = ...`).
@@ -3333,8 +3379,9 @@ export class ModuleAnalysis {
         // `for (p.n of list)` assigns on every iteration.
         const initializer = (node as Ast.ForOfStatement).initializer;
         if (initializer.kind !== k.VariableDeclarationList) target(initializer, node);
-      } else if (node.kind === k.CallExpression) {
-        calls.push(node as Ast.CallExpression);
+      } else if (node.kind === k.CallExpression || node.kind === k.NewExpression) {
+        // `new C(p)` runs the constructor with `p`, like a call.
+        calls.push(node as Ast.CallExpression | Ast.NewExpression);
       }
       node.forEachChild(visit);
     };
@@ -3343,7 +3390,7 @@ export class ModuleAnalysis {
     this.prefetchSymbols(
       calls.flatMap((call) => [
         ...(this.calleeName(call) ? [this.calleeName(call)!] : []),
-        ...call.arguments.map((arg) => this.skipOuter(arg)).filter((arg) => arg.kind === k.Identifier),
+        ...(call.arguments ?? []).map((arg) => this.skipOuter(arg)).filter((arg) => arg.kind === k.Identifier),
       ]),
     );
     for (const call of calls) {
@@ -3359,12 +3406,12 @@ export class ModuleAnalysis {
     return sites;
   }
 
-  /** The name a call's callee is known by: `f` in `f()`, `m` in `o.m()`. */
-  private calleeName(call: Ast.CallExpression): Ast.Node | undefined {
+  /** The name a call's callee is known by: `f` in `f()`, `m` in `o.m()` and `o['m']()`. */
+  private calleeName(call: Ast.CallExpression | Ast.NewExpression): Ast.Node | undefined {
     const callee = this.skipOuter(call.expression);
     if (callee.kind === this.kind.Identifier) return callee;
-    if (callee.kind === this.kind.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name;
-    return undefined;
+    const member = this.calleeMember(callee);
+    return member?.name === undefined ? undefined : member.nameNode;
   }
 
   /**
@@ -3374,6 +3421,12 @@ export class ModuleAnalysis {
    */
   private implementationOf(declaration: Ast.Node): FnNode | undefined {
     const k = this.kind;
+    // A constructor runs like a function of its parameters (see `changedBy` of `new C(p)`).
+    if (declaration.kind === k.Constructor) return (declaration as Ast.ConstructorDeclaration).body ? (declaration as unknown as FnNode) : undefined;
+    if (declaration.kind === k.ClassDeclaration || declaration.kind === k.ClassExpression) {
+      const own = (declaration as Ast.ClassDeclaration).members.find((member) => member.kind === k.Constructor && (member as Ast.ConstructorDeclaration).body);
+      return own as FnNode | undefined;
+    }
     if (this.isFnNode(declaration)) {
       if (declaration.body) return declaration;
       if (declaration.kind !== k.FunctionDeclaration && declaration.kind !== k.MethodDeclaration) return undefined;
@@ -3399,7 +3452,7 @@ export class ModuleAnalysis {
    * is declared as (each of a union's members), or the one its signature resolves to.
    * Empty for code out of sight.
    */
-  private calleeBodies(call: Ast.CallExpression): FnNode[] {
+  private calleeBodies(call: Ast.CallExpression | Ast.NewExpression): FnNode[] {
     const symbol = this.calleeTarget(call.expression)?.symbol;
     const declarations = (symbol?.declarations ?? []).filter((handle) => !isExternalPath(handle.path));
     if (symbol && !declarations.length) return [];
@@ -3426,7 +3479,7 @@ export class ModuleAnalysis {
    * counts as called by it, with what the callee hands it. A function whose code is
    * out of sight is assumed not to change its arguments.
    */
-  private changedBy(call: Ast.CallExpression): readonly { place: Place; later?: boolean }[] {
+  private changedBy(call: Ast.CallExpression | Ast.NewExpression): readonly { place: Place; later?: boolean }[] {
     const key = keyOf(call);
     const known = this.changes.get(key);
     if (known) return known;
@@ -3435,9 +3488,9 @@ export class ModuleAnalysis {
     return out;
   }
 
-  private changedByUncached(call: Ast.CallExpression): { place: Place; later?: boolean }[] {
+  private changedByUncached(call: Ast.CallExpression | Ast.NewExpression): { place: Place; later?: boolean }[] {
     const k = this.kind;
-    const args = call.arguments;
+    const args = call.arguments ?? [];
     const callee = this.skipOuter(call.expression);
     const whole = (node: Ast.Node | undefined, keys?: readonly string[]) => {
       if (!node) return [];
@@ -3463,30 +3516,56 @@ export class ModuleAnalysis {
     }
     const out: { place: Place; later?: boolean }[] = [];
     const callees = this.calleeBodies(call);
+    // An async function's writes after its first `await` happen when it resumes, unless
+    // the caller waits for it right here.
+    let awaited: Ast.Node = call;
+    while (awaited.parent && (awaited.parent.kind === k.ParenthesizedExpression || awaited.parent.kind === k.NonNullExpression)) awaited = awaited.parent;
+    const waits = awaited.parent?.kind === k.AwaitExpression;
     for (const fn of callees) {
       const writes = this.host.functionWritesFor(fn);
-      for (const write of writes.parameters) for (const place of this.argumentPlaces(call, write)) out.push({ place });
-      const self = receiver && writes.self.length ? this.placeOf(receiver, true) : undefined;
-      if (self) for (const path of writes.self) out.push({ place: this.below(self, path) });
+      for (const write of writes.parameters) for (const place of this.argumentPlaces(call, write)) out.push(write.later && !waits ? { place, later: true } : { place });
+      const selfPaths = [...writes.self, ...(writes.laterSelf ?? [])];
+      const self = receiver && selfPaths.length ? this.placeOf(receiver, true) : undefined;
+      if (self) {
+        for (const path of writes.self) out.push({ place: this.below(self, path) });
+        for (const path of writes.laterSelf ?? []) out.push(waits ? { place: this.below(self, path) } : { place: this.below(self, path), later: true });
+      }
       for (const place of writes.outer) out.push({ place });
+      for (const place of writes.laterOuter ?? []) out.push(waits ? { place } : { place, later: true });
     }
     // A function passed to the call runs when the callee calls it, with what it hands it.
     const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
+    // Functions held in an object passed (`{ onDone: (v) => ... }`) run when the callee
+    // calls them there; a callee out of sight may call any it is given.
+    const heldPaths = callees.length
+      ? callees.flatMap((fn) => this.host.functionWritesFor(fn).callbacks.filter((entry) => entry.path?.length))
+      : undefined;
+    const handed: { fn: FnNode; index: number; path: readonly string[] }[] = [];
     args.forEach((arg, index) => {
-      if (spread >= 0 && index >= spread) return;
-      const node = this.skipOuter(arg);
-      const fn = this.isFunctionLiteral(node)
-        ? node
-        : node.kind === k.Identifier || node.kind === k.PropertyAccessExpression ? this.functionFromExpression(node) : undefined;
-      if (!fn) return;
+      if (arg.kind === k.SpreadElement) return;
+      for (const fn of this.functionsOf(arg)) handed.push({ fn, index, path: [] });
+      const paths = heldPaths
+        ? heldPaths.filter((entry) => entry.callback === index || (spread >= 0 && index > spread && entry.callback >= spread)).map((entry) => entry.path!)
+        : this.propertyNamesOf(arg).map((name) => [name]);
+      for (const path of paths) {
+        let values: readonly Ast.Node[] = [arg];
+        for (const segment of path) values = values.flatMap((value) => this.propertyValues(value, segment).values);
+        for (const value of values) for (const fn of this.functionsOf(value)) handed.push({ fn, index, path });
+      }
+    });
+    for (const { fn, index, path } of handed) {
       const writes = this.host.functionWritesFor(fn);
-      if (!writes.parameters.length && !writes.outer.length) return;
-      const sources = this.callbackSources(call, index, callees);
+      // A method held in an object is called on it: `this` is that object.
+      const holder = path.length && writes.self.length && args[index] ? this.placeOf(args[index]!, true) : undefined;
+      if (holder) for (const self of writes.self) out.push({ place: this.below(holder, [...path.slice(0, -1), ...self]), later: !callees.length });
+      if (!writes.parameters.length && !writes.outer.length && !writes.laterOuter?.length) continue;
+      // After a spread its position is unknown: any parameter from the spread's on.
+      const sources = spread >= 0 && index > spread ? this.callbackSources(call, spread, callees, true, path) : this.callbackSources(call, index, callees, false, path);
       for (const write of writes.parameters) {
         for (const source of sources) {
           if (!source.place) continue;
           const matches = source.parameter === undefined || source.parameter === write.index || (!!write.rest && source.parameter >= write.index);
-          if (matches) out.push({ place: this.below(source.place, write.path), later: source.later });
+          if (matches) out.push({ place: this.below(source.place, write.path), later: source.later || !!write.later });
         }
       }
       // Places it reaches other than through its parameters change when it is called at all.
@@ -3494,9 +3573,59 @@ export class ModuleAnalysis {
       if (calls.length) {
         const later = calls.some((source) => source.later);
         for (const place of writes.outer) out.push({ place, later });
+        for (const place of writes.laterOuter ?? []) out.push({ place, later: true });
       }
-    });
+    }
     return out;
+  }
+
+  /**
+   * The project functions an expression may evaluate to: a function written there, one
+   * a binding or property holds, either branch of a conditional, what a project
+   * function called there returns, a function a library wrapper is given.
+   */
+  private functionsOf(expression: Ast.Node, depth = 0): FnNode[] {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (this.isFunctionLiteral(node) || (this.isFnNode(node) && node.body)) return [node];
+    if (depth > 4) return [];
+    if (node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      return [...this.functionsOf(conditional.whenTrue, depth + 1), ...this.functionsOf(conditional.whenFalse, depth + 1)];
+    }
+    if (node.kind === k.BinaryExpression) {
+      const binary = node as Ast.BinaryExpression;
+      const operator = binary.operatorToken.kind;
+      if (operator === k.QuestionQuestionToken || operator === k.BarBarToken) return [...this.functionsOf(binary.left, depth + 1), ...this.functionsOf(binary.right, depth + 1)];
+      if (operator === k.AmpersandAmpersandToken) return this.functionsOf(binary.right, depth + 1);
+      return [];
+    }
+    if (node.kind === k.CallExpression) {
+      // `visit(p, makeBump())`: what the function called returns.
+      const bodies = this.calleeBodies(node as Ast.CallExpression);
+      if (!bodies.length) {
+        const wrapped = this.functionFromExpression(node);
+        return wrapped ? [wrapped] : [];
+      }
+      return bodies.flatMap((body) => (this.returnedExpressions(body) ?? []).flatMap((value) => this.functionsOf(value, depth + 1)));
+    }
+    if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return [];
+    const member = this.calleeMember(node);
+    if (member?.name !== undefined) {
+      const held = this.propertyValues(member.receiver, member.name);
+      if (held.values.length) return held.values.flatMap((value) => this.functionsOf(value, depth + 1));
+    }
+    if (node.kind === k.ElementAccessExpression) return [];
+    const fn = this.functionFromExpression(node);
+    return fn ? [fn] : [];
+  }
+
+  /** The properties an object passed to code out of sight is written with, as far as they are known. */
+  private propertyNamesOf(expression: Ast.Node): string[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.withoutNullish(this.typeAt(expression));
+    if (!(type.flags & TypeFlags.Object) || this.callSignaturesOf(type).length || this.carriedAt(expression).length) return [];
+    return this.checker.getPropertiesOfType(type).map((property) => property.name);
   }
 
   /**
@@ -3536,32 +3665,40 @@ export class ModuleAnalysis {
   }
 
   /** The places under the arguments a parameter write of the callee lands on (`rest`: every argument from its index). */
-  private argumentPlaces(call: Ast.CallExpression, write: ParameterWrite): Place[] {
+  private argumentPlaces(call: Ast.CallExpression | Ast.NewExpression, write: ParameterWrite): Place[] {
     const args = this.spreadArguments(call);
     const spread = args.findIndex((arg) => arg.kind === this.kind.SpreadElement);
     const out: Place[] = [];
     const last = write.rest ? args.length - 1 : write.index;
+    const at = { at: call, inside: !!write.closed };
+    // `f({ o: p })` and `f([p])` hand on `p` inside a new object.
+    const handed = (arg: Ast.Node) => this.distinctPlaces([
+      this.valuePlace(arg, write.path, 0, at, !!write.closed),
+      this.valuePlace(arg, write.path, 0, at, !!write.closed, true),
+    ]);
     for (let index = write.index; index <= last && index < args.length; index++) {
       if (spread >= 0 && index >= spread) {
-        // `f(...list)`: any element of the list.
-        const list = this.placeOf((args[spread] as Ast.SpreadElement).expression, true);
-        if (list) out.push({ ...list, closed: true });
+        // From a spread on, the compiler does not count positions: the parameter may be
+        // any element of a spread list (`f(...list)`), or any argument written after it.
+        for (const arg of args.slice(spread)) {
+          if (arg.kind !== this.kind.SpreadElement) {
+            out.push(...handed(arg));
+            continue;
+          }
+          const list = this.placeOf((arg as Ast.SpreadElement).expression, true);
+          if (list) out.push({ ...list, closed: true });
+        }
         break;
       }
-      // `f({ o: p })` and `f([p])` hand on `p` inside a new object.
-      const at = { at: call, inside: !!write.closed };
-      out.push(...this.distinctPlaces([
-        this.valuePlace(args[index]!, write.path, 0, at, !!write.closed),
-        this.valuePlace(args[index]!, write.path, 0, at, !!write.closed, true),
-      ]));
+      out.push(...handed(args[index]!));
     }
     return out;
   }
 
   /** A call's arguments, with array literals spread into them (`f(...[a, b])`) in their place. */
-  private spreadArguments(call: Ast.CallExpression): readonly Ast.Node[] {
+  private spreadArguments(call: Ast.CallExpression | Ast.NewExpression): readonly Ast.Node[] {
     const k = this.kind;
-    return call.arguments.flatMap((arg) => {
+    return (call.arguments ?? []).flatMap((arg) => {
       if (arg.kind !== k.SpreadElement) return [arg];
       const list = this.skipOuter((arg as Ast.SpreadElement).expression);
       const elements = list.kind === k.ArrayLiteralExpression ? (list as Ast.ArrayLiteralExpression).elements : undefined;
@@ -3574,21 +3711,24 @@ export class ModuleAnalysis {
    * parameter (`undefined`: any), a place it is handed, or no place for a call that
    * hands it no object. `later`: the call may happen at any time, not during this one.
    * Code out of sight may call it with any object it is given, at any time; an array
-   * method calls it right away with the elements of the array.
+   * method calls it right away with the elements of the array. `orLater`: a function
+   * written after a spread argument, which may be any parameter from `index` on.
    */
   private callbackSources(
-    call: Ast.CallExpression,
+    call: Ast.CallExpression | Ast.NewExpression,
     index: number,
     callees: readonly FnNode[],
+    orLater = false,
+    path: readonly string[] = [],
   ): { parameter: number | undefined; place: Place | undefined; later: boolean }[] {
     const k = this.kind;
     const out: { parameter: number | undefined; place: Place | undefined; later: boolean }[] = [];
     if (!callees.length) {
-      const callee = this.skipOuter(call.expression);
-      const receiver = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined;
-      const later = !receiver || !ARRAY_CALLBACKS.has((callee as Ast.PropertyAccessExpression).name.text) || !this.isListValue(receiver);
+      const member = this.calleeMember(call.expression);
+      const receiver = member?.receiver;
+      const later = !receiver || !ARRAY_CALLBACKS.has(member.name ?? '') || !this.isListValue(receiver);
       out.push({ parameter: undefined, place: undefined, later });
-      for (const node of [receiver, ...call.arguments.filter((_, other) => other !== index)]) {
+      for (const node of [receiver, ...(call.arguments ?? []).filter((_, other) => other !== index)]) {
         const place = node && this.placeOf(node, true);
         if (place) out.push({ parameter: undefined, place: { ...place, closed: true }, later });
       }
@@ -3596,7 +3736,8 @@ export class ModuleAnalysis {
     }
     for (const fn of callees) {
       for (const entry of this.host.functionWritesFor(fn).callbacks) {
-        if (entry.callback !== index) continue;
+        if (orLater ? entry.callback < index : entry.callback !== index) continue;
+        if ((entry.path ?? []).join('\0') !== path.join('\0')) continue;
         if (entry.outer) out.push({ parameter: entry.parameter, place: entry.outer, later: entry.later });
         else if (entry.from) for (const place of this.argumentPlaces(call, entry.from)) out.push({ parameter: entry.parameter, place, later: entry.later });
         else out.push({ parameter: undefined, place: undefined, later: entry.later });
@@ -3628,25 +3769,62 @@ export class ModuleAnalysis {
     const parameters: ParameterWrite[] = [];
     const selfPaths: (readonly string[])[] = [];
     const outer: Place[] = [];
+    const laterSelf: (readonly string[])[] = [];
+    const laterOuter: Place[] = [];
     for (const [root, writes] of sites) {
       for (const [text, list] of writes.exact) {
         const path = writes.paths.get(text)!;
         // Assigning a binding changes no object: only bindings outside the function matter.
         const binding = !path.length && list.every((site) => site.binding);
         const place: Place = { root, declaration: writes.declaration, path };
+        const later = list.some((site) => this.afterSuspension(fn, site.at));
         if (self && root === self.root) {
-          if (!binding) selfPaths.push(path);
+          if (!binding) (later ? laterSelf : selfPaths).push(path);
           continue;
         }
         const relative = this.relativeTo(fn, place, binding);
-        if (relative?.from) parameters.push(relative.from);
-        else if (relative?.outer) outer.push(relative.outer);
+        if (relative?.from) parameters.push(later ? { ...relative.from, later: true } : relative.from);
+        else if (relative?.outer) (later ? laterOuter : outer).push(relative.outer);
       }
     }
-    const out: FunctionWrites = { parameters, self: selfPaths, outer, callbacks: this.callbackCalls(fn) };
+    const out: FunctionWrites = {
+      parameters,
+      self: selfPaths,
+      outer,
+      callbacks: this.callbackCalls(fn),
+      ...(laterSelf.length ? { laterSelf } : {}),
+      ...(laterOuter.length ? { laterOuter } : {}),
+    };
     this.changing.delete(key);
     this.functionChanges.set(key, out);
     return out;
+  }
+
+  /**
+   * Whether a write of a function may happen after the call returns: in an async
+   * function, after its first `await` (or inside a loop around it); in a generator,
+   * anywhere, since its body runs as it is iterated.
+   */
+  private afterSuspension(fn: FnNode, at: Ast.Node | undefined): boolean {
+    const k = this.kind;
+    if ((fn as Ast.FunctionDeclaration).asteriskToken) return true;
+    const async = (fn as Ast.FunctionDeclaration).modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword);
+    if (!async || !fn.body) return false;
+    let first: Ast.Node | undefined;
+    const find = (node: Ast.Node): void => {
+      if (first || this.isFunctionBoundary(node)) return;
+      if (node.kind === k.AwaitExpression || (node.kind === k.ForOfStatement && (node as Ast.ForOfStatement).awaitModifier)) {
+        first = node;
+        return;
+      }
+      node.forEachChild(find);
+    };
+    fn.body.forEachChild(find);
+    if (!first) return false;
+    if (!at || at.pos >= first.pos) return true;
+    const loops = [k.ForStatement, k.ForOfStatement, k.ForInStatement, k.WhileStatement, k.DoStatement];
+    for (let node = at.parent; node && !same(node, fn); node = node.parent) if (loops.includes(node.kind) && within(first, node)) return true;
+    return false;
   }
 
   /** The place `this` is in a function, when its callers pass it as the receiver: not an arrow's, unless it is a class field. */
@@ -3692,37 +3870,39 @@ export class ModuleAnalysis {
   private callbackCalls(fn: FnNode): CallbackCall[] {
     const k = this.kind;
     if (!fn.body) return [];
-    const parameterIndex = (node: Ast.Node): number => {
-      node = this.skipOuter(node);
-      if (node.kind !== k.Identifier) return -1;
-      const declaration = this.declarationOf(node);
-      return declaration && declaration.kind === k.Parameter && same(declaration.parent, fn)
-        ? fn.parameters.findIndex((parameter) => same(parameter, declaration))
-        : -1;
+    // A parameter, or a function held in one: `cb`, `options.onDone`, `const { onDone } = options`.
+    const parameterSlot = (node: Ast.Node): { index: number; path: readonly string[] } | undefined => {
+      const k = this.kind;
+      const inner = this.skipOuter(node);
+      if (inner.kind !== k.Identifier && inner.kind !== k.PropertyAccessExpression && inner.kind !== k.ElementAccessExpression) return undefined;
+      const param = inner.kind === k.ElementAccessExpression ? this.elementParamPath(inner as Ast.ElementAccessExpression) : this.paramPathOf(inner);
+      return param && same(param.fn, fn) ? { index: param.index, path: param.path } : undefined;
     };
     const out: CallbackCall[] = [];
-    const push = (callback: number, parameter: number | undefined, place: Place | undefined, later: boolean) => {
+    const push = (slot: { index: number; path: readonly string[] }, parameter: number | undefined, place: Place | undefined, later: boolean) => {
+      const callback = slot.index;
+      const path = slot.path.length ? { path: slot.path } : {};
       if (!place) {
-        out.push({ callback, parameter, later });
+        out.push({ callback, ...path, parameter, later });
         return;
       }
       const relative = this.relativeTo(fn, place, false);
-      if (relative) out.push({ callback, parameter, later, ...relative });
+      if (relative) out.push({ callback, ...path, parameter, later, ...relative });
     };
     const visit = (node: Ast.Node, later: boolean) => {
       if (node.kind === k.CallExpression) {
         const call = node as Ast.CallExpression;
-        const callback = parameterIndex(call.expression);
-        if (callback >= 0) {
+        const callback = parameterSlot(call.expression);
+        if (callback) {
           push(callback, undefined, undefined, later);
           call.arguments.forEach((arg, parameter) => push(callback, parameter, this.placeOf(arg, true), later));
         }
         // Passed on: called as the call calls it.
-        const passed = call.arguments.map(parameterIndex);
-        if (passed.some((index) => index >= 0)) {
+        const passed = call.arguments.map(parameterSlot);
+        if (passed.some((slot) => slot)) {
           const callees = this.calleeBodies(call);
           passed.forEach((callback, index) => {
-            if (callback < 0) return;
+            if (!callback) return;
             for (const source of this.callbackSources(call, index, callees)) push(callback, source.parameter, source.place, later || source.later);
           });
         }
@@ -6409,8 +6589,8 @@ export class ModuleAnalysis {
 
     // Objects a page function returns, handed to an array callback: `feed.pages.map((page) => page.list)`.
     if (same(fn.parameters[0], parameter) && this.isArrayCallback(fn)) {
-      const callee = this.skipOuter((fn.parent as Ast.CallExpression).expression) as Ast.PropertyAccessExpression;
-      const list = callee.name.kind === this.kind.Identifier && !callee.name.text.startsWith('reduce') ? this.resolve(callee.expression) : undefined;
+      const member = this.calleeMember((fn.parent as Ast.CallExpression).expression)!;
+      const list = member.name !== undefined && !member.name.startsWith('reduce') ? this.resolve(member.receiver) : undefined;
       if (list?.page) return list;
     }
 
@@ -6541,6 +6721,94 @@ export class ModuleAnalysis {
     return out;
   }
 
+  /**
+   * What property `name` of an object may hold, as far as the object is written out in
+   * this module: in a literal, the last thing that defines it (a property, a shorthand,
+   * a method, what a getter returns, a key the checker types as that literal, a spread
+   * of another such object), through `const` bindings and both branches of a
+   * conditional. `params`: the part of a parameter it is. `unknown`: something the
+   * compiler cannot see into that may define it. `definite`: it surely defines it, so a
+   * spread of it replaces what came before.
+   */
+  private propertyValues(expression: Ast.Node, name: string, depth = 0): PropertyValues {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
+    const merge = (a: PropertyValues, b: PropertyValues, definite: boolean): PropertyValues =>
+      ({ values: [...a.values, ...b.values], params: [...a.params, ...b.params], unknown: a.unknown ?? b.unknown, definite });
+    if (depth > 8) return { ...none, unknown: node };
+    if (node.kind === k.ObjectLiteralExpression) {
+      let state = none;
+      for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.SpreadAssignment) {
+          const inner = this.propertyValues((property as Ast.SpreadAssignment).expression, name, depth + 1);
+          if (inner.definite) state = inner;
+          else if (inner.values.length || inner.params.length || inner.unknown) state = merge(state, inner, state.definite);
+          continue;
+        }
+        const key = (property as Ast.PropertyAssignment).name;
+        let names = this.nameOfProperty(key) === undefined ? undefined : [this.nameOfProperty(key)!];
+        if (!names && key?.kind === k.ComputedPropertyName) names = this.computedNames((key as Ast.ComputedPropertyName).expression);
+        if (names && !names.includes(name)) continue;
+        if (!names || names.length > 1) {
+          // `{ [key]: f }`: may be this property, or another.
+          state = merge(state, { ...none, unknown: key ?? property }, state.definite);
+          continue;
+        }
+        if (property.kind === k.PropertyAssignment) state = { ...none, values: [(property as Ast.PropertyAssignment).initializer], definite: true };
+        else if (property.kind === k.ShorthandPropertyAssignment) state = { ...none, values: [(property as Ast.ShorthandPropertyAssignment).name], definite: true };
+        else if (property.kind === k.MethodDeclaration) state = { ...none, values: [property], definite: true };
+        else if (property.kind === k.GetAccessor) {
+          const returned = this.returnedExpressions(property as Ast.GetAccessorDeclaration);
+          state = returned ? { ...none, values: returned, definite: true } : { ...none, unknown: property, definite: true };
+        }
+      }
+      return state;
+    }
+    if (node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      const a = this.propertyValues(conditional.whenTrue, name, depth + 1);
+      const b = this.propertyValues(conditional.whenFalse, name, depth + 1);
+      return merge(a, b, a.definite && b.definite);
+    }
+    const param = this.paramPathOf(node);
+    if (param) return { ...none, params: [{ ...param, path: [...param.path, name] }] };
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
+        const variable = declaration as Ast.VariableDeclaration;
+        if (variable.initializer && this.isConstName(variable.name)) return this.propertyValues(variable.initializer, name, depth + 1);
+      }
+    }
+    // Anything else may define it when its type has it.
+    const type = this.withoutNullish(this.typeAt(node));
+    return this.checker.getPropertyOfType(type, name) ? { ...none, unknown: node } : none;
+  }
+
+  /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
+  private returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined {
+    const k = this.kind;
+    const body = fn.body;
+    if (!body) return undefined;
+    if (body.kind !== k.Block) return [body];
+    const out: Ast.Node[] = [];
+    let open = false;
+    const visit = (node: Ast.Node): void => {
+      if (this.isFunctionBoundary(node)) return;
+      if (node.kind === k.ReturnStatement) {
+        const value = (node as Ast.ReturnStatement).expression;
+        if (value) out.push(value);
+        else open = true;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    body.forEachChild(visit);
+    const statements = (body as Ast.Block).statements;
+    // Falling off the end returns undefined, which is no function either.
+    return open || !statements.length ? (out.length ? out : undefined) : out;
+  }
+
   private objectProperties(node: Ast.Node): Map<string, Ast.Node> | undefined {
     const k = this.kind;
     const literal = this.skipOuter(node);
@@ -6629,8 +6897,7 @@ export class ModuleAnalysis {
 
     let receiver: Ast.Node | undefined;
     if (!jsx) {
-      const callee = this.skipOuter(node.expression);
-      if (callee.kind === k.PropertyAccessExpression) receiver = (callee as Ast.PropertyAccessExpression).expression;
+      receiver = this.calleeMember(node.expression)?.receiver;
     }
     return { inputs, receiver };
   }
@@ -6813,6 +7080,13 @@ export class ModuleAnalysis {
     const declaration = this.declarationOf(node);
     if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
     return this.paramPathAt(declaration, depth + 1);
+  }
+
+  /** `options['onDone']`: a literal key on a parameter path. */
+  private elementParamPath(access: Ast.ElementAccessExpression): ParamPath | undefined {
+    const key = this.literalKey(access.argumentExpression);
+    const base = key === undefined ? undefined : this.paramPathOf(access.expression);
+    return base && { ...base, path: [...base.path, key!] };
   }
 
   private paramPathAt(declaration: Ast.Node, depth: number): ParamPath | undefined {
@@ -7019,8 +7293,24 @@ export class ModuleAnalysis {
       return !!(type.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection)) && !this.carriedAt(expression).length &&
         this.callSignaturesOf(type).length > 0;
     };
+    // Objects that may hold functions: their properties are checked whole.
+    const holders = this.isCallLike(node)
+      ? (node.arguments ?? []).filter((arg) => {
+          if (arg.kind === k.SpreadElement || this.isFunctionLiteral(this.skipOuter(arg))) return false;
+          const type = this.withoutNullish(this.typeAt(arg));
+          return !!(type.flags & TypeFlags.Object) && !this.carriedAt(arg).length && !this.callSignaturesOf(type).length;
+        })
+      : [];
+    if (holders.length) {
+      target = this.calleeFunction(node);
+      if (target) this.bindHeldCallbacks(node as Ast.CallExpression, target, holders);
+    }
     for (const input of [...inputs, ...literals]) {
       const expression = this.skipOuter(input.expression);
+      // A spread in an argument is part of the object `bindHeldCallbacks` checks.
+      if (input.spread && this.isCallLike(node)) continue;
+      // A property a later one overrides is never called.
+      if (input.name !== undefined && this.isCallLike(node) && this.overridden(input.expression)) continue;
       if (input.spread) {
         if (expression.kind === k.ObjectLiteralExpression) continue; // its properties are followed one by one
         const param = this.paramPathOf(expression);
@@ -7073,13 +7363,55 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Objects handed to a project function that calls functions held in them with schema
+   * data (`pick({ onSelect })`, `pick(handlers)`): each such property is found as
+   * `callbacksPassed` finds it (see `propertyValues`), and what the compiler cannot see
+   * into is an error, or what the function there reads would not be fetched.
+   */
+  private bindHeldCallbacks(call: Ast.CallExpression | Ast.NewExpression, target: FnNode, holders: readonly Ast.Node[]): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const callee = this.calleeText(call);
+    (call.arguments ?? []).forEach((arg, index) => {
+      if (!holders.includes(arg)) return;
+      const declared = this.expectedAt({ node: call, fn: target, entry: undefined }, index, undefined, arg);
+      const type = declared && this.withoutNullish(this.constraintOf(declared));
+      if (!type || !(type.flags & TypeFlags.Object) || this.callSignaturesOf(type).length || this.carriedAt(arg).length) return;
+      for (const property of this.checker.getPropertiesOfType(type)) {
+        const held = this.checker.getTypeOfPropertyOfType(type, property.name);
+        if (!held || !this.fixedDataParameters(this.withoutNullish(held)).length) continue;
+        const found = this.propertyValues(arg, property.name);
+        if (found.values.length || found.params.length) this.feeds.add(target.getSourceFile().fileName);
+        const unknown = found.unknown ?? found.values.map((value) => this.callbacksIn(value).unknown).find((node) => !!node);
+        if (!unknown) continue;
+        this.report('error', codes.callbackUnbound, unknown,
+          `Cannot see which function "${this.text(unknown)}" puts in "${property.name}": "${callee}" calls it with schema data, and what ` +
+          `that function reads has to be added to the query. Pass "${property.name}" in an object literal written here, as a function ` +
+          'written here or declared in this project, or a prop of this component.');
+      }
+    });
+  }
+
+  /** A property of an object literal that a later property or spread of the same literal replaces. */
+  private overridden(value: Ast.Node): boolean {
+    const k = this.kind;
+    const property = value.parent;
+    const literal = property?.parent;
+    if (!property || !literal || literal.kind !== k.ObjectLiteralExpression) return false;
+    if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return false;
+    const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+    if (name === undefined) return false;
+    const found = this.propertyValues(literal, name);
+    return !found.values.some((other) => same(other, value));
+  }
+
+  /**
    * The functions an expression handed over as a callback may be, the parameters of the
    * function around it that it passes on, and the first part the compiler cannot tell.
    */
   private callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
     const k = this.kind;
     const node = this.skipOuter(expression);
-    if (this.isFunctionLiteral(node)) {
+    if (this.isFunctionLiteral(node) || (this.isFnNode(node) && node.body)) {
       out.fns.push(node);
       return out;
     }
@@ -7100,6 +7432,17 @@ export class ModuleAnalysis {
     if (param) {
       out.params.push(param);
       return out;
+    }
+    // `handlers.onSelect`, `handlers['onSelect']`: what the object written out here holds there.
+    const member = depth < 8 ? this.calleeMember(node) : undefined;
+    if (member?.name !== undefined) {
+      const found = this.propertyValues(member.receiver, member.name, depth + 1);
+      if (found.values.length || found.params.length) {
+        for (const value of found.values) this.callbacksIn(value, out, depth + 1);
+        out.params.push(...found.params);
+        if (found.unknown) out.unknown ??= found.unknown;
+        return out;
+      }
     }
     if (depth < 8 && node.kind === k.Identifier) {
       // `const onSelect = compact ? selectId : selectAll`: whichever it holds.
@@ -7135,17 +7478,9 @@ export class ModuleAnalysis {
         out.params.push(...found.params);
         return;
       }
-      const node = this.skipOuter(expression);
-      if (node.kind === k.ObjectLiteralExpression) {
-        for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-          if (property.kind === k.SpreadAssignment) descend((property as Ast.SpreadAssignment).expression, rest);
-        }
-        const value = this.objectProperties(node)?.get(rest[0]!);
-        if (value) descend(value, rest.slice(1));
-        return;
-      }
-      const param = this.paramPathOf(node);
-      if (param) out.params.push({ ...param, path: [...param.path, ...rest] });
+      const found = this.propertyValues(expression, rest[0]!);
+      for (const value of found.values) descend(value, rest.slice(1));
+      for (const param of found.params) out.params.push({ ...param, path: [...param.path, ...rest.slice(1)] });
     };
     if (this.isCallLike(node)) {
       const arg = node.arguments?.[index];

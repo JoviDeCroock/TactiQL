@@ -2,8 +2,8 @@ import { startQuery } from '../graphql';
 
 // The stale arguments of the last review that compiled on the branch it reviewed:
 // each changes a value after the query starts through a write the analysis did not
-// see. (Its bracket method call and array-pattern and returned aliases were rejected
-// there already.)
+// see then. (Its bracket method call and array-pattern and returned aliases were
+// rejected there already.) The guard of `BracketGuard` is not hoisted.
 
 // B1: a literal bracket call of an array method with a callback, and of a method.
 export function BracketForEach(items: { n: number }[]) {
