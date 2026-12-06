@@ -344,6 +344,20 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(view.text()).toBe('t1,t2t1,t2');
   });
 
+  it('mounts three readers of one query with a client without a cache under separate boundaries', async () => {
+    const server = createServer();
+    const readers = ['a', 'b', 'c'].map((key) => boundary(key, h(Todos, { limit: 2 })));
+    view.render(app(server.client(false), readers));
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
+    await sleep(50);
+    const mounted = server.requests.length;
+    await sleep(100);
+    expect(view.text()).toBe('t1,t2t1,t2t1,t2');
+    expect(server.requests).toHaveLength(mounted);
+    // Without a cache each hook that subscribes sends the request once more; none repeats.
+    expect(mounted).toBeLessThanOrEqual(readers.length + 1);
+  });
+
   it('refetches two mounted readers of one query with one request', async () => {
     const server = createServer();
     start(server, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]);
@@ -775,6 +789,35 @@ export function scenarios(view: View, bindings: Bindings): void {
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2 +t1,t2,t3,t4 +'));
   });
+
+  // Identical feeds mounting together share the first page's request: a call site never
+  // starts a request again for what it asked for before the result came in. A request
+  // that starts over when another reader takes the result would loop.
+  for (const cache of [true, false]) {
+    for (const layout of ['one boundary', 'separate boundaries'] as const) {
+      for (const count of [2, 3]) {
+        for (const strict of view.StrictMode ? [false, true] : [false]) {
+          it(`mounts ${count} identical feeds, ${cache ? 'with' : 'without'} a cache, under ${layout}${strict ? ', in StrictMode' : ''}`, async () => {
+            const server = createServer();
+            const feeds = Array.from({ length: count }, (_, index) =>
+              layout === 'one boundary' ? h(Feed, { key: String(index) }) : boundary(String(index), h(Feed, null)),
+            );
+            const tree = app(server.client(cache), feeds);
+            view.render(strict ? h(view.StrictMode, null, tree) : tree);
+            await until(() => expect(view.text()).toBe('t1,t2 +'.repeat(count)));
+            await sleep(50);
+            const mounted = server.requests.length;
+            await sleep(100);
+            expect(view.text()).toBe('t1,t2 +'.repeat(count));
+            expect(server.requests).toHaveLength(mounted);
+            // The request the feeds suspend on, and without a cache the one the page's
+            // subscription sends when it opens (urql shares it between the feeds).
+            expect(mounted).toBe(cache ? 1 : 2);
+          });
+        }
+      }
+    }
+  }
 
   if (view.StrictMode) it('keeps pages mounted and refetchable under React StrictMode', async () => {
     const server = createServer();

@@ -253,9 +253,24 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       requests.set(key, (entry = started));
     }
     if (!entry.result) throw entry.promise;
-    // Hand the result over once: from the next render on the hook has caught up.
-    requests.delete(key);
+    // Every render that asks for it gets the result until one of them commits. React
+    // keeps no state of a component that suspends before it mounts: each retry starts
+    // over and asks again, and so does every sibling under the same boundary. Handing
+    // the result to the first one only would start the request over for the next one,
+    // which suspends the boundary again, and so on without end.
     return entry.result;
+  };
+
+  /**
+   * A mounted call site received a result of the request through its own hook or
+   * subscription: the shared one is let go, and a render that asks after this starts the
+   * request again (it is a reader that mounts later). Letting go when the first reader
+   * commits instead would start it over for a reader under another Suspense boundary
+   * that React or Preact retries a moment later. A request still running is kept.
+   */
+  const release = (client: Client, key: number) => {
+    const requests = awaited.get(client);
+    if (requests?.get(key)?.result) requests.delete(key);
   };
 
   /**
@@ -284,6 +299,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useEffect: hooks.useEffect,
     useLayoutEffect,
     awaitResult,
+    release,
     handOut,
     queryContext: (artifact) => queryContext(artifact),
     toDocument: (artifact) => toDocument(artifact),
@@ -403,6 +419,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           }),
         [site, client],
       );
+      useLayoutEffect(() => {
+        if (result.operation?.key === key && !result.stale && !result.fetching) release(client, key);
+        return () => {};
+      }, [result]);
       if (result.operation?.key === key && result !== site.last) {
         // Optimistic overlays let go by which request a result answers, so they see each one.
         site.last = result;

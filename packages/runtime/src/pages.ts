@@ -27,6 +27,8 @@ export interface PagesHost {
   useLayoutEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** The result for a request, suspending (throwing a promise) until there is one. */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>): OperationResult;
+  /** A mounted call site received a result of the request itself: what `awaitResult` holds for it is let go. */
+  release(client: Client, key: number): void;
   /** Every piece of data handed out passes here. */
   handOut(data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown;
   queryContext(artifact: OperationArtifact): Partial<OperationContext>;
@@ -309,6 +311,7 @@ export function createPages(host: PagesHost) {
     const sent = page.running ?? page.opened;
     page.running = undefined;
     clock++;
+    if (page === feed.pages[0]) host.release(feed.client, page.key);
     if (page.good && result.data === page.good.data) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
