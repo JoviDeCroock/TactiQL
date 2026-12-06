@@ -1,6 +1,6 @@
 import { refetch, startQuery } from '../graphql';
 import { TodoItem } from '../TodoItem';
-import { useTodoFeed, useViewer } from './useFeed';
+import { useTodoFeed, useTodoPages, useViewer } from './useFeed';
 
 export function FeedCaller() {
   const feed = useTodoFeed(5);
@@ -18,4 +18,8 @@ export function FeedCaller() {
 export function Refreshable() {
   const query = startQuery({ requestPolicy: 'network-only' });
   return <button onClick={() => refetch(query, { requestPolicy: 'cache-and-network' })}>{query.viewer?.name}</button>;
+}
+
+export function PagesCaller() {
+  return useTodoPages().flat().map((todo) => todo.text);
 }

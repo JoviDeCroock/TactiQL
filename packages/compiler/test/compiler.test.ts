@@ -1973,6 +1973,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           name
         }
       }
+
+      query useFeed_useTodoPages_feedPagesQuery($offset: Int) {
+        todos_f62013be: todos(limit: 3, offset: $offset) {
+          __typename
+          text
+        }
+      }
       "
     `);
     expect(compiler.transform(file('pages/callers.tsx'))!.diagnostics).toEqual([]);
@@ -2008,6 +2015,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('pages/pagesErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
       [
+        "105:23 NOGQL1001",
         "15:22 NOGQL1061",
         "28:14 NOGQL1062",
         "39:5 NOGQL1063",
@@ -2019,6 +2027,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         "83:86 NOGQL1066",
         "92:11 NOGQL1001",
         "92:47 NOGQL1001",
+        "96:42 NOGQL1001",
       ]
     `);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
@@ -2026,6 +2035,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message('NOGQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
     // Pages kept in state point to startPages().
     expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
+    // A feed passed whole to a component.
+    expect(diagnostics.find((diagnostic) => diagnostic.line === 105)!.message).toContain('it is what startPages() returned, not data');
   });
 
   it('produces a persisted operation manifest for the project', () => {
@@ -2094,6 +2105,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'pagesErrors_Escapes_feedPagesQuery',
       'pagesErrors_LocalInPage_feedPagesQuery',
       'pagesErrors_NothingRead_feedPagesQuery',
+      'pagesErrors_PassesFeed_feedPagesQuery',
       'pagesErrors_RefetchDataQuery',
       'pagesErrors_StartsInside_feedPagesQuery',
       'pagesErrors_feedQuery',
@@ -2129,6 +2141,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'subscriptions_Feed_todoAddedSubscription2',
       'subscriptions_Feed_todoAddedSubscription3',
       'useFeed_useTodoFeedPagesQuery',
+      'useFeed_useTodoPages_feedPagesQuery',
       'useFeed_useViewerQuery',
       'useTodosQuery',
       'useTodos_useDashboardQuery',
@@ -2136,7 +2149,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([91, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([93, 5, 4]);
   });
 });
 

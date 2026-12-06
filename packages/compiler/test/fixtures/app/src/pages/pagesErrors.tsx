@@ -1,4 +1,4 @@
-import { refetch, startPages, startQuery, type Todo } from '../graphql';
+import { refetch, startPages, startQuery, type Pages, type Todo } from '../graphql';
 
 const readPage = (query: Parameters<Parameters<typeof startPages>[0]>[0], offset = 0) => query.todos({ limit: 10, offset });
 
@@ -90,4 +90,17 @@ export function Accumulated() {
   const todos = startQuery().todos({ limit: 10, offset });
   useEffect(() => setItems((previous) => [...previous, ...todos]), [todos]);
   return [items[0]?.text, items.map((todo) => todo.text), <button onClick={() => setOffset(offset + 10)} />];
+}
+
+function Child({ feed }: { feed: Pages<readonly Todo[]> }) {
+  return feed.pages.flat().map((todo) => todo.done);
+}
+
+// A feed is not data: what the child reads from it is not traced back.
+export function PassesFeed() {
+  const feed = startPages(
+    (query, offset = 0) => query.todos({ limit: 3, offset }),
+    (page, offset) => (page.length === 3 ? offset + 3 : undefined),
+  );
+  return <Child feed={feed} />;
 }

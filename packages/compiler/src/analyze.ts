@@ -3813,7 +3813,16 @@ export class ModuleAnalysis {
     const k = this.kind;
     const operation = this.operationFor(call);
     const pages = operation && this.operationMeta.get(operation)?.pages;
-    if (pages) return { targets: EMPTY.targets, feed: operation, lazy: new Map([['pages', memo(() => this.pageValue(pages))]]) };
+    if (pages) {
+      return {
+        targets: EMPTY.targets,
+        feed: operation,
+        lazy: new Map([['pages', memo(() => this.pageValue(pages))]]),
+        // Only its pages are data: passed whole, nothing says what is read from them.
+        why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
+          'functions for what it does with the feed: onMore={() => feed.loadMore()}',
+      };
+    }
     if (operation?.operation === 'query') return { targets: [{ set: operation.set, root: operation }] };
     if (operation) return this.executorResult(call, operation);
 
