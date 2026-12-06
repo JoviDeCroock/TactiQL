@@ -944,6 +944,13 @@ export class ModuleAnalysis {
     if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) {
       return this.checker.getTypeArguments(type as Sync.TypeReference).every((argument) => this.isGenericData(argument));
     }
+    if (type.flags & TypeFlags.Conditional) {
+      // `Awaited<T>`: what awaiting data handed in gives, as an async function returns it.
+      const alias = type.getAliasSymbol();
+      const [argument] = type.getAliasTypeArguments() ?? [];
+      return alias?.name === 'Awaited' && alias.declarations.every((declaration) => isExternalPath(declaration.path)) &&
+        !!argument && this.isGenericData(argument);
+    }
     return false;
   }
 
@@ -3589,11 +3596,13 @@ export class ModuleAnalysis {
       if (result) return result;
       // A function whose code is out of sight (a function-typed value, an overload), or
       // that sees no schema data in what it returns, can return data from anywhere,
-      // unless it is declared to return what it is given (`<T>(items: T[]) => T`).
+      // unless it is declared to return what it is given (`<T>(items: T[]) => T`), or
+      // a promise of it (`async <T>(make: () => Promise<T>) => await make()`).
       const typenames = this.carriedAt(call);
       if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
       const returned = fn ? this.checker.getReturnTypeOfSignature(this.checker.getSignatureFromDeclaration(fn)) : undefined;
-      if (!returned || !this.isGenericData(returned)) {
+      const awaited = returned && !this.isGenericData(returned) ? this.checker.getAwaitedType(returned) : undefined;
+      if (!returned || !(this.isGenericData(returned) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited)))) {
         const callee = this.text(call.expression);
         return {
           targets: EMPTY.targets,
