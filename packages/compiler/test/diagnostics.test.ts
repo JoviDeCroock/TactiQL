@@ -62,3 +62,10 @@ describe('diagnostics', () => {
     expect(formatDiagnostic(diagnostic!, { cwd: root, color: true })).toContain('\x1b[31m^^^^\x1b[0m');
   });
 });
+
+describe('README', () => {
+  it('lists every documented code in its table of errors', () => {
+    const readme = readFileSync(join(root, '..', '..', '..', '..', '..', 'README.md'), 'utf8');
+    for (const code of Object.keys(registry)) expect(readme, code).toContain(`| ${code} |`);
+  });
+});

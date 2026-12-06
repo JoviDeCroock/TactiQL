@@ -173,7 +173,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Fragment function has no name',
     explanation:
       'Fragments are named after the module, the function and the parameter (Module_function_param), so documents stay ' +
-      'stable and readable. An anonymous function has no name to use.',
+      'stable and readable. An anonymous function has no name to use. (Today the reads in such a function are ' +
+      'reported as NOGQL1001: name the function to make its parameter a fragment.)',
     recipes: [
       {
         title: 'Name the function',
