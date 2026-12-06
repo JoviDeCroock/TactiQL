@@ -63,7 +63,7 @@ async function buildApp(name: string, stripDocuments: boolean, mode: Mode): Prom
 const DOM = `
   const { Window } = await import('happy-dom');
   const window = new Window({ url: 'http://localhost/' });
-  for (const key of ['window', 'document', 'navigator', 'Event', 'FormData', 'HTMLElement', 'HTMLInputElement', 'Node']) {
+  for (const key of ['window', 'document', 'navigator', 'Event', 'MouseEvent', 'FormData', 'HTMLElement', 'HTMLInputElement', 'Node']) {
     Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
   }
 `;
@@ -142,6 +142,7 @@ describe('example app, compiled by the vite plugin', () => {
       'query AllTodos_feedPagesQuery',
       'query SearchQuery',
       'query TodoListQuery',
+      'query details_todoDetailsQuery',
       'query useViewerQuery',
       'subscription LatestTodo_todoAddedSubscription',
       'subscription LatestTodo_todoAddedSubscription2',
@@ -182,6 +183,12 @@ describe('example app, compiled by the vite plugin', () => {
     expect(pages).toContainEqual({ after: null });
     expect(pages).toContainEqual({ after: 't2' });
     // refetch() fetched what changed on the server, without showing a fallback.
+    // A todo's details, preloaded on hover: shown on click without a fallback or a second request.
+    expect(result.details).toBe('<h3>Ship persisted operations</h3><p>By Ada, open</p><ul><li>Looks good</li><li>Ship it</li></ul>');
+    expect(result.detailsFallback).toBe('false');
+    expect(result.detailsRequests).toBe('1');
+    const detailsQuery = find(requests, documents.manifest, 'query details_todoDetailsQuery')[0]!;
+    expect(detailsQuery.variables).toEqual({ id: 't3' });
     expect(result.refreshed).toContain('Wire up urql, twice');
     expect(result.refreshedAll).toContain('Wire up urql, twice');
     expect(result.refreshedAll.match(/<li>/g)).toHaveLength(4);

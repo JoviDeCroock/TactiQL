@@ -68,6 +68,23 @@ export async function interact(): Promise<Record<string, string>> {
   await until(() => container.innerHTML.includes('<s>Write the compiler</s>'), 'the toggled todo');
   snapshots.toggled = container.innerHTML;
 
+  // Hover a todo: its details are preloaded. A click then shows them without a fallback,
+  // and without asking again.
+  const detailsRequests = () => requests.filter((request) => request.variables?.id === 't3').length;
+  const third = container.querySelectorAll('section ul > li')[2]!;
+  third.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+  await until(() => detailsRequests() === 1, 'the preload');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  let detailsFallback = false;
+  third.querySelector('button')!.click();
+  await until(() => {
+    detailsFallback ||= text().includes('Loading details…');
+    return !!container.querySelector('aside');
+  }, 'the details');
+  snapshots.details = container.querySelector('aside')!.innerHTML;
+  snapshots.detailsFallback = String(detailsFallback);
+  snapshots.detailsRequests = String(detailsRequests());
+
   // Load the next page of every todo: the first stays on screen, no fallback.
   const button = (label: string) =>
     [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label) as HTMLButtonElement | undefined;
