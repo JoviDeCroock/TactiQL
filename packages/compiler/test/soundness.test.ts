@@ -198,7 +198,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const positions = [
       'Annotation', 'Return', 'ArrowBody', 'Cast', 'Satisfies', 'ObjectMember', 'ShorthandMember', 'ArrayElement',
       'ArraySpread', 'CallArgument', 'NewArgument', 'Assignment', 'ParameterDefault', 'BindingDefault', 'Yield',
-      'Await', 'Union', 'IndexSignature', 'Computed', 'ComputedSpread', 'Bracket',
+      'Await', 'Union', 'IndexSignature', 'NumericIndex', 'PatternIndex', 'Computed', 'ComputedSpread', 'Bracket',
     ];
     for (const position of positions) {
       const { value } = await run('sinks.ts', position);

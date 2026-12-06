@@ -626,6 +626,8 @@ export class ModuleAnalysis {
     if (name.kind === k.Identifier || name.kind === k.StringLiteral || name.kind === k.NoSubstitutionTemplateLiteral) {
       return (name as Ast.Identifier).text;
     }
+    // `{ 1: x }` and `{ 0x1: x }` both name the property "1".
+    if (name.kind === k.NumericLiteral) return String(Number((name as Ast.NumericLiteral).text));
     return undefined;
   }
 
@@ -4852,7 +4854,7 @@ export class ModuleAnalysis {
 
   /** `sink` for an already resolved value: schema data, an object literal or a props object. */
   private sinkValue(value: Value, expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth = 0): void {
-    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    const { TypeFlags } = this.host.backend.sync;
     if (this.isLoose(expected)) return;
     if (value.targets.length) this.selectExpected(value.targets, expected, site, unseen, depth);
     if (!value.members && !value.param && !value.lazy) return;
@@ -4886,12 +4888,29 @@ export class ModuleAnalysis {
         if (slot.length) this.selectExpected(slot, propertyType, site, unseen, depth + 1);
       }
     }
-    // Members only an index signature types (`Record<string, { text: string }>`).
-    const index = value.members && this.checker.getIndexTypeOfType(type, IndexKind.String);
-    if (index) {
-      const named = new Set(properties.map((property) => property.name));
-      for (const [name, nodes] of value.members!) if (!named.has(name)) for (const member of nodes) this.sink(member, index, unseen);
+    // Members only an index signature types (`Record<string, { text: string }>`,
+    // `Record<number, ...>`, `{ [key: \`item-${number}\`]: ... }`).
+    const named = new Set(properties.map((property) => property.name));
+    const unnamed = [...(value.members ?? [])].filter(([name]) => !named.has(name));
+    const infos = unnamed.length ? this.checker.getIndexInfosOfType(type) : [];
+    for (const [name, nodes] of infos.length ? unnamed : []) {
+      for (const info of this.indexInfosFor(infos, name)) for (const member of nodes) this.sink(member, info.valueType, unseen);
     }
+  }
+
+  /** The index signatures a property name is typed by: string ones, number ones for numeric names, matching patterns. */
+  private indexInfosFor(infos: readonly Sync.IndexInfo[], name: string): Sync.IndexInfo[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const numeric = name !== '' && String(Number(name)) === name;
+    return infos.filter((info) => {
+      const key = info.keyType;
+      if (key.flags & TypeFlags.String) return true;
+      if (key.flags & TypeFlags.Number) return numeric;
+      const literal = numeric
+        ? [this.checker.getStringLiteralType(name), this.checker.getNumberLiteralType(Number(name))]
+        : [this.checker.getStringLiteralType(name)];
+      return literal.some((candidate) => this.checker.isTypeAssignableTo(candidate, key));
+    });
   }
 
   /** An object type, or a union or intersection with one: what may hold schema data under a structural type. */
