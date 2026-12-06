@@ -424,6 +424,9 @@ export class Compiler implements AnalysisHost {
         if (variable.name.kind === k.Identifier) name = (variable.name as Ast.Identifier).text;
       } else if (node?.kind === k.PropertyAssignment || node?.kind === k.PropertyDeclaration) {
         nameOf((node as Ast.PropertyAssignment).name);
+      } else if (node?.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.Identifier &&
+        ((node as Ast.CallExpression).expression as Ast.Identifier).text === 'useAction') {
+        // `const [run] = useAction(fn)`: called through `run`, in its own module.
       } else if (node?.kind !== k.ExportAssignment) {
         anyName = true;
       }

@@ -377,6 +377,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  it('follows useAction: reads inside the action and on what run resolves to select fields', () => {
+    expect(documents('actions.tsx')).toMatchInlineSnapshot(`
+      "mutation actions_AddButton_addTodoMutation($text: String!) {
+        addTodo(text: $text) {
+          __typename
+          done
+          text
+        }
+      }
+
+      mutation actions_AddId_addTodoMutation($text: String!) {
+        addTodo(text: $text) {
+          __typename
+          id
+        }
+      }
+      "
+    `);
+  });
+
   it('reports reads it cannot attribute to a query', () => {
     const { diagnostics } = compiler.transform(file('errors.ts'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
@@ -2741,6 +2761,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'actions_AddButton_addTodoMutation',
+      'actions_AddId_addTodoMutation',
       'aliasHooks_useListQuery',
       'aliasHooks_useMeQuery',
       'aliasHooks_useProfileQuery',
@@ -2868,7 +2890,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([131, 6, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([131, 8, 4]);
   });
 });
 

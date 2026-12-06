@@ -6439,6 +6439,14 @@ export class ModuleAnalysis {
     const slot = this.callbackSlot(call);
     if (slot) return this.callbackResult(call, slot.param);
 
+    // `run(...)` of `const [run] = useAction(fn)`: what `fn` returns (or `undefined`, when it fails).
+    if (callee.kind === k.Identifier) {
+      const declaration = this.declarationOf(callee);
+      const action = declaration?.kind === k.BindingElement ? this.functionFromDeclaration(declaration) : undefined;
+      const result = action && this.callResult(call, action);
+      if (result) return result;
+    }
+
     // A project function: what it returns says where the data comes from.
     const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
@@ -6774,6 +6782,12 @@ export class ModuleAnalysis {
     const fromDeclaration = (declaration: Ast.Node | undefined): FnNode[] | undefined => {
       if (!declaration) return undefined;
       if (this.isFnNode(declaration)) return declaration.body ? [declaration] : undefined;
+      // `const [run] = useAction(fn)`: `run` runs `fn`.
+      if (declaration.kind === k.BindingElement) {
+        const action = this.functionFromDeclaration(declaration);
+        const pattern = declaration.parent?.parent;
+        return action && pattern?.kind === k.VariableDeclaration && this.isConstName((pattern as Ast.VariableDeclaration).name) ? [action] : undefined;
+      }
       if (declaration.kind !== k.VariableDeclaration) return undefined;
       const variable = declaration as Ast.VariableDeclaration;
       if (variable.name.kind !== k.Identifier || !variable.initializer || !this.isConstName(variable.name)) return undefined;
@@ -7679,7 +7693,32 @@ export class ModuleAnalysis {
       const initializer = (node as Ast.VariableDeclaration).initializer;
       return initializer ? this.functionFromExpression(initializer, depth + 1) : undefined;
     }
+    // `const [run, pending] = useAction(fn)`: calling `run` runs `fn`, and resolves to what it returns.
+    if (node.kind === k.BindingElement && node.parent?.kind === k.ArrayBindingPattern && (node.parent as Ast.ArrayBindingPattern).elements[0] === node) {
+      const declaration = node.parent.parent;
+      const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      const call = initializer && this.skipOuter(initializer);
+      if (call?.kind === k.CallExpression && this.isUseAction(call as Ast.CallExpression)) {
+        const action = (call as Ast.CallExpression).arguments[0];
+        return action ? this.functionFromExpression(action, depth + 1) : undefined;
+      }
+    }
     return undefined;
+  }
+
+  /**
+   * A call of the runtime's `useAction`, imported from the generated module or from the
+   * runtime itself. It is recognised by its symbol: what `run` resolves to is what the
+   * function given returns, so reads of it select fields like reads of that value.
+   */
+  private isUseAction(call: Ast.CallExpression): boolean {
+    if (this.generatedEntry(call) === USE_ACTION) return true;
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind !== this.kind.Identifier) return false;
+    let symbol = this.symbolAt(callee);
+    if (!symbol) return false;
+    if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
+    return symbol.name === USE_ACTION && symbol.declarations.some((declaration) => /[\\/](@nogql[\\/]runtime|packages[\\/]runtime)[\\/]/.test(declaration.path));
   }
 
   /**
