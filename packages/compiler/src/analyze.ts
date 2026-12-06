@@ -124,6 +124,10 @@ interface ExecutorMeta extends ExecutorCall {
   passthrough: Set<VariableDef> | undefined;
   /** Selections on the root field's result; undefined for scalar results. */
   target: SelectionSet | undefined;
+  /** A subscription's reducer argument, as written. */
+  reducer?: Ast.Node | undefined;
+  /** The function the reducer is, when the compiler can find it. */
+  reducerFn?: FnNode | undefined;
 }
 
 /** A guard on one of a fragment function's own parameter slots, before it gets a name. */
@@ -711,7 +715,32 @@ export class ModuleAnalysis {
     }
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
+    if (kind === 'subscription') this.findReducer(call, executor);
     return operation;
+  }
+
+  /**
+   * A subscription's reducer: the argument after the field's arguments, unless it is
+   * the options object. Its events and what it returns are read like any other data,
+   * so the compiler has to see the function.
+   */
+  private findReducer(call: Ast.CallExpression, executor: ExecutorMeta): void {
+    const k = this.kind;
+    const arg = call.arguments[executor.field.args.length ? 1 : 0];
+    if (!arg || arg.kind === k.SpreadElement) return;
+    const node = this.skipOuter(arg);
+    if (node.kind === k.ObjectLiteralExpression) return;
+    if (!this.isFunctionLiteral(node)) {
+      const { SignatureKind } = this.host.backend.sync;
+      const type = this.checker.getNonNullableType(this.typeAt(node));
+      if (!this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return; // options
+    }
+    executor.reducer = arg;
+    executor.reducerFn = this.functionFromExpression(node);
+    if (executor.reducerFn || (!executor.target && !this.carriedAt(call).length)) return;
+    this.report('error', codes.reducerNotTraceable, arg,
+      `Cannot see which function "${this.text(arg)}" is, so the fields its events and its result are read with are unknown. ` +
+      'Pass the reducer as a function literal, or as the name of a function declared in your code.');
   }
 
   /** An object literal the compiler can see each argument of. */
@@ -746,22 +775,45 @@ export class ModuleAnalysis {
     return args.sort((a, b) => (a.name < b.name ? -1 : 1));
   }
 
-  /** What an executor call evaluates to: the root field's result, where its type carries schema data. */
+  /**
+   * What an executor call evaluates to: the root field's result, or for a subscription
+   * with a reducer, whatever the reducer returns (the event, the previous value, or
+   * other data entirely). Only where the call's type carries schema data.
+   */
   private executorResult(call: Ast.CallExpression, operation: OperationIR): Value {
-    const target = this.operationMeta.get(operation)!.executor!.target;
-    if (!target) return EMPTY;
-    const targets = this.compatible([{ set: target, root: operation }], this.carriedAt(call));
+    const { target, reducerFn } = this.operationMeta.get(operation)!.executor!;
+    const typenames = this.carriedAt(call);
+    if (!typenames.length) return EMPTY;
+    let targets: readonly Target[];
+    if (reducerFn && reducerFn.getSourceFile().fileName === this.file) {
+      targets = this.union(this.returnsOf(reducerFn)).targets;
+    } else {
+      // No reducer, or one declared in another module, which can only return the
+      // events (and previous values) it is given.
+      targets = target ? [{ set: target, root: operation }] : [];
+    }
+    targets = this.compatible(targets, typenames);
     return targets.length ? { targets } : EMPTY;
   }
 
   /** The subscription a reducer literal is passed to: `subscription.field(args, (previous, event) => ...)`. */
   private reducerOf(fn: FnNode): OperationIR | undefined {
-    const parent = fn.parent;
-    if (!this.isFunctionLiteral(fn) || !parent || parent.kind !== this.kind.CallExpression) return undefined;
-    const call = parent as Ast.CallExpression;
-    if (!call.arguments.some((arg) => same(arg, fn))) return undefined;
-    const operation = this.operationFor(call);
-    return operation?.operation === 'subscription' ? operation : undefined;
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    const k = this.kind;
+    let node: Ast.Node = fn;
+    while (
+      node.parent &&
+      (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression ||
+        node.parent.kind === k.SatisfiesExpression || node.parent.kind === k.NonNullExpression ||
+        node.parent.kind === k.TypeAssertionExpression)
+    ) {
+      node = node.parent;
+    }
+    const parent = node.parent;
+    if (!parent || parent.kind !== k.CallExpression) return undefined;
+    const operation = this.operationFor(parent as Ast.CallExpression);
+    if (operation?.operation !== 'subscription') return undefined;
+    return same(this.operationMeta.get(operation)!.executor!.reducer, node) ? operation : undefined;
   }
 
   /**
@@ -770,18 +822,17 @@ export class ModuleAnalysis {
    */
   private spreadReducer(operation: OperationIR): void {
     const { call, executor } = this.operationMeta.get(operation)!;
-    if (!executor?.target) return;
-    const k = this.kind;
-    for (const arg of call.arguments) {
-      if (same(arg, executor.args) || this.isFunctionLiteral(arg)) continue;
-      if (arg.kind !== k.Identifier && arg.kind !== k.PropertyAccessExpression) continue;
-      const fn = this.functionFromExpression(arg);
-      const entry = fn && this.host.entryFor(fn);
-      if (!entry) continue;
-      const targets = [{ set: executor.target, root: operation }];
-      for (const slot of entry.slots) {
-        if (slot.index <= 1 && !slot.path.length) this.addSpread(targets, slot, entry, arg, undefined);
-      }
+    const fn = executor?.reducerFn;
+    if (!fn || this.reducerOf(fn)) return;
+    const entry = this.host.entryFor(fn);
+    if (!entry) return;
+    const events = executor.target ? [{ set: executor.target, root: operation }] : [];
+    for (const slot of entry.slots) {
+      if (slot.index > 1 || slot.path.length) continue;
+      // The previous value is what the reducer returned before: what the call evaluates
+      // to, which can include the reducer's own fragments (not spread into themselves).
+      const targets = slot.index === 1 ? events : this.resolve(call).targets.filter((target) => target.root.name !== slot.fragment);
+      this.addSpread(targets, slot, entry, executor.reducer!, undefined);
     }
   }
 
@@ -1768,9 +1819,10 @@ export class ModuleAnalysis {
     );
   }
 
-  /** Expressions a function literal can return. */
-  private returnsOf(fn: Ast.ArrowFunction | Ast.FunctionExpression): Ast.Node[] {
+  /** Expressions a function can return. */
+  private returnsOf(fn: FnNode): Ast.Node[] {
     const k = this.kind;
+    if (!fn.body) return [];
     if (fn.body.kind !== k.Block) return [fn.body];
     const out: Ast.Node[] = [];
     const visit = (node: Ast.Node) => {
@@ -1884,13 +1936,17 @@ export class ModuleAnalysis {
     const fn = parameter.parent as FnNode;
     if (!this.isFnNode(fn)) return EMPTY;
 
-    // A reducer's event and previous value are both events of its subscription.
+    // A reducer's event comes from its subscription; its previous value is whatever
+    // it returned before, which is what the subscription call evaluates to.
     const subscription = this.reducerOf(fn);
     if (subscription) {
-      const target = this.operationMeta.get(subscription)!.executor!.target;
+      const index = fn.parameters.findIndex((candidate) => same(candidate, parameter));
       const typenames = this.carriedAt(parameter);
-      if (!target || !typenames.length) return EMPTY;
-      const targets = this.compatible([{ set: target, root: subscription }], typenames);
+      if (index > 1 || !typenames.length) return EMPTY;
+      const { call, executor } = this.operationMeta.get(subscription)!;
+      const event = executor!.target;
+      const source = index === 0 ? this.resolve(call).targets : event ? [{ set: event, root: subscription }] : [];
+      const targets = this.compatible(source, typenames);
       return targets.length ? { targets } : EMPTY;
     }
 

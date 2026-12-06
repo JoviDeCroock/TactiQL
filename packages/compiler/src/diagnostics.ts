@@ -37,4 +37,5 @@ export const codes = {
   missingFragment: 'NOGQL2004',
   argumentConflict: 'NOGQL2005',
   executorKey: 'NOGQL1030',
+  reducerNotTraceable: 'NOGQL1031',
 } as const;

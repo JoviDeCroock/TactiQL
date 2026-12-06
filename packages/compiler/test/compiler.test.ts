@@ -704,18 +704,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       subscription subscriptions_Feed_todoAddedSubscription3 {
         todoAdded {
           __typename
-          done
-          ...subscriptions_appendTodo_all
           ...subscriptions_appendTodo_todo
         }
       }
 
       fragment subscriptions_appendTodo_all on Todo {
         __typename
+        done
       }
 
       fragment subscriptions_appendTodo_todo on Todo {
         __typename
+        done
+        ...subscriptions_appendTodo_all
       }
 
       subscription subscriptions_Feed_tickSubscription {
@@ -773,6 +774,116 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(messages('executors/keys.ts')).toMatchInlineSnapshot(`
       [
         "11:18 NOGQL1030: "props.field" does not name one mutation or subscription field. Call the field by name, like executor.field({ ... }), or index with a constant (const field = 'name'): every call site is compiled into one operation.",
+      ]
+    `);
+  });
+
+  it('reads what a reducer returns from wherever its return values come from', () => {
+    expect(documents('executors/reducers.tsx')).toMatchInlineSnapshot(`
+      "subscription reducers_Wrapped_todoAddedSubscription {
+        todoAdded {
+          __typename
+          text
+        }
+      }
+
+      subscription reducers_Wrapped_todoAddedSubscription2 {
+        todoAdded {
+          __typename
+          id
+        }
+      }
+
+      query reducers_OtherDataQuery {
+        todo_5f0c76ad: todo(id: "a") {
+          __typename
+          text
+        }
+      }
+
+      subscription reducers_OtherData_todoAddedSubscription {
+        todoAdded {
+          __typename
+        }
+      }
+
+      subscription reducers_PreviousOrEvent_todoAddedSubscription {
+        todoAdded {
+          __typename
+          done
+        }
+      }
+
+      query reducers_ClosureQuery {
+        todo_01568196: todo(id: "b") {
+          __typename
+          author {
+            __typename
+          }
+          ...reducers_pick__
+        }
+      }
+
+      fragment reducers_pick__ on Todo {
+        __typename
+      }
+
+      subscription reducers_Closure_todoAddedSubscription {
+        todoAdded {
+          __typename
+          ...reducers_pick_event
+        }
+      }
+
+      fragment reducers_pick__ on Todo {
+        __typename
+      }
+
+      fragment reducers_pick_event on Todo {
+        __typename
+        author {
+          __typename
+        }
+        done
+        ...reducers_pick__
+      }
+
+      query reducers_PreviousFromElsewhereQuery {
+        todo_cfeb9e3c: todo(id: "c") {
+          __typename
+          ...reducers_pickPrevious_previous
+        }
+      }
+
+      fragment reducers_pickPrevious_previous on Todo {
+        __typename
+        done
+      }
+
+      subscription reducers_PreviousFromElsewhere_todoAddedSubscription {
+        todoAdded {
+          __typename
+          ...reducers_pickPrevious_event
+        }
+      }
+
+      fragment reducers_pickPrevious_event on Todo {
+        __typename
+        ...reducers_pickPrevious_previous
+      }
+
+      fragment reducers_pickPrevious_previous on Todo {
+        __typename
+        done
+      }
+      "
+    `);
+  });
+
+  it('reports a reducer it cannot see', () => {
+    expect(messages('executors/reducerErrors.tsx')).toMatchInlineSnapshot(`
+      [
+        "8:37 NOGQL1031: Cannot see which function "props.fold ? keep : drop" is, so the fields its events and its result are read with are unknown. Pass the reducer as a function literal, or as the name of a function declared in your code.",
       ]
     `);
   });
