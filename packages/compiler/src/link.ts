@@ -890,7 +890,9 @@ class OperationLink {
       if (merged) this.consumerFields.add(node);
       out.fields.set(key, node);
     }
-    for (const [type, inner] of set.inline) out.inline.set(type, this.inline(inner, root, env, stack, out.inline.get(type)));
+    for (const [type, inner] of set.inline) {
+      if (this.mayBe(out.type, type)) out.inline.set(type, this.inline(inner, root, env, stack, out.inline.get(type)));
+    }
 
     for (const spread of bySite(set)) {
       const child = this.resolve(spread, stack, root);
@@ -1092,6 +1094,22 @@ class OperationLink {
     }
   }
 
+  /**
+   * Whether an object of type `a` may be of type `b`. A consumer fragment merged into the
+   * selection of one root holds what readers read under every type its definition returns
+   * (`[query.todo(...), query.viewer]`, `mine ? query.todo(...) : query.viewer`): the
+   * inline fragments of the other types can never match there, and are left out.
+   */
+  private mayBe(a: string, b: string): boolean {
+    if (a === b) return true;
+    const possible = (name: string) => {
+      const type = this.host.schema.getType(name);
+      return isAbstractType(type) ? this.host.schema.getPossibleTypes(type).map((object) => object.name) : [name];
+    };
+    const of = new Set(possible(a));
+    return possible(b).some((name) => of.has(name));
+  }
+
   /** Two object types never describe the same object. */
   private exclusive(a: string, b: string): boolean {
     if (a === b) return false;
@@ -1116,7 +1134,9 @@ class OperationLink {
       if (merged) this.consumerFields.add(node);
       out.fields.set(key, node);
     }
-    for (const [type, inner] of set.inline) out.inline.set(type, this.native(inner, root, stack, out.inline.get(type)));
+    for (const [type, inner] of set.inline) {
+      if (this.mayBe(out.type, type)) out.inline.set(type, this.native(inner, root, stack, out.inline.get(type)));
+    }
 
     for (const spread of bySite(set)) {
       const child = this.resolve(spread, stack, root);
