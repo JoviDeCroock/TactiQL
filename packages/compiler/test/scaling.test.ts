@@ -60,9 +60,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     }
   });
 
-  it('compiles hundreds of optional reads in one expression without asking for the type of each value', async () => {
-    // Each type the checker computes here walks the control flow of every `?.` before it.
-    const reads = Array.from({ length: 800 }, () => 'q.viewer?.name').join(', ');
+  it('compiles a thousand optional reads in one expression without asking for the type of each value', async () => {
+    // Each type the checker computes here walks the control flow of every `?.` before it,
+    // so asking for one per read, or per receiver of one, takes time quadratic in their
+    // number (2.5 s for these on the typescript backend).
+    const reads = Array.from({ length: 1600 }, (_, n) => (n % 2 ? 'q.viewer?.name' : 'q.viewer?.todos.length')).join(', ');
     const { root, compiler } = await compilerFor({
       'Many.ts': `import { startQuery } from './graphql';\nexport function Many() { const q = startQuery(); return [${reads}]; }\n`,
     });
@@ -71,8 +73,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       const result = compiler.transform(join(root, 'src', 'Many.ts'))!;
       const elapsed = performance.now() - start;
       expect(result.diagnostics).toEqual([]);
-      expect(result.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/viewer \{ __typename id name \}/);
-      expect(elapsed).toBeLessThan(5_000);
+      expect(result.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/viewer \{ __typename id name todos \{ __typename id \} \}/);
+      expect(elapsed).toBeLessThan(1_000);
     } finally {
       compiler.close();
     }

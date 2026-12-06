@@ -882,6 +882,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(executed).toBeGreaterThan(20);
   });
 
+  it('asks the checker for the type of a receiver that a predicate or an assertion narrows', () => {
+    // Both reads narrow a `{}` to Todo; reusing the declared `{}` would select nothing, silently.
+    const { diagnostics } = compiler.transform(file('narrowedReceivers.tsx'))!;
+    expect(diagnostics.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['9:25 NOGQL1001', '14:10 NOGQL1001']);
+  });
+
   it('links props passed on through many levels in polynomial time', () => {
     // 2^14 prop paths reach L0: past a limit, components stop passing them through
     // and their guards widen, instead of linking every path.
@@ -1975,6 +1981,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'mutations_onSubmit_addTodoMutation',
       'mutations_rename_updateTodoMutation',
       'mutations_save_addTodoMutation',
+      'narrowedReceivers_NarrowedReceiversQuery',
       'nestedQuery',
       'nestedQuery2',
       'returnErrors_NotGenericQuery',
@@ -2014,7 +2021,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([80, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([81, 5, 4]);
   });
 });
 
