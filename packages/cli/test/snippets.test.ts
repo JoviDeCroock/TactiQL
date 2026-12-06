@@ -1,10 +1,17 @@
 /**
- * Every pattern the agent guide and the README show must compile as shown and print the
- * documents shown next to it. The snippets are written into a project next to the todos
- * example (so React and the runtime resolve), on the example's schema.
+ * Every code sample the agent guide and the README show must compile as shown and print
+ * the documents shown next to it. The snippets are written into a project next to the
+ * todos example (so React and the runtime resolve), on the example's schema with the
+ * additions below.
+ *
+ * A `ts`/`tsx` block names its files with lines like `// src/TodoList.tsx` (or
+ * `// vite.config.ts` for a file outside `src`, which is type-checked only). The info
+ * string marks the exceptions: ```` ```tsx fragment ```` is deliberately partial code and
+ * is not compiled, ```` ```tsx error NOGQL1010 ```` must fail with that code. `graphql`
+ * blocks are what `nogql print` prints for the section's code.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -21,12 +28,50 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * What the samples need beyond the example's schema: the subscription sample in the
+ * README subscribes to the todos of one list.
+ */
+function snippetSchema(): string {
+  const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
+  const extended = schema.replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!');
+  if (extended === schema) throw new Error('The example schema changed: update snippetSchema()');
+  return extended;
+}
+
 interface Snippets {
   files: Map<string, string>;
   documents: string[];
+  /** Blocks marked `error NOGQL…`: their files, and the code they must produce. */
+  errors: { files: Map<string, string>; code: string }[];
 }
 
-/** The code blocks of a markdown section: `// src/...` lines start files, graphql blocks are documents. */
+/** The `## ` headings of a markdown document, after the introduction (`undefined`). */
+function headings(markdown: string): (string | undefined)[] {
+  return [undefined, ...[...markdown.matchAll(/^## .+$/gm)].map((match) => match[0])];
+}
+
+/** Adds the files a block names to `files`; every block must start with a file name. */
+function readFiles(body: string, files: Map<string, string>, where: string): void {
+  let file: string | undefined;
+  for (const line of body.split('\n')) {
+    const marker = /^\/\/ (\S+\.tsx?)$/.exec(line);
+    if (marker) {
+      file = marker[1]!;
+      if (files.has(file)) throw new Error(`${where}: ${file} is shown twice`);
+      files.set(file, '');
+    } else if (file) {
+      files.set(file, `${files.get(file)}${line}\n`);
+    } else {
+      throw new Error(
+        `${where}: a ts/tsx block starts with the file it shows ("// src/TodoList.tsx"), or is marked as partial ` +
+          '(```tsx fragment) or as an error (```tsx error NOGQL1001) in its info string.',
+      );
+    }
+  }
+}
+
+/** The code blocks of a markdown section. */
 function snippets(markdown: string, heading: string | undefined): Snippets {
   // Without a heading: what comes before the first section.
   const start = heading === undefined ? 0 : markdown.indexOf(`\n${heading}\n`);
@@ -35,25 +80,27 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
   const section = markdown.slice(start, next === -1 ? undefined : next);
   const files = new Map<string, string>();
   const documents: string[] = [];
-  for (const [, language, body] of section.matchAll(/```(\w+)\n([\s\S]*?)```/g)) {
+  const errors: Snippets['errors'] = [];
+  for (const [, language, info, body] of section.matchAll(/```(\w+)([^\n]*)\n([\s\S]*?)```/g)) {
     if (language === 'graphql') {
       documents.push(body!);
       continue;
     }
     if (language !== 'ts' && language !== 'tsx') continue;
-    let file: string | undefined;
-    for (const line of body!.split('\n')) {
-      const marker = /^\/\/ (src\/\S+\.tsx?)$/.exec(line);
-      if (marker) {
-        file = marker[1]!;
-        if (files.has(file)) throw new Error(`${file} is shown twice`);
-        files.set(file, '');
-      } else if (file) {
-        files.set(file, `${files.get(file)}${line}\n`);
-      }
+    const [kind, code] = info!.trim().split(/\s+/);
+    const where = `${heading ?? 'the introduction'}, block starting "${body!.split('\n')[0]}"`;
+    if (kind === 'fragment') continue;
+    if (kind === 'error') {
+      if (!/^NOGQL\d{4}$/.test(code ?? '')) throw new Error(`${where}: name the code: \`\`\`tsx error NOGQL1001`);
+      const own = new Map<string, string>();
+      readFiles(body!, own, where);
+      errors.push({ files: own, code: code! });
+      continue;
     }
+    if (kind) throw new Error(`${where}: unknown info string "${info!.trim()}"`);
+    readFiles(body!, files, where);
   }
-  return { files, documents };
+  return { files, documents, errors };
 }
 
 /** A document on one line without `__typename`, split into its definitions by name. */
@@ -72,11 +119,15 @@ function run(dir: string, command: string, ...args: string[]) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-/** Builds a project from the snippets; returns what check and print say about it. */
-function compile({ files }: Snippets) {
+/**
+ * Builds a project from the snippets; returns what check and print say about it. Files
+ * outside `src` are written under `root/` (a `nogql.config.ts` there would replace the
+ * project's own config) and type-checked only.
+ */
+function compile({ files }: Pick<Snippets, 'files'>) {
   const dir = mkdtempSync(join(scratch, 'snippets-'));
   dirs.push(dir);
-  copyFileSync(join(example, 'schema.graphql'), join(dir, 'schema.graphql'));
+  writeFileSync(join(dir, 'schema.graphql'), snippetSchema());
   writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript' }));
   writeFileSync(
     join(dir, 'tsconfig.json'),
@@ -92,16 +143,20 @@ function compile({ files }: Snippets) {
         skipLibCheck: true,
         types: [],
       },
-      include: ['src'],
+      include: ['src', 'root'],
     }),
   );
+  const sources = [...files.keys()].filter((file) => file.startsWith('src/'));
   for (const [file, text] of files) {
-    mkdirSync(dirname(join(dir, file)), { recursive: true });
-    writeFileSync(join(dir, file), text);
+    const path = join(dir, file.startsWith('src/') ? file : join('root', file));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
   }
   expect(run(dir, process.execPath, bin, 'codegen').status).toBe(0);
   const check = JSON.parse(run(dir, process.execPath, bin, 'check', '--json').stdout);
-  const print = JSON.parse(run(dir, process.execPath, bin, 'print', ...files.keys(), '--json').stdout);
+  const print = sources.length
+    ? JSON.parse(run(dir, process.execPath, bin, 'print', ...sources, '--json').stdout)
+    : { operations: [], fragments: [] };
   const tsc = run(dir, join(example, 'node_modules', '.bin', 'tsc'), '-p', '.');
   const printed = new Map<string, string>();
   for (const operation of print.operations) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
@@ -111,34 +166,79 @@ function compile({ files }: Snippets) {
 
 function expectCompiles(markdown: string, heading: string | undefined) {
   const shown = snippets(markdown, heading);
-  expect(shown.files.size).toBeGreaterThan(0);
+  expect(shown.files.size + shown.errors.length).toBeGreaterThan(0);
   if (heading === '## Patterns') expect(shown.documents.length).toBeGreaterThanOrEqual(4);
-  const { check, printed, tsc } = compile(shown);
-  expect(check.diagnostics).toEqual([]);
-  expect(check.ok).toBe(true);
-  expect(tsc.stdout + tsc.stderr).toBe('');
-  for (const document of shown.documents) {
-    for (const [name, text] of definitions(document)) {
-      expect(printed.get(name), `${name} as nogql print prints it`).toBe(text);
+  // Documents describe code that compiles.
+  if (shown.documents.length) expect(shown.files.size).toBeGreaterThan(0);
+  if (shown.files.size) {
+    const { check, printed, tsc } = compile(shown);
+    expect(check.diagnostics).toEqual([]);
+    expect(check.ok).toBe(true);
+    expect(tsc.stdout + tsc.stderr).toBe('');
+    for (const document of shown.documents) {
+      const named = definitions(document);
+      expect(named.size, `a graphql block in ${heading ?? 'the introduction'} names its operations`).toBeGreaterThan(0);
+      for (const [name, text] of named) {
+        expect(printed.get(name), `${name} as nogql print prints it`).toBe(text);
+      }
     }
+  }
+  for (const { files, code } of shown.errors) {
+    const { check } = compile({ files });
+    const codes = (check.diagnostics as { code: string }[]).map((diagnostic) => diagnostic.code);
+    expect(codes, `the error sample for ${code}`).toContain(code);
+    expect(new Set(codes), `the error sample for ${code} fails with that code only`).toEqual(new Set([code]));
   }
 }
 
+/** Whether a section shows TypeScript. */
+const showsCode = (markdown: string, heading: string | undefined): boolean => {
+  const shown = snippets(markdown, heading);
+  return shown.files.size + shown.errors.length > 0;
+};
+
 describe('documented patterns compile and print the documents shown', () => {
-  it('nogql agents: Patterns', () => {
-    expectCompiles(readFileSync(join(here, '..', 'agents.md'), 'utf8'), '## Patterns');
+  const guide = readFileSync(join(here, '..', 'agents.md'), 'utf8');
+  const guideSections = headings(guide).filter((heading) => showsCode(guide, heading));
+  it('compiles every section of the agent guide that shows code', () => {
+    expect(guideSections).toContain('## Patterns');
+  });
+  it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))('nogql agents: %s', (_, heading) => {
+    expectCompiles(guide, heading);
   });
 
   const readme = readFileSync(join(repo, 'README.md'), 'utf8');
-  it.each([['the introduction', undefined], ['Queries', '## Queries'], ['Patterns', '## Patterns']])('README: %s', (_, heading) => {
+  const sections = headings(readme).filter((heading) => showsCode(readme, heading));
+  it('compiles every section of the README that shows code', () => {
+    expect(sections).toEqual(
+      expect.arrayContaining([undefined, '## Setup', '## Queries', '## Patterns', '## Mutations and subscriptions', '## Fragment arguments']),
+    );
+  });
+  it.each(sections.map((heading) => [heading ?? 'the introduction', heading]))('README: %s', (_, heading) => {
     expectCompiles(readme, heading);
   });
 
   it('the README shows the same patterns as the guide', () => {
-    const guide = snippets(readFileSync(join(here, '..', 'agents.md'), 'utf8'), '## Patterns');
+    const patterns = snippets(guide, '## Patterns');
     const shown = snippets(readme, '## Patterns');
-    expect(shown.files).toEqual(guide.files);
-    expect(shown.documents).toEqual(guide.documents);
+    expect(shown.files).toEqual(patterns.files);
+    expect(shown.documents).toEqual(patterns.documents);
+  });
+
+  it('a block without a file name, unless marked, fails', () => {
+    const block = (info: string, body: string) => `\n## Patterns\n\n\`\`\`tsx${info}\n${body}\`\`\`\n`;
+    const partial = '<TodoItem todo={todo} />\n';
+    expect(() => snippets(block('', partial), '## Patterns')).toThrow('starts with the file it shows');
+    expect(snippets(block(' fragment', partial), '## Patterns').files.size).toBe(0);
+    expect(() => snippets(block(' error', partial), '## Patterns')).toThrow('name the code');
+    expect(() => snippets(block(' partial', partial), '## Patterns')).toThrow('unknown info string');
+  });
+
+  it('an error sample must fail with the code it names', () => {
+    const markdown = (code: string) =>
+      `\n## Errors\n\n\`\`\`ts error ${code}\n// src/Title.ts\nimport { startQuery } from './graphql';\nexport function Title() {\n  return startQuery().todos;\n}\n\`\`\`\n`;
+    expectCompiles(markdown('NOGQL1002'), '## Errors');
+    expect(() => expectCompiles(markdown('NOGQL1001'), '## Errors')).toThrow('the error sample for NOGQL1001');
   });
 
   it('a document that differs from what print prints fails', () => {
