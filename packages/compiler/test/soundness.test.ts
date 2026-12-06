@@ -671,6 +671,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 22);
   });
 
+  it('rejects a write of a list\'s length or elements when the other is read', async () => {
+    const source = readFileSync(file('lengthWriteErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => {
+      const at = line.indexOf('q.todos({ limit: ');
+      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
+    });
+    expect(reads).toHaveLength(exported('lengthWriteErrors.ts').length);
+    expect(staleReads('lengthWriteErrors.ts')).toEqual(reads);
+  });
+
+  it('widens a guard any write may change, so the field is there whatever the guard is at the read', async () => {
+    const operations = documents('guardWrites.ts');
+    for (const document of Object.values(operations)) expect(document).not.toContain('@include');
+    expect((await run('guardWrites.ts', 'GuardAfterLength', [1, 2])).value).toBe(1);
+    expect((await run('guardWrites.ts', 'GuardAfterExtend', [1])).value).toBe(1);
+    const p = { show: false };
+    expect((await run('guardWrites.ts', 'GuardThroughOther', p, p)).value).toBe('todo 1');
+  });
+
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
     for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
       expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
