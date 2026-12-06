@@ -526,7 +526,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     const into = fragment.into ? `: its fields are in ${fragment.into.join(', ')}` : '';
     const merged = fragment.mergedInto
       ? ` (merged into the query of ${fragment.mergedInto}()${into}; not sent as a fragment)`
-      : fragment.calledBy ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)` : '';
+      : fragment.calledBy
+        ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)`
+        : fragment.into ? ` (merged where it is spread${into}; not sent as a fragment)` : '';
     if (merged || !fragment.sent.length) {
       const unused = merged ? '' : ' (no operation includes it yet; as written)';
       console.log(`# ${fragment.name} in ${fragment.file}${merged}${unused}\n${fragment.document}\n`);
