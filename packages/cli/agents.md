@@ -23,7 +23,7 @@ write: a compiler reads the TypeScript and writes the queries from what the code
    Conditional reads (`show && todo.comments(...)`) become `@include`.
 8. Data is read-only server data. Keep local state next to it: `{ ...todo, editing }`.
 9. Never write GraphQL strings, `fetch` data, cast schema data to `any`, or edit the
-   generated `src/graphql.ts` (run `nogql codegen` after the schema changes).
+   generated `src/graphql.ts` (`nogql codegen` after the schema changes).
 
 ## What a query argument may be
 
@@ -31,23 +31,20 @@ Allowed: literals, props and parameters (of a component or a hook), state, modul
 constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`,
 `filter.status`. `null` or `undefined` for an optional argument is fine.
 
-Not allowed: function calls (`Number(x)`: convert where the value is made; a hook's
-parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from
-the same query: start a second query in a child that takes the id), and bindings
+Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQuery()`; a
+hook's parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id`
+from the same query: start a second query in a child that takes the id), and bindings
 reassigned later. A mutation's arguments must be known when it is sent.
 Inside a component that receives data (a fragment), field arguments must be literals or
 the component's own props, with literal defaults.
 
 Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again
-where the query starts: keep them stable and free of effects until the read (no changing
-getters, no proxies). Library calls are assumed not to change their arguments. An argument
-that can throw (`a / b` on bigints, `key in obj`) must be guarded by values known at the start.
-In development, a read throws when such a value differs from what the query was started with.
+where the query starts: keep them stable and free of effects (no changing getters, proxies,
+or argument that can throw unguarded); in development a read throws when one differs.
 
-When an argument changes, the query starts again: the component suspends (the nearest
-`<Suspense>` shows its fallback) and a `startPages()` list starts over from its first page.
-With React, keep what is on screen until the new data is in: pass `useDeferredValue(value)`
-(pattern 8) or set the state in `startTransition` (pattern 6). Preact shows the fallback.
+When an argument changes, the query starts again: the component suspends and a `startPages()`
+list starts over. With React, keep what is on screen until the new data is in: pass
+`useDeferredValue(value)` (pattern 8) or set the state in `startTransition` (pattern 6).
 
 ## Patterns
 
@@ -143,12 +140,14 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 ```
 
 Lists refresh because every type an operation can return goes into urql's `additionalTypenames`:
-after a mutation that returns a `Todo`, every query that can return a `Todo` refetches. With
-Graphcache, read the fields that change from the result (`const { status } = await
-mutation.toggleTodo({ id })`) so they are selected. `optimistic` shows `status` at once; the
-server's answer replaces it, an error undoes it. Write the id and the fields that change, in the
-call: not `{ ...todo, status }` nor options (a variable, a spread) that may hold one (NOGQL1070),
-not without `id` (NOGQL1071), not to add or remove items (NOGQL1074); no mirror in `useState`.
+after a mutation that returns a `Todo`, every query that can return a `Todo` refetches (one
+returning a scalar: `{ context: { additionalTypenames: ['Todo'] } }`). Graphcache does not:
+read the fields that change from the result so they are selected, and `refetch()` lists.
+`optimistic` shows `status` at once; the server's answer replaces it, an error undoes it. Write
+the id and the fields that change, in the call: not `{ ...todo, status }` nor options (a
+variable, a spread) that may hold one (NOGQL1070), not without `id` (NOGQL1071), not to add or
+remove items (NOGQL1074); no mirror in `useState`. The call resolves to the root field, rejects
+with urql's `CombinedError`; show it running with `useTransition`/`useActionState` (React).
 
 **5. A Refresh button.**
 
@@ -164,8 +163,9 @@ export function Inbox() {
 
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
 prop), keeps the data on screen and resolves when fresh data is in, or rejects (the data
-stays). The fresh data shows in the next render: a variable read before the `await` keeps
-its old value. Lists already refresh after a mutation (pattern 4).
+stays); the next render shows it. Lists already refresh after a mutation (pattern 4).
+A failed first load (`startQuery()`, a feed's first page) throws to the nearest error boundary:
+put one above each `<Suspense>`, whose retry renders its children again (they ask again).
 
 **6. Page numbers**: the page is an argument; one page at a time.
 
@@ -261,7 +261,8 @@ Both functions inline: the page from its query and the page parameter (its defau
 first page's), then the next parameter or `undefined`. With `page.length === 10` a list of
 exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors:
 `(query, after: string | null = null) => query.todoPages({ first: 10, after })`, then
-`(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined)`.
+`(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor ?? undefined : undefined)`
+(`null` is a parameter). Not with Graphcache's `relayPagination()` on that field.
 
 | `Pages` | |
 |---|---|
@@ -291,12 +292,13 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 
 ## Workflow
 
-1. Edit, then run `nogql check <changed files> --json`. Exit code 0: done. 1: fix every
-   diagnostic with `"severity": "error"` and run it again. 2: the command or config is wrong.
+1. Edit, then run `nogql check <changed files> --json` in the package that depends on
+   `@nogql/cli`. Exit code 0: done. 1: fix every diagnostic with `"severity": "error"`
+   and run it again. 2: the command or config is wrong (`--config <file>`, `--cwd <dir>`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Otherwise follow `help`, or
    run `nogql explain <code>` for every recipe.
-3. `nogql print <file>`: what a component fetches, which functions contribute, and where
-   merged reads landed (`# merges X ... into Y`).
+3. `nogql print <file>`: what a component fetches, which functions contribute, where
+   merged reads landed (`# merges X ... into Y`), and the `# typenames` that refetch it.
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind,
    operation and response path; an untraced read's `lost` is where the data was lost. Without
    `--brief`, the fragments and paths in full; `<file>:<line>:<column>` explains one read.
@@ -312,19 +314,19 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 ```
 check [files...]           operations: [{ name, kind, id, file }], feeds (with files: other modules' operations their reads are in)
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
-                             fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
+                             rootFields: [{ responseKey, field }], typenames, fragments: [{ name, file, function, ... }] }],
                            fragments: [{ name, on, file, document (as written), sent: [{ document, operations }], into? }]
 why <file>:<line>[:<col>]  kind, read: { field, text, range }, landings: [{ root, on, field, key, path, structural? }],
                            operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?
                            (without <col>: file, line, reads: [{ line, column, kind, ... }], calls? on a line without reads)
                            --brief: reads: [{ line, column, text, kind, operation, path, lost? }]
 explain [code]             codes: [{ code, title, explanation, recipes }]
+transform [files...]       --out-dir <dir> | --stdout: compile without a bundler plugin (bundlers: @nogql/unplugin)
 codegen | persist | init
 ```
 
 `why` kinds: `read` (selected), `untraced` (an error; `untraced` is the lost hop), `structural`
-(a plain object type; `selectedAt` lists the call sites that select it), `none` (nothing
-there; `nearest` is the closest read on the line).
+(a plain object type; `selectedAt`: the call sites that select it), `none` (`nearest` read).
 
 A diagnostic: `{ code, severity, title, message, help, file, range, related, fix? }`. A range is
 `{ start, end }` of `{ line, column, offset }`: 1-based lines and columns, UTF-16 offsets.

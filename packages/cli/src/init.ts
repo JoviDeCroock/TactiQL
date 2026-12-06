@@ -56,11 +56,12 @@ export async function initProject(context: Context, options: { agents: boolean }
 
   const next = [
     `Make sure tsconfig.json includes ${context.display(config.output)}.`,
-    'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin".',
+    'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin" (other bundlers: @nogql/unplugin; no bundler: nogql transform).',
     'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
+    'Render components that call startQuery() under <Suspense> and an error boundary: a failed first load throws to it (its retry remounts them).',
     options.agents
-      ? 'Run "nogql check" after every change.'
-      : 'Run "nogql check" after every change; "nogql init --agents" adds the guide for coding agents to AGENTS.md.',
+      ? 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli).'
+      : 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli); "nogql init --agents" adds the guide for coding agents to AGENTS.md.',
   ];
   if (context.json) {
     context.emit({ ok: true, diagnostics: [], created, config: existing ?? 'nogql.config.ts', next });
