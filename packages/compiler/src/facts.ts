@@ -20,12 +20,34 @@ export class TypeFacts {
   private directNames = new Map<number, readonly string[]>();
   private carriedNames = new Map<number, readonly string[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
+  private lists = new Map<number, boolean>();
+  private aliases = new Map<number, Sync.Symbol>();
 
   constructor(backend: Backend, checker: Sync.Checker, schema: SchemaModel, generatedPath: string) {
     this.backend = backend;
     this.checker = checker;
     this.schema = schema;
     this.generatedPath = generatedPath;
+  }
+
+  /** Whether a type is an array or tuple type. */
+  isList(type: Sync.Type): boolean {
+    let list = this.lists.get(type.id);
+    if (list === undefined) {
+      list = this.checker.isArrayType(type) || this.checker.isTupleType(type);
+      this.lists.set(type.id, list);
+    }
+    return list;
+  }
+
+  /** The symbol an import or export alias stands for. */
+  aliased(symbol: Sync.Symbol): Sync.Symbol {
+    let target = this.aliases.get(symbol.id);
+    if (!target) {
+      target = this.checker.getAliasedSymbol(symbol);
+      this.aliases.set(symbol.id, target);
+    }
+    return target;
   }
 
   /** The schema object type a TS type is the generated interface of, if any. */

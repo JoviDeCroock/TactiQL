@@ -243,6 +243,11 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(fn.getSourceFile().fileName)?.summaryOf(fn) ?? [];
   }
 
+  batch<T>(requests: readonly Generator<unknown, T, any>[]): T[] {
+    if (!requests.length) return [];
+    return this.api.batch(...(requests as unknown as Parameters<Sync.API['batch']>)) as T[];
+  }
+
   parameterWritesFor(fn: FnNode): readonly ParameterWrite[] {
     return this.analysisOf(fn.getSourceFile().fileName)?.parameterWrites(fn) ?? [];
   }

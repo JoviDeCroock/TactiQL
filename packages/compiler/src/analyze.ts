@@ -91,6 +91,8 @@ export interface AnalysisHost {
   consumersOf(fn: FnNode): readonly Consumer[];
   /** What a function declared anywhere in the project changes in the objects passed to it. */
   parameterWritesFor(fn: FnNode): readonly ParameterWrite[];
+  /** Runs checker requests (their `.gen` forms) in one round trip. */
+  batch<T>(requests: readonly Generator<unknown, T, any>[]): T[];
 }
 
 /** A direct call of a function that returns data of its own query, in another module or this one. */
@@ -447,6 +449,7 @@ export class ModuleAnalysis {
 
   private ran = false;
   private types = new Map<string, Sync.Type>();
+  private signatures = new Map<string, Sync.Signature>();
   private symbols = new Map<string, Sync.Symbol | null>();
   private values = new Map<string, Value>();
   private resolving = new Set<string>();
@@ -525,6 +528,25 @@ export class ModuleAnalysis {
     if (!missing.length) return;
     const types = this.checker.getTypeAtLocation(missing);
     missing.forEach((node, index) => this.types.set(keyOf(node), types[index]!));
+  }
+
+  /** The signature a call or JSX element resolves to. */
+  private signatureOf(node: CallLike): Sync.Signature {
+    const key = keyOf(node);
+    let signature = this.signatures.get(key);
+    if (!signature) {
+      signature = this.checker.getResolvedSignature(node);
+      this.signatures.set(key, signature);
+    }
+    return signature;
+  }
+
+  /** Resolves the signatures of many calls in one round trip to the checker. */
+  private prefetchSignatures(nodes: readonly CallLike[]): void {
+    const missing = nodes.filter((node) => !this.signatures.has(keyOf(node)));
+    if (!missing.length) return;
+    const signatures = this.host.batch(missing.map((node) => this.checker.getResolvedSignature.gen(node)));
+    missing.forEach((node, index) => this.signatures.set(keyOf(node), signatures[index]!));
   }
 
   /**
@@ -621,11 +643,38 @@ export class ModuleAnalysis {
     return symbol ?? undefined;
   }
 
+  /** Looks up the symbols of many names in one round trip (see `symbolAt`). */
+  private prefetchSymbols(nodes: readonly Ast.Node[]): void {
+    const k = this.kind;
+    const missing = nodes.filter((node) =>
+      node.kind === k.Identifier && !(node.parent && node.parent.kind === k.ShorthandPropertyAssignment) && !this.symbols.has(keyOf(node)));
+    if (!missing.length) return;
+    const symbols = this.checker.getSymbolAtLocation(missing);
+    missing.forEach((node, index) => this.symbols.set(keyOf(node), symbols[index] ?? null));
+  }
+
+  /** The name a callee or a value passed by reference is looked up by: `f` in `f`, `g` in `a.g`. */
+  private nameNodeOf(expression: Ast.Node): Ast.Node | undefined {
+    const node = this.skipOuter(expression);
+    if (node.kind === this.kind.Identifier) return node;
+    if (node.kind === this.kind.PropertyAccessExpression) return (node as Ast.PropertyAccessExpression).name;
+    return undefined;
+  }
+
+  /** The variable a chain of member reads starts from: `todo` in `todo.author!.name`. */
+  private rootOf(expression: Ast.Node): Ast.Node {
+    let node = this.skipOuter(expression);
+    while (node.kind === this.kind.PropertyAccessExpression || node.kind === this.kind.ElementAccessExpression) {
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
+    return node;
+  }
+
   private declarationOf(node: Ast.Node): Ast.Node | undefined {
     let symbol = this.symbolAt(node);
     if (!symbol) return undefined;
     if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) {
-      symbol = this.checker.getAliasedSymbol(symbol);
+      symbol = this.facts.aliased(symbol);
     }
     const handle = symbol.valueDeclaration ?? symbol.declarations[0];
     return handle?.resolve();
@@ -876,7 +925,7 @@ export class ModuleAnalysis {
 
   /** A call or JSX element whose callee is declared outside the project, or cannot be told. */
   private isExternalCallLike(node: CallLike): boolean {
-    const declaration = this.checker.getResolvedSignature(node).declaration;
+    const declaration = this.signatureOf(node).declaration;
     // The generated schema module only hands out what the runtime received.
     return !declaration || isExternalPath(declaration.path) || declaration.path === this.host.generatedPath;
   }
@@ -1018,7 +1067,7 @@ export class ModuleAnalysis {
       const members = (type as Sync.UnionOrIntersectionType).getTypes().filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
       return members.length > 0 && members.every((member) => this.isGenericData(member));
     }
-    if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) {
+    if (this.facts.isList(type)) {
       return this.checker.getTypeArguments(type as Sync.TypeReference).every((argument) => this.isGenericData(argument));
     }
     if (type.flags & TypeFlags.Conditional) {
@@ -1040,7 +1089,7 @@ export class ModuleAnalysis {
     const { TypeFlags } = this.host.backend.sync;
     const base = this.checker.getNonNullableType(type);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
-    if (this.checker.isArrayType(base) || this.checker.isTupleType(base)) return [];
+    if (this.facts.isList(base)) return [];
     // Props types come from the project; skip the long tail of library types.
     const symbol = base.getSymbol();
     if (symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
@@ -1144,7 +1193,7 @@ export class ModuleAnalysis {
     else return false;
     let symbol = this.symbolAt(nameNode);
     if (!symbol) return false;
-    if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+    if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
     return (
       symbol.name === START_QUERY &&
       symbol.declarations.some((declaration) => declaration.path === this.host.generatedPath)
@@ -1618,7 +1667,7 @@ export class ModuleAnalysis {
     const callee = this.skipOuter(call.expression);
     if (callee.kind !== this.kind.PropertyAccessExpression || !call.arguments.some((arg) => same(arg, fn))) return false;
     const receiver = this.checker.getNonNullableType(this.typeAt((callee as Ast.PropertyAccessExpression).expression));
-    return this.checker.isArrayType(receiver) || this.checker.isTupleType(receiver);
+    return this.facts.isList(receiver);
   }
 
   private addVariable(operation: OperationIR, hint: string, type: string, expr: string, node?: Ast.Node, fallback?: string): string {
@@ -2188,7 +2237,7 @@ export class ModuleAnalysis {
     if (!references.length) return [];
     this.prefetchTypes(references);
     if (!references.some((arg) => this.mayBeObject(this.typeAt(arg)))) return [];
-    const signature = this.checker.getResolvedSignature(call);
+    const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
     if (!declaration || isExternalPath(declaration.path)) return [];
     const fn = declaration.resolve();
@@ -3464,7 +3513,7 @@ export class ModuleAnalysis {
 
   private isListValue(node: Ast.Node): boolean {
     const type = this.checker.getNonNullableType(this.typeAt(node));
-    return this.checker.isArrayType(type) || this.checker.isTupleType(type);
+    return this.facts.isList(type);
   }
 
   private resolveUncached(node: Ast.Node): Value {
@@ -3665,7 +3714,7 @@ export class ModuleAnalysis {
     }
 
     // A project function: what it returns says where the data comes from.
-    const signature = this.checker.getResolvedSignature(call);
+    const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
     if (declaration && !isExternalPath(declaration.path)) {
       const fn = declaration.resolve();
@@ -4023,7 +4072,7 @@ export class ModuleAnalysis {
     for (const call of candidates) {
       // A structural return type (`(): { text: string } => todo`) hides the data, not the consumer fragments.
       if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call))) continue;
-      const signature = this.checker.getResolvedSignature(call);
+      const signature = this.signatureOf(call);
       const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
       if (!declaration || isExternalPath(declaration.path)) continue;
       const fn = declaration.resolve();
@@ -4093,7 +4142,7 @@ export class ModuleAnalysis {
     if (!symbol && callee.kind === k.ElementAccessExpression) {
       symbol = this.checker.getPropertyOfType(this.typeAt((callee as Ast.ElementAccessExpression).expression), text);
     }
-    if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+    if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
     return symbol?.name ?? text;
   }
 
@@ -4565,13 +4614,13 @@ export class ModuleAnalysis {
 
   /** A call of a function declared outside the project's own code (a library, a `.d.ts`). */
   private isExternalCall(call: Ast.CallExpression): boolean {
-    const declaration = this.checker.getResolvedSignature(call).declaration;
+    const declaration = this.signatureOf(call).declaration;
     return !declaration || isExternalPath(declaration.path);
   }
 
   private calleeFunction(node: CallLike): FnNode | undefined {
     const k = this.kind;
-    const declaration = this.checker.getResolvedSignature(node).declaration;
+    const declaration = this.signatureOf(node).declaration;
     if (
       declaration &&
       !declaration.path.includes('/node_modules/') &&
@@ -4654,13 +4703,16 @@ export class ModuleAnalysis {
     }
   }
 
-  private spreadsFor(node: CallLike): void {
+  /**
+   * What a call hands over, by parameter: JSX attributes and children are properties
+   * of the props parameter, and object literal arguments are taken apart. The receiver
+   * is the object a method is called on.
+   */
+  private callInputs(node: CallLike): { inputs: Input[]; receiver: Ast.Node | undefined } {
     const k = this.kind;
     const jsx = !this.isCallLike(node);
     const args: readonly Ast.Node[] = jsx ? [] : (node.arguments ?? []);
 
-    // What the call hands over, by parameter: JSX attributes and children are
-    // properties of the props parameter, and object literal arguments are taken apart.
     const inputs: Input[] = [];
     if (jsx) {
       for (const attribute of node.attributes.properties) {
@@ -4701,6 +4753,19 @@ export class ModuleAnalysis {
       const callee = this.skipOuter(node.expression);
       if (callee.kind === k.PropertyAccessExpression) receiver = (callee as Ast.PropertyAccessExpression).expression;
     }
+    return { inputs, receiver };
+  }
+
+  /** Types of everything calls hand over, in one round trip (see `spreadsFor`). */
+  private prefetchInputs(calls: readonly CallLike[]): void {
+    this.prefetchTypes(calls.flatMap((node) => {
+      const { inputs, receiver } = this.callInputs(node);
+      return [...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])];
+    }));
+  }
+
+  private spreadsFor(node: CallLike): void {
+    const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
     // Only calls that are handed schema data, or objects that may hold some, can need a fragment.
     const relevant = inputs.filter((input) => input.spread || this.carriedAt(input.expression).length || this.mayHoldSchema(input.expression));
@@ -4871,7 +4936,7 @@ export class ModuleAnalysis {
       const tag = this.isCallLike(node) ? undefined : node.tagName;
       // Intrinsic elements (`<div>`) only have attributes the type checker knows.
       if (tag && tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return this.checker.getContextualType(expression as Ast.Expression);
-      const signature = this.checker.getResolvedSignature(node);
+      const signature = this.signatureOf(node);
       if (this.checker.isUnknownSignature(signature)) return undefined;
       declaration = signature.declaration?.resolve();
       if (!declaration) return undefined;
@@ -4904,7 +4969,7 @@ export class ModuleAnalysis {
     const k = this.kind;
     const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
     if (fn) return `"${callee}" does not get a fragment for it (only named functions do)`;
-    const declaration = this.checker.getResolvedSignature(node).declaration;
+    const declaration = this.signatureOf(node).declaration;
     if (!declaration) return `the compiler cannot tell which function "${callee}" is`;
     if (isExternalPath(declaration.path) || declaration.kind === k.FunctionDeclaration || declaration.kind === k.MethodDeclaration) {
       return `"${callee}" is declared without a body the compiler can see`;
@@ -4923,7 +4988,7 @@ export class ModuleAnalysis {
       (input.name !== undefined ? this.checker.getContextualType(input.expression as Ast.Expression) : undefined);
     const carried = this.carriedAt(input.expression);
     if (!expected) {
-      if (carried.length && this.isCallLike(context.node) && !this.checker.isUnknownSignature(this.checker.getResolvedSignature(context.node))) {
+      if (carried.length && this.isCallLike(context.node) && !this.checker.isUnknownSignature(this.signatureOf(context.node))) {
         this.report('error', codes.slotNotTraceable, input.expression,
           `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}. ` +
           'Pass it to a component or function defined in this project, or pass only the values it needs.');
@@ -5061,7 +5126,7 @@ export class ModuleAnalysis {
     this.selectedExpected.add(memo);
 
     // Lists select on their items: TypeScript only lets lists go where arrays are expected.
-    if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) {
+    if (this.facts.isList(type)) {
       for (const element of this.checker.getTypeArguments(type as Sync.TypeReference)) {
         this.selectExpected(targets, element, site, unseen, depth + 1);
       }
@@ -5246,7 +5311,7 @@ export class ModuleAnalysis {
   private isErased(type: Sync.Type): boolean {
     const { TypeFlags, IndexKind } = this.host.backend.sync;
     if (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return true;
-    if (!(type.flags & TypeFlags.Object) || this.checker.isArrayType(type) || this.checker.isTupleType(type)) return false;
+    if (!(type.flags & TypeFlags.Object) || this.facts.isList(type)) return false;
     return !this.checker.getPropertiesOfType(type).length && !!this.checker.getIndexTypeOfType(type, IndexKind.String);
   }
 
@@ -5384,6 +5449,11 @@ export class ModuleAnalysis {
     this.prefetchTypes(typed);
 
     this.collected = { accesses, bindings, stores, calls, flows, casts };
+    // Calls without arguments may start a query (see `isStartQuery`).
+    this.prefetchSymbols(calls.flatMap((call) => {
+      const name = call.kind === k.CallExpression && !call.arguments.length ? this.nameNodeOf(call.expression) : undefined;
+      return name ? [name] : [];
+    }));
     // Operations exist even when nothing is read from them yet.
     for (const call of calls) {
       if (call.kind === k.CallExpression) this.operationFor(call as Ast.CallExpression);
@@ -5399,14 +5469,15 @@ export class ModuleAnalysis {
 
     const { TypeFlags } = this.host.backend.sync;
     const objectLike = TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter;
-    for (const access of accesses) {
-      const receiver = (access as Ast.PropertyAccessExpression).expression;
-      const type = this.typeAt(receiver);
-      if (this.facts.direct(type).length) this.resolve(access);
+    const followed = accesses.filter((access) => {
+      const type = this.typeAt((access as Ast.PropertyAccessExpression).expression);
       // Schema data may also be read through a structural type, a copy or an object
       // literal: reads of names that are fields somewhere are followed too.
-      else if (type.flags & objectLike && this.accessNames(access).some((name) => this.schema.isFieldName(name))) this.resolve(access);
-    }
+      return this.facts.direct(type).length > 0 ||
+        (type.flags & objectLike && this.accessNames(access).some((name) => this.schema.isFieldName(name)));
+    });
+    this.prefetchSymbols(followed.map((access) => this.rootOf(access)));
+    for (const access of followed) this.resolve(access);
     for (const binding of bindings) {
       const type = this.typeAt(binding.parent);
       if (this.facts.direct(type).length) this.resolveBindingElement(binding);
@@ -5414,6 +5485,13 @@ export class ModuleAnalysis {
         this.resolveBindingElement(binding);
       }
     }
+    this.prefetchInputs(calls);
+    this.prefetchSignatures(calls);
+    // Values passed by reference may be functions with fragments (see `spreadsByReference`).
+    this.prefetchSymbols(calls.flatMap((call) => this.callInputs(call).inputs.flatMap((input) => {
+      const name = input.spread ? undefined : this.nameNodeOf(input.expression);
+      return name && !this.carriedAt(input.expression).length ? [name] : [];
+    })));
     for (const call of calls) this.spreadsFor(call);
     for (const store of stores) this.storeInProperty(store);
     this.sinkFlows(flows);
