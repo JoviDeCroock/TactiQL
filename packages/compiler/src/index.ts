@@ -4,7 +4,7 @@ export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
 export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
-export { generateSchemaModule } from './codegen.ts';
+export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codegen.ts';
 export type { CodegenOptions } from './codegen.ts';
 export { SchemaModel } from './schema.ts';
 export {
@@ -31,6 +31,8 @@ export type {
   VariableDef,
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
-export type { ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, why, whyLine } from './why.ts';
-export type { WhyCall, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
+export { fixtureCode, fixturesOf } from './fixture.ts';
+export type { Fixture } from './fixture.ts';
+export type { WhyArgument, WhyCall, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';

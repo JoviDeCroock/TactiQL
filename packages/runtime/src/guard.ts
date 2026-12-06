@@ -47,7 +47,7 @@ const PROBES = new Set([
 ]);
 
 /** `@@iterator`-style and `__proto__`-style keys, array indexes, and the list above. */
-function isProbe(key: string): boolean {
+export function isProbe(key: string): boolean {
   return PROBES.has(key) || key.startsWith('@@') || key.startsWith('__') || key.startsWith('$$') || /^\d+$/.test(key);
 }
 
@@ -142,11 +142,19 @@ const HANDLER: ProxyHandler<object> = {
  * the data), production, and `setRuntimeGuard(false)` make it a plain read of the key.
  */
 export function verifyArguments(receiver: unknown, key: string, roots: readonly Root[], paths: readonly string[], args: unknown): string {
+  // A fixture of `mock()` answers the read from the arguments (see `testing.ts`).
+  if (typeof receiver === 'object' && receiver !== null) mockReads.get(receiver)?.(key, args);
   if (process.env.NODE_ENV === 'production' || !enabled) return key;
   const target = typeof receiver === 'object' && receiver !== null ? guarded.get(receiver) : undefined;
   if (target) verify({ key, roots, paths, args }, origins.get(target)!);
   return key;
 }
+
+/**
+ * The fixtures of `mock()`, each with what takes the arguments of the read about to be
+ * made on it: compiled code computes them in `verifyArguments` just before the read.
+ */
+export const mockReads = new WeakMap<object, (key: string, args: unknown) => void>();
 
 /** An operation by name, or a fragment with the places inside it of the object a read is made on. */
 type Root = string | readonly string[];

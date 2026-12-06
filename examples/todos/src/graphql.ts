@@ -29,7 +29,7 @@ export interface PageInfo {
 
 export interface Query {
   readonly __typename: 'Query';
-  todos(args?: { limit?: number | null; offset?: number | null; status?: Status | null }): readonly Todo[];
+  readonly todos: $Field<readonly Todo[], { limit?: number | null; offset?: number | null; status?: Status | null }>;
   /** Every todo, a page at a time: `first` after the cursor `after`. */
   todoPages(args: { first: number; after?: string | null }): TodoConnection;
   search(args: { text: string }): readonly SearchResult[];
@@ -54,7 +54,7 @@ export interface Todo {
   readonly text: string;
   readonly status: Status;
   readonly author: User;
-  comments(args?: { first?: number | null }): readonly Comment[];
+  readonly comments: $Field<readonly Comment[], { first?: number | null }>;
 }
 
 export interface TodoConnection {
@@ -75,6 +75,9 @@ export interface User {
   readonly name: string;
   avatar(args: { size: number }): string;
 }
+
+/** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */
+type $Field<T, Args> = T & ((args?: Args) => T);
 
 /** The argument list of a definition after the query root: none, one, or one with a default. */
 type $Params = [] | [arg: unknown] | [arg?: unknown];

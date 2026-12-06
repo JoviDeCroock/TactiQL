@@ -139,8 +139,10 @@ name, so type-check the sources, not the output. `nogql persist` writes the mani
 
 `nogql codegen` (run by `init`, the Vite plugin and the CLI) turns your schema into a
 TypeScript module: object types become interfaces, abstract types become unions of
-their concrete types, fields with arguments become methods, and `startQuery()`
-returns the `Query` type. The compiler then follows every read:
+their concrete types, fields with arguments become methods (a non-null field whose
+arguments are all optional is also a plain property: `query.todos` or
+`query.todos({ limit: 5 })`), and `startQuery()` returns the `Query` type. The compiler
+then follows every read:
 
 1. **Read schema data from `startQuery()`, a mutation or subscription result, or a
    parameter of the function you are in.** However far a value travels (variables,
@@ -152,7 +154,10 @@ returns the `Query` type. The compiler then follows every read:
    (`{ name: string }`) takes schema data or plain objects and selects exactly the
    fields its type names, where the data is passed.
 3. **Fields with arguments are methods with an object literal**: `todo.comments({ first: 2 })`.
-   Literals are inlined; anything else becomes a variable whose expression moves into
+   Literals, and arithmetic or concatenation over them and constants (`PAGE + 1`,
+   `` `%${PREFIX}%` ``), are inlined; anything else becomes a variable named after what
+   it holds (`$continent` for `props.continent`, `$shown` for `shown.value`, else the
+   input fields it is written at: `$filter_name_eq`), whose expression moves into
    the `startQuery()` call, so it must be computable when the query starts (see
    [what an argument may be](#what-a-query-argument-may-be)). An argument written under
    a guard (`p.opts ? q.todos({ limit: p.opts.limit }) : []`, or after an early
@@ -330,6 +335,37 @@ When an argument changes, the query starts again: the component suspends (the ne
 `<Suspense>` shows its fallback) and a `startPages()` list starts over from its first page.
 With React, keep what is on screen until the new data is in: pass `useDeferredValue(value)`
 (pattern 8) or set the state in `startTransition` (pattern 6). Preact shows the fallback.
+
+`nogql why <file>:<line>:<column>` on an argument says which variable of which operation it
+becomes and the expression computed where the query starts, or the literal it was folded into.
+
+### Preact signals
+
+Signals of `@preact/signals` (and `-core`, `-react`) are state: `.value` and `.peek()` of a
+signal from `useSignal()`, `useComputed()`, a module's `signal()` or `computed()`, or a
+prop are known when the query starts, as arguments and as guards. Setting `.value` in an
+event handler or an effect re-renders the component, which starts the query again with
+the new value; setting it while rendering, before the read, is the stale write of the rule
+above (NOGQL1004).
+
+```tsx fragment
+// src/TodoSearch.tsx
+import { useSignal } from '@preact/signals';
+import { startQuery } from './graphql';
+
+export function TodoSearch() {
+  const limit = useSignal(10);
+  const details = useSignal(false);
+  const todos = startQuery().todos({ limit: limit.value });           // $limit
+  return (
+    <div>
+      <button onClick={() => (limit.value += 10)}>More</button>
+      <button onClick={() => (details.value = !details.value)}>Details</button>
+      {todos.map((todo) => <p key={todo.id}>{todo.text} {details.value && todo.status}</p>)}  {/* @include(if: $details) */}
+    </div>
+  );
+}
+```
 
 ## Patterns
 
@@ -576,7 +612,11 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names.
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property, and so does one returning objects it makes around each item with `map` (`todos.map((todo) => ({ todo }))`).
 - **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
-- **Render props and callbacks:** a function passed to a project component that calls it with schema data is followed to its reads. With `Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void })` calling `onSelect(todo)`, `<Row todo={todo} onSelect={(t) => track(t.status)} />` selects `status` in `Row`'s fragment, merged there rather than sent as a fragment of its own, so a caller that reads fields already selected leaves the document and its id unchanged (`nogql print` shows `# merges List_onSelect_t`, `nogql why` names the caller). Calls as `props.renderItem(item, index)`, `items.map(renderItem)` and `onSelect?.(todo)` work the same way. The function may be written inline, named, wrapped in `useCallback`, or picked by a condition (`a ? f : g`); components that pass the callback on (`<Row onSelect={onSelect} />`, `{...rest}`) are followed, up to 8 of them. When several callers pass a function for the same prop, the fragment selects what any of them reads. What the callee reads from the result (`pick(todos).text`) is selected on what the functions passed return. An exported component that nothing in the project passes a callback to compiles: a caller outside the project gets what its fragment selects, and the development guard throws on a read of anything else. A generic callee (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or a library function passes on only what it is given alongside, and a callback typed with some fields (`(todo: Pick<Todo, 'id' | 'status'>) => void`) selects those where it is called. Errors, each with its fix: a callee whose code is out of sight and that is not generic (NOGQL1018), a callee that keeps the callback and calls it later (NOGQL1007, NOGQL1018), a function picked at runtime (`props.handlers[kind]`, NOGQL1055), and a callback that returns data it does not get through its parameters (NOGQL1056). For higher-order components, render the component where the data is passed to it.
+- **Render props and callbacks:** a function passed to a project component that calls it with schema data is followed to its reads. With `Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void })` calling `onSelect(todo)`, `<Row todo={todo} onSelect={(t) => track(t.status)} />` selects `status` in `Row`'s fragment, merged there rather than sent as a fragment of its own, so a caller that reads fields already selected leaves the document and its id unchanged (`nogql print` shows `# merges List_onSelect_t`, `nogql why` names the caller). Calls as `props.renderItem(item, index)`, `items.map(renderItem)` and `onSelect?.(todo)` work the same way. The function may be written inline, named, wrapped in `useCallback`, or picked by a condition (`a ? f : g`); components that pass the callback on (`<Row onSelect={onSelect} />`, `{...rest}`) are followed, up to 8 of them. When several callers pass a function for the same prop, the fragment selects what any of them reads. What the callee reads from the result (`pick(todos).text`) is selected on what the functions passed return. An exported component that nothing in the project passes a callback to compiles: a caller outside the project gets what its fragment selects, and the development guard throws on a read of anything else. A generic callee (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or a library function passes on only what it is given alongside, and a callback typed with some fields (`(todo: Pick<Todo, 'id' | 'status'>) => void`) selects those where it is called. Errors, each with its fix: a callee whose code is out of sight and that is not generic (NOGQL1018), a callee that keeps the callback and calls it later (NOGQL1007, NOGQL1018), a function picked at runtime (`props.handlers[kind]`, NOGQL1055), and a callback that returns data it does not get through its parameters (NOGQL1056). Higher-order components are seen through when they render what they wrap with the props they are given: `memo`, `forwardRef`, a library's wrapper typed with the component's props (`withErrorBoundary(Item)`), and a project wrapper whose returned component renders `<Inner {...props} />` and uses `props` for nothing else. Any other wrapper is an error that says so (NOGQL1007): render the component where the data is passed to it.
+- **Built-ins that box data again:** `Object.groupBy`, `Map.groupBy`, `Array.from`, `new Map(...)` and `.get()`, iterating a `new Set(...)`, `Object.entries`, `Object.fromEntries` and `structuredClone` hand on the data they are given, so reads of what they return select on it.
+- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list from out of sight whose items hold such callbacks is an error (NOGQL1055).
+- **Named render functions** (`todos.map(renderRow)`, `const renderRow = (todo) => ...`) are followed like ones written in place, fragment arguments included.
+- **Plain data next to schema data:** `<FilterChoices {...view} />` with a plain object, a query root or a feed in a hook's dependency list (`useMemo(..., [todos])`), and fixtures in tests (see [Testing](#testing)) select nothing.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
 
 Values that live across renders (`useState`, `useRef`, `useContext`, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id and look the object up in the current data (pattern 3).
@@ -598,6 +638,7 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
   ```
 
 - **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. That costs a little over-fetching and is never an error.
+- **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
@@ -1198,6 +1239,40 @@ spreads of different fragments (`<Child first={n} />` next to a `<Wrapper first=
 that renders `<Child first={first} />`), GraphQL cannot tell the fragments' variables
 are equal, so the native document uses the inline specializations there.
 
+## Testing
+
+A component that receives data can be rendered with a fixture: `mock<T>()` from
+`@nogql/runtime/testing` takes any part of a schema type. Data made in the code selects
+nothing, so the compiler lets it reach the component. A field with arguments is written
+by its name, as a value or a function of the arguments the component passes (in
+development builds, where tests run); the compiled read of its response key
+(`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
+it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
+children read, to paste.
+
+```tsx
+// src/TodoCard.tsx
+import type { Todo } from './graphql';
+
+export function TodoCard({ todo }: { todo: Todo }) {
+  return <article><h2>{todo.text}</h2>{todo.comments({ first: 2 }).map((comment) => <p key={comment.id}>{comment.body}</p>)}</article>;
+}
+```
+
+```tsx
+// src/TodoCard.test.tsx
+import { mock } from '@nogql/runtime/testing';
+import { renderToString } from 'react-dom/server';
+import type { Todo } from './graphql';
+import { TodoCard } from './TodoCard';
+
+const todo = mock<Todo>({ text: 'Write tests', comments: ({ first }) => [{ id: 'c1', body: `first ${first}` }] });
+export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Write tests</h2><p>first 2</p></article>
+```
+
+A plain object passed to a component that reads a field with arguments cannot answer that
+read, and is an error (NOGQL1110); one that reads none may be a plain object.
+
 ## Coming from urql and Graphcache
 
 nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
@@ -1271,7 +1346,7 @@ nogql codegen                    generate the schema module
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query)
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
-                                 each fragment as its operations send it
+                                 each fragment as its operations send it; --fixture <Component>: a mock() to paste
 nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  --brief: one row per read and operation (line, column, text, kind, operation, path)
 nogql persist [file]             write the persisted operations manifest
@@ -1294,6 +1369,10 @@ help: Receive the data as a parameter instead of loading it some other way:
         - function Title() {
         ...
 ```
+
+Data lost once is reported once: when several reads follow from the same lost value (a
+context, one library call), NOGQL1001 is at the first, and the others are listed as
+related locations, which the same fix resolves.
 
 With `--json`, a command prints exactly one JSON object on stdout, with `durationMs`,
 and nothing on stderr unless it failed to run. The exit code is 0 without errors, 1
@@ -1340,6 +1419,10 @@ with the fragments `via` which it does:
   `author: { name: string }`); `selectedAt` lists the call sites that pass schema data
   in, and the field each one selects.
 - `none`: nothing at the position; `nearest` is the closest read on the line.
+- `argument`: an argument expression; `arguments` holds the operation (or fragment), the
+  `variable` it becomes with the expression computed where the query starts, or the
+  `literal` it was folded into. A read's result lists the arguments at the position too
+  (on a whole line: all of its call's), and `--brief` gives each a row of kind `argument`.
 
 Without a column, `why` explains every read on the line, each with the column of its
 name; a line without reads lists its `calls` (array methods, functions) and what each
@@ -1429,10 +1512,11 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
+| NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
-| NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |
+| NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json` |
 | NOGQL2005 | Same fragment spread with different arguments | Pass the same values, or move one to its own query |
 

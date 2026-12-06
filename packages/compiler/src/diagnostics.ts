@@ -91,6 +91,7 @@ export const codes = {
   adhocCallback: 'NOGQL1097',
   watchListener: 'NOGQL1098',
   streamUse: 'NOGQL1099',
+  fixtureNeedsMock: 'NOGQL1110',
   apiMethodNotCalled: 'NOGQL1120',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
@@ -147,12 +148,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Field with arguments read without calling it',
     explanation:
       'Fields with arguments are methods in the generated types, because the arguments are part of what is fetched. The ' +
-      'compiler aliases each call by its arguments, so the same field can be read with different arguments in one query.',
+      'compiler aliases each call by its arguments, so the same field can be read with different arguments in one query. ' +
+      'A field that cannot be null and whose arguments are all optional is also a plain property (read with no arguments); ' +
+      'one that can be null is only a method: call it with no arguments, `todo.note()`.',
     recipes: [
       {
         title: 'Call the field, with its arguments or none',
-        before: 'todo.comments.length',
-        after: 'todo.comments({ first: 2 }).length',
+        before: 'user.avatar',
+        after: 'user.avatar({ size: 64 })',
       },
     ],
   },
@@ -394,13 +397,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL1016: {
     title: 'Field with arguments read as a plain property through a structural type',
     explanation:
-      'Schema data passed where a structural type (`{ comments: Comment[] }`) is expected selects the fields that type ' +
-      'names. A field that takes arguments has no single value to select without them, so it cannot be read as a property.',
+      'Schema data passed where a structural type (`{ avatar: string }`) is expected selects the fields that type ' +
+      'names. A field with a required argument, or a nullable one with arguments, has no single value to select without ' +
+      'them, so it cannot be read as a property.',
     recipes: [
       {
         title: 'Call the field where the data is, and pass the result',
-        before: '<Comments todo={todo} />\n// function Comments(props: { todo: { comments: { body: string }[] } })',
-        after: '<Comments comments={todo.comments({ first: 10 })} />\n// function Comments(props: { comments: { body: string }[] })',
+        before: '<Avatar user={user} />\n// function Avatar(props: { user: { avatar: string | null } })',
+        after: '<Avatar src={user.avatar({ size: 64 })} />\n// function Avatar(props: { src: string | null })',
       },
     ],
   },
@@ -932,6 +936,24 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
+  NOGQL1110: {
+    title: 'A plain object passed to a component that reads fields with arguments',
+    explanation:
+      'Data made in the code (an object literal, a const holding one) may be passed to a component that receives ' +
+      'schema data, in a test say: it selects nothing. But the compiled component reads a field with arguments by its ' +
+      'response key (`todo.comments({ first: 3 })` compiles to `todo.comments_253c1bf9`), which a plain object does not ' +
+      'have. `mock()` from @nogql/runtime/testing answers those reads from the field it names: `{ comments: [...] }`, or ' +
+      'a function of the arguments. `nogql print --fixture <Component>` prints the object to start from.',
+    recipes: [
+      {
+        title: 'Wrap the fixture in mock()',
+        before: "render(<TodoItem todo={{ id: '1', text: 'Write tests', comments: [] }} />);",
+        after:
+          "import { mock } from '@nogql/runtime/testing';\n" +
+          "render(<TodoItem todo={mock<Todo>({ id: '1', text: 'Write tests', comments: [] })} />);",
+      },
+    ],
+  },
   NOGQL1120: {
     title: 'A method of connect(client) is not called on it',
     explanation:
@@ -976,11 +998,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL2003: {
     title: 'The generated document is not valid GraphQL',
     explanation:
-      'The compiler validates every document it builds against the schema. This should not happen; it usually means two ' +
-      'reads produced conflicting selections the compiler could not merge.',
+      'The compiler validates every document it builds against the schema. When the invalid part comes from a read in ' +
+      'the code (a field two types of a union return with different types, say), the error is at that read and says how ' +
+      'to read it instead. At the operation, with no read to point at, it is a compiler bug.',
     recipes: [
       {
-        title: 'Inspect the document and report it',
+        title: 'At a read: read it differently; at the operation: inspect the document and report it',
         before: 'nogql check',
         after: 'nogql print <OperationName>   # look at the document, then report a bug with it',
       },

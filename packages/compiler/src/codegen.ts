@@ -73,6 +73,24 @@ function doc(description: string | null | undefined, deprecation: string | null 
 }
 
 /**
+ * The custom scalars of a schema that `scalars` gives no TypeScript type: the generated
+ * module types them `unknown` until it does.
+ */
+export function unconfiguredScalars(model: SchemaModel, scalars: Readonly<Record<string, string>> | undefined): string[] {
+  return Object.values(model.schema.getTypeMap())
+    .filter((type) => isScalarType(type) && !type.name.startsWith('__') && !(type.name in BUILTIN_SCALARS) && !(scalars && Object.hasOwn(scalars, type.name)))
+    .map((type) => type.name)
+    .sort();
+}
+
+/** The one-line hint `nogql codegen` prints for them. */
+export function scalarsHint(names: readonly string[]): string | undefined {
+  if (!names.length) return undefined;
+  return `Custom scalars typed unknown: ${names.join(', ')}. Give them TypeScript types with "scalars" in the nogql config: ` +
+    `scalars: { ${names[0]}: 'string' }.`;
+}
+
+/**
  * Generates the TypeScript module users write their selections against. Object types
  * become interfaces, abstract types become unions of their concrete types (so that
  * `__typename` checks narrow them), and fields with arguments become methods.
@@ -201,8 +219,17 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     );
   };
 
+  // A non-null field whose arguments are all optional is also its value read without
+  // arguments (`country.name`, `todo.comments.length`); a nullable one stays a method,
+  // since `T & function` would lose its null.
+  let optionalFields = false;
   const field = (def: GraphQLField<unknown, unknown>): string => {
     const comment = doc(def.description, def.deprecationReason, '  ');
+    if (def.args.length && isNonNullType(def.type) && def.args.every(isOptionalInput)) {
+      optionalFields = true;
+      const members = def.args.map((arg) => `${arg.name}?: ${input(arg.type)}`);
+      return `${comment}  readonly ${def.name}: $Field<${output(def.type)}, { ${members.join('; ')} }>;\n`;
+    }
     if (def.args.length) return `${comment}  ${def.name}(${args(def.args)}): ${output(def.type)};\n`;
     return `${comment}  readonly ${def.name}: ${output(def.type)};\n`;
   };
@@ -274,6 +301,11 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       }
       out += '}\n\n';
     }
+  }
+
+  if (optionalFields) {
+    out += '/** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */\n';
+    out += 'type $Field<T, Args> = T & ((args?: Args) => T);\n\n';
   }
 
   if (model.queryType) {

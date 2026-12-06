@@ -732,6 +732,51 @@ export class Compiler implements AnalysisHost {
     return !args.some((argument) => argument.pos === node!.pos && argument.end === node!.end);
   }
 
+  /**
+   * An invalid document (NOGQL2003) at the code its invalid part comes from: the reads of
+   * the fields the error names, or the arguments sent as the variable it names. Undefined
+   * when none is found, and the error stays at the operation as unexplained.
+   */
+  private traceInvalid(operation: OperationIR, result: LinkResult, problem: LinkResult['problems'][number]): Diagnostic | undefined {
+    const files = [...new Set([operation.file, ...result.fragments.map((fragment) => fragment.file)])];
+    const sites: { file: string; start: number; end: number; text: string }[] = [];
+    for (const origin of problem.origins ?? []) {
+      for (const file of files) {
+        const analysis = this.analysisOf(file);
+        if (!analysis) continue;
+        const text = analysis.sourceText;
+        if ('variable' in origin) {
+          for (const site of analysis.argumentSites) {
+            if (site.root.name === origin.definition && site.variable?.name === origin.variable) sites.push({ file, start: site.start, end: site.end, text: text.slice(site.start, site.end) });
+          }
+        } else {
+          for (const read of analysis.readsLandingAt(origin.definition, origin.path)) sites.push({ file, start: read.start, end: read.end, text: text.slice(read.start, read.end) });
+        }
+      }
+    }
+    const unique = sites.filter((site, index) => sites.findIndex((other) => other.file === site.file && other.start === site.start && other.end === site.end) === index);
+    const [first, ...others] = unique;
+    if (!first) return undefined;
+    const name = operation.name;
+    // GraphQL's own advice (aliases) is for whoever writes the document, which here is the compiler.
+    const reason = problem.message.replace(/ Use different aliases on the fields to fetch both if this was intentional\.$/, '').replace(/\.?$/, '.');
+    const conflict = /conflict because they return conflicting types/.test(reason);
+    const diagnostic = this.analysisOf(first.file)!.diagnostic(
+      'error',
+      problem.code,
+      first.start,
+      first.end,
+      `${reason} It comes from "${first.text}" here${others.length ? ' (and the places listed as related)' : ''}, which the compiler builds this part of the query from.`,
+    );
+    if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also part of it: "${site.text}"`));
+    diagnostic.help = conflict
+      ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
+        'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
+        `that starts a query of its own. \`nogql print ${name}\` shows the document.`
+      : `Read this differently, so that the query no longer needs what GraphQL rejects. \`nogql print ${name}\` shows the document.`;
+    return diagnostic;
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
@@ -746,6 +791,10 @@ export class Compiler implements AnalysisHost {
       .some((file) => this.analysisOf(file)?.run().diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
     const problems = rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems;
     const diagnostics = problems.map((problem) => {
+      if (problem.code === codes.invalidDocument && !problem.at && problem.origins) {
+        const traced = this.traceInvalid(operation, result, problem);
+        if (traced) return traced;
+      }
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
       const diagnostic = analysis && at
@@ -800,7 +849,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
     const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
@@ -879,6 +928,47 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
+   * Fixtures (data made in the code, see `FixtureSite`) passed to a component whose
+   * fragment, or one it spreads, reads a field with arguments: the compiled read is of
+   * a response key (`comments_253c1bf9`) a plain object does not have; `mock()` answers it.
+   */
+  private fixtureDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (const site of analysis.fixtures) {
+      if (site.mock) continue;
+      const fragment = this.analyze(site.file)?.fragments.get(site.fragment);
+      const read = fragment && this.aliasedRead(fragment.set, new Set([fragment.name]));
+      if (!read) continue;
+      out.push(analysis.diagnostic('error', codes.fixtureNeedsMock, site.start, site.end,
+        `This object is passed to ${site.callee} as ${site.on} data, and ${read.where} reads "${read.field}" with arguments: compiled, it ` +
+        `reads "${read.key}", which a plain object does not have. Wrap it in mock<${site.on}>(...) from @nogql/runtime/testing, ` +
+        `which answers that read from "${read.field}" (or a function of its arguments).`));
+    }
+    return out;
+  }
+
+  /** A field with arguments a selection set reads, through the fragments it spreads. */
+  private aliasedRead(set: SelectionSet, seen: Set<string>, where = 'it'): { field: string; key: string; where: string } | undefined {
+    for (const field of set.fields.values()) {
+      if (field.key !== field.name) return { field: field.name, key: field.key, where };
+      const inner = field.set && this.aliasedRead(field.set, seen, where);
+      if (inner) return inner;
+    }
+    for (const inline of set.inline.values()) {
+      const inner = this.aliasedRead(inline, seen, where);
+      if (inner) return inner;
+    }
+    for (const spread of set.spreads.values()) {
+      if (seen.has(spread.name)) continue;
+      seen.add(spread.name);
+      const fragment = this.analyze(spread.file)?.fragments.get(spread.name);
+      const inner = fragment && this.aliasedRead(fragment.set, seen, `${spread.name}, which it spreads,`);
+      if (inner) return inner;
+    }
+    return undefined;
+  }
+
+  /**
    * Analyzes and links the whole project, or only the given modules and the modules
    * their operations spread fragments from.
    */
@@ -896,7 +986,7 @@ export class Compiler implements AnalysisHost {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...analysis.diagnostics);
+      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis));
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
         if (other && other.file !== fragment.file) {

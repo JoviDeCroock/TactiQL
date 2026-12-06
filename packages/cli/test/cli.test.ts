@@ -46,7 +46,7 @@ describe('nogql CLI', () => {
     const fixable = json.diagnostics.find((diagnostic: { fix?: unknown }) => diagnostic.fix);
     expect(fixable).toMatchObject({
       code: 'NOGQL1002',
-      fix: { description: 'Call comments() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
+      fix: { description: 'Call note() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
     });
     const conflict = json.diagnostics.find(
       (diagnostic: { code: string; file: string }) => diagnostic.code === 'NOGQL2005' && diagnostic.file === 'src/argErrors.tsx',
@@ -197,6 +197,45 @@ describe('nogql CLI', () => {
     const human = nogql('why', 'src/soundness/lossErrors.ts:11', '--brief');
     expect(human.stdout).toBe("11:21  sorted[0]!.text  untraced  lost at 10:18 sortBy(todos, 'text')\n");
     expect(nogql('why', 'src/soundness/lossErrors.ts:11').stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
+    // Through several variables after the call that lost it: the call, not the last of them.
+    expect(nogql('why', 'src/cascade/hops.ts:12', '--brief').stdout).toBe(
+      "12:17  picked.text  untraced  lost at 8:18 bucket(todos, (todo) => (todo.done ? 'done' : 'open'))\n",
+    );
+  });
+
+  it('why: an argument expression says which variable of which operation it is, and what computes it', () => {
+    const { json } = nogql('why', 'src/variables.ts:29:58', '--json');
+    expect(json.arguments).toEqual([{
+      text: 'props.done ?? false',
+      line: 29,
+      column: 53,
+      root: { kind: 'operation', name: 'variables_namedQuery' },
+      argument: 'filter.done',
+      variable: { name: 'filter_done', type: 'Boolean', expr: 'props.done ?? false' },
+    }]);
+    // On a line, every argument of each read; constants are folded into the document.
+    expect(nogql('why', 'src/variables.ts:29').stdout).toContain(
+      '29:27 PAGE + 1 (argument offset): a constant, written into the document of operation variables_namedQuery as 6',
+    );
+    expect(nogql('why', 'src/variables.ts:32', '--brief').stdout).toBe(
+      '32:11  query.search  read  variables_namedQuery data.search_1a8b33e9\n' +
+        '32:26  `${PREFIX}-${props.size}`  argument  variables_namedQuery $text = `${PREFIX}-${props.size}`\n',
+    );
+  });
+
+  it('print --fixture: the object a component reads, with the fragments of its children, as a mock() call', () => {
+    expect(nogql('print', '--fixture', 'Shell').stdout).toBe(
+      "// Card_Shell_todo in src/testing/Card.tsx\nmock<Todo>({ text: 'text', comments: [{ body: 'body' }] })\n",
+    );
+    const { json } = nogql('print', '--fixture', 'TodoItem', '--json');
+    expect(json.fixtures).toEqual([{
+      component: 'TodoItem',
+      fragment: 'TodoItem_todo',
+      file: 'src/TodoItem.tsx',
+      on: 'Todo',
+      code: "mock<Todo>({ author: { name: 'name' }, text: 'text', done: false })",
+    }]);
+    expect(nogql('print', '--fixture', 'Nothing').status).toBe(2);
   });
 
   it('why: a line without reads lists its calls and what each does with schema data', () => {
@@ -443,6 +482,22 @@ describe('nogql init', () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['nogql.config.ts', 'src/graphql.ts'] });
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export interface Query');
+  });
+
+  it('gives Preact hints in a Preact project, and names the custom scalars that need a type', () => {
+    const dir = mkdtempSync(join(scratch, 'init-preact-'));
+    writeFileSync(join(dir, 'schema.graphql'), 'scalar DateTime\nscalar JSON\ntype Query { now: DateTime }');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0' } }));
+    const result = spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('plugins: [nogql(), preact()]');
+    expect(result.stdout).toContain('<Suspense> (from preact/compat)');
+    expect(result.stdout).not.toMatch(/\breact\(\)/);
+    const hint = 'Custom scalars typed unknown: DateTime, JSON. Give them TypeScript types with "scalars" in the nogql config: ' +
+      "scalars: { DateTime: 'string' }.";
+    expect(result.stdout).toContain(hint);
+    const codegen = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
+    expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\n${hint}\n`);
   });
 });
 

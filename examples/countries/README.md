@@ -26,15 +26,17 @@ pnpm --filter nogql-example-countries check    # nogql check
   The search is turned into the regex the API expects in the component and handed to the hook;
   a hook's parameter may be any value.
 
-`name` takes an optional `lang` argument in this schema, so it is read as `country.name()`.
+`name` takes an optional `lang` argument in this schema; a non-null field whose arguments are all
+optional reads as a plain property (`country.name`), and `country.name({ lang: 'nl' })` passes one.
+The variables are named after what they hold: `$continent`, `$namePattern`.
 
 ## The generated queries
 
 `pnpm exec nogql print`, for the list (the hook's query, with the fragment of the row):
 
 ```graphql
-query useCountriesQuery($eq: String, $regex: String) {
-  countries_b943fd59: countries(filter: {continent: {eq: $eq}, name: {regex: $regex}}) {
+query useCountriesQuery($continent: String, $namePattern: String) {
+  countries_65fe0597: countries(filter: {continent: {eq: $continent}, name: {regex: $namePattern}}) {
     __typename
     ...CountryRow_country
   }

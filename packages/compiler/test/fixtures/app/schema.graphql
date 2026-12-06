@@ -34,6 +34,7 @@ type Todo implements Node {
   author: User
   comments(first: Int): [Comment!]!
   tags: [String!]!
+  note(locale: String): String
 }
 
 type User implements Node {

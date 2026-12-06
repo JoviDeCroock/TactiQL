@@ -162,11 +162,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('inlines constant arguments and hoists the rest into variables', () => {
     expect(documents('variables.ts')).toMatchInlineSnapshot(`
-      "query variables_filteredQuery($done: Boolean, $authorIds: [ID!], $size: Int!) {
+      "query variables_filteredQuery($done: Boolean, $authors: [ID!], $size: Int!) {
         todos {
           __typename
         }
-        todos_a02f0fe8: todos(filter: {done: $done, authorIds: $authorIds}, limit: 5, status: DONE) {
+        todos_957bc19d: todos(filter: {done: $done, authorIds: $authors}, limit: 5, status: DONE) {
           __typename
           comments_253c1bf9: comments(first: 3) {
             __typename
@@ -179,11 +179,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           avatar_8958ccf1: avatar(size: $size)
         }
       }
+
+      query variables_namedQuery($filter_done: Boolean, $status: Status, $text: String!) {
+        search_1a8b33e9: search(text: $text) {
+          __typename
+        }
+        search_dea0bae0: search(text: "%todo%") {
+          __typename
+        }
+        todos_be322052: todos(filter: {done: $filter_done}, offset: 6) {
+          __typename
+        }
+        todos_f326adb8: todos(limit: 9, status: $status) {
+          __typename
+        }
+        viewer {
+          __typename
+          avatar_76fffaa5: avatar(size: 16)
+        }
+      }
       "
     `);
     const { code } = compiler.transform(file('variables.ts'))!;
     expect(code).toContain(
-      'startQuery($nogql_variables_filteredQuery, { done: props.done, authorIds: props.authors, size: props.size })',
+      'startQuery($nogql_variables_filteredQuery, { done: props.done, authors: props.authors, size: props.size })',
     );
   });
 
@@ -1534,7 +1553,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
       export function Feed() {
         const subscription = startSubscription();
-        return subscription($nogql_nested_Feed_todoAddedSubscription, "todoAdded", { authorId: startQuery($nogql_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
+        return subscription($nogql_nested_Feed_todoAddedSubscription, "todoAdded", { id: startQuery($nogql_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
       }
       "
     `);
@@ -1775,7 +1794,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "9:18 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "save" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "16:19 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "C" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "22:24 NOGQL1007: Cannot see what "props.extra" passes as "todo" here, so the fields read from it cannot be added to the query. Pass "todo" explicitly after the spread.",
-          "39:27 NOGQL1016: "todo" is passed where "comments" is read as a plain property, but comments takes arguments. Call comments({ ... }) here and pass the result instead.",
           "39:42 NOGQL1017: The type "todo" is passed as nests deeper than the compiler follows (it may be recursive). Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.",
           "38:17 NOGQL1007: Cannot see what reads the Todo data assigned here: "holder.todo" is a property, and reads of a property cannot be followed back to what is assigned to it. Keep the id instead (in state, a ref or a store) and look the object up in the current query data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow.",
         ]
@@ -2358,6 +2376,137 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     }
   });
 
+  it('treats signals as state: known when the query starts, and written in handlers and effects after rendering', () => {
+    const result = compiler.transform(file('signals/signals.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const variables = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`)]));
+    expect(variables).toEqual({
+      // Named after the signal.
+      signals_CursorQuery: ['$cursor = cursor.value'],
+      signals_MoreCommentsQuery: ['$id = id', '$first = first.value'],
+      signals_ReceivedQuery: ['$id = id.value', '$trimmed = trimmed.value', '$id_2 = id.peek()'],
+      signals_DetailsQuery: ['$details = !!(details.value)'],
+      signals_ModuleQuery: ['$limit = limit.value', '$doubled = doubled.peek()', '$shown = !!(shown.value)'],
+    });
+    // A signal guard is decided as the query starts.
+    expect(result.operations.find((operation) => operation.name === 'signals_DetailsQuery')!.document).toContain('text @include(if: $details)');
+    // A write while rendering (directly, or in a function called then or handed to code
+    // out of sight) is still stale, and only signals re-render: a plain `value` is not one.
+    const { diagnostics } = compiler.transform(file('signals/signalErrors.tsx'))!;
+    // Reported at the write, with the argument it makes stale as related.
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '10:3 NOGQL1004',
+      '18:5 NOGQL1004',
+      '29:5 NOGQL1004',
+      '41:30 NOGQL1004',
+    ]);
+    expect(diagnostics.map((diagnostic) => diagnostic.related?.map((related) => `${related.line}:${related.column}`))).toEqual([['11:34'], ['22:31'], ['33:58'], ['42:29']]);
+    expect(diagnostics[0]!.message).toContain('`first.value = 2` at line 10 changes "first.value"');
+  });
+
+  it('compiles plain objects spread as props, and feeds and query roots in hook dependency lists', () => {
+    expect(compiler.transform(file('flows/plainSpread.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('sees through memo, forwardRef, library wrappers and project wrappers that render a component with the same props', () => {
+    const result = compiler.transform(file('hoc/wrapped.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const document = result.operations[0]!.document;
+    for (const fragment of ['wrapped_Item_todo', 'wrapped_Done_todo', 'wrapped_Forwarded_todo']) expect(document).toContain(`...${fragment}`);
+    // A wrapper that renders it with other props says what it is.
+    const [diagnostic, ...rest] = compiler.transform(file('hoc/wrappedErrors.tsx'))!.diagnostics;
+    expect(rest).toEqual([]);
+    expect(diagnostic).toMatchObject({ code: 'NOGQL1007', line: 17, column: 72 });
+    expect(diagnostic!.message).toBe(
+      'Cannot see what reads the Todo data passed as "todo": "Titled" is what the higher-order component withTitle(Item) returns, ' +
+        'and the compiler cannot see through it to "Item" (it does not render "Item" with the same props, or its code is out of sight). ' +
+        'Render "Item" where the data is passed to it, inside what the wrapper adds, or have the wrapper render it with the props it ' +
+        'is given (<Inner {...props} />).',
+    );
+  });
+
+  it('lets fixtures reach components that receive data, and asks for mock() where a plain object cannot answer a read', () => {
+    const fixtures = compiler.transform(file('testing/fixtures.tsx'))!;
+    expect(fixtures.diagnostics).toEqual([]);
+    expect(fixtures.operations).toEqual([]);
+    // Directly, and through the fragment of a child the component renders.
+    const { diagnostics } = compiler.transform(file('testing/fixtureErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 NOGQL1110', '9:16 NOGQL1110']);
+    expect(diagnostics[0]!.message).toBe(
+      'This object is passed to Card as Todo data, and it reads "comments" with arguments: compiled, it reads "comments_f42f3e5c", ' +
+        'which a plain object does not have. Wrap it in mock<Todo>(...) from @nogql/runtime/testing, which answers that read from ' +
+        '"comments" (or a function of its arguments).',
+    );
+    expect(diagnostics[1]!.message).toContain('and Card_todo, which it spreads, reads "comments"');
+    expect(compiler.check([file('testing/fixtureErrors.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1110', 'NOGQL1110']);
+  });
+
+  it('follows callbacks held in the items of a list passed as a prop (column definitions)', () => {
+    expect(documents('flows/columns.tsx')).toMatchInlineSnapshot(`
+      "query columns_OrdersQuery {
+        todos {
+          __typename
+          ...columns_DataTable_rows
+        }
+      }
+
+      fragment columns_DataTable_rows on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        done
+        id
+        text
+      }
+
+      query columns_InlineQuery {
+        todos {
+          __typename
+          ...columns_DataTable_rows
+        }
+      }
+
+      fragment columns_DataTable_rows on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        done
+        id
+        text
+      }
+      "
+    `);
+    // What the compiler cannot see into: a list from code out of sight, or one added to later.
+    const { diagnostics } = compiler.transform(file('flows/columnErrors.tsx'))!;
+    expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'NOGQL2001').map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '26:44 NOGQL1055',
+      '26:96 NOGQL1055',
+    ]);
+  });
+
+  it('passes fragment arguments from render callbacks written in the component that starts the query', () => {
+    const result = compiler.transform(file('flows/renderArgs.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const variables = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`)]));
+    expect(variables).toEqual({
+      renderArgs_HomeQuery: ['$first = first'],
+      renderArgs_NamedQuery: ['$first = first'],
+      renderArgs_SessionQuery: ['$first = first'],
+    });
+    // A function passed by the name of a const used once, its data from what is passed with it, reads like one written there.
+    expect(result.operations.find((operation) => operation.name === 'renderArgs_NamedQuery')!.document).not.toContain('renderArgs_render_todo');
+    // What stays an error points at the argument.
+    const { diagnostics } = compiler.transform(file('flows/renderArgErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.end - diagnostic.start}`)).toEqual([
+      '14:81 NOGQL1012 16',
+      '25:41 NOGQL1012 1',
+    ]);
+  });
+
   it('does not trace values kept across renders, and says how to keep a selection instead', () => {
     const { diagnostics } = compiler.transform(file('state.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
@@ -2445,8 +2594,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         }
       }
 
-      query Feed_Board_openPagesQuery($first: Int!, $after: String, $include: Boolean!) {
-        todoPages_94b6ec02: todoPages(after: $after, first: $first, status: OPEN) {
+      query Feed_Board_openPagesQuery($size: Int!, $after: String, $include: Boolean!) {
+        todoPages_09cf8841: todoPages(after: $after, first: $size, status: OPEN) {
           __typename
           edges {
             __typename
@@ -2511,7 +2660,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(calls.join('\n')).toMatchInlineSnapshot(`
       "  const feed = startPages($nogql_Feed_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param, status: status }, $nogql_param], (query, after: string | null = null) => query.todoPages_4c2f651e,
         const feed = startPages($nogql_Feed_Offsets_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param }, $nogql_param], (query, offset = 0) => query.todos_dcffc55c,
-        const open = startPages($nogql_Feed_Board_openPagesQuery, ($nogql_param: string | null = null) => [{ first: size, after: $nogql_param, include: !!($nogql_param === null) }, $nogql_param], (query, after: string | null = null) => ({
+        const open = startPages($nogql_Feed_Board_openPagesQuery, ($nogql_param: string | null = null) => [{ size: size, after: $nogql_param, include: !!($nogql_param === null) }, $nogql_param], (query, after: string | null = null) => ({
         const done = startPages($nogql_Feed_Board_donePagesQuery, ($nogql_param: { after: string | null; first: number } = { after: null, first: size }) => { const { after: $nogql_p_after, first: $nogql_p_first } = $nogql_param; return [{ first: $nogql_p_first, after: $nogql_p_after }, $nogql_param]; }, (query, { after, first }: { after: string | null; first: number } = { after: null, first: size }) =>
         const feed = startPages($nogql_Feed_Discussed_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param, first: first }, $nogql_param], (query, offset = 0) => query.todos_92e396f8,"
     `);
@@ -2519,8 +2668,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('compiles a hook that returns a feed like one that returns its query data', () => {
     expect(documents('pages/useFeed.ts')).toMatchInlineSnapshot(`
-      "query useFeed_useTodoFeedPagesQuery($limit: Int, $offset: Int) {
-        todos_f83836c2: todos(limit: $limit, offset: $offset) {
+      "query useFeed_useTodoFeedPagesQuery($first: Int, $offset: Int) {
+        todos_7c929263: todos(limit: $first, offset: $offset) {
           __typename
           ...TodoItem_todo
         }
@@ -2600,8 +2749,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         "7:16 NOGQL1060",
         "83:86 NOGQL1066",
         "92:11 NOGQL1001",
-        "92:47 NOGQL1001",
-        "96:42 NOGQL1001",
       ]
     `);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
@@ -2728,14 +2875,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         [
           "query locals_viewerNameQuery { viewer { __typename name } }",
           "query locals_rootNameQuery { viewer { __typename id } }",
-          "query locals_guardedNameQuery($_nogql_param: Boolean!) { viewer { __typename name @include(if: $_nogql_param) } }",
-          "query locals_aliasedQuery($limit: Int, $include: Boolean!) { todos_10fafee0: todos(limit: $limit) @include(if: $include) { __typename } }",
+          "query locals_guardedNameQuery($show: Boolean!) { viewer { __typename name @include(if: $show) } }",
+          "query locals_aliasedQuery($limit: Int, $opts: Boolean!) { todos_10fafee0: todos(limit: $limit) @include(if: $opts) { __typename } }",
         ]
       `);
       const source = stripTypeScriptTypes(code!.replace(/import \{[^}]*\} from '..\/graphql';/, ''), { mode: 'strip' });
       const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
-      expect(module.aliased.variables({ opts: { limit: 2 } })[0]).toEqual({ limit: 20, include: true });
-      expect(module.aliased.variables({})[0]).toEqual({ limit: 10, include: false });
+      expect(module.aliased.variables({ opts: { limit: 2 } })[0]).toEqual({ limit: 20, opts: true });
+      expect(module.aliased.variables({})[0]).toEqual({ limit: 10, opts: false });
     });
 
     it('puts reads of tuple slots and conditional roots under their own root, and follows objects a definition makes around its data', () => {
@@ -2745,7 +2892,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(documents).toMatchInlineSnapshot(`
         [
           "query returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { text } } viewer { __typename ... on User { name } } }",
-          "query returned_eitherQuery($_nogql_param: Boolean!, $not__nogql_param: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $_nogql_param) { __typename ... on Todo { text } } viewer @include(if: $not__nogql_param) { __typename ... on User { name } } }",
+          "query returned_eitherQuery($mine: Boolean!, $not_mine: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $mine) { __typename ... on Todo { text } } viewer @include(if: $not_mine) { __typename ... on User { name } } }",
           "query returned_rowsQuery { todos_63f06fd0: todos(limit: 3) { __typename author { __typename name } text } }",
         ]
       `);
@@ -2767,7 +2914,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           let after = 0;
           const texts: string[] = [];
           for (;;) {
-            const page = await api.query($nogql_script_main_pageQuery, () => [{ offset: after }, { after }], (query, { after }) => query.todos_fc46b7e2.map((t) => t.text));
+            const page = await api.query($nogql_script_main_pageQuery, () => [{ after: after }, { after }], (query, { after }) => query.todos_8d73e8f4.map((t) => t.text));
             texts.push(...page);
             if (page.length < 2) break;
             after += 2;
@@ -2782,8 +2929,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         "
       `);
       expect(operations.map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
-        "query script_main_pageQuery($offset: Int) {
-          todos_fc46b7e2: todos(limit: 2, offset: $offset) {
+        "query script_main_pageQuery($after: Int) {
+          todos_8d73e8f4: todos(limit: 2, offset: $after) {
             __typename
             text
           }
@@ -2820,6 +2967,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
     it('accepts what startQuery(definition) returned in refetch(), also through a hook', () => {
       expect(compiler.transform(file('definitions/hook.tsx'))!.diagnostics).toEqual([]);
+    });
+
+    it('reports a signal read in a definition, as an argument or a guard: signals are state, and a definition runs outside components', () => {
+      const { diagnostics } = compiler.transform(file('definitions/signalReads.ts'))!;
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(1, diagnostic.message.indexOf('" must'))}`)).toEqual([
+        '10:68 NOGQL1092 limit.value',
+        '11:67 NOGQL1092 doubled.peek()',
+        '13:87 NOGQL1092 limit.value * page',
+        '12:48 NOGQL1092 shown.value',
+      ]);
+      // Named after the signal, with the help of NOGQL1092.
+      expect(diagnostics[1]!.message).toContain('pass the value as the argument, (query, { doubled }) => ...');
+      expect(diagnostics[2]!.message).toContain('and "limit.value" is neither');
+      expect(diagnostics[2]!.message).toContain('(query, { limit }) => ...');
+      expect(diagnostics.every((diagnostic) => diagnostic.help?.startsWith('Make it the argument, and pass it where the definition runs'))).toBe(true);
     });
 
     it('reports what a definition, api.query() and api.watch() cannot compile', () => {
@@ -2902,8 +3064,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The defect fixtures under src/executors/, src/soundness/, src/cascade/ and src/print/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/ and src/flows/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -3046,6 +3208,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'serialize_handler_readQuery',
       'shapes_avatarQuery',
       'shapes_todoCountQuery',
+      'signalReads_byGuardQuery',
+      'signalReads_byPeekQuery',
+      'signalReads_byValueQuery',
+      'signalReads_fromArgumentQuery',
+      'signalReads_inExpressionQuery',
       'sinkErrors_DynamicQuery',
       'sinkErrors_HiddenQuery',
       'sinkErrors_NoBodyQuery',
@@ -3067,11 +3234,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'useTodos_useDashboardQuery',
       'useTodos_useViewerQuery',
       'variables_filteredQuery',
+      'variables_namedQuery',
       'whyDestructured_DestructuredQuery',
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([150, 8, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([156, 8, 6]);
   });
 });
 
@@ -3256,6 +3424,19 @@ describe('schema module', () => {
 
       "
     `);
+  });
+
+  it('types a non-null field whose arguments are all optional as its value and a method, and others as methods', () => {
+    const code = generate(`
+      type Query { country(code: ID!): Country }
+      type Country { name(lang: String): String!, states(first: Int = 10): [State!]!, note(lang: String): String, flag(size: Int!): String! }
+      type State { code: String! }
+    `);
+    expect(code).toContain('  readonly name: $Field<string, { lang?: string | null }>;');
+    expect(code).toContain('  readonly states: $Field<readonly State[], { first?: number | null }>;');
+    expect(code).toContain('  note(args?: { lang?: string | null }): string | null;');
+    expect(code).toContain('  flag(args: { size: number }): string;');
+    expect(code).toContain('type $Field<T, Args> = T & ((args?: Args) => T);');
   });
 
   it('names generated identifiers so that no schema type can shadow them', () => {

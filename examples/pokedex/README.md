@@ -31,21 +31,24 @@ successor, `graphql.pokeapi.co/v1beta2`, whose tables lost the `pokemon_v2_` pre
   fragments. [`Team`](src/Team.tsx) keeps the team as ids in state and fetches them with `_in`,
   whatever the grid shows.
 - **Aggregates over a relation.** [`TypeFilter`](src/TypeFilter.tsx) shows how many Pokémon have
-  each type: `type.pokemontypes_aggregate({ where }).aggregate?.count()`.
+  each type: `type.pokemontypes_aggregate({ where }).aggregate?.count`.
 - **Arguments from state, without flicker.** The search, the type and the team go through
   `useDeferredValue` ([App.tsx](src/App.tsx#L14-L15)): what is on screen stays until the new data
   is in. The search applies on submit, one request per search.
 
-In a Hasura schema every relation takes arguments, so it is a method: `pokemon.pokemonstats()`,
-`aggregate.count()`.
+In a Hasura schema every relation takes arguments, all optional: a non-null one reads as a plain
+property (`pokemon.pokemonstats`, `aggregate.count`), or is called with them
+(`pokemon.pokemonsprites({ limit: 1 })`). The search pattern and the type filter are named consts
+in [`usePokedex`](src/usePokedex.ts), so they are the variables `$pattern` and `$ofType`, and
+`PAGE + 1` is folded into the document as `25`.
 
 ## The generated query
 
 `pnpm exec nogql print src/usePokedex.ts`, for the grid (one request per page of 24):
 
 ```graphql
-query usePokedexPagesQuery($limit: Int, $offset: Int, $_ilike: String, $pokemontypes: pokemontype_bool_exp) {
-  pokemon_de0435d5: pokemon(limit: $limit, offset: $offset, order_by: [{id: asc}], where: {is_default: {_eq: true}, name: {_ilike: $_ilike}, pokemontypes: $pokemontypes}) {
+query usePokedexPagesQuery($offset: Int, $pattern: String, $ofType: pokemontype_bool_exp) {
+  pokemon_81d0c572: pokemon(limit: 25, offset: $offset, order_by: [{id: asc}], where: {is_default: {_eq: true}, name: {_ilike: $pattern}, pokemontypes: $ofType}) {
     __typename
     id
     ...PokemonCard_pokemon

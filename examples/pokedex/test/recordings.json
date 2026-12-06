@@ -233,9 +233,9 @@
    ]
   }
  },
- "usePokedexPagesQuery {\"_ilike\":\"%%\",\"limit\":25,\"offset\":0,\"pokemontypes\":{}}": {
+ "usePokedexPagesQuery {\"offset\":0,\"ofType\":{},\"pattern\":\"%%\"}": {
   "data": {
-   "pokemon_de0435d5": [
+   "pokemon_81d0c572": [
     {
      "__typename": "pokemon",
      "id": 1,
@@ -969,9 +969,9 @@
    ]
   }
  },
- "usePokedexPagesQuery {\"_ilike\":\"%%\",\"limit\":25,\"offset\":24,\"pokemontypes\":{}}": {
+ "usePokedexPagesQuery {\"offset\":24,\"ofType\":{},\"pattern\":\"%%\"}": {
   "data": {
-   "pokemon_de0435d5": [
+   "pokemon_81d0c572": [
     {
      "__typename": "pokemon",
      "id": 25,
@@ -1705,9 +1705,9 @@
    ]
   }
  },
- "usePokedexPagesQuery {\"_ilike\":\"%char%\",\"limit\":25,\"offset\":0,\"pokemontypes\":{}}": {
+ "usePokedexPagesQuery {\"offset\":0,\"ofType\":{},\"pattern\":\"%char%\"}": {
   "data": {
-   "pokemon_de0435d5": [
+   "pokemon_81d0c572": [
     {
      "__typename": "pokemon",
      "id": 4,
@@ -1909,9 +1909,9 @@
    ]
   }
  },
- "usePokedexPagesQuery {\"_ilike\":\"%char%\",\"limit\":25,\"offset\":0,\"pokemontypes\":{\"type\":{\"name\":{\"_eq\":\"fire\"}}}}": {
+ "usePokedexPagesQuery {\"offset\":0,\"ofType\":{\"type\":{\"name\":{\"_eq\":\"fire\"}}},\"pattern\":\"%char%\"}": {
   "data": {
-   "pokemon_de0435d5": [
+   "pokemon_81d0c572": [
     {
      "__typename": "pokemon",
      "id": 4,
@@ -2045,9 +2045,9 @@
    ]
   }
  },
- "PokemonDetailsQuery {\"_eq\":4}": {
+ "PokemonDetailsQuery {\"id\":4}": {
   "data": {
-   "pokemon_3314ebc2": [
+   "pokemon_4c6e4ecc": [
     {
      "__typename": "pokemon",
      "height": 6,
@@ -2186,9 +2186,9 @@
    ]
   }
  },
- "PokemonDetailsQuery {\"_eq\":5}": {
+ "PokemonDetailsQuery {\"id\":5}": {
   "data": {
-   "pokemon_3314ebc2": [
+   "pokemon_4c6e4ecc": [
     {
      "__typename": "pokemon",
      "height": 11,
@@ -2327,9 +2327,9 @@
    ]
   }
  },
- "TeamQuery {\"_in\":[4]}": {
+ "TeamQuery {\"ids\":[4]}": {
   "data": {
-   "pokemon_31a85f4c": [
+   "pokemon_384ca531": [
     {
      "__typename": "pokemon",
      "id": 4,

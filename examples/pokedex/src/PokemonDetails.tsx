@@ -23,7 +23,7 @@ export function PokemonDetails({ id, onOpen }: { id: number; onOpen: (id: number
       </p>
       <table>
         <tbody>
-          {pokemon.pokemonstats().map((stat) => (
+          {pokemon.pokemonstats.map((stat) => (
             <StatBar key={stat.id} stat={stat} />
           ))}
         </tbody>

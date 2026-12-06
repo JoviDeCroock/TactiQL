@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -27,12 +28,13 @@ describe('diagnostics', () => {
   afterAll(() => compiler.close());
 
   it('carry a title and the recipe, and a fix where it is certain', () => {
-    const [comments, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
-    expect(comments).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
-    expect(comments!.help).toContain('todo.comments({ first: 2 }).length');
+    const [note, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
+    expect(note).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
+    expect(note!.message).toContain('Its arguments are optional, but it can be null');
+    expect(note!.help).toContain('user.avatar({ size: 64 })');
     const source = readFileSync(file('uncalled.ts'), 'utf8');
-    const [edit] = comments!.fix!.edits;
-    expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.comments().length;');
+    const [edit] = note!.fix!.edits;
+    expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.note().length;');
     // `avatar(size: Int!)` needs a value the compiler cannot pick.
     expect(avatar).toMatchObject({ code: 'NOGQL1002' });
     expect(avatar!.fix).toBeUndefined();
@@ -90,6 +92,22 @@ describe('one mistake, one diagnostic', () => {
     expect(compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
   });
 
+  it('reports data lost once, however often it is read, with the other reads as related', () => {
+    // A value from useContext read four times, through a nested object and a callback of map().
+    const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['15:12 NOGQL1001']);
+    const [diagnostic] = diagnostics;
+    expect(diagnostic!.message).toContain('"useContext" keeps its value across renders');
+    expect(diagnostic!.message).toContain('The same data is read in 5 other places (listed as related), which this fixes too.');
+    expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
+      '16:39 also read here, from the same data: "todo"',
+      '17:14 also read here, from the same data: "todo"',
+      '17:14 also read here, from the same data: "todo.author"',
+      '18:8 also read here, from the same data: "todo"',
+      '18:57 also read here, from the same data: "comment"',
+    ]);
+  });
+
   it('does not report reads of a field whose arguments were rejected', () => {
     const diagnostics = compiler.transform(file('cascade/objectArgument.tsx'))!.diagnostics;
     // `query.todos(args)` read through map() and through destructuring, and `user?.avatar.length`.
@@ -98,6 +116,40 @@ describe('one mistake, one diagnostic', () => {
       '11:31 NOGQL1003',
       '18:10 NOGQL1002',
     ]);
+  });
+});
+
+describe('an invalid document', () => {
+  it('is reported at the read it comes from, not as a compiler bug, when its fields can be traced', async () => {
+    // A field two members of a union return with different types: GraphQL rejects
+    // selecting it under one name, which the compiler does not alias around yet.
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-invalid-')));
+    try {
+      const schema = readFileSync(join(root, 'schema.graphql'), 'utf8')
+        .replace('  viewer: User\n', '  viewer: User\n  attachments: [Attachment!]!\n')
+        .concat('\ntype Photo { size: Int! }\ntype Note { size: String }\nunion Attachment = Photo | Note\n');
+      writeFileSync(join(project, 'schema.graphql'), schema);
+      writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
+      mkdirSync(join(project, 'src'));
+      const source = "import { startQuery } from './graphql';\n\nexport function Sizes() {\n  return startQuery().attachments.map((attachment) => attachment.size);\n}\n";
+      writeFileSync(join(project, 'src', 'sizes.ts'), source);
+      const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }));
+      try {
+        const [diagnostic, ...rest] = compiler.check().diagnostics;
+        expect(rest).toEqual([]);
+        expect(`${diagnostic!.line}:${diagnostic!.column} ${diagnostic!.code}`).toBe('4:55 NOGQL2003');
+        expect(diagnostic!.message).toBe(
+          'The query built for sizes_SizesQuery is not valid: Fields "size" conflict because they return conflicting types "String" and "Int!". ' +
+            'It comes from "attachment.size" here, which the compiler builds this part of the query from.',
+        );
+        expect(diagnostic!.help).toContain('the compiler does not give each type its own alias yet');
+        expect(diagnostic!.help).not.toContain('report');
+      } finally {
+        compiler.close();
+      }
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 });
 

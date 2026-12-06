@@ -35,6 +35,7 @@ describe('runtime setting', () => {
 
   it('knows every entry of the runtime package that the generated module can import from', () => {
     const exports = JSON.parse(readFileSync(join(here, '..', '..', 'runtime', 'package.json'), 'utf8')).exports as Record<string, unknown>;
+    // `./testing` has fixtures for tests: it starts no queries, and is no runtime for the generated module.
     expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => RUNTIME_ENTRIES[`@nogql/runtime${entry.slice(1)}`] || !/testing|signals/.test(entry)).map((entry) => `@nogql/runtime${entry.slice(1)}`).sort());
   });
 

@@ -72,13 +72,13 @@ it('scrolls, searches, filters by type, opens a Pokémon and builds a team, agai
   expect(result.requests).toEqual([
     // The first request failed (offline); Retry asked for it again, and only for it.
     'TypeFilterQuery {}',
-    'usePokedexPagesQuery {"_ilike":"%%","limit":25,"offset":0,"pokemontypes":{}}',
+    'usePokedexPagesQuery {"offset":0,"ofType":{},"pattern":"%%"}',
     'TypeFilterQuery {}',
-    'usePokedexPagesQuery {"_ilike":"%%","limit":25,"offset":24,"pokemontypes":{}}',
-    'usePokedexPagesQuery {"_ilike":"%char%","limit":25,"offset":0,"pokemontypes":{}}',
-    'usePokedexPagesQuery {"_ilike":"%char%","limit":25,"offset":0,"pokemontypes":{"type":{"name":{"_eq":"fire"}}}}',
-    'PokemonDetailsQuery {"_eq":4}',
-    'TeamQuery {"_in":[4]}',
-    'PokemonDetailsQuery {"_eq":5}',
+    'usePokedexPagesQuery {"offset":24,"ofType":{},"pattern":"%%"}',
+    'usePokedexPagesQuery {"offset":0,"ofType":{},"pattern":"%char%"}',
+    'usePokedexPagesQuery {"offset":0,"ofType":{"type":{"name":{"_eq":"fire"}}},"pattern":"%char%"}',
+    'PokemonDetailsQuery {"id":4}',
+    'TeamQuery {"ids":[4]}',
+    'PokemonDetailsQuery {"id":5}',
   ]);
 });

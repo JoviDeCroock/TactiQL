@@ -5,10 +5,14 @@ import {
   Compiler,
   formatDiagnostic,
   formatExplanation,
+  fixturesOf,
   loadConfig,
   printFragment,
   registry,
   rootFieldsOf,
+  scalarsHint,
+  SchemaModel,
+  unconfiguredScalars,
   useColor,
   callsOnLine,
   why,
@@ -60,7 +64,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'nogql print [files-or-names...]',
+    usage: 'nogql print [files-or-names...] | nogql print --fixture <Component>',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -70,7 +74,9 @@ const COMMANDS: Record<string, Command> = {
       'returning one of them refetches it. With --json: name, kind, id, document, variables (GraphQL type and the\n' +
       'source expression each is computed from), rootFields (the response key of each root field), typenames and the\n' +
       'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
-      'arguments in the syntax of the fragment arguments RFC) and as sent (sent).',
+      'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
+      '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
+      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test.',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -312,6 +318,7 @@ export async function main(argv: string[]): Promise<void> {
         'out-dir': { type: 'string' },
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
+        fixture: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -403,6 +410,7 @@ async function run(
     outDir?: string | undefined;
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
+    fixture?: string | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -416,13 +424,20 @@ async function run(
     case 'codegen': {
       const config = await load(context, options.config);
       let changed: boolean;
+      let unconfigured: string[];
       try {
-        changed = writeSchemaModule(config);
+        const schema = SchemaModel.fromFiles(config.schema);
+        changed = writeSchemaModule(config, schema);
+        unconfigured = unconfiguredScalars(schema, config.scalars);
       } catch (error) {
         throw new UsageError((error as Error).message, 'config');
       }
-      if (context.json) context.emit({ ok: true, diagnostics: [], output: context.display(config.output), changed });
-      else console.log(`${changed ? 'Wrote' : 'Up to date:'} ${context.display(config.output)}`);
+      if (context.json) context.emit({ ok: true, diagnostics: [], output: context.display(config.output), changed, unconfiguredScalars: unconfigured });
+      else {
+        console.log(`${changed ? 'Wrote' : 'Up to date:'} ${context.display(config.output)}`);
+        const hint = scalarsHint(unconfigured);
+        if (hint) console.log(hint);
+      }
       return 0;
     }
     case 'check':
@@ -461,6 +476,7 @@ async function run(
         return ok ? 0 : 1;
       });
     case 'print':
+      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
     case 'transform':
       return withCompiler(context, options.config, (compiler) =>
@@ -507,6 +523,18 @@ function explain(context: Context, code: string | undefined): number {
   if (!info) throw new UsageError(`Unknown code "${code}". Run "nogql explain" for the list.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
   else console.log(formatExplanation(key));
+  return 0;
+}
+
+/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data. */
+function printFixture(context: Context, compiler: Compiler, component: string): number {
+  const fixtures = fixturesOf(compiler, component);
+  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type.`);
+  if (context.json) {
+    context.emit({ ok: true, diagnostics: [], fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })) });
+    return 0;
+  }
+  console.log(fixtures.map((fixture) => `// ${fixture.fragment} in ${context.display(fixture.file)}\n${fixture.code}`).join('\n\n'));
   return 0;
 }
 
@@ -649,7 +677,9 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
       const where = `${context.display(path!)}:${line}`;
       if (!results.length) console.log(formatCalls(where, calls));
       for (const row of rows) {
-        const at = row.operation ? `${row.operation} data.${row.path}` : row.path ? `(no operation) ${row.path}` : '';
+        const at = row.kind === 'argument'
+          ? row.variable ? `${row.operation} $${row.variable.name} = ${row.variable.expr}` : `${row.operation} ${row.literal}`
+          : row.operation ? `${row.operation} data.${row.path}` : row.path ? `(no operation) ${row.path}` : '';
         const lost = row.lost ? `lost at ${row.lost.file ? `${row.lost.file}:` : ''}${row.lost.line}:${row.lost.column} ${row.lost.text}` : '';
         console.log([`${row.line}:${row.column}`, row.text, row.kind, at, lost].filter(Boolean).join('  '));
       }
@@ -696,10 +726,32 @@ interface BriefRow {
   path: string | null;
   /** For an untraced read: the expression the compiler could not follow. */
   lost?: { file?: string; text: string; line: number; column: number };
+  /** For an argument expression: the variable it is sent as, with the expression computing it where the query starts. */
+  variable?: { name: string; type: string; expr: string };
+  /** For an argument expression folded into the document: the literal. */
+  literal?: string;
+}
+
+/** `why --brief` rows of argument expressions: `operation` is the one whose variable (`path`: `$n`) it becomes. */
+function argumentRows(result: WhyResult): BriefRow[] {
+  return result.arguments.map((argument) => ({
+    line: argument.line,
+    column: argument.column,
+    text: argument.text,
+    kind: 'argument' as const,
+    operation: argument.root.name,
+    path: argument.variable ? `$${argument.variable.name}` : null,
+    ...(argument.variable ? { variable: argument.variable } : { literal: argument.literal! }),
+  }));
 }
 
 /** `why --brief`: a read as one row per operation that includes it. */
 function briefRows(result: WhyResult, display: (file: string) => string): BriefRow[] {
+  if (result.kind === 'argument') return argumentRows(result);
+  return [...readRows(result, display), ...argumentRows(result)];
+}
+
+function readRows(result: WhyResult, display: (file: string) => string): BriefRow[] {
   // The position asked about: on a line, each read's name.
   const base = { line: result.line, column: result.column, text: result.read?.text ?? '', kind: result.kind };
   if (result.kind === 'untraced') {
@@ -742,11 +794,28 @@ function whyJson(context: Context, result: WhyResult) {
     },
     selectedAt: result.selectedAt.map((site) => ({ ...landing(site), file: context.display(site.file) })),
     nearest: result.nearest,
+    ...(result.arguments.length ? { arguments: result.arguments } : {}),
   };
+}
+
+/** What each argument expression becomes: `limit: p.n` is `$n` of the query, computed as `p.n` where it starts. */
+function formatArguments(result: WhyResult): string[] {
+  return result.arguments.map((argument) => {
+    const at = `  ${argument.line}:${argument.column} ${argument.text} (argument ${argument.argument})`;
+    const root = `${argument.root.kind} ${argument.root.name}`;
+    if (argument.literal !== undefined) return `${at}: a constant, written into the document of ${root} as ${argument.literal}`;
+    const variable = argument.variable!;
+    return `${at}: variable $${variable.name}: ${variable.type} of ${root}, computed where it starts as: ${variable.expr}`;
+  });
 }
 
 function formatWhy(context: Context, result: WhyResult): string {
   const where = `${context.display(result.file)}:${result.line}:${result.column}`;
+  const text = formatWhyRead(context, result, where);
+  return result.arguments.length ? [text, ...formatArguments(result)].join('\n') : text;
+}
+
+function formatWhyRead(context: Context, result: WhyResult, where: string): string {
   const lines: string[] = [];
   const operations = () => {
     for (const inclusion of result.operations) {
@@ -755,6 +824,8 @@ function formatWhy(context: Context, result: WhyResult): string {
     }
   };
   switch (result.kind) {
+    case 'argument':
+      return `${where}: an argument expression, not a read of schema data:`;
     case 'none': {
       const nearest = result.nearest
         ? ` The nearest read on line ${result.nearest.line} is "${result.nearest.text}" at column ${result.nearest.column}.`

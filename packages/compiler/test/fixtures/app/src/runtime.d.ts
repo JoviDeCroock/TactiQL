@@ -48,3 +48,7 @@ declare module '@nogql/runtime/react' {
     context?: object;
   }
 }
+
+declare module '@nogql/runtime/testing' {
+  export function mock<T>(data: unknown): T;
+}

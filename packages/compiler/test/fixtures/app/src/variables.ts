@@ -17,3 +17,19 @@ export function filtered(props: { done: boolean; authors: string[]; size: number
     all: query.todos().length,
   };
 }
+
+const PREFIX = 'todo';
+const LAST = PAGE * 2 - 1;
+
+// Variables are named after what they hold, or after where they are written when that
+// is not a plain name; arithmetic over constants is folded into literals.
+export function named(props: { done: boolean | null; size: number }, status: 'OPEN' | 'DONE') {
+  const query = startQuery();
+  return [
+    query.todos({ offset: PAGE + 1, filter: { done: props.done ?? false } }).length,
+    query.todos({ limit: LAST, status }).length,
+    query.search({ text: `%${PREFIX}%` }).length,
+    query.search({ text: `${PREFIX}-${props.size}` }).length,
+    query.viewer?.avatar({ size: -PAGE + 21 }),
+  ];
+}

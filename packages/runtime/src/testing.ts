@@ -1,0 +1,88 @@
+/**
+ * Fixtures for tests: `mock<Todo>({ text: 'Write tests' })` is data to pass to a
+ * component that receives schema data, without a query.
+ *
+ * The compiler lets data made in the code reach such a component (it selects nothing),
+ * but the compiled component reads a field with arguments by its response key:
+ * `todo.comments({ first: 3 })` becomes `todo.comments_253c1bf9`. A mock answers that read
+ * from the field it names, `comments`, given as a value or as a function of the
+ * arguments. In development builds (`verify`, on wherever Vite serves, tests included)
+ * the compiled read hands the mock the arguments the component passes; elsewhere the
+ * function gets `{}`.
+ *
+ * Reading a field the fixture does not have throws, naming it, like the development
+ * guard does for query data: a test never passes because a field was silently undefined.
+ */
+import { isProbe, mockReads } from './guard.ts';
+
+/**
+ * Any part of a schema type: each field optional, a field with arguments given as its
+ * value or as a function of its arguments, lists and nested objects alike.
+ */
+export type Fixture<T> = T extends (args: infer A) => infer R
+  ? Fixture<R> | ((args: NonNullable<A>) => Fixture<R>)
+  : T extends string | number | boolean | bigint | symbol | null | undefined
+    ? T
+    : T extends readonly (infer E)[]
+      ? readonly Fixture<E>[]
+      : T extends object
+        ? { readonly [K in keyof T]?: Fixture<T[K]> }
+        : T;
+
+/** A response key of a field with arguments: the field name and a hash of how they print. */
+const ALIAS = /^(.+)_[0-9a-f]{8}$/;
+
+interface State {
+  path: readonly string[];
+  /** The arguments of the read about to be made, from the compiled code (see `mockReads`). */
+  pending: { key: string; args: unknown } | undefined;
+}
+
+const proxies = new WeakMap<object, object>();
+
+/**
+ * Data for a component that receives schema data, in a test: `mock<Todo>({ id: '1', text: 'x' })`.
+ * A field with arguments may be a function of them: `{ avatar: ({ size }) => `/a/${size}.png` }`.
+ * Reading a field the fixture lacks throws; `nogql print --fixture <Component>` prints
+ * every field a component reads, as a `mock()` call to start from.
+ */
+export function mock<T>(data: Fixture<T>): T {
+  return wrap(data, []) as T;
+}
+
+function wrap(value: unknown, path: readonly string[]): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  const known = proxies.get(value);
+  if (known) return known;
+  const state: State = { path, pending: undefined };
+  const proxy = new Proxy(value, {
+    get(target, key, receiver) {
+      if (typeof key !== 'string') return Reflect.get(target, key, receiver);
+      const pending = state.pending;
+      state.pending = undefined;
+      const args = pending?.key === key ? pending.args : undefined;
+      if (key in target) return answer(target, key, key, args, state);
+      const field = ALIAS.exec(key)?.[1];
+      if (field !== undefined && field in target) return answer(target, field, key, args, state);
+      if (isProbe(key)) return undefined;
+      const where = state.path.length ? ` at ${state.path.join('.')}` : '';
+      const name = field === undefined ? `"${key}"` : `"${field}" (read with arguments, as ${key})`;
+      throw new Error(
+        `nogql: the component reads ${name}${where}, but the fixture passed to mock() has no "${field ?? key}". ` +
+          'Add it to the fixture: `nogql print --fixture <Component>` prints every field the component reads.',
+      );
+    },
+  });
+  proxies.set(value, proxy);
+  mockReads.set(proxy, (key, args) => void (state.pending = { key, args }));
+  return proxy;
+}
+
+/** A field of a fixture: its value, or what its function returns for the arguments of the read. */
+function answer(target: object, field: string, key: string, args: unknown, state: State): unknown {
+  const value = Reflect.get(target, field);
+  const own = !Array.isArray(target) && Object.hasOwn(target, field);
+  const result = own && typeof value === 'function' ? (value as (args: unknown) => unknown)(args ?? {}) : value;
+  if (typeof value === 'function' && !own) return value; // an array method, say
+  return wrap(result, [...state.path, key === field ? field : `${field}(…)`]);
+}

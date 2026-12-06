@@ -8,9 +8,9 @@ import { ENDPOINT } from '../src/endpoint.ts';
 
 const requests: [operation: string, variables: Record<string, unknown>][] = [
   ['App_ContinentsQuery', {}],
-  ['useCountriesQuery', { eq: 'EU', regex: '' }],
-  ['useCountriesQuery', { eq: 'EU', regex: '^Bel' }],
-  ['useCountriesQuery', { eq: 'OC', regex: '' }],
+  ['useCountriesQuery', { continent: 'EU', namePattern: '' }],
+  ['useCountriesQuery', { continent: 'EU', namePattern: '^Bel' }],
+  ['useCountriesQuery', { continent: 'OC', namePattern: '' }],
   ['CountryDetailsQuery', { code: 'BE' }],
 ];
 
