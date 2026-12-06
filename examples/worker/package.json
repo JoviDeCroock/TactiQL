@@ -1,0 +1,21 @@
+{
+  "name": "nogql-example-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "codegen": "nogql codegen",
+    "check": "nogql check",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nogql/runtime": "workspace:*",
+    "@urql/core": "^6.0.4",
+    "graphql": "^17.1.0"
+  },
+  "devDependencies": {
+    "@nogql/cli": "workspace:*",
+    "@nogql/compiler": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "7.1.1-rc"
+  }
+}
