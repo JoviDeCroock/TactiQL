@@ -130,6 +130,46 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
   current variables arrives (never one from earlier variables), and throw errors
   while rendering, for an error boundary.
 
+## Fragment arguments
+
+Props of a component that aren't schema data can drive its fragment. A prop used in a
+field's arguments, or as a condition, becomes a fragment argument that whoever renders the
+component supplies:
+
+```tsx
+export function TodoItem({ todo, showAuthor, comments = 3 }: { todo: Todo; showAuthor?: boolean; comments?: number }) {
+  return (
+    <li>
+      {todo.text}
+      {showAuthor && todo.author?.name}
+      {todo.comments({ first: comments }).length}
+    </li>
+  );
+}
+
+// in the component that calls startQuery()
+<TodoItem todo={todo} showAuthor={props.detailed} comments={5} />
+```
+
+- **Values** (`first: comments`) take a literal default from the destructuring. The caller
+  passes a literal, something the query can compute when it starts, or one of its own props
+  (which then becomes its own fragment argument). Anything else, like a value read from the
+  query data, is a compile error at the place it is passed.
+- **Conditions** (`if`, `&&`, `||`, `?:`) on a prop become `@include`. If the condition
+  can't be decided when the query starts (`showAuthor={todo.done}`, a spread
+  `{...rest}` after the prop, a prop the component reassigns), the field is fetched
+  regardless.
+
+By default the compiler compiles fragment arguments away: each fragment is specialized per
+distinct set of argument values (`TodoItem_todo_1a2b3c4d`), so documents are plain GraphQL
+any server accepts, and response keys don't depend on who renders the component. Set
+`fragmentArguments: 'native'` to also produce the
+[fragment arguments](https://github.com/graphql/graphql-spec/pull/1081) syntax
+(`...TodoItem_todo(showAuthor: $detailed, comments: 5)`) for servers that support it (such as
+graphql-js 17 with `experimentalFragmentArguments`). That document goes into the persisted
+manifest and sets the operation id; the client still sends the inline one, because urql's
+parser does not accept spread arguments yet.
+
 ## Packages
 
 | Package | |
@@ -182,7 +222,6 @@ while keeping documents for a normalized cache, use `@urql/exchange-persisted` w
 
 ## Not there yet
 
-- Variables and `@include` inside fragments (they need fragment arguments).
 - Data returned from a function to its caller, such as a custom hook that returns
   query data, and render props. Both are reported as compile errors today.
 

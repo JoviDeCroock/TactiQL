@@ -1,0 +1,590 @@
+/**
+ * Linking: resolves the fragments an operation spreads, across modules, into documents.
+ *
+ * Fragment arguments are settled here rather than in the analysis of each module,
+ * because which parameters of a function are fragment arguments depends on the
+ * functions it passes them on to, which may live in other modules. Analysis records
+ * what every call passes (`SpreadNode.passed`); linking matches that against the
+ * arguments each fragment turns out to have.
+ *
+ * Two documents come out of it. The inline one, which the client sends, compiles
+ * fragment arguments away by specializing each fragment per distinct set of argument
+ * values. The native one keeps them in the syntax of the fragment arguments RFC.
+ */
+import { createHash } from 'node:crypto';
+import { parse, parseType, typeFromAST, validate, type GraphQLInputType, type GraphQLSchema } from 'graphql';
+import { START_QUERY } from './codegen.ts';
+import { codes } from './diagnostics.ts';
+import {
+  createSelectionSet,
+  slotKey,
+  walkSelectionSets,
+  type Argument,
+  type ArgSlot,
+  type ArgValue,
+  type FragmentArgument,
+  type FragmentIR,
+  type JsLiteral,
+  type OperationIR,
+  type PassedValue,
+  type RootIR,
+  type SelectionSet,
+  type SpreadNode,
+  type VariableDef,
+} from './ir.ts';
+import { literalToValue, truthy } from './literal.ts';
+import { printFragment, printOperation, printValue } from './print.ts';
+
+export type FragmentArgumentsMode = 'inline' | 'native';
+
+export interface LinkHost {
+  readonly schema: GraphQLSchema;
+  /** The fragment a spread refers to, from the analysis of the module defining it. */
+  fragmentOf(spread: SpreadNode): FragmentIR | undefined;
+  /** `file:line:column` of an offset, for messages that point at a second place. */
+  position(file: string, offset: number): string;
+}
+
+export interface LinkProblem {
+  code: string;
+  message: string;
+  /** Where the problem is; the operation itself when absent. */
+  at?: { file: string; start: number; end: number } | undefined;
+}
+
+export interface LinkResult {
+  /** Plain GraphQL with fragment arguments compiled away: what the client sends. */
+  document: string;
+  /** The document with fragment arguments in RFC syntax, when configured. */
+  native: string | undefined;
+  /** Operation variables either document uses, in definition order. */
+  variables: VariableDef[];
+  /** Fragments the documents are built from (before specialization), by name. */
+  fragments: FragmentIR[];
+  problems: LinkProblem[];
+}
+
+/** Values of a fragment's arguments; `undefined` is an argument that is not passed. */
+type Env = ReadonlyMap<string, ArgValue | undefined>;
+
+const TRUE: ArgValue = { kind: 'constant', text: 'true' };
+const constant = (text: string): ArgValue => ({ kind: 'constant', text });
+const variable = (name: string): ArgValue => ({ kind: 'variable', name });
+const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
+const graphqlName = (text: string): string => {
+  const name = text.replace(/[^A-Za-z0-9_]/g, '_');
+  return /^[0-9]/.test(name) ? `_${name}` : name;
+};
+const printed = (value: ArgValue | undefined): string => (value ? printValue(value) : '');
+/** The prop a fragment argument is passed as, for messages. */
+const propOf = (arg: FragmentArgument): string => arg.slot.path.at(-1) ?? arg.name;
+
+const byKey = <T>(map: ReadonlyMap<string, T>): T[] =>
+  [...map.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value);
+
+/** Spreads in source order, so "first" and "second" in messages mean what they say. */
+const bySite = (set: SelectionSet): SpreadNode[] =>
+  byKey(set.spreads).sort((a, b) => a.start - b.start);
+
+/** Map key a linked spread prints under; sorting by it sorts by the printed line. */
+const spreadKey = (spread: SpreadNode): string =>
+  spread.name + (spread.include === undefined ? '' : ` @include(if: $${spread.include})`);
+
+/** Follows a slot's property path into what was passed for an enclosing value. */
+function dig(value: PassedValue, path: readonly string[]): PassedValue | undefined {
+  if (!path.length) return value;
+  switch (value.kind) {
+    case 'literal': {
+      let inner: JsLiteral | undefined = value.value;
+      for (const segment of path) {
+        inner = inner && typeof inner === 'object' && !Array.isArray(inner) ? (inner as Record<string, JsLiteral>)[segment] : undefined;
+      }
+      return inner === undefined ? undefined : { kind: 'literal', value: inner };
+    }
+    case 'hoist': {
+      const base = /^[\w$.]+$/.test(value.expr) ? value.expr : `(${value.expr})`;
+      const access = path.map((segment) => (/^[A-Za-z_$][\w$]*$/.test(segment) ? `?.${segment}` : `?.[${JSON.stringify(segment)}]`));
+      return { ...value, expr: base + access.join(''), hint: path.at(-1) };
+    }
+    case 'slot': {
+      const slot: ArgSlot = { index: value.slot.index, path: [...value.slot.path, ...path] };
+      return { ...value, slot, label: graphqlName(slot.path.join('_')), default: { kind: 'none' } };
+    }
+    case 'unknown':
+      return value;
+  }
+}
+
+/** What a spread passes for a slot; `undefined` when it is not passed at all. */
+function lookup(spread: SpreadNode, slot: ArgSlot): PassedValue | undefined {
+  const { passed } = spread;
+  const unknown = (reason: 'spread' | 'opaque'): PassedValue =>
+    ({ kind: 'unknown', reason, text: '', start: spread.start, end: spread.end });
+  if (passed.restFrom !== undefined && slot.index >= passed.restFrom) return unknown('opaque');
+  const [first, ...rest] = slot.path;
+  if (first !== undefined && passed.literal.has(slot.index)) {
+    const property = passed.values.get(`${slot.index}.${first}`);
+    if (property) return dig(property, rest);
+    return passed.open.has(slot.index) ? unknown('spread') : undefined;
+  }
+  const whole = passed.values.get(String(slot.index));
+  // JSX props as a whole are an object the compiler never sees as one value.
+  if (!whole && first === undefined && passed.literal.has(slot.index)) return unknown('opaque');
+  return whole && dig(whole, slot.path);
+}
+
+function substitute(value: ArgValue, env: Env | undefined): ArgValue | undefined {
+  if (!env) return value;
+  switch (value.kind) {
+    case 'constant':
+      return value;
+    case 'variable':
+      return env.has(value.name) ? env.get(value.name) : value;
+    case 'list':
+      return { kind: 'list', items: value.items.map((item) => substitute(item, env) ?? constant('null')) };
+    case 'object':
+      return { kind: 'object', fields: substituteArguments(value.fields, env) };
+  }
+}
+
+/** Arguments whose fragment argument is not passed are left out, as GraphQL does. */
+function substituteArguments(args: readonly Argument[], env: Env | undefined): Argument[] {
+  const out: Argument[] = [];
+  for (const arg of args) {
+    const value = substitute(arg.value, env);
+    if (value) out.push({ name: arg.name, value });
+  }
+  return out;
+}
+
+/** An `@include` guard after substitution: a variable, none (`true`), or dropped (`false`). */
+function resolveInclude(name: string | undefined, env: Env | undefined): string | undefined | false {
+  if (name === undefined || !env || !env.has(name)) return name;
+  const value = env.get(name);
+  if (!value) return name;
+  if (value.kind === 'variable') return value.name;
+  if (value.kind === 'constant' && value.text === 'false') return false;
+  return undefined;
+}
+
+function collectVariables(value: ArgValue, used: Set<string>): void {
+  if (value.kind === 'variable') used.add(value.name);
+  else if (value.kind === 'list') for (const item of value.items) collectVariables(item, used);
+  else if (value.kind === 'object') for (const field of value.fields) collectVariables(field.value, used);
+}
+
+/** Variables a selection set uses, without crossing into fragments. */
+function usedVariables(set: SelectionSet, used = new Set<string>()): Set<string> {
+  walkSelectionSets(set, (inner) => {
+    for (const field of inner.fields.values()) {
+      for (const arg of field.args) collectVariables(arg.value, used);
+      if (field.include !== undefined) used.add(field.include);
+    }
+    for (const spread of inner.spreads.values()) {
+      for (const arg of spread.bindings ?? []) collectVariables(arg.value, used);
+      if (spread.include !== undefined) used.add(spread.include);
+    }
+  });
+  return used;
+}
+
+/**
+ * Linking state that outlives a single operation: the complete argument list of each
+ * fragment, including the arguments it only passes on to the fragments it spreads.
+ */
+export class Linker {
+  readonly host: LinkHost;
+  private complete = new Map<FragmentIR, readonly FragmentArgument[]>();
+  private computing = new Set<FragmentIR>();
+
+  constructor(host: LinkHost) {
+    this.host = host;
+  }
+
+  inputType(type: string): GraphQLInputType {
+    return typeFromAST(this.host.schema, parseType(type)) as GraphQLInputType;
+  }
+
+  /**
+   * A fragment's arguments: those its own reads use, then one for each slot it passes
+   * through to a child's argument (`<Child first={comments} />` makes `comments` an
+   * argument of the caller too, bound by whoever calls it).
+   */
+  argumentsOf(fragment: FragmentIR): readonly FragmentArgument[] {
+    const known = this.complete.get(fragment);
+    if (known) return known;
+    if (this.computing.has(fragment)) return fragment.arguments; // a cycle, reported when linking
+    this.computing.add(fragment);
+
+    const args = [...fragment.arguments];
+    const spreads: SpreadNode[] = [];
+    walkSelectionSets(fragment.set, (set) => spreads.push(...bySite(set)));
+    for (const spread of spreads) {
+      const child = this.host.fragmentOf(spread);
+      if (!child) continue;
+      for (const arg of this.argumentsOf(child)) {
+        const passed = lookup(spread, arg.slot);
+        // Anything else is bound to a constant, or is an error at the spread site.
+        if (passed?.kind !== 'slot' || passed.default.kind === 'dynamic') continue;
+        if (arg.use !== 'value' && !passed.timely) continue;
+        const key = slotKey(passed.slot);
+        const same = (other: FragmentArgument) =>
+          other.use === arg.use && other.type === arg.type && slotKey(other.slot) === key;
+        if (args.some(same)) continue;
+
+        let fallback: ArgValue | undefined;
+        if (arg.use === 'value') {
+          if (passed.default.kind === 'literal') {
+            fallback = literalToValue(passed.default.value, this.inputType(arg.type));
+            if (!fallback) continue;
+          }
+        } else {
+          const value = passed.default.kind === 'literal' && truthy(passed.default.value);
+          fallback = constant(String(arg.use === 'guard' ? value : !value));
+        }
+        const hasValue = args.some((other) => other.use === 'value' && slotKey(other.slot) === key);
+        const base =
+          arg.use === 'value' ? passed.label : arg.use === 'not' ? `not_${passed.label}` : hasValue ? `has_${passed.label}` : passed.label;
+        let name = base;
+        for (let suffix = 2; args.some((other) => other.name === name); suffix++) name = `${base}_${suffix}`;
+        args.push({ name, slot: passed.slot, use: arg.use, type: arg.type, default: fallback });
+      }
+    }
+
+    this.computing.delete(fragment);
+    this.complete.set(fragment, args);
+    return args;
+  }
+
+  link(operation: OperationIR, mode: FragmentArgumentsMode): LinkResult {
+    return new OperationLink(this, operation, mode).run();
+  }
+}
+
+class OperationLink {
+  private readonly linker: Linker;
+  private readonly host: LinkHost;
+  private readonly operation: OperationIR;
+  private readonly mode: FragmentArgumentsMode;
+  private readonly variables: VariableDef[];
+  private readonly problems = new Map<string, LinkProblem>();
+  private readonly fragments = new Map<string, FragmentIR>();
+  private readonly inlineFragments = new Map<string, FragmentIR>();
+  private readonly nativeFragments = new Map<string, FragmentIR>();
+  private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
+
+  constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode) {
+    this.linker = linker;
+    this.host = linker.host;
+    this.operation = operation;
+    this.mode = mode;
+    this.variables = [...operation.variables];
+  }
+
+  run(): LinkResult {
+    const operation = this.operation;
+    const inlineSet = this.inline(operation.set, operation, undefined, []);
+    const nativeSet = this.mode === 'native' ? this.native(operation.set, operation, []) : undefined;
+
+    // Folding constant guards can leave a variable unused, which GraphQL rejects.
+    const inlineUsed = usedVariables(inlineSet);
+    for (const fragment of this.inlineFragments.values()) usedVariables(fragment.set, inlineUsed);
+    const nativeUsed = nativeSet && usedVariables(nativeSet);
+    const variables = this.variables.filter((v) => inlineUsed.has(v.name) || nativeUsed?.has(v.name));
+
+    const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>) =>
+      [
+        printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }),
+        ...byKey(fragments).map(printFragment),
+      ].join('\n\n') + '\n';
+    const document = print(inlineSet, inlineUsed, this.inlineFragments);
+    const native = nativeSet && print(nativeSet, nativeUsed!, this.nativeFragments);
+
+    if (!this.problems.size) {
+      this.validate(document, false);
+      if (native !== undefined) this.validate(native, true);
+    }
+
+    return {
+      document,
+      native,
+      variables,
+      fragments: byKey(this.fragments),
+      problems: [...this.problems.values()],
+    };
+  }
+
+  private validate(document: string, native: boolean): void {
+    const name = this.operation.name;
+    const label = native ? ' (with fragment arguments)' : '';
+    try {
+      const parsed = parse(document, { experimentalFragmentArguments: native });
+      for (const problem of validate(this.host.schema, parsed)) {
+        this.problem(codes.invalidDocument, `The query built for ${name}${label} is not valid: ${problem.message}`);
+      }
+    } catch (cause) {
+      this.problem(codes.invalidDocument, `The query built for ${name}${label} could not be parsed: ${(cause as Error).message}`);
+    }
+  }
+
+  private problem(code: string, message: string, at?: LinkProblem['at']): void {
+    const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
+    if (!this.problems.has(id)) this.problems.set(id, { code, message, at });
+  }
+
+  private resolve(spread: SpreadNode, stack: readonly string[]): FragmentIR | undefined {
+    if (stack.includes(spread.name)) {
+      this.problem(codes.fragmentCycle,
+        `Fragments cannot be recursive, but ${[...stack, spread.name].join(' → ')} spreads itself. Recursive components need a query per level.`);
+      return undefined;
+    }
+    const fragment = this.host.fragmentOf(spread);
+    if (!fragment) {
+      this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
+      return undefined;
+    }
+    const existing = this.fragments.get(spread.name);
+    if (existing && existing !== fragment) {
+      this.problem(codes.duplicateName,
+        `Two different fragments are named "${spread.name}" (${existing.file} and ${fragment.file}). Rename one of the functions or modules.`);
+      return undefined;
+    }
+    this.fragments.set(spread.name, fragment);
+    return fragment;
+  }
+
+  private addVariable(hint: string, type: string, expr: string, fallback?: string): string {
+    const existing = this.variables.find((v) => v.expr === expr && v.type === type && v.default === fallback);
+    if (existing) return existing.name;
+    const base = graphqlName(hint);
+    let name = base;
+    for (let suffix = 2; this.variables.some((v) => v.name === name); suffix++) name = `${base}_${suffix}`;
+    this.variables.push(fallback === undefined ? { name, type, expr } : { name, type, expr, default: fallback });
+    return name;
+  }
+
+  /**
+   * The values a spread binds the child's arguments to, in terms of the spreading
+   * root: constants, operation variables (in an operation) or the root's own
+   * arguments (in a fragment). `undefined` leaves an argument to its default.
+   */
+  private bindingsOf(spread: SpreadNode, child: FragmentIR, root: RootIR): Map<string, ArgValue | undefined> {
+    let out = this.bindings.get(spread);
+    if (out) return out;
+    out = new Map();
+    this.bindings.set(spread, out);
+    const rootArgs = root.kind === 'fragment' ? this.linker.argumentsOf(root) : [];
+    for (const arg of this.linker.argumentsOf(child)) {
+      const passed = lookup(spread, arg.slot);
+      out.set(arg.name, arg.use === 'value'
+        ? this.valueBinding(arg, passed, rootArgs, spread, child, root)
+        : this.guardBinding(arg, passed, rootArgs));
+    }
+    return out;
+  }
+
+  /** Guards widen whenever the value is not known as the query starts: fetch regardless. */
+  private guardBinding(arg: FragmentArgument, passed: PassedValue | undefined, rootArgs: readonly FragmentArgument[]): ArgValue | undefined {
+    if (!passed) return undefined;
+    const negate = arg.use === 'not';
+    switch (passed.kind) {
+      case 'literal':
+        return constant(String(negate ? !truthy(passed.value) : truthy(passed.value)));
+      case 'hoist': {
+        if (!passed.timely) return TRUE;
+        const prefix = negate ? 'not_' : arg.name.startsWith('has_') ? 'has_' : '';
+        const hint = passed.hint ? prefix + passed.hint : arg.name;
+        return variable(this.addVariable(hint, 'Boolean!', `${negate ? '!' : '!!'}(${passed.expr})`));
+      }
+      case 'slot': {
+        if (!passed.timely) return TRUE;
+        const key = slotKey(passed.slot);
+        const own = rootArgs.find((other) => other.use === arg.use && slotKey(other.slot) === key);
+        return own ? variable(own.name) : TRUE;
+      }
+      case 'unknown':
+        return TRUE;
+    }
+  }
+
+  /** Values change which data comes back, so one that is not known is an error. */
+  private valueBinding(
+    arg: FragmentArgument,
+    passed: PassedValue | undefined,
+    rootArgs: readonly FragmentArgument[],
+    spread: SpreadNode,
+    child: FragmentIR,
+    root: RootIR,
+  ): ArgValue | undefined {
+    const prop = propOf(arg);
+    const site = { file: root.file, start: spread.start, end: spread.end };
+    if (!passed) {
+      if (arg.type.endsWith('!') && !arg.default) {
+        this.problem(codes.missingArgument,
+          `${child.name} needs "${prop}" (${arg.type}) for a field argument, but it is not passed here. Pass "${prop}", or give it a literal default where it is destructured.`,
+          site);
+      }
+      return undefined;
+    }
+    switch (passed.kind) {
+      case 'literal': {
+        const value = literalToValue(passed.value, this.linker.inputType(arg.type));
+        if (!value) {
+          this.problem(codes.unknownArgument, `The value passed as "${prop}" here is not a valid ${arg.type}.`, site);
+        }
+        return value;
+      }
+      case 'hoist':
+        return variable(this.addVariable(passed.hint ?? arg.name, arg.type, passed.expr, arg.default && printValue(arg.default)));
+      case 'slot': {
+        const key = slotKey(passed.slot);
+        const own = rootArgs.find((other) => other.use === 'value' && other.type === arg.type && slotKey(other.slot) === key);
+        if (own) return variable(own.name);
+        const reason = passed.default.kind === 'dynamic'
+          ? `its default value (${passed.default.text}) is not a literal. Use a literal default, or compute the value in the component that starts the query`
+          : 'it is not known when the query starts';
+        this.problem(codes.unknownArgument, `"${passed.label}" is passed on as "${prop}" of ${child.name}, but ${reason}.`, site);
+        return undefined;
+      }
+      case 'unknown': {
+        const at = { file: root.file, start: passed.start, end: passed.end };
+        const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;
+        const messages = {
+          late: `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs, without calling functions or reading query data.`,
+          local: `${what}, but "${passed.text}" is not. Pass a literal or one of this component's own props, or compute the value in the component that starts the query.`,
+          spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,
+          opaque: `${what}, but the compiler cannot see what is passed as "${prop}" here. Call it directly with "${prop}" as a literal or a prop.`,
+        };
+        this.problem(codes.unknownArgument, messages[passed.reason], at);
+        return undefined;
+      }
+    }
+  }
+
+  /** Spreads of one fragment in one selection set must agree on its value arguments. */
+  private checkConflict(
+    seen: Map<string, { values: string; spread: SpreadNode }>,
+    spread: SpreadNode,
+    child: FragmentIR,
+    env: Env,
+    root: RootIR,
+  ): void {
+    const values = this.linker
+      .argumentsOf(child)
+      .filter((arg) => arg.use === 'value')
+      .map((arg) => `${propOf(arg)}: ${printed(env.get(arg.name)) || '(not passed)'}`)
+      .join(', ');
+    const first = seen.get(child.name);
+    if (!first) {
+      seen.set(child.name, { values, spread });
+      return;
+    }
+    if (first.values === values) return;
+    this.problem(codes.argumentConflict,
+      `${child.name} is spread into the same selection at ${this.host.position(root.file, first.spread.start)} with ${first.values}, ` +
+      `and here with ${values}. Both would read the same fields with different arguments. Pass the same values, or move one of them to its own query.`,
+      { file: root.file, start: spread.start, end: spread.end });
+  }
+
+  /**
+   * A copy of a selection set with fragment arguments compiled away: `env` holds the
+   * values of the root fragment's arguments. Spreads point at specializations of their
+   * fragment, one per distinct set of argument values.
+   */
+  private inline(set: SelectionSet, root: RootIR, env: Env | undefined, stack: readonly string[]): SelectionSet {
+    const out = createSelectionSet(set.type);
+    for (const [key, field] of set.fields) {
+      const include = resolveInclude(field.include, env);
+      if (include === false) continue;
+      out.fields.set(key, {
+        ...field,
+        args: substituteArguments(field.args, env),
+        include,
+        set: field.set && this.inline(field.set, root, env, stack),
+      });
+    }
+    for (const [type, inner] of set.inline) out.inline.set(type, this.inline(inner, root, env, stack));
+
+    const seen = new Map<string, { values: string; spread: SpreadNode }>();
+    for (const spread of bySite(set)) {
+      const child = this.resolve(spread, stack);
+      if (!child) continue;
+      const args = this.linker.argumentsOf(child);
+      const bindings = this.bindingsOf(spread, child, root);
+      const childEnv = new Map<string, ArgValue | undefined>();
+      for (const arg of args) {
+        const bound = bindings.get(arg.name);
+        childEnv.set(arg.name, (bound && substitute(bound, env)) ?? arg.default);
+      }
+      this.checkConflict(seen, spread, child, childEnv, root);
+
+      const include = resolveInclude(spread.include, env);
+      if (include === false) continue;
+      const signature = args.map((arg) => `${arg.name}=${printed(childEnv.get(arg.name))}`).join(',');
+      const name = args.length ? `${child.name}_${shortHash(signature)}` : child.name;
+      if (!this.inlineFragments.has(name)) {
+        const specialized: FragmentIR = { ...child, name, arguments: [], set: createSelectionSet(child.on) };
+        this.inlineFragments.set(name, specialized);
+        specialized.set = this.inline(child.set, child, childEnv, [...stack, child.name]);
+      }
+      const node: SpreadNode = { ...spread, name, include, bindings: undefined };
+      out.spreads.set(spreadKey(node), node);
+    }
+    return out;
+  }
+
+  /**
+   * A copy of a selection set for the RFC syntax: spreads carry their arguments and
+   * every fragment is printed once, with its variable definitions.
+   */
+  private native(set: SelectionSet, root: RootIR, stack: readonly string[]): SelectionSet {
+    const out = createSelectionSet(set.type);
+    for (const [key, field] of set.fields) {
+      out.fields.set(key, { ...field, set: field.set && this.native(field.set, root, stack) });
+    }
+    for (const [type, inner] of set.inline) out.inline.set(type, this.native(inner, root, stack));
+
+    // GraphQL rejects two spreads of a fragment with different arguments in one
+    // selection set. Value differences are errors already; guards that differ widen.
+    const groups = new Map<string, { child: FragmentIR; bindings: Map<string, ArgValue | undefined>; spreads: SpreadNode[] }>();
+    for (const spread of bySite(set)) {
+      const child = this.resolve(spread, stack);
+      if (!child) continue;
+      const bindings = this.bindingsOf(spread, child, root);
+      const group = groups.get(child.name);
+      if (!group) {
+        groups.set(child.name, { child, bindings: new Map(bindings), spreads: [spread] });
+      } else {
+        group.spreads.push(spread);
+        for (const arg of this.linker.argumentsOf(child)) {
+          if (arg.use !== 'value' && printed(group.bindings.get(arg.name)) !== printed(bindings.get(arg.name))) {
+            group.bindings.set(arg.name, TRUE);
+          }
+        }
+      }
+      if (!this.nativeFragments.has(child.name)) {
+        const copy: FragmentIR = { ...child, arguments: [], set: createSelectionSet(child.on) };
+        this.nativeFragments.set(child.name, copy);
+        copy.set = this.native(child.set, child, [...stack, child.name]);
+        // A guard widened above can leave an argument passed through unused, and
+        // GraphQL rejects unused variables: declare only the ones the body uses.
+        const used = usedVariables(copy.set);
+        copy.arguments = this.linker.argumentsOf(child).filter((arg) => used.has(arg.name));
+      }
+    }
+    for (const { child, bindings, spreads } of groups.values()) {
+      const declared = new Set(this.nativeFragments.get(child.name)!.arguments.map((arg) => arg.name));
+      const args: Argument[] = [];
+      for (const arg of this.linker.argumentsOf(child)) {
+        const value = bindings.get(arg.name);
+        if (value && declared.has(arg.name)) args.push({ name: arg.name, value });
+      }
+      for (const spread of spreads) {
+        const node: SpreadNode = { ...spread, bindings: args };
+        out.spreads.set(spreadKey(node), node);
+      }
+    }
+    return out;
+  }
+}
+

@@ -4,3 +4,4 @@ dist
 .DS_Store
 .nogql
 packages/compiler/test/fixtures/*/src/graphql.ts
+.gstack/

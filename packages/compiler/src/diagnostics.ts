@@ -29,8 +29,11 @@ export const codes = {
   typeCondition: 'NOGQL1008',
   notKnownWhenSent: 'NOGQL1009',
   executorNotCalled: 'NOGQL1010',
+  missingArgument: 'NOGQL1011',
+  unknownArgument: 'NOGQL1012',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
   missingFragment: 'NOGQL2004',
+  argumentConflict: 'NOGQL2005',
 } as const;

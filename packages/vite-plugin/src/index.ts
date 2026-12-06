@@ -103,7 +103,7 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       if (!config.persisted) return;
       const manifest: Record<string, string> = {};
       for (const operation of [...operations.values()].sort((a, b) => (a.name < b.name ? -1 : 1))) {
-        manifest[operation.id] = operation.document;
+        manifest[operation.id] = operation.persistedDocument;
       }
       mkdirSync(dirname(config.persisted.manifest), { recursive: true });
       writeFileSync(config.persisted.manifest, JSON.stringify(manifest, null, 2) + '\n');

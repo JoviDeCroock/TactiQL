@@ -17,14 +17,25 @@ import {
   artifactBinding,
   createSelectionSet,
   mergeCondition,
+  slotKey,
   walkSelectionSets,
+  type Argument,
+  type ArgSlot,
+  type ArgUse,
+  type ArgValue,
   type Condition,
   type FragmentIR,
+  type JsLiteral,
   type OperationIR,
+  type PassedValue,
+  type PassedValues,
   type RootIR,
   type SelectionSet,
+  type SlotDefault,
   type VariableDef,
 } from './ir.ts';
+import { literalToValue, truthy } from './literal.ts';
+import { printArguments } from './print.ts';
 import type { SchemaModel } from './schema.ts';
 
 export type FnNode =
@@ -115,7 +126,26 @@ interface ExecutorMeta extends ExecutorCall {
   target: SelectionSet | undefined;
 }
 
+/** A guard on one of a fragment function's own parameter slots, before it gets a name. */
+interface Guard {
+  slot: ArgSlot;
+  use: ArgUse;
+  label: string;
+  /** Default of the slot's truthiness; `undefined` once two reads disagree on it. */
+  default: boolean | undefined;
+}
+
 const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
+
+const NOTHING_PASSED: PassedValues = Object.freeze({
+  values: new Map(),
+  literal: new Set<number>(),
+  open: new Set<number>(),
+  restFrom: undefined,
+});
+
+/** Nothing is known about what is passed: a function handed over by reference. */
+const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
 
 const keyOf = (node: Ast.Node): string => `${node.pos}:${node.end}:${node.kind}`;
 
@@ -125,12 +155,23 @@ const same = (a: Ast.Node | undefined, b: Ast.Node | undefined): boolean =>
 const within = (node: Ast.Node, container: Ast.Node): boolean =>
   node.pos >= container.pos && node.end <= container.end;
 
+const constant = (text: string): ArgValue => ({ kind: 'constant', text });
+
 const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
 
 const graphqlName = (text: string): string => {
   const name = text.replace(/[^A-Za-z0-9_]/g, '_');
   return /^[0-9]/.test(name) ? `_${name}` : name;
 };
+
+/** Canonical text of what a spread passes; empty when it passes nothing of note. */
+function passedKey(passed: PassedValues): string {
+  if (!passed.values.size && !passed.open.size && passed.restFrom === undefined) return '';
+  const values = [...passed.values]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, value]) => [key, value.kind === 'unknown' ? '?' : value]);
+  return JSON.stringify([values, [...passed.open].sort(), passed.restFrom ?? null]);
+}
 
 function dedupeTargets(targets: readonly Target[]): readonly Target[] {
   if (targets.length < 2) return targets;
@@ -175,6 +216,11 @@ export class ModuleAnalysis {
   private aliasEdits = new Map<string, Edit>();
   private reported = new Set<string>();
   private functions: FnNode[] = [];
+  /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
+  private fragmentFns = new Map<FragmentIR, FnNode>();
+  private guards = new Map<FragmentIR, Map<string, Guard>>();
+  private passedCache = new Map<string, PassedValues>();
+  private assignments = new Map<string, Set<string>>();
 
   constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
     this.host = host;
@@ -480,10 +526,12 @@ export class ModuleAnalysis {
         on: slot.on,
         file: this.file,
         set: createSelectionSet(slot.on),
+        arguments: [],
         start: fn.getStart(this.sourceFile),
         end: fn.end,
       };
       this.fragments.set(slot.fragment, fragment);
+      this.fragmentFns.set(fragment, fn);
     }
     return fragment;
   }
@@ -612,11 +660,11 @@ export class ModuleAnalysis {
     };
     const operation = this.createOperation(call, kind, suffix, rootType, executor);
 
-    let args = '';
+    let args: readonly Argument[] = [];
     const value = executor.args && this.skipOuter(executor.args);
     if (value && !(value.kind === this.kind.Identifier && (value as Ast.Identifier).text === 'undefined')) {
       if (this.isArgumentsLiteral(value)) {
-        const printed = this.printArguments(field, call, operation);
+        const printed = this.fieldArguments(field, call, operation);
         if (printed !== undefined) args = printed;
       } else {
         args = this.passthroughArguments(field, operation, executor, value);
@@ -648,15 +696,15 @@ export class ModuleAnalysis {
     operation: OperationIR,
     executor: ExecutorMeta,
     value: Ast.Node,
-  ): string {
+  ): Argument[] {
     executor.passthrough = new Set();
-    const pairs: string[] = [];
+    const args: Argument[] = [];
     for (const arg of field.args) {
       const name = this.addVariable(operation, arg.name, String(arg.type), `(${this.text(value)}).${arg.name}`);
       executor.passthrough.add(operation.variables.find((variable) => variable.name === name)!);
-      pairs.push(`${arg.name}: $${name}`);
+      args.push({ name: arg.name, value: { kind: 'variable', name } });
     }
-    return `(${pairs.sort().join(', ')})`;
+    return args.sort((a, b) => (a.name < b.name ? -1 : 1));
   }
 
   /** What an executor call evaluates to: the root field's result, where its type carries schema data. */
@@ -693,7 +741,7 @@ export class ModuleAnalysis {
       if (!entry) continue;
       const targets = [{ set: executor.target, root: operation }];
       for (const slot of entry.slots) {
-        if (slot.index <= 1 && !slot.path.length) this.addSpread(targets, slot, entry, arg);
+        if (slot.index <= 1 && !slot.path.length) this.addSpread(targets, slot, entry, arg, undefined);
       }
     }
   }
@@ -869,9 +917,10 @@ export class ModuleAnalysis {
    * widens the condition, so the data is there whenever the access happens.
    */
   private conditionOf(access: Ast.Node, root: RootIR): Condition {
+    if (root.kind !== 'operation') return this.fragmentCondition(access, root);
     // Mutations and subscriptions start when they are called; there is no earlier
     // moment at which a guard could be decided.
-    if (root.kind !== 'operation' || root.operation !== 'query') return null;
+    if (root.operation !== 'query') return null;
     const meta = this.operationMeta.get(root)!;
     const k = this.kind;
     const parts: string[] = [];
@@ -909,29 +958,457 @@ export class ModuleAnalysis {
   }
 
   // ---------------------------------------------------------------------------
+  // Fragment arguments: parameters of a fragment function that are not schema data
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The parameter slot of `fn` an expression purely refers to: the parameter itself, a
+   * binding destructured from it, or a property path off it (`props.comments`).
+   */
+  private slotOf(expression: Ast.Node, fn: FnNode): ParamPath | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression) return undefined;
+    const param = this.resolve(node).param;
+    if (!param || !same(param.fn, fn)) return undefined;
+    // A slot the function assigns to no longer holds what the caller passed.
+    return this.reassignedIn(fn, node) ? undefined : param;
+  }
+
+  /** `props.x` as written, without whitespace, comments or optional chaining. */
+  private referenceText(node: Ast.Node): string {
+    return this.text(node).replace(/\/\*[\s\S]*?\*\/|\/\/.*$|\s+/gm, '').replace(/\?\./g, '.');
+  }
+
+  /**
+   * Whether `fn` assigns to `reference` (`x`, `props.x`) or to any object it is read
+   * from (`props`). Compared by name, so shadowing can only make this answer yes.
+   */
+  private reassignedIn(fn: FnNode, reference: Ast.Node): boolean {
+    const key = keyOf(fn);
+    let assigned = this.assignments.get(key);
+    if (!assigned) {
+      const k = this.kind;
+      const found = new Set<string>();
+      const target = (node: Ast.Node) => {
+        node = this.skipOuter(node);
+        if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+          let chain: Ast.Node = node;
+          for (;;) {
+            if (chain.kind === k.PropertyAccessExpression || chain.kind === k.Identifier) found.add(this.referenceText(chain));
+            if (chain.kind !== k.PropertyAccessExpression && chain.kind !== k.ElementAccessExpression) break;
+            chain = this.skipOuter((chain as Ast.PropertyAccessExpression).expression);
+          }
+        } else {
+          // Destructuring assignment: every name in the pattern may be written.
+          const names = (inner: Ast.Node) => {
+            if (inner.kind === k.Identifier) found.add((inner as Ast.Identifier).text);
+            inner.forEachChild(names);
+          };
+          names(node);
+        }
+      };
+      const visit = (node: Ast.Node) => {
+        if (node.kind === k.BinaryExpression) {
+          const binary = node as Ast.BinaryExpression;
+          const operator = binary.operatorToken.kind;
+          if (operator >= k.FirstAssignment && operator <= k.LastAssignment) target(binary.left);
+        } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
+          const unary = node as Ast.PrefixUnaryExpression;
+          if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) target(unary.operand);
+        }
+        node.forEachChild(visit);
+      };
+      if (fn.body) visit(fn.body);
+      assigned = found;
+      this.assignments.set(key, assigned);
+    }
+    if (!assigned.size) return false;
+    for (let node = reference; ; node = (node as Ast.PropertyAccessExpression).expression) {
+      if (assigned.has(this.referenceText(node))) return true;
+      if (node.kind !== this.kind.PropertyAccessExpression) return false;
+    }
+  }
+
+  /** The name callers know a slot by, which also names its fragment argument. */
+  private slotLabel(param: ParamPath): string {
+    if (param.path.length) return graphqlName(param.path.join('_'));
+    const name = param.fn.parameters[param.index]?.name;
+    return name && name.kind === this.kind.Identifier ? graphqlName((name as Ast.Identifier).text) : `arg${param.index}`;
+  }
+
+  /** The default a slot reference gets from its destructuring (`{ comments = 3 }`). */
+  private slotDefault(expression: Ast.Node): SlotDefault {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind !== k.Identifier) return { kind: 'none' };
+    const declaration = this.declarationOf(node);
+    if (!declaration || (declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter)) return { kind: 'none' };
+    const initializer = (declaration as Ast.BindingElement).initializer;
+    if (!initializer) return { kind: 'none' };
+    const literal = this.literalOf(initializer);
+    if (!literal) return { kind: 'dynamic', text: this.text(initializer) };
+    return literal.value === undefined ? { kind: 'none' } : { kind: 'literal', value: literal.value };
+  }
+
+  /**
+   * The JavaScript value of an expression that is known at compile time: literals,
+   * arrays and objects of literals, and anything the checker types as a single literal
+   * (`const SHOW = true`). `{ value: undefined }` is a known `undefined`.
+   */
+  private literalOf(expression: Ast.Node): { value: JsLiteral | undefined } | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    switch (node.kind) {
+      case k.NullKeyword:
+        return { value: null };
+      case k.TrueKeyword:
+        return { value: true };
+      case k.FalseKeyword:
+        return { value: false };
+      case k.NumericLiteral:
+        return { value: Number((node as Ast.NumericLiteral).text) };
+      case k.StringLiteral:
+      case k.NoSubstitutionTemplateLiteral:
+        return { value: (node as Ast.StringLiteral).text };
+      case k.PrefixUnaryExpression: {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.MinusToken && unary.operand.kind === k.NumericLiteral) {
+          return { value: -Number((unary.operand as Ast.NumericLiteral).text) };
+        }
+        break;
+      }
+      case k.Identifier:
+        if ((node as Ast.Identifier).text === 'undefined') return { value: undefined };
+        break;
+      case k.ArrayLiteralExpression: {
+        const items: JsLiteral[] = [];
+        for (const element of (node as Ast.ArrayLiteralExpression).elements) {
+          if (element.kind === k.SpreadElement || element.kind === k.OmittedExpression) return undefined;
+          const item = this.literalOf(element);
+          if (!item) return undefined;
+          items.push(item.value ?? null);
+        }
+        return { value: items };
+      }
+      case k.ObjectLiteralExpression: {
+        const fields: Record<string, JsLiteral> = {};
+        for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          let value: Ast.Node | undefined;
+          if (property.kind === k.PropertyAssignment) value = (property as Ast.PropertyAssignment).initializer;
+          else if (property.kind === k.ShorthandPropertyAssignment) value = (property as Ast.ShorthandPropertyAssignment).name;
+          if (name === undefined || !value) return undefined;
+          const field = this.literalOf(value);
+          if (!field) return undefined;
+          if (field.value !== undefined) fields[name] = field.value;
+        }
+        return { value: fields };
+      }
+    }
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(node);
+    if (type.flags & TypeFlags.NumberLiteral) return { value: (type as Sync.NumberLiteralType).value };
+    if (type.flags & TypeFlags.StringLiteral) return { value: (type as Sync.StringLiteralType).value };
+    if (type.flags & TypeFlags.BooleanLiteral) return { value: (type as Sync.BooleanLiteralType).value };
+    if (type.flags & TypeFlags.Null) return { value: null };
+    if (type.flags & TypeFlags.Undefined) return { value: undefined };
+    return undefined;
+  }
+
+  private argumentName(fragment: FragmentIR, base: string): string {
+    let name = base;
+    for (let suffix = 2; fragment.arguments.some((arg) => arg.name === name); suffix++) name = `${base}_${suffix}`;
+    return name;
+  }
+
+  /** A slot used inside field arguments: `todo.comments({ first: comments })`. */
+  private valueArgument(fragment: FragmentIR, param: ParamPath, expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
+    const label = this.slotLabel(param);
+    const fallback = this.slotDefault(expression);
+    if (fallback.kind === 'dynamic') {
+      this.report('error', codes.dynamicInFragment, expression,
+        `"${label}" cannot be a fragment argument because its default value (${fallback.text}) is not a literal. ` +
+        'Use a literal default, or compute the value in the parent and pass it in.');
+      return undefined;
+    }
+    let defaultValue: ArgValue | undefined;
+    if (fallback.kind === 'literal') {
+      defaultValue = literalToValue(fallback.value, type);
+      if (!defaultValue) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `The default value of "${label}" is not a valid ${String(type)}, so it cannot be a fragment argument.`);
+        return undefined;
+      }
+    }
+    const slot: ArgSlot = { index: param.index, path: param.path };
+    const key = slotKey(slot);
+    const printedType = String(type);
+    // One argument per slot and GraphQL type, so every use type-checks in GraphQL too.
+    const existing = fragment.arguments.find(
+      (arg) => arg.use === 'value' && arg.type === printedType && slotKey(arg.slot) === key,
+    );
+    if (existing) {
+      const printed = (value: ArgValue | undefined) => (value ? printArguments([{ name: 'v', value }]) : '');
+      if (printed(existing.default) !== printed(defaultValue)) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${label}" is read with different default values in ${fragment.name}. Give it one default.`);
+        return undefined;
+      }
+      return { kind: 'variable', name: existing.name };
+    }
+    const name = this.argumentName(fragment, label);
+    fragment.arguments.push({ name, slot, use: 'value', type: printedType, default: defaultValue });
+    return { kind: 'variable', name };
+  }
+
+  /**
+   * Like `conditionOf` for a fragment: the innermost guard on the path from the access
+   * up to the fragment function that is one of the function's own parameter slots.
+   * Guards on anything else (query data, local state) are dropped, which widens.
+   */
+  private fragmentCondition(access: Ast.Node, fragment: FragmentIR): Condition {
+    const fn = this.fragmentFns.get(fragment);
+    if (!fn) return null;
+    const k = this.kind;
+    let child = access;
+    for (let node = access.parent; node && !same(node, fn); child = node, node = node.parent) {
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return null;
+      let guard: string | undefined;
+      if (node.kind === k.IfStatement) {
+        const statement = node as Ast.IfStatement;
+        if (same(child, statement.thenStatement)) guard = this.guardOf(fragment, fn, statement.expression, true);
+        else if (same(child, statement.elseStatement)) guard = this.guardOf(fragment, fn, statement.expression, false);
+      } else if (node.kind === k.ConditionalExpression) {
+        const conditional = node as Ast.ConditionalExpression;
+        if (same(child, conditional.whenTrue)) guard = this.guardOf(fragment, fn, conditional.condition, true);
+        else if (same(child, conditional.whenFalse)) guard = this.guardOf(fragment, fn, conditional.condition, false);
+      } else if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        if (same(child, binary.right)) {
+          if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard = this.guardOf(fragment, fn, binary.left, true);
+          else if (binary.operatorToken.kind === k.BarBarToken) guard = this.guardOf(fragment, fn, binary.left, false);
+        }
+      }
+      if (guard) return new Set([guard]);
+    }
+    return null;
+  }
+
+  /** Registers the guard argument an expression stands for, if it is one. */
+  private guardOf(fragment: FragmentIR, fn: FnNode, expression: Ast.Node, positive: boolean): string | undefined {
+    const k = this.kind;
+    let node = this.skipOuter(expression);
+    while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
+      positive = !positive;
+      node = this.skipOuter((node as Ast.PrefixUnaryExpression).operand);
+    }
+    if (node.kind === k.BinaryExpression) {
+      // `a && b` being true means both are; `a || b` being false means both are.
+      const binary = node as Ast.BinaryExpression;
+      const operator = binary.operatorToken.kind;
+      if ((positive && operator === k.AmpersandAmpersandToken) || (!positive && operator === k.BarBarToken)) {
+        return this.guardOf(fragment, fn, binary.right, positive) ?? this.guardOf(fragment, fn, binary.left, positive);
+      }
+      return undefined;
+    }
+    const param = this.slotOf(node, fn);
+    if (!param) return undefined;
+    const fallback = this.slotDefault(node);
+    if (fallback.kind === 'dynamic') return undefined;
+    const use: ArgUse = positive ? 'guard' : 'not';
+    const slot: ArgSlot = { index: param.index, path: param.path };
+    const key = `${use}:${slotKey(slot)}`;
+    const value = fallback.kind === 'literal' && truthy(fallback.value);
+    const defaultValue = positive ? value : !value;
+    let guards = this.guards.get(fragment);
+    if (!guards) this.guards.set(fragment, (guards = new Map()));
+    const existing = guards.get(key);
+    if (!existing) guards.set(key, { slot, use, label: this.slotLabel(param), default: defaultValue });
+    else if (existing.default !== defaultValue) existing.default = undefined;
+    return key;
+  }
+
+  private guardArgument(fragment: FragmentIR, guard: Guard, value: boolean): string {
+    const key = slotKey(guard.slot);
+    const existing = fragment.arguments.find((arg) => arg.use === guard.use && slotKey(arg.slot) === key);
+    if (existing) return existing.name;
+    const hasValue = fragment.arguments.some((arg) => arg.use === 'value' && slotKey(arg.slot) === key);
+    const base = guard.use === 'not' ? `not_${guard.label}` : hasValue ? `has_${guard.label}` : guard.label;
+    const name = this.argumentName(fragment, base);
+    fragment.arguments.push({ name, slot: guard.slot, use: guard.use, type: 'Boolean!', default: constant(String(value)) });
+    return name;
+  }
+
+  /** Turns guards into `@include` arguments once all reads of a fragment are known. */
+  private finalizeFragment(fragment: FragmentIR): void {
+    const guards = this.guards.get(fragment);
+    const argument = (cond: Condition): string | undefined => {
+      // A field carries one guard argument; reads behind different guards widen.
+      if (!cond || cond.size !== 1 || !guards) return undefined;
+      const guard = guards.get([...cond][0]!);
+      if (!guard || guard.default === undefined) return undefined;
+      return this.guardArgument(fragment, guard, guard.default);
+    };
+    walkSelectionSets(fragment.set, (set) => {
+      for (const field of set.fields.values()) field.include = argument(field.cond);
+      for (const spread of set.spreads.values()) spread.include = argument(spread.cond);
+    });
+  }
+
+  /**
+   * Whether code at `site` runs while the root's function runs: not in a nested
+   * function (other than an array callback) that may run later, when a guard evaluated
+   * as the query starts can have a different outcome.
+   */
+  private isTimely(site: Ast.Node, root: RootIR): boolean {
+    const boundary = root.kind === 'operation' ? this.operationMeta.get(root)?.boundary : this.fragmentFns.get(root);
+    if (boundary && !within(site, boundary)) return false;
+    for (let node = site.parent; node && !same(node, boundary); node = node.parent) {
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return false;
+    }
+    return true;
+  }
+
+  private unknownPassed(reason: 'late' | 'local' | 'spread', node: Ast.Node): PassedValue {
+    return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
+  }
+
+  /** Classifies what a caller passes for one slot, in the caller's own root. */
+  private classifyPassed(expression: Ast.Node, root: RootIR, timely: boolean): PassedValue | undefined {
+    const node = this.skipOuter(expression);
+    const literal = this.literalOf(node);
+    if (literal) return literal.value === undefined ? undefined : { kind: 'literal', value: literal.value };
+    if (root.kind === 'operation') {
+      if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
+      const expr = this.text(node);
+      return { kind: 'hoist', expr, hint: /^[\w$.]+$/.test(expr) ? expr.split('.').pop() : undefined, timely };
+    }
+    const fn = this.fragmentFns.get(root);
+    const param = fn && this.slotOf(node, fn);
+    if (!param) return this.unknownPassed('local', node);
+    const slot: ArgSlot = { index: param.index, path: param.path };
+    return { kind: 'slot', slot, label: this.slotLabel(param), default: this.slotDefault(node), timely };
+  }
+
+  /**
+   * What a call passes for each parameter slot of the callee that is not schema data,
+   * classified in the root the spread lands in. Linking matches these against the
+   * arguments the callee's fragments turn out to have.
+   */
+  private passedValues(node: CallLike, entry: Entry, root: RootIR): PassedValues {
+    const cacheKey = `${keyOf(node)}@${root.kind}:${root.name}`;
+    const cached = this.passedCache.get(cacheKey);
+    if (cached) return cached;
+    const k = this.kind;
+    const values = new Map<string, PassedValue>();
+    const literal = new Set<number>();
+    const open = new Set<number>();
+    let restFrom: number | undefined;
+    const timely = this.isTimely(node, root);
+    const isSchemaSlot = (index: number, name?: string) =>
+      entry.slots.some((slot) =>
+        slot.index === index && (name === undefined ? !slot.path.length : slot.path.length === 1 && slot.path[0] === name));
+
+    // Properties of an object: JSX attributes or an object literal argument. A spread
+    // after a property may override it, and supplies any property not listed.
+    const properties = (index: number, list: readonly Ast.Node[], read: (property: Ast.Node) => [string, Ast.Node | undefined] | undefined) => {
+      literal.add(index);
+      let lastSpread = -1;
+      list.forEach((property, position) => {
+        if (property.kind === k.JsxSpreadAttribute || property.kind === k.SpreadAssignment) lastSpread = position;
+      });
+      if (lastSpread >= 0) open.add(index);
+      const read_ = list.map(read);
+      this.prefetchTypes(read_.flatMap((entry) => (entry?.[1] ? [this.skipOuter(entry[1])] : [])));
+      read_.forEach((entry, position) => {
+        if (!entry || isSchemaSlot(index, entry[0])) return;
+        const [name, expression] = entry;
+        const key = `${index}.${name}`;
+        if (position < lastSpread) values.set(key, this.unknownPassed('spread', list[position]!));
+        else if (!expression) values.set(key, { kind: 'literal', value: true });
+        else {
+          const value = this.classifyPassed(expression, root, timely);
+          if (value) values.set(key, value);
+        }
+      });
+    };
+
+    if (!this.isCallLike(node)) {
+      properties(0, node.attributes.properties, (attribute) => {
+        if (attribute.kind !== k.JsxAttribute) return undefined;
+        const { name, initializer } = attribute as Ast.JsxAttribute;
+        if (name.kind !== k.Identifier || (name as Ast.Identifier).text === 'key') return undefined;
+        if (initializer && initializer.kind === k.JsxExpression) {
+          const expression = (initializer as Ast.JsxExpression).expression;
+          return expression ? [(name as Ast.Identifier).text, expression] : undefined;
+        }
+        // A bare attribute is `true`; `attr="text"` is a string literal.
+        return [(name as Ast.Identifier).text, initializer];
+      });
+      // Children are a prop too, but not one the compiler can see as a value.
+      const element = node.parent as Ast.JsxElement;
+      if (node.kind === k.JsxOpeningElement && element.children.length && !isSchemaSlot(0, 'children')) {
+        values.set('0.children', this.unknownPassed('local', element));
+      }
+    } else {
+      const args = node.arguments ?? [];
+      this.prefetchTypes(args.map((arg) => this.skipOuter(arg)));
+      for (let index = 0; index < args.length; index++) {
+        const arg = args[index]!;
+        if (arg.kind === k.SpreadElement) {
+          restFrom = index;
+          break;
+        }
+        if (isSchemaSlot(index)) continue;
+        const value = this.classifyPassed(arg, root, timely);
+        if (value) values.set(String(index), value);
+        const object = this.skipOuter(arg);
+        if (object.kind !== k.ObjectLiteralExpression) continue;
+        properties(index, (object as Ast.ObjectLiteralExpression).properties, (property) => {
+          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          if (name === undefined) return undefined;
+          if (property.kind === k.PropertyAssignment) return [name, (property as Ast.PropertyAssignment).initializer];
+          if (property.kind === k.ShorthandPropertyAssignment) return [name, (property as Ast.ShorthandPropertyAssignment).name];
+          return [name, property]; // a method: never a literal, so unknown
+        });
+      }
+    }
+
+    const passed: PassedValues = { values, literal, open, restFrom };
+    this.passedCache.set(cacheKey, passed);
+    return passed;
+  }
+
+  // ---------------------------------------------------------------------------
   // Arguments
   // ---------------------------------------------------------------------------
 
   /** A value the checker knows exactly (`const PAGE = 5`) is as good as a literal. */
-  private constantValue(expression: Ast.Node, type: GraphQLInputType): string | undefined {
+  private constantValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
     const { TypeFlags } = this.host.backend.sync;
     const nullable = getNullableType(type) as GraphQLInputType;
     if (isListType(nullable) || isInputObjectType(nullable)) return undefined;
     const known = this.typeAt(expression);
-    if (known.flags & TypeFlags.NumberLiteral) return String((known as Sync.NumberLiteralType).value);
+    if (known.flags & TypeFlags.NumberLiteral) return constant(String((known as Sync.NumberLiteralType).value));
     if (known.flags & TypeFlags.StringLiteral) {
       const value = (known as Sync.StringLiteralType).value;
-      return isEnumType(nullable) ? value : JSON.stringify(value);
+      return constant(isEnumType(nullable) ? value : JSON.stringify(value));
     }
     return undefined;
   }
 
-  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): string | undefined {
+  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
     const constant = this.constantValue(expression, type);
     if (constant !== undefined) return constant;
     if (root.kind !== 'operation') {
+      const fn = this.fragmentFns.get(root);
+      const param = fn && this.slotOf(expression, fn);
+      if (param) return this.valueArgument(root, param, expression, type);
+      const owner = (fn && this.functionName(fn)) ?? 'this function';
       this.report('error', codes.dynamicInFragment, expression,
-        `"${this.text(expression)}" is not a constant. Arguments that vary at runtime are only supported in the function that calls ${START_QUERY}().`);
+        `"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
+        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result.`);
       return undefined;
     }
     if (!this.canHoist(expression, root)) {
@@ -940,7 +1417,7 @@ export class ModuleAnalysis {
         `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions.`);
       return undefined;
     }
-    return `$${this.addVariable(root, hint, String(type), this.text(expression), expression)}`;
+    return { kind: 'variable', name: this.addVariable(root, hint, String(type), this.text(expression), expression) };
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
@@ -953,30 +1430,30 @@ export class ModuleAnalysis {
   }
 
   /** Prints a JavaScript expression as a GraphQL value, hoisting whatever is not a literal. */
-  private printValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): string | undefined {
+  private argumentValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
     const k = this.kind;
     const node = this.skipOuter(expression);
     const nullable = getNullableType(type) as GraphQLInputType;
     switch (node.kind) {
       case k.NullKeyword:
-        return 'null';
+        return constant('null');
       case k.TrueKeyword:
-        return 'true';
+        return constant('true');
       case k.FalseKeyword:
-        return 'false';
+        return constant('false');
       case k.NumericLiteral:
-        return (node as Ast.NumericLiteral).text;
+        return constant((node as Ast.NumericLiteral).text);
       case k.PrefixUnaryExpression: {
         const unary = node as Ast.PrefixUnaryExpression;
         if (unary.operator === k.MinusToken && unary.operand.kind === k.NumericLiteral) {
-          return `-${(unary.operand as Ast.NumericLiteral).text}`;
+          return constant(`-${(unary.operand as Ast.NumericLiteral).text}`);
         }
         break;
       }
       case k.StringLiteral:
       case k.NoSubstitutionTemplateLiteral: {
         const text = (node as Ast.StringLiteral).text;
-        return isEnumType(getNamedType(nullable)) && !isListType(nullable) ? text : JSON.stringify(text);
+        return constant(isEnumType(getNamedType(nullable)) && !isListType(nullable) ? text : JSON.stringify(text));
       }
       case k.Identifier:
         if ((node as Ast.Identifier).text === 'undefined') return undefined;
@@ -985,13 +1462,13 @@ export class ModuleAnalysis {
         if (!isListType(nullable)) break;
         const elements = (node as Ast.ArrayLiteralExpression).elements;
         if (elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) break;
-        const values = elements.map((element) => this.printValue(element, nullable.ofType, hint, root) ?? 'null');
-        return `[${values.join(', ')}]`;
+        const items = elements.map((element) => this.argumentValue(element, nullable.ofType, hint, root) ?? constant('null'));
+        return { kind: 'list', items };
       }
       case k.ObjectLiteralExpression: {
         if (!isInputObjectType(nullable)) break;
         const fields = nullable.getFields();
-        const pairs: string[] = [];
+        const pairs: Argument[] = [];
         let literal = true;
         for (const property of (node as Ast.ObjectLiteralExpression).properties) {
           const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
@@ -1003,27 +1480,27 @@ export class ModuleAnalysis {
             literal = false;
             break;
           }
-          const printed = this.printValue(value, field.type, field.name, root);
-          if (printed !== undefined) pairs.push(`${field.name}: ${printed}`);
+          const printed = this.argumentValue(value, field.type, field.name, root);
+          if (printed !== undefined) pairs.push({ name: field.name, value: printed });
         }
-        if (literal) return `{${pairs.join(', ')}}`;
+        if (literal) return { kind: 'object', fields: pairs };
         break;
       }
     }
     return this.dynamicValue(node, type, hint, root);
   }
 
-  /** Prints the arguments of a field call such as `x.todos({ limit: 10 })`. */
-  private printArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): string | undefined {
+  /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order. */
+  private fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined {
     const k = this.kind;
     const first = call.arguments[0] && this.skipOuter(call.arguments[0]);
-    if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return '';
+    if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return [];
     if (first.kind !== k.ObjectLiteralExpression) {
       this.report('error', codes.argsNotLiteral, first,
         `Arguments of "${field.name}" must be written as an object literal, so the compiler can see each argument.`);
       return undefined;
     }
-    const pairs: string[] = [];
+    const pairs: Argument[] = [];
     for (const property of (first as Ast.ObjectLiteralExpression).properties) {
       const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
       let value: Ast.Node | undefined;
@@ -1036,10 +1513,12 @@ export class ModuleAnalysis {
       }
       const definition = field.args.find((arg) => arg.name === name);
       if (!definition) continue; // the type checker reports unknown arguments
-      const printed = this.printValue(value, definition.type, name, root);
-      if (printed !== undefined) pairs.push(`${name}: ${printed}`);
+      const printed = this.argumentValue(value, definition.type, name, root);
+      if (printed !== undefined) pairs.push({ name, value: printed });
     }
-    return pairs.length ? `(${pairs.sort().join(', ')})` : '';
+    // Sorted as printed, so the alias does not depend on the order they are written in.
+    const sortKey = (arg: Argument) => printArguments([arg]);
+    return pairs.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
   }
 
   // ---------------------------------------------------------------------------
@@ -1059,7 +1538,7 @@ export class ModuleAnalysis {
       if (fieldName === '__typename') {
         const existing = target.set.fields.get(fieldName);
         if (existing) existing.cond = mergeCondition(existing.cond, cond);
-        else target.set.fields.set(fieldName, { key: fieldName, name: fieldName, args: '', set: undefined, cond });
+        else target.set.fields.set(fieldName, { key: fieldName, name: fieldName, args: [], set: undefined, cond });
         continue;
       }
 
@@ -1086,18 +1565,18 @@ export class ModuleAnalysis {
 
       for (const set of sets) {
         const definition = this.schema.field(set.type, fieldName)!;
-        let args = '';
+        let args: Argument[] = [];
         if (definition.args.length) {
           if (!call) {
             this.report('error', codes.argsNotCalled, access,
               `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).`);
             continue;
           }
-          const printed = this.printArguments(definition, call, target.root);
+          const printed = this.fieldArguments(definition, call, target.root);
           if (printed === undefined) continue;
           args = printed;
         }
-        const key = args ? `${fieldName}_${shortHash(args)}` : fieldName;
+        const key = args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName;
         if (definition.args.length && call) this.rewriteFieldCall(access, call, key);
 
         let field = set.fields.get(key);
@@ -1469,13 +1948,26 @@ export class ModuleAnalysis {
     return out;
   }
 
-  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node): void {
+  /**
+   * Spreads a fragment where data is passed in. `call` is the call or JSX element doing
+   * so, whose other arguments bind the fragment's arguments; without it (a function
+   * handed over by reference) nothing is known about them.
+   */
+  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined): void {
     const possible = this.schema.possibleTypes(slot.on);
     for (const target of this.compatible(targets, possible)) {
       const cond = this.conditionOf(site, target.root);
-      const existing = target.set.spreads.get(slot.fragment);
+      const passed = call ? this.passedValues(call, entry, target.root) : UNKNOWN_PASSED;
+      // Spreads passing different values stay apart; linking decides whether they differ
+      // in a way the fragment cares about.
+      const passedId = passedKey(passed);
+      const key = passedId ? `${slot.fragment}(${passedId})` : slot.fragment;
+      const existing = target.set.spreads.get(key);
       if (existing) existing.cond = mergeCondition(existing.cond, cond);
-      else target.set.spreads.set(slot.fragment, { name: slot.fragment, file: entry.file, cond });
+      else {
+        const start = site.getStart(this.sourceFile);
+        target.set.spreads.set(key, { name: slot.fragment, file: entry.file, cond, passed, start, end: site.end });
+      }
     }
   }
 
@@ -1508,7 +2000,7 @@ export class ModuleAnalysis {
         this.untraceable(expression);
         return;
       }
-      this.addSpread(targets, slot, entry, expression);
+      this.addSpread(targets, slot, entry, expression, node);
     };
 
     if (carrying.length) {
@@ -1549,7 +2041,7 @@ export class ModuleAnalysis {
         if (!entry) continue;
         const sources = [receiver, ...args.filter((other) => other !== arg && !this.isFunctionLiteral(other))];
         const targets = this.union(sources).targets;
-        for (const slot of entry.slots) if (!slot.path.length) this.addSpread(targets, slot, entry, node);
+        for (const slot of entry.slots) if (!slot.path.length) this.addSpread(targets, slot, entry, node, undefined);
       }
     }
   }
@@ -1647,6 +2139,7 @@ export class ModuleAnalysis {
     }
 
     for (const operation of this.operations) this.finalize(operation);
+    for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
     const aliases = [...this.aliasEdits.values()];
     const executors = this.operations
       .filter((operation) => operation.operation !== 'query')
