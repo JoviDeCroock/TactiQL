@@ -29,10 +29,9 @@ const position = { line: expect.any(Number), column: expect.any(Number), offset:
 
 describe('nogql CLI', () => {
   it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', () => {
-    const { status, json, stderr } = nogql('check', '--json');
+    const { status, json } = nogql('check', '--json');
     expect(status).toBe(1);
-    expect(stderr).toMatch(/Checked the project in \d+ms/);
-    expect(json).toMatchObject({ version: 1, ok: false });
+    expect(json).toMatchObject({ version: 1, ok: false, durationMs: expect.any(Number) });
     const untraceable = json.diagnostics.find((diagnostic: { file: string }) => diagnostic.file === 'src/errors.ts');
     expect(untraceable).toEqual({
       code: 'NOGQL1001',
@@ -59,8 +58,11 @@ describe('nogql CLI', () => {
   });
 
   it('check <files>: only those modules and what their queries spread, exit code 0 without errors', () => {
-    const { status, json } = nogql('check', 'src/TodoList.tsx', '--json');
+    const { status, json, stderr } = nogql('check', 'src/TodoList.tsx', '--json');
     expect(status).toBe(0);
+    // Callers that merge the streams get one JSON document.
+    expect(stderr).toBe('');
+    expect(nogql('check', 'src/TodoList.tsx').stderr).toMatch(/Checked 1 module\(s\) in \d+ms/);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['TodoListQuery']);
   });
@@ -70,9 +72,9 @@ describe('nogql CLI', () => {
     expect(status).toBe(0);
     const list = json.operations.find((operation: { name: string }) => operation.name === 'TodoListQuery');
     expect(list.fragments).toEqual([
-      { name: 'TodoItem_Author_user', file: 'src/TodoItem.tsx' },
-      { name: 'TodoItem_todo', file: 'src/TodoItem.tsx' },
-      { name: 'TodoList_countDone_todos', file: 'src/TodoList.tsx' },
+      { name: 'TodoItem_Author_user', file: 'src/TodoItem.tsx', function: 'Author' },
+      { name: 'TodoItem_todo', file: 'src/TodoItem.tsx', function: 'TodoItem' },
+      { name: 'TodoList_countDone_todos', file: 'src/TodoList.tsx', function: 'countDone' },
     ]);
     expect(list.document).toContain('...TodoItem_todo');
     const filtered = json.operations.find((operation: { name: string }) => operation.name === 'variables_filteredQuery');
@@ -85,8 +87,9 @@ describe('nogql CLI', () => {
     const { status, json } = nogql('why', 'src/TodoItem.tsx:4:22', '--json');
     expect(status).toBe(0);
     expect(json.read).toMatchObject({ field: 'name', text: 'user.name' });
+    expect(json.kind).toBe('read');
     expect(json.landings).toEqual([
-      { root: { kind: 'fragment', name: 'TodoItem_Author_user', file: 'src/TodoItem.tsx' }, on: 'User', key: 'name', path: ['name'] },
+      { root: { kind: 'fragment', name: 'TodoItem_Author_user', file: 'src/TodoItem.tsx' }, on: 'User', field: 'name', key: 'name', path: ['name'] },
     ]);
     expect(json.operations).toContainEqual({
       operation: { name: 'TodoListQuery', kind: 'query', id: expect.any(String), file: 'src/TodoList.tsx' },
@@ -102,10 +105,77 @@ describe('nogql CLI', () => {
   it('why: an untraceable read says which hop could not be followed', () => {
     const { status, json } = nogql('why', 'src/errors.ts:7:15', '--json');
     expect(status).toBe(1);
+    expect(json.kind).toBe('untraced');
     expect(json.read).toMatchObject({ field: 'text', text: 'todo.text' });
     expect(json.untraced).toEqual({ text: 'todo', line: 7, column: 10 });
     expect(json.landings).toEqual([]);
     expect(json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['NOGQL1001']);
+  });
+
+  it('why inside a structurally typed function: selected at the call sites that pass schema data', () => {
+    // `user.name` in `Avatar({ user }: { user: { name: string } })`, rendered with `todo.author`.
+    const { status, json } = nogql('why', 'src/sinks.tsx:6:19', '--json');
+    expect(status).toBe(0);
+    expect(json).toMatchObject({ kind: 'structural', read: { field: 'name', text: 'user.name' }, landings: [] });
+    expect(json.selectedAt).toEqual([
+      {
+        file: 'src/sinks.tsx',
+        text: 'todo.author',
+        line: 12,
+        column: 40,
+        root: { kind: 'operation', name: 'sinks_StructuralQuery', file: 'src/sinks.tsx' },
+        on: 'User',
+        field: 'name',
+        key: 'name',
+        path: [expect.stringMatching(/^todo_/), 'author', 'name'],
+        structural: true,
+      },
+    ]);
+    expect(json.operations).toEqual([expect.objectContaining({ path: [expect.stringMatching(/^todo_/), 'author', 'name'] })]);
+    const human = nogql('why', 'src/sinks.tsx:6:19').stdout;
+    expect(human).toContain('not schema-typed here');
+    expect(human).toContain('src/sinks.tsx:12:40 todo.author: selects User.name in operation sinks_StructuralQuery');
+  });
+
+  it('why at the call site names each field the structural type selects', () => {
+    const { json } = nogql('why', 'src/sinks.tsx:12:45', '--json');
+    expect(json.kind).toBe('read');
+    expect(json.landings.map((landing: { on: string; field: string; structural?: boolean }) => [landing.on, landing.field, landing.structural ?? false])).toEqual([
+      ['Todo', 'author', false],
+      ['User', 'name', true],
+    ]);
+    expect(nogql('why', 'src/sinks.tsx:12:45').stdout).toContain('selects User.name (named by the type it is passed to)');
+  });
+
+  it('why file:line lists every read on the line with the column of its name', () => {
+    // `return todo?.author && <Avatar user={todo.author} />;`
+    const { status, json } = nogql('why', 'src/sinks.tsx:12', '--json');
+    expect(status).toBe(0);
+    expect(json).toMatchObject({ file: 'src/sinks.tsx', line: 12 });
+    expect(json.reads.map((read: { column: number; kind: string; read: { text: string } }) => [read.column, read.kind, read.read.text])).toEqual([
+      [16, 'read', 'todo?.author'],
+      [45, 'read', 'todo.author'],
+    ]);
+    // Each column leads back to the same answer.
+    expect(nogql('why', 'src/sinks.tsx:12:16', '--json').json.read.text).toBe('todo?.author');
+    expect(nogql('why', 'src/sinks.tsx:12').stdout).toContain('src/sinks.tsx:12:45: todo.author');
+    expect(nogql('why', 'src/sinks.tsx:1').stdout).toContain('no read of schema data on this line');
+  });
+
+  it('why in the argument list of a field means that field; nothing at the position names the nearest read', () => {
+    // `  return limit ? todo.comments({ first: limit }).length : 0;` in ArgBoth.tsx.
+    const line = 5;
+    const text = readFileSync(join(fixture, 'src', 'ArgBoth.tsx'), 'utf8').split('\n')[line - 1]!;
+    expect(text).toContain('todo.comments({ first: limit })');
+    const inArguments = text.indexOf('first') + 1;
+    const { json } = nogql('why', `src/ArgBoth.tsx:${line}:${inArguments}`, '--json');
+    expect(json).toMatchObject({ kind: 'read', read: { field: 'comments' } });
+
+    const none = nogql('why', `src/ArgBoth.tsx:${line}:1`, '--json').json;
+    expect(none).toMatchObject({ kind: 'none', landings: [], selectedAt: [] });
+    expect(none.read).toBeUndefined();
+    expect(none.nearest).toEqual({ line, column: expect.any(Number), text: expect.stringMatching(/\./) });
+    expect(nogql('why', `src/ArgBoth.tsx:${line}:1`).stdout).toMatch(/no read of schema data at this position\. The nearest read on line \d+ is ".+" at column \d+/);
   });
 
   it('explain prints the registry; usage problems exit with 2', () => {
@@ -124,7 +194,7 @@ describe('nogql CLI', () => {
   it('has help with an example for each command', () => {
     const { stdout, status } = nogql('why', '--help');
     expect(status).toBe(0);
-    expect(stdout).toContain('Example:\n  nogql why src/TodoItem.tsx:5:20');
+    expect(stdout).toContain('Example:\n  nogql why src/TodoItem.tsx:5');
   });
 });
 
