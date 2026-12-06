@@ -9,3 +9,13 @@ export function DottedKeys() {
   const todo = startQuery().todo({ id: '1' });
   return todo && Dotted({ todo, 'a.b': true, a: { b: false } });
 }
+
+// Reads its guards in one order; the test reverses it.
+function Ordered({ todo, a, b }: { todo: Todo; a?: boolean; b?: boolean }) {
+  return [a && todo.text, b && todo.done];
+}
+
+export function ReadOrder() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && <Ordered todo={todo} a b />;
+}

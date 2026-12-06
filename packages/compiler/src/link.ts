@@ -252,6 +252,9 @@ export class Linker {
       }
     }
 
+    // Sorted, so the order the component happens to read its props in changes neither
+    // the specialization hashes nor the printed argument lists, nor the persisted id.
+    args.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     this.computing.delete(fragment);
     this.complete.set(fragment, args);
     return args;

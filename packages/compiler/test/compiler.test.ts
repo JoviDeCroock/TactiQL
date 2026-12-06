@@ -231,11 +231,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos_c05b16f7: todos(limit: 5) {
           __typename
           id
-          ...ArgItem_todo_ae65e94f
+          ...ArgItem_todo_9f32d70f
         }
       }
 
-      fragment ArgItem_todo_ae65e94f on Todo {
+      fragment ArgItem_todo_9f32d70f on Todo {
         __typename
         author @include(if: $detailed) {
           __typename
@@ -253,11 +253,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           __typename
           done
           id
-          ...ArgItem_todo_f358529a
+          ...ArgItem_todo_f430039d
         }
       }
 
-      fragment ArgItem_todo_f358529a on Todo {
+      fragment ArgItem_todo_f430039d on Todo {
         __typename
         author {
           __typename
@@ -271,24 +271,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      query ArgList_ArgPageQuery($first: Int = 2, $expanded: Boolean!, $count: Int, $has_count: Boolean!) {
+      query ArgList_ArgPageQuery($expanded: Boolean!, $first: Int = 2, $has_count: Boolean!, $count: Int) {
         todos_40b2a072: todos(limit: 10) {
           __typename
           id
-          ...ArgBoth_todo_4c4b6615
+          ...ArgBoth_todo_15a5d70e
           ...ArgProps_todo_9112f5af
-          ...ArgSection_todos_2021c6fe
+          ...ArgSection_todos_eba8e7c0
         }
       }
 
-      fragment ArgBoth_todo_4c4b6615 on Todo {
+      fragment ArgBoth_todo_15a5d70e on Todo {
         __typename
         comments_4b8075e8: comments(first: $count) @include(if: $has_count) {
           __typename
         }
       }
 
-      fragment ArgItem_todo_7e27f486 on Todo {
+      fragment ArgItem_todo_fa116dcf on Todo {
         __typename
         author @include(if: $expanded) {
           __typename
@@ -310,20 +310,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         }
       }
 
-      fragment ArgSection_todos_2021c6fe on Todo {
+      fragment ArgSection_todos_eba8e7c0 on Todo {
         __typename
         id
-        ...ArgItem_todo_7e27f486
+        ...ArgItem_todo_fa116dcf
       }
 
       query ArgList_ArgSpreadQuery {
         todo_58c353e4: todo(id: "1") {
           __typename
-          ...ArgItem_todo_d8b16860
+          ...ArgItem_todo_4f502827
         }
       }
 
-      fragment ArgItem_todo_d8b16860 on Todo {
+      fragment ArgItem_todo_4f502827 on Todo {
         __typename
         author {
           __typename
@@ -340,12 +340,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       query ArgList_ArgTwiceQuery {
         todo_6eb47651: todo(id: "2") {
           __typename
-          ...ArgItem_todo_12fc9c8c
-          ...ArgItem_todo_f358529a
+          ...ArgItem_todo_281f2f17
+          ...ArgItem_todo_f430039d
         }
       }
 
-      fragment ArgItem_todo_12fc9c8c on Todo {
+      fragment ArgItem_todo_281f2f17 on Todo {
         __typename
         comments_6f3bf6b4: comments(first: 3) {
           __typename
@@ -355,7 +355,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      fragment ArgItem_todo_f358529a on Todo {
+      fragment ArgItem_todo_f430039d on Todo {
         __typename
         author {
           __typename
@@ -373,7 +373,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { code } = compiler.transform(file('ArgList.tsx'))!;
     expect(code).toContain('startQuery($nogql_ArgListQuery, { detailed: !!(props.detailed) })');
     expect(code).toContain(
-      'startQuery($nogql_ArgList_ArgPageQuery, { first: props.first, expanded: !!(props.expanded), count: props.count, has_count: !!(props.count) })',
+      'startQuery($nogql_ArgList_ArgPageQuery, { expanded: !!(props.expanded), first: props.first, has_count: !!(props.count), count: props.count })',
     );
     // The child module compiles against the unsubstituted arguments: the alias is the
     // same whatever the callers pass.
@@ -482,24 +482,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const operations = native.transform(file('ArgList.tsx'))!.operations;
     const page = operations.find((operation) => operation.name === 'ArgList_ArgPageQuery')!;
     expect(page.persistedDocument).toMatchInlineSnapshot(`
-      "query ArgList_ArgPageQuery($first: Int = 2, $expanded: Boolean!, $count: Int, $has_count: Boolean!) {
+      "query ArgList_ArgPageQuery($expanded: Boolean!, $first: Int = 2, $has_count: Boolean!, $count: Int) {
         todos_40b2a072: todos(limit: 10) {
           __typename
           id
-          ...ArgBoth_todo(limit: $count, has_limit: $has_count)
+          ...ArgBoth_todo(has_limit: $has_count, limit: $count)
           ...ArgProps_todo(size: 32, withAvatar: $expanded)
-          ...ArgSection_todos(first: $first, expanded: $expanded)
+          ...ArgSection_todos(expanded: $expanded, first: $first)
         }
       }
 
-      fragment ArgBoth_todo($limit: Int, $has_limit: Boolean! = false) on Todo {
+      fragment ArgBoth_todo($has_limit: Boolean! = false, $limit: Int) on Todo {
         __typename
         comments_4b8075e8: comments(first: $limit) @include(if: $has_limit) {
           __typename
         }
       }
 
-      fragment ArgItem_todo($comments: Int = 3, $showAuthor: Boolean! = false, $not_compact: Boolean! = true) on Todo {
+      fragment ArgItem_todo($comments: Int = 3, $not_compact: Boolean! = true, $showAuthor: Boolean! = false) on Todo {
         __typename
         author @include(if: $showAuthor) {
           __typename
@@ -521,7 +521,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         }
       }
 
-      fragment ArgSection_todos($first: Int = 2, $expanded: Boolean! = false) on Todo {
+      fragment ArgSection_todos($expanded: Boolean! = false, $first: Int = 2) on Todo {
         __typename
         id
         ...ArgItem_todo(comments: $first, showAuthor: $expanded)
@@ -536,7 +536,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const rows = operations.find((operation) => operation.name === 'ArgList_ArgRowsQuery')!;
     expect(rows.persistedDocument).toContain('...ArgItem_todo(showAuthor: true)');
     const spread = operations.find((operation) => operation.name === 'ArgList_ArgSpreadQuery')!;
-    expect(spread.persistedDocument).toContain('...ArgItem_todo(comments: 4, showAuthor: true, not_compact: true)');
+    expect(spread.persistedDocument).toContain('...ArgItem_todo(comments: 4, not_compact: true, showAuthor: true)');
     // GraphQL rejects one fragment spread twice with different arguments: guards widen.
     const twice = operations.find((operation) => operation.name === 'ArgList_ArgTwiceQuery')!;
     expect(twice.diagnostics).toEqual([]);
@@ -601,6 +601,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(dotted.persistedDocument).toContain('text @include(if: $a_b)');
     expect(dotted.document).toContain('  text\n');
     expect(dotted.document).not.toContain('done');
+  });
+
+  it('names and prints fragment arguments the same whatever order they are read in', () => {
+    const source = compiler.analyze(file('argBindings.tsx'))!.sourceText;
+    const reversed = source.replace('[a && todo.text, b && todo.done]', '[b && todo.done, a && todo.text]');
+    expect(reversed).not.toBe(source);
+    const linked = (text: string, backend: Compiler) =>
+      backend.transform(file('argBindings.tsx'), text)!.operations.find((op) => op.name === 'argBindings_ReadOrderQuery')!;
+    try {
+      for (const backend of [compiler, native]) {
+        const [before, after] = [linked(source, backend), linked(reversed, backend)];
+        expect(after.persistedDocument).toBe(before.persistedDocument);
+        expect(after.id).toBe(before.id);
+      }
+      expect(linked(source, native).persistedDocument).toContain('...argBindings_Ordered_todo(a: true, b: true)');
+    } finally {
+      compiler.transform(file('argBindings.tsx'), source);
+      native.transform(file('argBindings.tsx'), source);
+    }
   });
 
   it('picks up edited files', () => {
@@ -816,6 +835,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
       'argBindings_DottedKeysQuery',
+      'argBindings_ReadOrderQuery',
       'argErrors_ConflictQuery',
       'argErrors_MissingSizeQuery',
       'argErrors_RowSizeQuery',
@@ -841,7 +861,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([24, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([25, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });
