@@ -57,6 +57,9 @@ The compiler then analyzes each module on its own:
 - **Arguments.** Literal arguments are inlined. Anything else becomes a variable,
   and its expression moves into the `startQuery()` call, so it must be computable
   when the query starts.
+- **Mutations and subscriptions.** Every `mutation.field(...)` or
+  `subscription.field(...)` call is its own operation with that one root field; reads
+  on its result select the fields below it. See below.
 - **Abstract types.** Narrowing by `__typename` becomes `... on Type`; the compiler
   asks the checker which types are still possible at each read.
 - **Conditionals.** A read behind `if`, `&&`, `||` or `?:` gets `@include` when the
@@ -68,6 +71,65 @@ The compiler then analyzes each module on its own:
 If the compiler cannot tell which query a read belongs to, it is a compile error
 rather than a field that is missing at runtime.
 
+## Mutations and subscriptions
+
+```tsx
+import { startMutation, startSubscription } from './graphql';
+
+function AddTodo() {
+  const mutation = startMutation(); // while rendering; returns a stable executor
+
+  async function onSubmit(text: string) {
+    const todo = await mutation.addTodo({ text: text.trim() });
+    console.log(todo.id, todo.text); // reads after the await select fields
+  }
+  // ...
+}
+
+function Feed({ listId }: { listId: string }) {
+  const subscription = startSubscription();
+  // The latest event, `undefined` until the first one arrives.
+  const latest = subscription.todoAdded({ listId });
+  // Or fold events into a value; reads inside the reducer select fields too.
+  const texts = subscription.todoAdded({ listId }, (all: string[] = [], todo) => [...all, todo.text]);
+  // Options always come last.
+  const paused = subscription.todoAdded({ listId }, { pause: !listId });
+  // ...
+}
+```
+
+compiles the first call to
+
+```graphql
+mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
+  addTodo(text: $text) {
+    __typename
+    id
+    text
+  }
+}
+```
+
+- The generated module has `startMutation()` / `startSubscription()` when the schema
+  has those root types. They return `$Mutation` / `$Subscription` executors, and any
+  call of a field on a value of that type compiles, so an executor can be passed
+  around as a prop. Call fields directly: `const add = mutation.addTodo` is an error.
+- Argument values are evaluated where they are written, once, when the call runs,
+  so anything goes (`text.trim()`); literals are inlined as usual. An arguments
+  object the compiler cannot see into (`mutation.addTodo(input)`) is sent as the
+  variables as it is.
+- Fields with arguments read from the result (`todo.comments({ first })`) are part of
+  the same request, so their values must be known when the call is made: values
+  declared before it, without function calls. A value that comes from the result
+  itself needs a follow-up query.
+- Passing the result, an event or a reducer's value into a component spreads its
+  fragment, like query data. `@include` is not used: these operations start when they
+  are called.
+- Mutations resolve to the root field and reject with urql's `CombinedError`.
+  Subscriptions follow the rules of hooks, return `undefined` until an event for the
+  current variables arrives (never one from earlier variables), and throw errors
+  while rendering, for an error boundary.
+
 ## Packages
 
 | Package | |
@@ -75,7 +137,7 @@ rather than a field that is missing at runtime.
 | `@nogql/compiler` | Schema codegen, analysis, linking and code transform |
 | `@nogql/cli` | `nogql codegen`, `check`, `print`, `persist` |
 | `@nogql/vite-plugin` | Compiles modules in dev (with HMR across fragments) and build |
-| `@nogql/runtime` | Runs compiled operations on urql; `@nogql/runtime/react` for React |
+| `@nogql/runtime` | Runs compiled operations on urql: `@nogql/runtime/react` for React, `@nogql/runtime/preact` for Preact |
 
 ## Setup
 
@@ -98,7 +160,11 @@ export default defineConfig({ plugins: [nogql(), react()] });
 ```
 
 Wrap the app in urql's `Provider` (re-exported from `@nogql/runtime/react`) and render
-components that call `startQuery()` under a `Suspense` boundary.
+components that call `startQuery()` under a `Suspense` boundary. Subscriptions need
+urql's `subscriptionExchange` in the client.
+
+For Preact, set `runtime: '@nogql/runtime/preact'` in the config; it is built on
+`@urql/preact` and exports the same functions.
 
 Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pick one.
 
@@ -107,12 +173,15 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 Every operation has a stable id, sent to urql as `documentId`. With `persisted` set,
 builds and `nogql persist` write the `{ id: document }` manifest for your server.
 `persisted: { stripDocuments: true }` removes the query text from production bundles,
-so clients send ids only. To send ids while keeping documents for a normalized cache,
-use `@urql/exchange-persisted` with `generateHash: persistedHash`.
+so clients send ids only, for queries, mutations and subscriptions alike (urql sends
+a `documentId` and no `query`). urql's development build checks the type of each
+operation against its document, which a stripped document does not have, so strip
+documents in production builds only; the Vite plugin keeps them in dev. To send ids
+while keeping documents for a normalized cache, use `@urql/exchange-persisted` with
+`generateHash: persistedHash`.
 
 ## Not there yet
 
-- Mutations and subscriptions.
 - Variables and `@include` inside fragments (they need fragment arguments).
 - Data returned from a function to its caller, such as a custom hook that returns
   query data, and render props. Both are reported as compile errors today.
