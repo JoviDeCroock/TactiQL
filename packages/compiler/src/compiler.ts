@@ -21,7 +21,7 @@ import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
-import { type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
+import { type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
 import { verifyInfo } from './verify.ts';
@@ -340,6 +340,11 @@ export class Compiler implements AnalysisHost {
         child = node;
         node = node.parent;
       }
+      // A definition's callback: found by the name of the definition (`issue` in `const issue = defineQuery(...)`).
+      if (node?.kind === k.CallExpression && same(this.analysisOf(fn.getSourceFile().fileName)?.definitionOf(node), fn)) {
+        node = node.parent;
+        while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+      }
       if (node?.kind === k.VariableDeclaration) {
         // A binding pattern's names are not followed to the function by any caller.
         const variable = node as Ast.VariableDeclaration;
@@ -415,7 +420,7 @@ export class Compiler implements AnalysisHost {
       : undefined;
     if (!value) return false;
     const analysis = this.analysisOf(declaration.getSourceFile().fileName);
-    return !!analysis?.calledFunctions(value)?.some((other) => same(other, fn));
+    return !!analysis?.calledFunctions(value)?.some((other) => same(other, fn)) || same(analysis?.definitionOf(value), fn);
   }
 
   /**
@@ -794,12 +799,44 @@ export class Compiler implements AnalysisHost {
       }
     }
 
+    diagnostics.push(...this.duplicateDefinitions(operations));
+
     const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);
 
     const manifest: Record<string, string> = {};
     for (const operation of operations) manifest[operation.id] = operation.persistedDocument;
     return { diagnostics: unique(diagnostics), operations, fed, manifest };
+  }
+
+  /**
+   * Definitions whose own bodies select the same (fields and arguments, before what
+   * their readers add): the same query written twice. Each would be its own request and
+   * cache entry, and fetch what the readers of the other read.
+   */
+  private duplicateDefinitions(operations: readonly LinkedOperation[]): Diagnostic[] {
+    const diagnostics: Diagnostic[] = [];
+    const seen = new Map<string, OperationIR>();
+    const elsewhere = (root: OperationIR) => ({ related: [this.locate(root.file, root.start, root.end, `the definition "${root.definition}"`)] });
+    const shape = (set: SelectionSet): string =>
+      [...[...set.fields.values()].map((field) => `${field.key}${field.set ? `{${shape(field.set)}}` : ''}`),
+        ...[...set.inline].map(([type, inline]) => `...${type}{${shape(inline)}}`)].sort().join(' ');
+    for (const linked of operations) {
+      const operation = this.analyze(linked.file)?.operations.find((candidate) => candidate.name === linked.name);
+      if (!operation?.definition || !operation.set.fields.size) continue;
+      const key = shape(operation.set);
+      const other = seen.get(key);
+      if (!other) {
+        seen.set(key, operation);
+        continue;
+      }
+      const analysis = this.analyze(operation.file)!;
+      diagnostics.push(Object.assign(analysis.diagnostic('warning', codes.duplicateDefinition, operation.start, operation.end,
+        `The definition "${operation.definition}" reads the same fields as "${other.definition}": the same query written twice is two ` +
+        `requests and two cache entries. Import "${other.definition}" and run it instead (startQuery(${other.definition}, arg), ` +
+        `api.preload(${other.definition}, arg)), and delete this one.`), elsewhere(other)));
+    }
+    return diagnostics;
   }
 
   /**

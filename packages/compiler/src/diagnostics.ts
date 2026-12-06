@@ -81,6 +81,15 @@ export const codes = {
   optimisticList: 'NOGQL1074',
   optimisticTarget: 'NOGQL1075',
   impossibleType: 'NOGQL1085',
+  definitionPlacement: 'NOGQL1090',
+  definitionShape: 'NOGQL1091',
+  definitionReads: 'NOGQL1092',
+  startInDefinition: 'NOGQL1093',
+  duplicateDefinition: 'NOGQL1094',
+  notADefinition: 'NOGQL1095',
+  serializedData: 'NOGQL1096',
+  adhocCallback: 'NOGQL1097',
+  watchListener: 'NOGQL1098',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -760,6 +769,140 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Read the other type where it is in the schema',
         before: 'if (isUser(todo)) return todo.name;',
         after: 'return todo.author?.name;',
+      },
+    ],
+  },
+  NOGQL1090: {
+    title: 'A definition is not a module-level const with an inline callback',
+    explanation:
+      'defineQuery() is compiled into plain data: the operation built from the callback, and a function computing its ' +
+      'variables from the argument. The compiler has to see the callback, and the definition has to be one value with one ' +
+      'name: readers anywhere in the project find it by that name and add what they read to its operation. One made inside ' +
+      'a function, a component or a factory would be a new definition, and a new cache entry, each time it runs.',
+    recipes: [
+      {
+        title: 'Define it at the top level of a module and pass what changes as its argument',
+        before: 'function IssuePage({ number }: { number: number }) {\n  const issue = defineQuery((query) => query.issue({ number }));\n  return startQuery(issue)?.title;\n}',
+        after: 'export const issue = defineQuery((query, number: number) => query.issue({ number }));\n\nfunction IssuePage({ number }: { number: number }) {\n  return startQuery(issue, number)?.title;\n}',
+      },
+    ],
+  },
+  NOGQL1091: {
+    title: 'A definition takes more than one argument',
+    explanation:
+      'Every way of running a definition passes one argument after the definition: startQuery(issue, arg), ' +
+      'api.preload(issue, arg), api.fetch(issue, arg). The callback is called as (query, arg) and returns synchronously.',
+    recipes: [
+      {
+        title: 'Pass several values as one object',
+        before: 'defineQuery((query, owner: string, name: string) => query.repository({ owner, name }))',
+        after: 'defineQuery((query, { owner, name }: { owner: string; name: string }) => query.repository({ owner, name }))',
+      },
+    ],
+  },
+  NOGQL1092: {
+    title: 'A definition reads something other than its argument and module constants',
+    explanation:
+      'A definition runs outside components: in a loader, a hover handler, a Worker. The values its query is sent with are ' +
+      'computed from its argument alone (and module constants), so that preloading and rendering with the same argument send ' +
+      'the same request. State, signals, stores and properties of other objects are not known there, and could change ' +
+      'without the definition knowing.',
+    recipes: [
+      {
+        title: 'Make it the argument, and pass it where the definition runs',
+        before: 'export const todos = defineQuery((query) => query.todos({ status: filter.value }));',
+        after: 'export const todos = defineQuery((query, status: Status | null) => query.todos({ status }));\n// startQuery(todos, filter.value), api.preload(todos, filter.value)',
+      },
+    ],
+  },
+  NOGQL1093: {
+    title: 'An operation is started inside a definition or api.query()',
+    explanation:
+      'The callback of defineQuery() or api.query() is the body of one operation, read from the query root it is given. ' +
+      'startQuery(), startPages() or another definition inside it would be a second operation, started every time the ' +
+      'data is read.',
+    recipes: [
+      {
+        title: 'Read the data from the query root',
+        before: 'defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: startQuery().viewer }))',
+        after: 'defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: query.viewer }))',
+      },
+    ],
+  },
+  NOGQL1094: {
+    title: 'Two definitions are the same query',
+    explanation:
+      'Every reader of a definition adds its fields to the definition\'s one operation, so one definition serves every ' +
+      'component, loader and script that needs that data. A second definition with the same body is a second request ' +
+      'and a second cache entry: a preload of one does not help a render of the other. (The compiler cannot tell when a ' +
+      'component\'s own startQuery() repeats a definition: never write the query twice.)',
+    recipes: [
+      {
+        title: 'Import the definition that exists and run it',
+        before: '// IssueHeader.tsx\nconst header = defineQuery((query, number: number) => query.issue({ number }));',
+        after: "// IssueHeader.tsx\nimport { issue } from './queries';\nconst data = startQuery(issue, number);",
+      },
+    ],
+  },
+  NOGQL1095: {
+    title: 'A definition is run without its name',
+    explanation:
+      'startQuery(definition, arg), api.fetch() and api.watch() return what the definition\'s callback returns, and what ' +
+      'is read from it is added to that definition\'s operation. The compiler finds the definition by its name: a const ' +
+      'initialized with defineQuery(), imported or not. A definition passed in as a parameter or picked from an object at ' +
+      'runtime could be any of them. api.preload() reads nothing and takes any definition.',
+    recipes: [
+      {
+        title: 'Run the definition where it is named',
+        before: 'async function load(definition: QueryDefinition<Todo | null, [string]>) {\n  return (await api.fetch(definition, id))?.text;\n}',
+        after: "import { todo } from './queries';\nasync function load() {\n  return (await api.fetch(todo, id))?.text;\n}",
+      },
+    ],
+  },
+  NOGQL1096: {
+    title: 'Schema data is serialized without reading its fields',
+    explanation:
+      'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
+      'any value and read every field the object has at runtime, which the compiler cannot see: when nothing else reads a ' +
+      'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
+      'only when this module selects nothing on the data, so logging data that is read anyway stays quiet.',
+    recipes: [
+      {
+        title: 'Send the fields you mean',
+        before: 'return Response.json(await api.fetch(issues, repo));',
+        after: 'const list = await api.fetch(issues, repo);\nreturn Response.json(list.map((issue) => ({ number: issue.number, title: issue.title })));',
+      },
+      {
+        title: 'Or pass it where it is typed with the fields it needs',
+        before: 'send(JSON.stringify(todo));',
+        after: 'function send(todo: { id: string; text: string }) { socket.send(JSON.stringify(todo)); }\nsend(todo);',
+      },
+    ],
+  },
+  NOGQL1097: {
+    title: 'api.query() is not given an inline function of the query root',
+    explanation:
+      'Each api.query() call is an operation of its own, built from what its function reads from the query root. The ' +
+      'compiler has to see the function, which takes the query root only: values it needs come from around the call, ' +
+      'where they are evaluated when the call runs.',
+    recipes: [
+      {
+        title: 'Write the function inline and capture the values',
+        before: 'const read = (query: Query) => query.todos({ limit });\nawait api.query(read);',
+        after: 'await api.query((query) => query.todos({ limit }));',
+      },
+    ],
+  },
+  NOGQL1098: {
+    title: 'The listener of api.watch() is not written inline',
+    explanation:
+      'What the listener reads from state.data is added to the definition\'s operation, as it is for any reader of a ' +
+      'definition. The compiler follows an inline function; a listener passed by name could read anything.',
+    recipes: [
+      {
+        title: 'Write the listener inline, and hand on the values it reads',
+        before: 'api.watch(todo, id, render);',
+        after: 'api.watch(todo, id, (state) => render(state.data?.text, state.loading));',
       },
     ],
   },

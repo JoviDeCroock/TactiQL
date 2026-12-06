@@ -1,5 +1,5 @@
 import type { Backend, Sync } from './backend.ts';
-import { MUTATION_EXECUTOR, SUBSCRIPTION_EXECUTOR } from './codegen.ts';
+import { API, MUTATION_EXECUTOR, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
@@ -22,6 +22,8 @@ export class TypeFacts {
   private executorKinds = new Map<number, ExecutorKind | null>();
   private lists = new Map<number, boolean>();
   private aliases = new Map<number, Sync.Symbol>();
+  private definitions = new Map<number, boolean>();
+  private apis = new Map<number, boolean>();
 
   constructor(backend: Backend, checker: Sync.Checker, schema: SchemaModel, generatedPath: string) {
     this.backend = backend;
@@ -89,12 +91,46 @@ export class TypeFacts {
         if (kinds.size === 1 && only) kind = only;
       } else if (type.flags & TypeFlags.Object) {
         const symbol = type.getSymbol();
-        const name = symbol?.name === MUTATION_EXECUTOR ? 'mutation' : symbol?.name === SUBSCRIPTION_EXECUTOR ? 'subscription' : undefined;
+        const name = symbol?.name === MUTATION_EXECUTOR ? 'mutation'
+          : symbol?.name === SUBSCRIPTION_EXECUTOR || symbol?.name === SUBSCRIPTION_STREAM ? 'subscription'
+          : undefined;
         if (name && symbol!.declarations.some((declaration) => declaration.path === this.generatedPath)) kind = name;
       }
       this.executorKinds.set(type.id, kind);
     }
     return kind ?? undefined;
+  }
+
+  /** Whether a type is one of the generated module's own interfaces by name (`$QueryDefinition`, `$Api`), possibly nullable. */
+  private generated(type: Sync.Type, name: string): boolean {
+    const { TypeFlags } = this.backend.sync;
+    if (type.flags & TypeFlags.Union) {
+      const members = (type as Sync.UnionOrIntersectionType).getTypes().filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
+      return members.length > 0 && members.every((member) => this.generated(member, name));
+    }
+    if (!(type.flags & TypeFlags.Object)) return false;
+    const symbol = type.getSymbol();
+    return symbol?.name === name && symbol.declarations.some((declaration) => declaration.path === this.generatedPath);
+  }
+
+  /** What `defineQuery()` returns: it names the data its callback reads, but holds none. */
+  isDefinition(type: Sync.Type): boolean {
+    let known = this.definitions.get(type.id);
+    if (known === undefined) {
+      known = this.generated(type, QUERY_DEFINITION);
+      this.definitions.set(type.id, known);
+    }
+    return known;
+  }
+
+  /** What `connect(client)` returns. */
+  isApi(type: Sync.Type): boolean {
+    let known = this.apis.get(type.id);
+    if (known === undefined) {
+      known = this.generated(type, API);
+      this.apis.set(type.id, known);
+    }
+    return known;
   }
 
   /**
@@ -153,7 +189,9 @@ export class TypeFacts {
           }
         } else if (
           type.flags & TypeFlags.Object &&
-          (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference
+          (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference &&
+          // A definition names the type of what its callback reads, but holds no data.
+          !this.isDefinition(type)
         ) {
           for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) {
             for (const name of this.carried(argument, depth + 1)) set.add(name);
