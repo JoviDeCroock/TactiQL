@@ -31,6 +31,8 @@ export type {
   VariableDef,
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
-export type { ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, why, whyLine } from './why.ts';
-export type { WhyCall, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
+export { fixtureCode, fixturesOf } from './fixture.ts';
+export type { Fixture } from './fixture.ts';
+export type { WhyArgument, WhyCall, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';

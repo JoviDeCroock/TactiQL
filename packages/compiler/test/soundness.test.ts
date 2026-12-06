@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
+import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -291,6 +292,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(plain).toContain('    comments {\n      __typename\n      body\n    }');
     expect(plain).toContain('comments_cfae54d3: comments(first: 1)');
     expect((await run('optionalArgs.ts', 'Plain')).value).toEqual([2, 1, 2, ['comment 0', 'comment 1']]);
+  });
+
+  it('runs a component on a fixture of mock(): aliased reads answered from the field, with the arguments passed', async () => {
+    type Todo = { text: string; comments: (args: { first?: number }) => { body: string }[]; note: unknown; author: unknown };
+    const seen: unknown[] = [];
+    const todo = mock<Todo>({
+      text: 'Write tests',
+      comments: [{ body: 'Soon' }],
+      // A function of the arguments the component passes, literal or from its parameters.
+      author: { avatar: (args: { size: number }) => `/avatar-${args.size}.png` },
+      note: (args: unknown) => (seen.push(args), 'Notitie'),
+    });
+    expect((await run('fixtures.ts', 'Card', todo, 32)).value).toEqual(['Write tests', ['Soon'], '/avatar-32.png', 'Notitie']);
+    expect(seen).toEqual([{ locale: 'nl' }]);
+    // A field the fixture lacks throws, naming it.
+    await expect(run('fixtures.ts', 'Card', mock<Todo>({ text: 'x', comments: [] }), 1)).rejects.toThrow(
+      'nogql: the component reads "author", but the fixture passed to mock() has no "author"',
+    );
+    await expect(run('fixtures.ts', 'Card', mock<Todo>({ text: 'x', comments: [{}] }), 1)).rejects.toThrow(
+      'reads "body" at comments(…).0, but the fixture passed to mock() has no "body"',
+    );
   });
 
   it('reads signals where the query starts, guards included, with the check on', async () => {

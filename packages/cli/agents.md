@@ -7,7 +7,7 @@ This project fetches GraphQL data with nogql: a compiler writes the queries from
 1. `startQuery()` (from the generated module, usually `src/graphql.ts`) returns the
    schema's `Query` type. Every property you read on it, however far the value travels,
    becomes a field of the query of the function that called `startQuery()`.
-2. Fields with arguments are methods: `query.todos({ limit: 10 })`, `user.avatar({ size: 24 })`.
+2. Fields with arguments are methods: `user.avatar({ size: 24 })`; one non-null with only optional ones is also a property (`query.todos`).
 3. A parameter typed with a schema type (`{ todo }: { todo: Todo }`, also `Todo | null`) is a
    fragment: passing data to it (a call or JSX) spreads its fields into the caller's query. What
    a callback prop reads (`onSelect={(t) => go(t.id)}`) is selected where the callee calls it.
@@ -18,34 +18,32 @@ This project fetches GraphQL data with nogql: a compiler writes the queries from
    the hook's query (`nogql print` and `nogql why` name the caller it came from).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })`
    call is an operation selecting what is read from its result (also when a hook returns it).
-7. Arguments that are not literals become variables, computed where the query starts.
-   Conditional reads (`show && todo.comments(...)`) become `@include`.
+7. Arguments that are not literals become variables, computed where the query starts. Conditional
+   reads (`show && todo.comments(...)`) become `@include`. Name a value to name its variable.
 8. Data is read-only server data. Keep local state next to it: `{ ...todo, editing }`.
 9. Never write GraphQL strings, `fetch` data, cast schema data to `any`, or edit the
    generated `src/graphql.ts` (`nogql codegen` after the schema changes).
 
 ## What a query argument may be
 
-Allowed: literals, props and parameters (of a component or a hook), state, module
-constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`,
-`filter.status`. `null` or `undefined` for an optional argument is fine.
+Allowed: literals, props and parameters (of a component or a hook), state (Preact signals'
+`.value`, set in handlers or effects), module constants, and expressions over them:
+`onlyOpen ? 'OPEN' : null`, `page * size`, `filter.status`. `null`/`undefined` if optional.
 
-Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQuery()`; a
-hook's parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id`
-from the same query: start a second query in a child that takes the id), and bindings
-reassigned later. A mutation's arguments must be known when it is sent.
-Nothing may write a property of the same name between the start of the query and the read,
-unless it is clearly another object (a literal, a copy, a local): `x.n++` makes `p.n` stale.
-Inside a component that receives data (a fragment), field arguments must be literals or
-the component's own props, with literal defaults.
+Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQuery()`; a hook's
+parameter may be any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from the same
+query: start a second query in a child that takes the id), and bindings reassigned later. A
+mutation's arguments must be known when it is sent. Nothing may write a property of the same
+name between the start of the query and the read, unless it is clearly another object (a literal,
+a copy, a local): `x.n++` makes `p.n` stale. Inside a component that receives data (a fragment),
+field arguments must be literals or the component's own props, with literal defaults.
 
-Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again
-where the query starts: keep them stable and free of effects (no changing getters, proxies,
-or argument that can throw unguarded); in development a read throws when one differs.
+Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again where the
+query starts: keep them stable and free of effects (no changing getters, proxies, or argument
+that can throw unguarded); in development a read throws when one differs.
 
-When an argument changes, the query starts again: the component suspends and a `startPages()`
-list starts over. With React, keep what is on screen until the new data is in: pass
-`useDeferredValue(value)` (pattern 8) or set the state in `startTransition` (pattern 6).
+When an argument changes, the query starts again: the component suspends and a `startPages()` list starts over. With
+React, keep what is on screen until the new data is in: `useDeferredValue(value)` (pattern 8) or `startTransition` (pattern 6).
 
 ## Patterns
 
@@ -293,19 +291,19 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 
 ## Workflow
 
-1. Edit, then run `nogql check <changed files> --json` in the package that depends on
-   `@nogql/cli`. Exit code 0: done. 1: fix every diagnostic with `"severity": "error"`
-   and run it again. 2: the command or config is wrong (`--config <file>`, `--cwd <dir>`).
-2. When a diagnostic has `fix`, apply its `edits` as they are. Otherwise follow `help`, or
-   run `nogql explain <code>` for every recipe.
+1. Edit, then run `nogql check <changed files> --json` in the package that depends on `@nogql/cli`.
+   Exit code 0: done. 1: fix every diagnostic with `"severity": "error"` and run it again. 2: the
+   command or config is wrong (`--config <file>`, `--cwd <dir>`).
+2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where
    merged reads landed (`# merges X ... into Y`), and the `# typenames` that refetch it.
-4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind,
-   operation and response path; an untraced read's `lost` is where the data was lost. Without
-   `--brief`, the fragments and paths in full; `<file>:<line>:<column>` explains one read.
+4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
+   an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not
    see: find the cast or `any` around it and type the value with the generated types.
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
+6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing`
+   (`nogql print --fixture <Component>` prints one); a plain object reading fields with arguments is NOGQL1110.
 
 ## Commands
 
@@ -314,20 +312,21 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 
 ```
 check [files...]           operations: [{ name, kind, id, file }], feeds (with files: other modules' operations their reads are in)
-print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
+print [files|names...]     --fixture <Component>: fixtures: [{ component, fragment, file, on, code }]; else operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
                              rootFields: [{ responseKey, field }], typenames, fragments: [{ name, file, function, ... }] }],
                            fragments: [{ name, on, file, document (as written), sent: [{ document, operations }], into? }]
 why <file>:<line>[:<col>]  kind, read: { field, text, range }, landings: [{ root, on, field, key, path, structural? }],
-                           operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?
+                           operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?, arguments?
                            (without <col>: file, line, reads: [{ line, column, kind, ... }], calls? on a line without reads)
-                           --brief: reads: [{ line, column, text, kind, operation, path, lost? }]
+                           --brief: reads: [{ line, column, text, kind, operation, path, lost?, variable? }]
 explain [code]             codes: [{ code, title, explanation, recipes }]
 transform [files...]       --out-dir <dir> | --stdout: compile without a bundler plugin (bundlers: @nogql/unplugin)
 codegen | persist | init
 ```
 
 `why` kinds: `read` (selected), `untraced` (an error; `untraced` is the lost hop), `structural`
-(a plain object type; `selectedAt`: the call sites that select it), `none` (`nearest` read).
+(a plain object type; `selectedAt`: the call sites that select it), `none` (`nearest` read),
+`argument` (`arguments`: the variable of each operation it becomes and its expression, or the literal).
 
 A diagnostic: `{ code, severity, title, message, help, file, range, related, fix? }`. A range is
 `{ start, end }` of `{ line, column, offset }`: 1-based lines and columns, UTF-16 offsets.

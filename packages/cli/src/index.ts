@@ -5,6 +5,7 @@ import {
   Compiler,
   formatDiagnostic,
   formatExplanation,
+  fixturesOf,
   loadConfig,
   printFragment,
   registry,
@@ -60,7 +61,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'nogql print [files-or-names...]',
+    usage: 'nogql print [files-or-names...] | nogql print --fixture <Component>',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -70,7 +71,9 @@ const COMMANDS: Record<string, Command> = {
       'returning one of them refetches it. With --json: name, kind, id, document, variables (GraphQL type and the\n' +
       'source expression each is computed from), rootFields (the response key of each root field), typenames and the\n' +
       'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
-      'arguments in the syntax of the fragment arguments RFC) and as sent (sent).',
+      'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
+      '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
+      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test.',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -311,6 +314,7 @@ export async function main(argv: string[]): Promise<void> {
         'out-dir': { type: 'string' },
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
+        fixture: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -402,6 +406,7 @@ async function run(
     outDir?: string | undefined;
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
+    fixture?: string | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -460,6 +465,7 @@ async function run(
         return ok ? 0 : 1;
       });
     case 'print':
+      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
     case 'transform':
       return withCompiler(context, options.config, (compiler) =>
@@ -506,6 +512,18 @@ function explain(context: Context, code: string | undefined): number {
   if (!info) throw new UsageError(`Unknown code "${code}". Run "nogql explain" for the list.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
   else console.log(formatExplanation(key));
+  return 0;
+}
+
+/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data. */
+function printFixture(context: Context, compiler: Compiler, component: string): number {
+  const fixtures = fixturesOf(compiler, component);
+  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type.`);
+  if (context.json) {
+    context.emit({ ok: true, diagnostics: [], fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })) });
+    return 0;
+  }
+  console.log(fixtures.map((fixture) => `// ${fixture.fragment} in ${context.display(fixture.file)}\n${fixture.code}`).join('\n\n'));
   return 0;
 }
 

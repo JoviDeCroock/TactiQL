@@ -81,6 +81,7 @@ export const codes = {
   optimisticList: 'NOGQL1074',
   optimisticTarget: 'NOGQL1075',
   impossibleType: 'NOGQL1085',
+  fixtureNeedsMock: 'NOGQL1110',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -763,6 +764,24 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Read the other type where it is in the schema',
         before: 'if (isUser(todo)) return todo.name;',
         after: 'return todo.author?.name;',
+      },
+    ],
+  },
+  NOGQL1110: {
+    title: 'A plain object passed to a component that reads fields with arguments',
+    explanation:
+      'Data made in the code (an object literal, a const holding one) may be passed to a component that receives ' +
+      'schema data, in a test say: it selects nothing. But the compiled component reads a field with arguments by its ' +
+      'response key (`todo.comments({ first: 3 })` compiles to `todo.comments_253c1bf9`), which a plain object does not ' +
+      'have. `mock()` from @nogql/runtime/testing answers those reads from the field it names: `{ comments: [...] }`, or ' +
+      'a function of the arguments. `nogql print --fixture <Component>` prints the object to start from.',
+    recipes: [
+      {
+        title: 'Wrap the fixture in mock()',
+        before: "render(<TodoItem todo={{ id: '1', text: 'Write tests', comments: [] }} />);",
+        after:
+          "import { mock } from '@nogql/runtime/testing';\n" +
+          "render(<TodoItem todo={mock<Todo>({ id: '1', text: 'Write tests', comments: [] })} />);",
       },
     ],
   },

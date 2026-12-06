@@ -17,6 +17,10 @@
     "./preact": {
       "types": "./dist/preact.d.ts",
       "default": "./dist/preact.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
   },
   "files": [

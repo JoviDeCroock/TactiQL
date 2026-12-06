@@ -511,6 +511,25 @@ interface Guard {
 }
 
 /** Where the fields of one read ended up, or which hop could not be followed: for `nogql why`. */
+/**
+ * Data made in the code (a test fixture) passed where a fragment is expected: it selects
+ * nothing. A plain object cannot answer the compiled read of a field with arguments
+ * (`todo.comments_253c1bf9`); `mock()` can. The compiler checks the fragment once linked.
+ */
+export interface FixtureSite {
+  start: number;
+  end: number;
+  /** The fragment of the parameter it is passed to, and the module that defines it. */
+  fragment: string;
+  file: string;
+  /** The schema type it stands for. */
+  on: string;
+  /** The component or function it is passed to. */
+  callee: string;
+  /** Made by `mock()`, which answers such reads. */
+  mock: boolean;
+}
+
 /** What an argument expression becomes (`nogql why` on it): a variable of an operation, or a literal. */
 export interface ArgumentSite {
   start: number;
@@ -903,6 +922,8 @@ export class ModuleAnalysis {
   private provenance = new Map<string, ReadProvenance>();
   /** Fields selected for structural types this module passes schema data to, for `why`. */
   readonly structural: StructuralSelection[] = [];
+  /** Fixtures passed to fragment parameters (see `FixtureSite`). */
+  readonly fixtures: FixtureSite[] = [];
   /** Argument expressions of the module and what each becomes, for `nogql why`. */
   readonly argumentSites: ArgumentSite[] = [];
   /** Names this module assigns to anywhere; bindings with other names are never written. */
@@ -6008,8 +6029,9 @@ export class ModuleAnalysis {
 
   /** Remembers a read whose arguments hoist values, for the development check (see `rewrites`). */
   private recordCheck(access: Ast.Node, call: Ast.CallExpression, key: string, args: readonly Argument[], root: RootIR, set: SelectionSet): void {
+    // Literal arguments are checked too: nothing to compare, but a fixture of `mock()` the
+    // read is made on is handed the arguments (see `verifyArguments` of the runtime).
     const paths = variablePaths(args);
-    if (!paths.length) return;
     const id = keyOf(access);
     let known = this.checkedReads.get(id);
     // Equal keys mean equal printed arguments, so the same variables at the same paths.
@@ -6253,6 +6275,27 @@ export class ModuleAnalysis {
       }
     }
     return this.isFunctionLiteral(node);
+  }
+
+  /** What `mock()` returned: the call, or a `const` of this module holding it. */
+  private isMockValue(expression: Ast.Node, depth = 0): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.CallExpression) return this.isMock(node as Ast.CallExpression);
+    if (node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      return this.isMockValue(conditional.whenTrue, depth + 1) && this.isMockValue(conditional.whenFalse, depth + 1);
+    }
+    if (node.kind === k.NullKeyword || (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined')) return true;
+    if (node.kind === k.ArrayLiteralExpression) {
+      return (node as Ast.ArrayLiteralExpression).elements.every((element) =>
+        this.isMockValue(element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element, depth + 1));
+    }
+    if (node.kind !== k.Identifier || depth > 8) return false;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    return !!variable.initializer && this.isConstName(variable.name) && this.isMockValue(variable.initializer, depth + 1);
   }
 
   /** A call of `mock()` from `@nogql/runtime/testing`, recognised by the module that declares it. */
@@ -9134,7 +9177,13 @@ export class ModuleAnalysis {
     const value = this.resolve(expression);
     if (!value.targets.length) {
       // Made here, not fetched (a fixture, column definitions): nothing to select.
-      if (!value.why && this.madeHere(expression)) return;
+      if (!value.why && this.madeHere(expression)) {
+        const start = expression.getStart(this.sourceFile);
+        if (!this.fixtures.some((site) => site.start === start && site.fragment === slot.fragment)) {
+          this.fixtures.push({ start, end: expression.end, fragment: slot.fragment, file: entry.file, on: slot.on, callee: entry.name, mock: this.isMockValue(expression) });
+        }
+        return;
+      }
       this.untraceable(expression, value.why);
       return;
     }

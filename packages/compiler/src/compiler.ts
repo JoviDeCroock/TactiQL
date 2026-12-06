@@ -22,7 +22,7 @@ import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
-import { type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
+import { type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
 import { verifyInfo } from './verify.ts';
@@ -786,7 +786,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
     const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
     if (!operations.length && !analysis.edits.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
@@ -860,6 +860,47 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
+   * Fixtures (data made in the code, see `FixtureSite`) passed to a component whose
+   * fragment, or one it spreads, reads a field with arguments: the compiled read is of
+   * a response key (`comments_253c1bf9`) a plain object does not have; `mock()` answers it.
+   */
+  private fixtureDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (const site of analysis.fixtures) {
+      if (site.mock) continue;
+      const fragment = this.analyze(site.file)?.fragments.get(site.fragment);
+      const read = fragment && this.aliasedRead(fragment.set, new Set([fragment.name]));
+      if (!read) continue;
+      out.push(analysis.diagnostic('error', codes.fixtureNeedsMock, site.start, site.end,
+        `This object is passed to ${site.callee} as ${site.on} data, and ${read.where} reads "${read.field}" with arguments: compiled, it ` +
+        `reads "${read.key}", which a plain object does not have. Wrap it in mock<${site.on}>(...) from @nogql/runtime/testing, ` +
+        `which answers that read from "${read.field}" (or a function of its arguments).`));
+    }
+    return out;
+  }
+
+  /** A field with arguments a selection set reads, through the fragments it spreads. */
+  private aliasedRead(set: SelectionSet, seen: Set<string>, where = 'it'): { field: string; key: string; where: string } | undefined {
+    for (const field of set.fields.values()) {
+      if (field.key !== field.name) return { field: field.name, key: field.key, where };
+      const inner = field.set && this.aliasedRead(field.set, seen, where);
+      if (inner) return inner;
+    }
+    for (const inline of set.inline.values()) {
+      const inner = this.aliasedRead(inline, seen, where);
+      if (inner) return inner;
+    }
+    for (const spread of set.spreads.values()) {
+      if (seen.has(spread.name)) continue;
+      seen.add(spread.name);
+      const fragment = this.analyze(spread.file)?.fragments.get(spread.name);
+      const inner = fragment && this.aliasedRead(fragment.set, seen, `${spread.name}, which it spreads,`);
+      if (inner) return inner;
+    }
+    return undefined;
+  }
+
+  /**
    * Analyzes and links the whole project, or only the given modules and the modules
    * their operations spread fragments from.
    */
@@ -877,7 +918,7 @@ export class Compiler implements AnalysisHost {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...analysis.diagnostics);
+      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis));
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
         if (other && other.file !== fragment.file) {

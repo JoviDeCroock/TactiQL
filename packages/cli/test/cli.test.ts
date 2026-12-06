@@ -219,6 +219,21 @@ describe('nogql CLI', () => {
     );
   });
 
+  it('print --fixture: the object a component reads, with the fragments of its children, as a mock() call', () => {
+    expect(nogql('print', '--fixture', 'Shell').stdout).toBe(
+      "// Card_Shell_todo in src/testing/Card.tsx\nmock<Todo>({ text: 'text', comments: [{ body: 'body' }] })\n",
+    );
+    const { json } = nogql('print', '--fixture', 'TodoItem', '--json');
+    expect(json.fixtures).toEqual([{
+      component: 'TodoItem',
+      fragment: 'TodoItem_todo',
+      file: 'src/TodoItem.tsx',
+      on: 'Todo',
+      code: "mock<Todo>({ author: { name: 'name' }, text: 'text', done: false })",
+    }]);
+    expect(nogql('print', '--fixture', 'Nothing').status).toBe(2);
+  });
+
   it('why: a line without reads lists its calls and what each does with schema data', () => {
     const { json } = nogql('why', 'src/soundness/lossErrors.ts:10', '--json');
     expect(json.reads).toEqual([]);

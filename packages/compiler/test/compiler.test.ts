@@ -2406,6 +2406,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('flows/plainSpread.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('lets fixtures reach components that receive data, and asks for mock() where a plain object cannot answer a read', () => {
+    const fixtures = compiler.transform(file('testing/fixtures.tsx'))!;
+    expect(fixtures.diagnostics).toEqual([]);
+    expect(fixtures.operations).toEqual([]);
+    // Directly, and through the fragment of a child the component renders.
+    const { diagnostics } = compiler.transform(file('testing/fixtureErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 NOGQL1110', '9:16 NOGQL1110']);
+    expect(diagnostics[0]!.message).toBe(
+      'This object is passed to Card as Todo data, and it reads "comments" with arguments: compiled, it reads "comments_f42f3e5c", ' +
+        'which a plain object does not have. Wrap it in mock<Todo>(...) from @nogql/runtime/testing, which answers that read from ' +
+        '"comments" (or a function of its arguments).',
+    );
+    expect(diagnostics[1]!.message).toContain('and Card_todo, which it spreads, reads "comments"');
+    expect(compiler.check([file('testing/fixtureErrors.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1110', 'NOGQL1110']);
+  });
+
   it('follows callbacks held in the items of a list passed as a prop (column definitions)', () => {
     expect(documents('flows/columns.tsx')).toMatchInlineSnapshot(`
       "query columns_OrdersQuery {
