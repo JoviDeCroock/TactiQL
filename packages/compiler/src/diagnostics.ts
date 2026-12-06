@@ -870,7 +870,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
       'any value and read every field the object has at runtime, which the compiler cannot see: when nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
-      'only when this module selects nothing on the data, so logging data that is read anyway stays quiet.',
+      'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
+      'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
     recipes: [
       {
         title: 'Send the fields you mean',

@@ -9165,9 +9165,15 @@ export class ModuleAnalysis {
         !isCompositeType(getNamedType(candidate.type)))?.name ?? 'name';
       const list = this.facts.isList(this.checker.getNonNullableType(this.typeAt(expression)));
       const fix = list ? `${name}.map((item) => ({ ${field}: item.${field} }))` : `{ ${field}: ${name}.${field} }`;
-      this.report('warning', codes.serializedData, expression,
-        `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${this.calleeTextOf(expression)}) ` +
-        `reads no field the compiler can see. Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`);
+      // A definition's data has readers elsewhere, whose fields its one operation fetches too.
+      const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
+      const callee = this.calleeTextOf(expression);
+      const what = shared
+        ? `Nothing here reads a field of "${name}", and code that serializes or copies it (${callee}) reads none the compiler can see: ` +
+          `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
+        : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
+          'reads no field the compiler can see.';
+      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`);
     }
   }
 
