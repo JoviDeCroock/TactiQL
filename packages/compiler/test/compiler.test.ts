@@ -2406,6 +2406,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('flows/plainSpread.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('sees through memo, forwardRef, library wrappers and project wrappers that render a component with the same props', () => {
+    const result = compiler.transform(file('hoc/wrapped.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const document = result.operations[0]!.document;
+    for (const fragment of ['wrapped_Item_todo', 'wrapped_Done_todo', 'wrapped_Forwarded_todo']) expect(document).toContain(`...${fragment}`);
+    // A wrapper that renders it with other props says what it is.
+    const [diagnostic, ...rest] = compiler.transform(file('hoc/wrappedErrors.tsx'))!.diagnostics;
+    expect(rest).toEqual([]);
+    expect(diagnostic).toMatchObject({ code: 'NOGQL1007', line: 17, column: 72 });
+    expect(diagnostic!.message).toBe(
+      'Cannot see what reads the Todo data passed as "todo": "Titled" is what the higher-order component withTitle(Item) returns, ' +
+        'and the compiler cannot see through it to "Item" (it does not render "Item" with the same props, or its code is out of sight). ' +
+        'Render "Item" where the data is passed to it, inside what the wrapper adds, or have the wrapper render it with the props it ' +
+        'is given (<Inner {...props} />).',
+    );
+  });
+
   it('lets fixtures reach components that receive data, and asks for mock() where a plain object cannot answer a read', () => {
     const fixtures = compiler.transform(file('testing/fixtures.tsx'))!;
     expect(fixtures.diagnostics).toEqual([]);
@@ -2746,7 +2763,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
     // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/ and src/flows/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows)\//.test(operation.file));
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

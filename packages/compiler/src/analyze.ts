@@ -8123,6 +8123,9 @@ export class ModuleAnalysis {
     const node = this.skipOuter(expression);
     if (this.isFunctionLiteral(node)) return node;
     if (node.kind === k.CallExpression) {
+      // A higher-order component of the project that renders what it wraps with its props.
+      const wrapped = this.transparentlyWrapped(node as Ast.CallExpression);
+      if (wrapped) return this.functionFromExpression(wrapped, depth + 1);
       if (!this.isExternalCall(node as Ast.CallExpression)) return undefined;
       for (const arg of (node as Ast.CallExpression).arguments) {
         const fn = this.functionFromExpression(arg, depth + 1);
@@ -8137,6 +8140,63 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /**
+   * The component a higher-order component of the project wraps, when the call is one
+   * that renders it with the same props: `withLogging(Item)` where `withLogging(Inner)`
+   * returns a function `(props) => ... <Inner {...props} /> ...` that uses `props` for
+   * nothing else. It then stands for the component itself, fragments included.
+   */
+  private transparentlyWrapped(call: Ast.CallExpression): Ast.Node | undefined {
+    const k = this.kind;
+    const declaration = this.signatureOf(call).declaration;
+    if (!declaration || isExternalPath(declaration.path)) return undefined;
+    const outer = declaration.resolve() as FnNode | undefined;
+    if (!outer || !this.isFnNode(outer)) return undefined;
+    const returned = this.returnedExpressions(outer);
+    if (!returned || returned.length !== 1) return undefined;
+    const inner = this.skipOuter(returned[0]!);
+    if (!this.isFunctionLiteral(inner)) return undefined;
+    const props = (inner as FnNode).parameters[0]?.name;
+    if (!props || props.kind !== k.Identifier || (inner as FnNode).parameters.length > 2) return undefined;
+    const name = (props as Ast.Identifier).text;
+    let uses = 0;
+    let rendered: number | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === name && !same(node, props)) uses++;
+      if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
+        const element = node as Ast.JsxSelfClosingElement;
+        const [attribute, ...rest] = element.attributes.properties;
+        const spread = attribute?.kind === k.JsxSpreadAttribute ? this.skipOuter((attribute as Ast.JsxSpreadAttribute).expression) : undefined;
+        if (!rest.length && spread?.kind === k.Identifier && (spread as Ast.Identifier).text === name && element.tagName.kind === k.Identifier) {
+          const tag = this.declarationOf(element.tagName);
+          const index = outer.parameters.findIndex((parameter) => same(parameter, tag));
+          if (index >= 0) rendered = index;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    if ((inner as FnNode).body) visit((inner as FnNode).body!);
+    return uses === 1 && rendered !== undefined ? call.arguments[rendered] : undefined;
+  }
+
+  /**
+   * `Titled` held in `const Titled = withTitle(Item)`, where `Item` gets fragments: a
+   * higher-order component the compiler does not see through, for messages.
+   */
+  private wrapperOf(expression: Ast.Node): { call: string; wrapped: string } | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    const held = node.kind === k.Identifier ? this.declarationOf(node) : undefined;
+    if (held?.kind !== k.VariableDeclaration) return undefined;
+    const initializer = (held as Ast.VariableDeclaration).initializer && this.skipOuter((held as Ast.VariableDeclaration).initializer!);
+    if (initializer?.kind !== k.CallExpression) return undefined;
+    for (const arg of (initializer as Ast.CallExpression).arguments) {
+      const fn = this.functionFromExpression(arg);
+      if (fn && this.host.entryFor(fn)) return { call: this.text(initializer).split('\n')[0]!, wrapped: this.text(arg) };
+    }
+    return undefined;
+  }
+
   /** A call of a function declared outside the project's own code (a library, a `.d.ts`). */
   private isExternalCall(call: Ast.CallExpression): boolean {
     const declaration = this.signatureOf(call).declaration;
@@ -8145,6 +8205,16 @@ export class ModuleAnalysis {
 
   private calleeFunction(node: CallLike): FnNode | undefined {
     const k = this.kind;
+    // `const Logged = withLogging(Item)`: rendering it renders `Item`.
+    const named = this.skipOuter(this.isCallLike(node) ? node.expression : node.tagName);
+    const held = named.kind === k.Identifier ? this.declarationOf(named) : undefined;
+    if (held?.kind === k.VariableDeclaration && this.isConstName((held as Ast.VariableDeclaration).name)) {
+      const initializer = (held as Ast.VariableDeclaration).initializer;
+      const wrapped = initializer && this.skipOuter(initializer).kind === k.CallExpression
+        ? this.transparentlyWrapped(this.skipOuter(initializer) as Ast.CallExpression)
+        : undefined;
+      if (wrapped) return this.functionFromExpression(wrapped);
+    }
     const declaration = this.signatureOf(node).declaration;
     if (
       declaration &&
@@ -8547,6 +8617,8 @@ export class ModuleAnalysis {
       const fn = this.functionFromExpression(expression);
       const entry = fn && this.host.entryFor(fn);
       if (!entry) continue;
+      // Wrapped by a higher-order component that renders it where its result is rendered.
+      if (node.kind === k.CallExpression && same(this.transparentlyWrapped(node as Ast.CallExpression), input.expression)) continue;
       const others = inputs.filter((other) => other !== input && !other.spread && !this.isFunctionLiteral(other.expression)).map((other) => other.expression);
       external ??= this.isExternalCallLike(node);
       if (external) {
@@ -9298,6 +9370,12 @@ export class ModuleAnalysis {
     const { node, fn } = context;
     const k = this.kind;
     const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
+    const hoc = this.wrapperOf(this.isCallLike(node) ? node.expression : node.tagName);
+    if (hoc) {
+      return `"${callee}" is what the higher-order component ${hoc.call} returns, and the compiler cannot see through it to "${hoc.wrapped}" ` +
+        `(it does not render "${hoc.wrapped}" with the same props, or its code is out of sight). Render "${hoc.wrapped}" where the data is ` +
+        `passed to it, inside what the wrapper adds, or have the wrapper render it with the props it is given (<Inner {...props} />).`;
+    }
     if (fn) return `"${callee}" does not get a fragment for it (only named functions do)`;
     const declaration = this.signatureOf(node).declaration;
     if (!declaration) return `the compiler cannot tell which function "${callee}" is`;
@@ -9320,8 +9398,8 @@ export class ModuleAnalysis {
     if (!expected) {
       if (carried.length && this.isCallLike(context.node) && !this.checker.isUnknownSignature(this.signatureOf(context.node))) {
         this.report('error', codes.slotNotTraceable, input.expression,
-          `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}. ` +
-          'Pass it to a component or function defined in this project, or pass only the values it needs.');
+          `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}` +
+          (this.unseen(context).endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or pass only the values it needs.'));
       }
       return;
     }
@@ -9518,9 +9596,10 @@ export class ModuleAnalysis {
     if (direct.length && unseen === undefined) return; // stays schema data, traced where it is read
     if (direct.length) {
       this.report('error', codes.slotNotTraceable, site,
-        `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}. ` +
-        `Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, ` +
-        `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`);
+        `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}` +
+        // A reason that says what to do (a higher-order component) is the whole message.
+        (unseen!.endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, ' +
+          `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`));
       return;
     }
     const properties = this.checker.getPropertiesOfType(type);
