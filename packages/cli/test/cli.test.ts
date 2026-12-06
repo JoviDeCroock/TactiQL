@@ -211,13 +211,14 @@ describe('nogql init', () => {
 });
 
 describe('nogql agents', () => {
-  it('prints the guide with a recipe for every documented code', () => {
+  it('prints the guide with a row for every documented code, and stays short', () => {
     const { stdout, status } = nogql('agents');
     expect(status).toBe(0);
     expect(stdout).toMatch(/^# nogql: guide for coding agents/);
-    for (const code of ['NOGQL1001', 'NOGQL1012', 'NOGQL2005']) expect(stdout).toContain(`**${code}: `);
+    const explained = JSON.parse(nogql('explain', '--json').stdout).codes;
+    for (const { code, title } of explained) expect(stdout).toContain(`| ${code} | ${title} | `);
     expect(stdout).not.toContain('<!-- nogql:recipes -->');
-    expect(stdout.split("\n").length).toBeLessThan(400);
+    expect(stdout.split('\n').length).toBeLessThanOrEqual(230);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {
