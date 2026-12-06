@@ -1,5 +1,6 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
+import { connectScenarios } from './connect.ts';
 import { scenarios, type View } from './scenarios.ts';
 import { verifyScenarios } from './verify-scenarios.ts';
 
@@ -52,4 +53,8 @@ describe('refetch and startPages (React)', () => {
 
 describe('the development check of hoisted arguments (React)', () => {
   verifyScenarios(view, bindings);
+});
+
+describe('definitions preloaded with connect(client), then rendered (React)', () => {
+  connectScenarios(view, bindings);
 });

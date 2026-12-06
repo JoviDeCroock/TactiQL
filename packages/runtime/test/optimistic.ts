@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
+import { connect } from '../src/client.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
 
@@ -330,6 +331,19 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     expect(todosAfter(server, 1).length).toBe(1);
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
     expect(flashesBack(seen.texts, 't1:x', 't1:o')).toBe(false);
+  });
+
+  it('shows an optimistic value of api.mutation (connect(client)) in a mounted component', async () => {
+    const server = createServer();
+    server.delay = (request) => (request.operation === 'ToggleMutation' ? 20 : 5);
+    const client = start(server.client(), h(Todos, { key: 'todos' }));
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+    const done = connect(client).mutation(toggleMutation, 'toggleTodo', { id: 't2' }, { optimistic: { id: 't2', done: true } }) as Promise<unknown>;
+    await until(() => expect(text()).toBe('t1:o t2:x t3:o t4:o t5:o'));
+    expect(server.answered).toBe(0);
+    expect(unguarded(await done)).toEqual({ __typename: 'Todo', id: 't2', done: true });
+    await until(() => expect(plain(client)).toBe(true));
+    expect(text()).toBe('t1:o t2:x t3:o t4:o t5:o');
   });
 
   it('puts the old value back and rejects when the mutation fails', async () => {

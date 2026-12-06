@@ -3,7 +3,7 @@
  * cache. The same scenarios run in React and Preact (`react-pages.test.ts`,
  * `preact-pages.test.ts`); each provides a `View` that renders with its library.
  */
-import { Client, cacheExchange, fetchExchange, type CombinedError } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, type CombinedError, type Exchange } from '@urql/core';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
@@ -65,9 +65,9 @@ export function createServer(count = 7) {
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
     },
-    /** A client behind urql's document cache, or without a cache. */
-    client(cache = true): Client {
-      const exchanges = cache ? [cacheExchange, fetchExchange] : [fetchExchange];
+    /** A client behind urql's document cache, or without a cache; `before` sees every operation first. */
+    client(cache = true, before: Exchange[] = []): Client {
+      const exchanges = [...before, ...(cache ? [cacheExchange] : []), fetchExchange];
       return new Client({ url: 'http://localhost/graphql', exchanges, fetch, preferGetMethod: false });
     },
   };
