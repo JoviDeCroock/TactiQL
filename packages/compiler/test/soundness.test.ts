@@ -192,6 +192,43 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
 
+  it('sees writes through this, callbacks, outer bindings, rest parameters and arguments', async () => {
+    expect(errors('unseenWriteErrors.ts')).toEqual([
+      // `this` in a method, a method called on the object, and one it calls.
+      '13:29 NOGQL1004',
+      '26:27 NOGQL1004',
+      '32:27 NOGQL1004',
+      // A callback's parameter and a loop variable: forEach, map, for...of, for...in,
+      // a project function that calls its callback, a function passed by name, passed on.
+      '39:27 NOGQL1004',
+      '45:27 NOGQL1004',
+      '51:27 NOGQL1004',
+      '57:27 NOGQL1004',
+      '67:27 NOGQL1004',
+      '77:27 NOGQL1004',
+      '87:27 NOGQL1004',
+      // A module-level object, in this module and another, and a captured parameter.
+      '98:27 NOGQL1004',
+      '104:27 NOGQL1004',
+      '113:27 NOGQL1004',
+      // Rest parameters, `arguments`, spread arguments.
+      '124:27 NOGQL1004',
+      '134:27 NOGQL1004',
+      '144:27 NOGQL1004',
+      '150:27 NOGQL1004',
+    ]);
+    const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
+    expect(diagnostics[1]!.message).toContain('"p.n" is changed at line 25 after that');
+    expect(diagnostics[11]!.message).toContain('"limits.n" is changed at line 103 after that');
+    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'writes_MethodBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'writes_ForEachBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_RestBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'OtherMember', { n: 3 })).value).toBe(3);
+    // The guard widens: the field is fetched whatever the flag was when the query started.
+    expect((await run('writes.ts', 'GuardByMethod')).value).toBe('todo 1');
+    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { limit: 1 } }]);
+  });
+
   it('selects what every place a value is handed on to can read', async () => {
     // Each function returns the value as the place it was handed to holds it; the
     // test reads `text` from it, out of the compiler's sight, through the guard.

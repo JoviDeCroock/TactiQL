@@ -89,8 +89,8 @@ export interface AnalysisHost {
   summaryFor(fn: FnNode): readonly Returned[];
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
   consumersOf(fn: FnNode): readonly Consumer[];
-  /** What a function declared anywhere in the project changes in the objects passed to it. */
-  parameterWritesFor(fn: FnNode): readonly ParameterWrite[];
+  /** What a function declared anywhere in the project changes in the objects passed to it and the places it reaches. */
+  functionWritesFor(fn: FnNode): FunctionWrites;
 }
 
 /** A direct call of a function that returns data of its own query, in another module or this one. */
@@ -178,11 +178,13 @@ type Write =
  * Where a value lives: a binding, by its declaration, and the properties below it
  * (`p.opts.n` is `p`, then `opts`, `n`).
  */
-interface Place {
+export interface Place {
   /** The declaration's identity: its file and position. */
   root: string;
   declaration: Ast.Node;
   path: readonly string[];
+  /** The path ends at a key that is not known (`o[k]`, an element of a list): nothing is added below it. */
+  closed?: true | undefined;
 }
 
 /** Code that changes a place: `undefined` where it may happen anywhere (through an alias). */
@@ -193,13 +195,49 @@ interface WriteSite {
 }
 
 /** The places code changes, by root, then by path: `exact` at the path, `under` at or below it. */
-type WriteSites = Map<string, { exact: Map<string, WriteSite[]>; under: Map<string, WriteSite[]>; paths: Map<string, readonly string[]> }>;
+type WriteSites = Map<
+  string,
+  { declaration: Ast.Node; exact: Map<string, WriteSite[]>; under: Map<string, WriteSite[]>; paths: Map<string, readonly string[]> }
+>;
 
-/** A path under a parameter that a function changes in the object it is passed; `[]`: any property. */
+/**
+ * A path under a parameter that a function changes in the object it is passed; `[]`: any
+ * property. `rest`: under every argument from `index` on (a rest parameter, `arguments`).
+ */
 export interface ParameterWrite {
   readonly index: number;
   readonly path: readonly string[];
+  readonly rest?: true | undefined;
+  /** In a callback's source: the path ends at an unknown key, nothing is added below it. */
+  readonly closed?: true | undefined;
 }
+
+/**
+ * A call a function makes of a function it is passed (parameter `callback`), handing it,
+ * as its parameter `parameter`, an object it reaches: under one of its own parameters
+ * (`from`) or another place (`outer`). `later`: the call is in a function nested in it,
+ * which may run at any time.
+ */
+export interface CallbackCall {
+  readonly callback: number;
+  /** Undefined: any parameter, or with neither `from` nor `outer`, a call that hands it no object. */
+  readonly parameter: number | undefined;
+  readonly from?: ParameterWrite | undefined;
+  readonly outer?: Place | undefined;
+  readonly later: boolean;
+}
+
+/** What a function changes, as a caller sees it: computed in its own module (see `functionWrites`). */
+export interface FunctionWrites {
+  readonly parameters: readonly ParameterWrite[];
+  /** Paths under `this`: under the receiver of a method call. */
+  readonly self: readonly (readonly string[])[];
+  /** Places it reaches other than through its parameters: module-level, imported and captured bindings. */
+  readonly outer: readonly Place[];
+  readonly callbacks: readonly CallbackCall[];
+}
+
+const NO_WRITES: FunctionWrites = { parameters: [], self: [], outer: [], callbacks: [] };
 
 /** Paths are cut here: a write to a prefix covers whatever is below it. */
 const MAX_PLACE_DEPTH = 6;
@@ -208,6 +246,10 @@ const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties',
 const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
 /** Array methods that change the array they are called on. */
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
+/** Array methods that call the function they are passed right away, with the elements. */
+const ARRAY_CALLBACKS = new Set([
+  'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted',
+]);
 
 /** A guard hoisted to where the query starts: `x` (positive), `!x`, or `x == null` (nullish, for `x ?? ...`). */
 interface HoistedGuard {
@@ -472,7 +514,7 @@ export class ModuleAnalysis {
   private assignments = new Map<string, WriteSites>();
   /** Places each call changes in its arguments, by call. */
   private changes = new Map<string, readonly { place: Place }[]>();
-  private parameterChanges = new Map<string, readonly ParameterWrite[]>();
+  private functionChanges = new Map<string, FunctionWrites>();
   private changing = new Set<string>();
   private provenance = new Map<string, ReadProvenance>();
   /** Fields selected for structural types this module passes schema data to, for `why`. */
@@ -1987,34 +2029,91 @@ export class ModuleAnalysis {
    * another name for one (`const { o } = p`, `const o = p.o`) stands for the place it
    * was read from when properties are read through it, or when `whole` is set (the
    * object itself is changed or read: an object alias is the same object). A key that
-   * is not a literal ends the path there: the place is the object it indexes.
-   * Undefined for globals and `this`.
+   * is not a literal ends the path there: the place is the object it indexes, closed.
+   * `this` is a place of the class (or function) it belongs to, and `arguments` one of
+   * its function. Undefined for globals.
    */
   private placeOf(reference: Ast.Node, whole: boolean, depth = 0): Place | undefined {
     const k = this.kind;
     const path: string[] = [];
+    let closed = false;
     let node = this.skipOuter(reference);
     for (;;) {
       if (node.kind === k.PropertyAccessExpression) {
         path.unshift((node as Ast.PropertyAccessExpression).name.text);
       } else if (node.kind === k.ElementAccessExpression) {
         const key = this.literalKey((node as Ast.ElementAccessExpression).argumentExpression);
-        if (key === undefined) path.length = 0;
-        else path.unshift(key);
+        if (key === undefined) {
+          path.length = 0;
+          closed = true;
+        } else {
+          path.unshift(key);
+        }
       } else {
         break;
       }
       node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
     }
+    if (node.kind === k.ThisKeyword) {
+      const owner = this.thisOwner(node);
+      return owner && this.ownPlace('this', owner, path, closed);
+    }
     if (node.kind !== k.Identifier) return undefined;
     const declaration = this.declarationOf(node);
+    if (!declaration && (node as Ast.Identifier).text === 'arguments') {
+      const owner = this.argumentsOwner(node);
+      return owner && this.ownPlace('arguments', owner, path, closed);
+    }
     // Globals and libraries: nothing the project's code is followed into.
     if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return undefined;
-    return this.placeFrom(declaration, path, whole || path.length > 0, depth);
+    return this.placeFrom(declaration, path, whole || path.length > 0 || closed, depth, closed);
+  }
+
+  /** A place for `this` or `arguments` of `owner`. */
+  private ownPlace(what: 'this' | 'arguments', owner: Ast.Node, path: readonly string[], closed: boolean): Place {
+    const place: Place = { root: `${owner.getSourceFile().fileName}:${what}:${keyOf(owner)}`, declaration: owner, path: path.slice(0, MAX_PLACE_DEPTH) };
+    return closed ? { ...place, closed: true } : place;
+  }
+
+  /** What `this` is at a node: the class (or object literal) of a member, or the function that is not an arrow. */
+  private thisOwner(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      switch (parent.kind) {
+        case k.FunctionDeclaration:
+        case k.FunctionExpression:
+        case k.ClassDeclaration:
+        case k.ClassExpression:
+          return parent;
+        case k.MethodDeclaration:
+        case k.Constructor:
+        case k.GetAccessor:
+        case k.SetAccessor:
+        case k.PropertyDeclaration:
+        case k.ClassStaticBlockDeclaration:
+          return parent.parent;
+      }
+    }
+    return undefined;
+  }
+
+  /** The function whose `arguments` a reference names: the innermost one that is not an arrow. */
+  private argumentsOwner(node: Ast.Node): Ast.Node | undefined {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (this.isFunctionBoundary(parent) && parent.kind !== this.kind.ArrowFunction) return parent;
+    }
+    return undefined;
+  }
+
+  /** `path` below a place, unless the place is closed. */
+  private below(place: Place, path: readonly string[], closed = false): Place {
+    if (place.closed) return place;
+    const extended: Place = { ...place, path: [...place.path, ...path].slice(0, MAX_PLACE_DEPTH) };
+    return closed ? { ...extended, closed: true } : extended;
   }
 
   /** `placeOf` from a declaration, `path` below it; `through` follows aliases. */
-  private placeFrom(declaration: Ast.Node, path: readonly string[], through: boolean, depth: number): Place {
+  private placeFrom(declaration: Ast.Node, path: readonly string[], through: boolean, depth: number, closed = false): Place {
     const k = this.kind;
     if (through && depth < 8) {
       if (declaration.kind === k.BindingElement && declaration.parent.kind === k.ObjectBindingPattern && !(declaration as Ast.BindingElement).dotDotDotToken) {
@@ -2022,20 +2121,32 @@ export class ModuleAnalysis {
         const name = this.nameOfProperty(element.propertyName ?? element.name);
         const owner = element.parent.parent;
         if (name !== undefined) {
-          if (owner.kind === k.Parameter || owner.kind === k.BindingElement) return this.placeFrom(owner, [name, ...path], true, depth + 1);
-          const initializer = owner.kind === k.VariableDeclaration ? (owner as Ast.VariableDeclaration).initializer : undefined;
-          const source = initializer && this.placeOf(initializer, true, depth + 1);
-          if (source) return { ...source, path: [...source.path, name, ...path] };
+          if (owner.kind === k.Parameter || owner.kind === k.BindingElement) return this.placeFrom(owner, [name, ...path], true, depth + 1, closed);
+          const source = owner.kind === k.VariableDeclaration ? this.sourcePlace(owner as Ast.VariableDeclaration, depth) : undefined;
+          if (source) return this.below(source, [name, ...path], closed);
         }
       } else if (declaration.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).name.kind === k.Identifier) {
-        const initializer = (declaration as Ast.VariableDeclaration).initializer;
-        const source = initializer && this.placeOf(initializer, true, depth + 1);
-        if (source) return { ...source, path: [...source.path, ...path] };
+        const source = this.sourcePlace(declaration as Ast.VariableDeclaration, depth);
+        if (source) return this.below(source, path, closed);
       }
     }
     // A pattern element's own place is the pattern's: the declaration is what the checker resolves.
     const file = declaration.getSourceFile().fileName;
-    return { root: `${file}:${keyOf(declaration)}`, declaration, path: path.length > MAX_PLACE_DEPTH ? path.slice(0, MAX_PLACE_DEPTH) : path };
+    const place: Place = { root: `${file}:${keyOf(declaration)}`, declaration, path: path.length > MAX_PLACE_DEPTH ? path.slice(0, MAX_PLACE_DEPTH) : path };
+    return closed ? { ...place, closed: true } : place;
+  }
+
+  /**
+   * The place a variable starts out as: its initializer's, or for the variable of a
+   * `for...of`, the list it iterates, closed (any of its elements).
+   */
+  private sourcePlace(declaration: Ast.VariableDeclaration, depth: number): Place | undefined {
+    const k = this.kind;
+    if (declaration.initializer) return this.placeOf(declaration.initializer, true, depth + 1);
+    const statement = declaration.parent?.parent;
+    if (statement?.kind !== k.ForOfStatement) return undefined;
+    const list = this.placeOf((statement as Ast.ForOfStatement).expression, true, depth + 1);
+    return list && { ...list, closed: true };
   }
 
   /** The place a reference in a hoisted value reads: an object alias read whole is its object. */
@@ -2058,7 +2169,10 @@ export class ModuleAnalysis {
     return out;
   }
 
-  /** Where code in `container` changes places: assignments, updates, `delete`, and calls that change an argument. */
+  /**
+   * Where code in `container` changes places: assignments, updates, `delete`, and calls
+   * that change places (see `changedBy`).
+   */
   private writeSitesIn(container: Ast.Node): WriteSites {
     const key = keyOf(container);
     const known = this.assignments.get(key);
@@ -2068,7 +2182,7 @@ export class ModuleAnalysis {
     const add = (place: Place | undefined, site: WriteSite) => {
       if (!place) return;
       let writes = sites.get(place.root);
-      if (!writes) sites.set(place.root, (writes = { exact: new Map(), under: new Map(), paths: new Map() }));
+      if (!writes) sites.set(place.root, (writes = { declaration: place.declaration, exact: new Map(), under: new Map(), paths: new Map() }));
       const exact = place.path.join('\0');
       writes.paths.set(exact, place.path);
       const list = writes.exact.get(exact);
@@ -2082,6 +2196,7 @@ export class ModuleAnalysis {
       }
     };
     const aliases: Ast.Node[] = [];
+    const calls: Ast.CallExpression[] = [];
     const isReference = (node: Ast.Node) =>
       node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression;
     // What is assigned to: a binding (`x = ...`) or a property (`p.n++`, `p.items[i] = ...`).
@@ -2130,11 +2245,22 @@ export class ModuleAnalysis {
         const initializer = (node as Ast.ForOfStatement).initializer;
         if (initializer.kind !== k.VariableDeclarationList) target(initializer, node);
       } else if (node.kind === k.CallExpression) {
-        for (const argument of this.changedBy(node as Ast.CallExpression)) add(argument.place, { at: node, binding: false });
+        calls.push(node as Ast.CallExpression);
       }
       node.forEachChild(visit);
     };
     visit(container);
+    // What each call may run, and the functions passed to it, asked of the checker at once.
+    this.prefetchSymbols(
+      calls.flatMap((call) => [
+        ...(this.calleeName(call) ? [this.calleeName(call)!] : []),
+        ...call.arguments.map((arg) => this.skipOuter(arg)).filter((arg) => arg.kind === k.Identifier),
+      ]),
+    );
+    for (const call of calls) {
+      // A write that may happen at any time, not during the call, is one through an alias.
+      for (const { place, later } of this.changedBy(call)) add(place, { at: later ? undefined : call, binding: false });
+    }
     // An alias of a primitive is a copy; only objects can be changed through one.
     this.prefetchTypes(aliases);
     for (const node of aliases) {
@@ -2144,13 +2270,83 @@ export class ModuleAnalysis {
     return sites;
   }
 
+  private prefetchSymbols(nodes: readonly Ast.Node[]): void {
+    const missing = nodes.filter((node) => !this.symbols.has(keyOf(node)));
+    if (!missing.length) return;
+    const symbols = this.checker.getSymbolAtLocation(missing);
+    missing.forEach((node, index) => this.symbols.set(keyOf(node), symbols[index] ?? null));
+  }
+
+  /** The name a call's callee is known by: `f` in `f()`, `m` in `o.m()`. */
+  private calleeName(call: Ast.CallExpression): Ast.Node | undefined {
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind === this.kind.Identifier) return callee;
+    if (callee.kind === this.kind.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name;
+    return undefined;
+  }
+
   /**
-   * The places a call changes: the target of `Object.assign` and the like, an array
-   * an array method changes, and what a project function whose code is visible writes
-   * under the parameters the arguments are passed as. A function whose code is out of
-   * sight is assumed not to change its arguments.
+   * The function a declaration runs, with its code: the function itself, the
+   * implementation of an overload signature, or the function a variable or property
+   * is initialized with.
    */
-  private changedBy(call: Ast.CallExpression): readonly { place: Place }[] {
+  private implementationOf(declaration: Ast.Node): FnNode | undefined {
+    const k = this.kind;
+    if (this.isFnNode(declaration)) {
+      if (declaration.body) return declaration;
+      if (declaration.kind !== k.FunctionDeclaration && declaration.kind !== k.MethodDeclaration) return undefined;
+      // Overloads: the implementation is the declaration of the same name with a body, next to them.
+      const name = declaration.name && this.nameOfProperty(declaration.name);
+      let found: FnNode | undefined;
+      declaration.parent?.forEachChild((sibling) => {
+        if (found || sibling.kind !== declaration.kind || !(sibling as FnNode).body) return;
+        const other = (sibling as Ast.FunctionDeclaration).name;
+        if (name !== undefined && other && this.nameOfProperty(other) === name) found = sibling as FnNode;
+      });
+      return found;
+    }
+    if (declaration.kind === k.PropertyAssignment || declaration.kind === k.PropertyDeclaration) {
+      const initializer = (declaration as Ast.PropertyAssignment).initializer;
+      return initializer ? this.functionFromExpression(initializer) : undefined;
+    }
+    return this.functionFromDeclaration(declaration);
+  }
+
+  /**
+   * The project functions, with their code, a call may run: those the callee's name
+   * is declared as (each of a union's members), or the one its signature resolves to.
+   * Empty for code out of sight.
+   */
+  private calleeBodies(call: Ast.CallExpression): FnNode[] {
+    const name = this.calleeName(call);
+    let symbol = name && this.symbolAt(name);
+    if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+    const declarations = (symbol?.declarations ?? []).filter((handle) => !isExternalPath(handle.path));
+    if (symbol && !declarations.length) return [];
+    const out: FnNode[] = [];
+    for (const handle of declarations) {
+      const fn = handle.resolve() && this.implementationOf(handle.resolve()!);
+      if (fn && !out.some((other) => same(other, fn))) out.push(fn);
+    }
+    if (out.length) return out;
+    // A property or parameter that holds a function: the signature knows which.
+    const signature = this.checker.getResolvedSignature(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return [];
+    const fn = declaration.resolve() && this.implementationOf(declaration.resolve()!);
+    return fn ? [fn] : [];
+  }
+
+  /**
+   * The places a call changes, and whether that may happen at any time later (`later`)
+   * rather than during the call: the target of `Object.assign` and the like, an array
+   * an array method changes, and for a project function whose code is visible, what it
+   * writes under the parameters the arguments are passed as, under `this` (the
+   * receiver), and in bindings it reaches otherwise. A function passed to the call
+   * counts as called by it, with what the callee hands it. A function whose code is
+   * out of sight is assumed not to change its arguments.
+   */
+  private changedBy(call: Ast.CallExpression): readonly { place: Place; later?: boolean }[] {
     const key = keyOf(call);
     const known = this.changes.get(key);
     if (known) return known;
@@ -2159,7 +2355,7 @@ export class ModuleAnalysis {
     return out;
   }
 
-  private changedByUncached(call: Ast.CallExpression): { place: Place }[] {
+  private changedByUncached(call: Ast.CallExpression): { place: Place; later?: boolean }[] {
     const k = this.kind;
     const args = call.arguments;
     const callee = this.skipOuter(call.expression);
@@ -2167,9 +2363,9 @@ export class ModuleAnalysis {
       const place = node && this.placeOf(node, true);
       return place ? [{ place }] : [];
     };
-    if (callee.kind === k.PropertyAccessExpression) {
+    const receiver = callee.kind === k.PropertyAccessExpression ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression) : undefined;
+    if (receiver) {
       const name = (callee as Ast.PropertyAccessExpression).name.text;
-      const receiver = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
       if (receiver.kind === k.Identifier) {
         const owner = (receiver as Ast.Identifier).text;
         const changes = owner === 'Object' ? OBJECT_MUTATORS : owner === 'Reflect' ? REFLECT_MUTATORS : undefined;
@@ -2180,58 +2376,224 @@ export class ModuleAnalysis {
       }
       if (ARRAY_MUTATORS.has(name) && this.isListValue(receiver)) return whole(receiver);
     }
-    // Only objects can be changed: skip calls that pass none by name.
-    const references = args.filter((arg) => {
-      const node = this.skipOuter(arg);
-      return node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression;
-    });
-    if (!references.length) return [];
-    this.prefetchTypes(references);
-    if (!references.some((arg) => this.mayBeObject(this.typeAt(arg)))) return [];
-    const signature = this.checker.getResolvedSignature(call);
-    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
-    if (!declaration || isExternalPath(declaration.path)) return [];
-    const fn = declaration.resolve();
-    if (!fn || !this.isFnNode(fn) || !fn.body) return [];
-    const out: { place: Place }[] = [];
+    const out: { place: Place; later?: boolean }[] = [];
+    const callees = this.calleeBodies(call);
+    for (const fn of callees) {
+      const writes = this.host.functionWritesFor(fn);
+      for (const write of writes.parameters) for (const place of this.argumentPlaces(call, write)) out.push({ place });
+      const self = receiver && writes.self.length ? this.placeOf(receiver, true) : undefined;
+      if (self) for (const path of writes.self) out.push({ place: this.below(self, path) });
+      for (const place of writes.outer) out.push({ place });
+    }
+    // A function passed to the call runs when the callee calls it, with what it hands it.
     const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
-    for (const { index, path } of this.host.parameterWritesFor(fn)) {
-      const arg = args[index];
-      if (!arg || (spread >= 0 && index >= spread)) continue;
-      const place = this.placeOf(arg, true);
-      if (place) out.push({ place: { ...place, path: [...place.path, ...path].slice(0, MAX_PLACE_DEPTH) } });
+    args.forEach((arg, index) => {
+      if (spread >= 0 && index >= spread) return;
+      const node = this.skipOuter(arg);
+      const fn = this.isFunctionLiteral(node)
+        ? node
+        : node.kind === k.Identifier || node.kind === k.PropertyAccessExpression ? this.functionFromExpression(node) : undefined;
+      if (!fn) return;
+      const writes = this.host.functionWritesFor(fn);
+      if (!writes.parameters.length && !writes.outer.length) return;
+      const sources = this.callbackSources(call, index, callees);
+      for (const write of writes.parameters) {
+        for (const source of sources) {
+          if (!source.place) continue;
+          const matches = source.parameter === undefined || source.parameter === write.index || (!!write.rest && source.parameter >= write.index);
+          if (matches) out.push({ place: this.below(source.place, write.path), later: source.later });
+        }
+      }
+      // Places it reaches other than through its parameters change when it is called at all.
+      const calls = sources.filter((source) => !source.place);
+      if (calls.length) {
+        const later = calls.some((source) => source.later);
+        for (const place of writes.outer) out.push({ place, later });
+      }
+    });
+    return out;
+  }
+
+  /** The places under the arguments a parameter write of the callee lands on (`rest`: every argument from its index). */
+  private argumentPlaces(call: Ast.CallExpression, write: ParameterWrite): Place[] {
+    const args = call.arguments;
+    const spread = args.findIndex((arg) => arg.kind === this.kind.SpreadElement);
+    const out: Place[] = [];
+    const last = write.rest ? args.length - 1 : write.index;
+    for (let index = write.index; index <= last && index < args.length; index++) {
+      if (spread >= 0 && index >= spread) {
+        // `f(...list)`: any element of the list.
+        const list = this.placeOf((args[spread] as Ast.SpreadElement).expression, true);
+        if (list) out.push({ ...list, closed: true });
+        break;
+      }
+      const place = this.placeOf(args[index]!, true);
+      if (place) out.push(this.below(place, write.path, !!write.closed));
     }
     return out;
   }
 
   /**
-   * What a function of this module changes in the objects passed to it: paths under
-   * each parameter it writes, `[]` for any property of it. Computed in the function's
-   * own module, and read by callers (see `changedBy`).
+   * What a function passed as argument `index` of a call is called with: for each
+   * parameter (`undefined`: any), a place it is handed, or no place for a call that
+   * hands it no object. `later`: the call may happen at any time, not during this one.
+   * Code out of sight may call it with any object it is given, at any time; an array
+   * method calls it right away with the elements of the array.
    */
-  parameterWrites(fn: FnNode): readonly ParameterWrite[] {
+  private callbackSources(
+    call: Ast.CallExpression,
+    index: number,
+    callees: readonly FnNode[],
+  ): { parameter: number | undefined; place: Place | undefined; later: boolean }[] {
+    const k = this.kind;
+    const out: { parameter: number | undefined; place: Place | undefined; later: boolean }[] = [];
+    if (!callees.length) {
+      const callee = this.skipOuter(call.expression);
+      const receiver = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).expression : undefined;
+      const later = !receiver || !ARRAY_CALLBACKS.has((callee as Ast.PropertyAccessExpression).name.text) || !this.isListValue(receiver);
+      out.push({ parameter: undefined, place: undefined, later });
+      for (const node of [receiver, ...call.arguments.filter((_, other) => other !== index)]) {
+        const place = node && this.placeOf(node, true);
+        if (place) out.push({ parameter: undefined, place: { ...place, closed: true }, later });
+      }
+      return out;
+    }
+    for (const fn of callees) {
+      for (const entry of this.host.functionWritesFor(fn).callbacks) {
+        if (entry.callback !== index) continue;
+        if (entry.outer) out.push({ parameter: entry.parameter, place: entry.outer, later: entry.later });
+        else if (entry.from) for (const place of this.argumentPlaces(call, entry.from)) out.push({ parameter: entry.parameter, place, later: entry.later });
+        else out.push({ parameter: undefined, place: undefined, later: entry.later });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * What a function of this module changes, as its callers see it: paths under each
+   * parameter it writes (`[]` for any property of it), under `this`, and in bindings
+   * declared outside it; and what it calls the functions it is passed with. Computed
+   * in the function's own module, and read by callers (see `changedBy`).
+   */
+  functionWrites(fn: FnNode): FunctionWrites {
     const key = keyOf(fn);
-    const known = this.parameterChanges.get(key);
+    const known = this.functionChanges.get(key);
     if (known) return known;
     if (this.changing.has(key)) {
-      // Recursion: assume each object it is passed is changed anywhere.
+      // Recursion: assume each object it is passed, and `this`, is changed anywhere.
+      // What else it changes is found by the call that is computing it.
       this.prefetchTypes(fn.parameters);
-      return fn.parameters.flatMap((parameter, index) => (this.mayBeObject(this.typeAt(parameter)) ? [{ index, path: [] }] : []));
+      const parameters = fn.parameters.flatMap((parameter, index) => (this.mayBeObject(this.typeAt(parameter)) ? [{ index, path: [] }] : []));
+      return { ...NO_WRITES, parameters, self: [[]] };
     }
     this.changing.add(key);
     const sites = this.writeSitesIn(fn);
-    const out: ParameterWrite[] = [];
-    fn.parameters.forEach((parameter, index) => {
-      const writes = sites.get(`${this.file}:${keyOf(parameter)}`);
-      for (const [text, list] of writes?.exact ?? []) {
-        const path = writes!.paths.get(text)!;
-        // Assigning the parameter itself changes nothing the caller has.
-        if (!path.length && list.every((site) => site.binding)) continue;
-        out.push({ index, path });
+    const self = this.selfOf(fn);
+    const parameters: ParameterWrite[] = [];
+    const selfPaths: (readonly string[])[] = [];
+    const outer: Place[] = [];
+    for (const [root, writes] of sites) {
+      for (const [text, list] of writes.exact) {
+        const path = writes.paths.get(text)!;
+        // Assigning a binding changes no object: only bindings outside the function matter.
+        const binding = !path.length && list.every((site) => site.binding);
+        const place: Place = { root, declaration: writes.declaration, path };
+        if (self && root === self.root) {
+          if (!binding) selfPaths.push(path);
+          continue;
+        }
+        const relative = this.relativeTo(fn, place, binding);
+        if (relative?.from) parameters.push(relative.from);
+        else if (relative?.outer) outer.push(relative.outer);
       }
-    });
+    }
+    const out: FunctionWrites = { parameters, self: selfPaths, outer, callbacks: this.callbackCalls(fn) };
     this.changing.delete(key);
-    this.parameterChanges.set(key, out);
+    this.functionChanges.set(key, out);
+    return out;
+  }
+
+  /** The place `this` is in a function, when its callers pass it as the receiver: not an arrow's, unless it is a class field. */
+  private selfOf(fn: FnNode): Place | undefined {
+    const k = this.kind;
+    if (fn.kind === k.ArrowFunction && fn.parent?.kind !== k.PropertyDeclaration) return undefined;
+    const owner = fn.kind === k.ArrowFunction ? fn.parent.parent : this.thisOwner(fn.body ?? fn);
+    return owner && this.ownPlace('this', owner, [], false);
+  }
+
+  /**
+   * A place as `fn`'s callers see it: under one of its parameters (rest parameters and
+   * `arguments` stand for the arguments from their index on), or a binding declared
+   * outside it. Undefined for its own locals, and for its parameters themselves
+   * assigned (`binding`).
+   */
+  private relativeTo(fn: FnNode, place: Place, binding: boolean): { from?: ParameterWrite; outer?: Place } | undefined {
+    const file = fn.getSourceFile().fileName;
+    const spread = (index: number, path: readonly string[]): { from?: ParameterWrite } | undefined => {
+      // Element `n` of the list is argument `index + n`; an unknown element is any of them.
+      if (!path.length) return { from: { index, path: [], rest: true, ...(place.closed ? { closed: true as const } : {}) } };
+      const n = /^\d+$/.test(path[0]!) ? Number(path[0]) : undefined;
+      if (n === undefined || path.length === 1) return undefined; // the list's own properties, or an element replaced
+      return { from: { index: index + n, path: path.slice(1), ...(place.closed ? { closed: true as const } : {}) } };
+    };
+    if (place.root === `${file}:arguments:${keyOf(fn)}`) return spread(0, place.path);
+    const index = fn.parameters.findIndex((parameter) => place.root === `${file}:${keyOf(parameter)}`);
+    if (index >= 0) {
+      if (binding) return undefined;
+      if (fn.parameters[index]!.dotDotDotToken) return spread(index, place.path);
+      return { from: { index, path: place.path, ...(place.closed ? { closed: true as const } : {}) } };
+    }
+    const declaration = place.declaration;
+    if (declaration.getSourceFile().fileName === file && within(declaration, fn)) return undefined;
+    return { outer: place };
+  }
+
+  /**
+   * Where a function calls a function it is passed (a parameter), and with what: what it
+   * hands each of the callback's parameters, as its callers see it (see `relativeTo`).
+   * A callback it passes on to another call is called as that call calls it.
+   */
+  private callbackCalls(fn: FnNode): CallbackCall[] {
+    const k = this.kind;
+    if (!fn.body) return [];
+    const parameterIndex = (node: Ast.Node): number => {
+      node = this.skipOuter(node);
+      if (node.kind !== k.Identifier) return -1;
+      const declaration = this.declarationOf(node);
+      return declaration && declaration.kind === k.Parameter && same(declaration.parent, fn)
+        ? fn.parameters.findIndex((parameter) => same(parameter, declaration))
+        : -1;
+    };
+    const out: CallbackCall[] = [];
+    const push = (callback: number, parameter: number | undefined, place: Place | undefined, later: boolean) => {
+      if (!place) {
+        out.push({ callback, parameter, later });
+        return;
+      }
+      const relative = this.relativeTo(fn, place, false);
+      if (relative) out.push({ callback, parameter, later, ...relative });
+    };
+    const visit = (node: Ast.Node, later: boolean) => {
+      if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const callback = parameterIndex(call.expression);
+        if (callback >= 0) {
+          push(callback, undefined, undefined, later);
+          call.arguments.forEach((arg, parameter) => push(callback, parameter, this.placeOf(arg, true), later));
+        }
+        // Passed on: called as the call calls it.
+        const passed = call.arguments.map(parameterIndex);
+        if (passed.some((index) => index >= 0)) {
+          const callees = this.calleeBodies(call);
+          passed.forEach((callback, index) => {
+            if (callback < 0) return;
+            for (const source of this.callbackSources(call, index, callees)) push(callback, source.parameter, source.place, later || source.later);
+          });
+        }
+      }
+      node.forEachChild((child) => visit(child, later || this.isFunctionBoundary(child)));
+    };
+    visit(fn.body, false);
     return out;
   }
 
