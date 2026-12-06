@@ -4,7 +4,7 @@ import { Provider } from '@nogql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/App';
 import { createClient } from '../src/client';
-import { renameTodo, requests, subscriptionCount } from '../src/server';
+import { heldResponses, holdResponses, renameTodo, requests, subscriptionCount } from '../src/server';
 
 export { requests, setPersistedOperations } from '../src/server';
 
@@ -53,8 +53,18 @@ export async function interact(): Promise<Record<string, string>> {
   snapshots.added = container.innerHTML;
   snapshots.searchRequests = String(searchedTry());
 
-  // Toggle the first todo: the list query is refetched with the new status.
+  // Toggle the first todo while the server's answer is held back: the optimistic value
+  // shows at once. Then the list query is refetched with the new status.
+  const listRequests = () => requests.filter((request) => request.variables?.limit === 3).length;
+  const listedBefore = listRequests();
+  const release = holdResponses();
   container.querySelector<HTMLInputElement>('ul input[type=checkbox]')!.click();
+  await until(() => container.innerHTML.includes('<s>Write the compiler</s>'), 'the optimistic toggle');
+  snapshots.optimistic = container.innerHTML;
+  await until(() => heldResponses() === 1, 'the held mutation');
+  snapshots.heldWhileShown = String(heldResponses());
+  release();
+  await until(() => listRequests() > listedBefore && heldResponses() === 0, 'the refetched list');
   await until(() => container.innerHTML.includes('<s>Write the compiler</s>'), 'the toggled todo');
   snapshots.toggled = container.innerHTML;
 

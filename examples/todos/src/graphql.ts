@@ -101,10 +101,14 @@ export const refetch: (target: Query | Pages<unknown>, options?: $RefetchOptions
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a todo, written by the viewer. */
-  addTodo(args: { text: string }, options?: $MutationOptions): globalThis.Promise<Todo>;
+  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
   /** Marks an open todo done, or a done one open again. */
-  toggleTodo(args: { id: string }, options?: $MutationOptions): globalThis.Promise<Todo>;
+  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
 }
+
+/** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
+type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string };
+type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string; readonly text?: string; readonly status?: Status; readonly author?: $OptimisticUser };
 
 /**
  * Returns the mutation executor. Call it while rendering and run mutations with it
