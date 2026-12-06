@@ -323,11 +323,8 @@ export function createPages(host: PagesHost) {
       page.sent = stamp(result.data, sent);
       page.failed = undefined;
     }
-    const more = page.more;
-    if (more) page.more = undefined;
     settle(feed);
     site(feed)?.update();
-    more?.resolve();
   };
 
   /**
@@ -354,7 +351,27 @@ export function createPages(host: PagesHost) {
     } finally {
       feed.settling = false;
     }
+    deliver(feed);
     checkRefresh(feed);
+  };
+
+  /**
+   * Settles the `loadMore()` calls whose page can be shown now: it is part of the
+   * consistent list. A page that arrived while the pages before it are being refetched
+   * waits for them; one that failed, or that waits behind a page that failed (which only
+   * `loadMore()` or `refetch(feed)` asks for again), is done.
+   */
+  const deliver = (feed: Feed) => {
+    if (!feed.pages.some((page) => page.more)) return;
+    const shown = consistent(feed, feed.callbacks)?.values.length ?? 0;
+    let blocked = false;
+    feed.pages.forEach((page, index) => {
+      blocked ||= !!page.failed;
+      const more = page.more;
+      if (!more || (!blocked && index >= shown)) return;
+      page.more = undefined;
+      more.resolve();
+    });
   };
 
   const step = (feed: Feed) => {
@@ -560,7 +577,9 @@ export function createPages(host: PagesHost) {
     const feed = site.feed;
     if (!feed) return Promise.resolve();
     if (feed.refresh) return feed.refresh.promise;
-    const refresh: Refresh = { ...deferred(), stamp: clock, policy, error: undefined };
+    // A tick of its own: data already in, even when no result advanced the clock since (a
+    // feed whose subscriptions have not opened yet), is from before it.
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined };
     feed.refresh = refresh;
     feed.error = NO_ERROR;
     for (const page of feed.pages) page.failed = undefined;

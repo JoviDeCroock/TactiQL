@@ -722,9 +722,10 @@ export function scenarios(view: View, bindings: Bindings): void {
     const refreshed = refetch(seen.feed);
     await until(() => expect(server.requests).toHaveLength(1));
     const more = seen.feed!.loadMore();
-    await more;
+    // The page loadMore asked for answers first; it is shown only against the refetched pages.
+    await until(() => expect(server.responses).toBe(2 + 1));
     server.todos.unshift({ id: 't0', text: 't0' });
-    await refreshed;
+    await Promise.all([refreshed, more]);
     await until(() => expect(seen.feed!.loading).toBe(false));
     await sleep(50);
     expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
@@ -739,6 +740,43 @@ export function scenarios(view: View, bindings: Bindings): void {
     await expect(refetch(seen.query)).rejects.toMatchObject({ name: 'CombinedError' });
     await sleep(50);
     expect(view.text()).toBe('t1,t2');
+  });
+
+  for (const [name, Component, key, first, third] of [['offset', List, 'offset', 0, 4], ['cursor', Feed, 'after', null, 't4']] as const) {
+    it(`loadMore during a refetch resolves once its page is shown (${name} feed)`, async () => {
+      const server = createServer();
+      start(server, h(Component, null));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      server.requests.length = 0;
+      server.delay = (_number, vars) => (vars[key] === first ? 150 : 5);
+      const refreshed = refetch(seen.feed);
+      await until(() => expect(server.requests.some(({ variables }) => variables[key] === first)).toBe(true));
+      let shown: string | undefined;
+      const more = seen.feed!.loadMore().then(() => void (shown = view.text()));
+      await until(() => expect(server.requests.some(({ variables }) => variables[key] === third)).toBe(true));
+      await sleep(40);
+      // The third page answered, but the refetched pages before it are not in yet.
+      expect(shown).toBeUndefined();
+      expect(seen.feed!.loading).toBe(true);
+      await Promise.all([more, refreshed]);
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4,t5,t6 +'));
+      expect(seen.feed!.loading).toBe(false);
+    });
+  }
+
+  it('loadMore during a refetch that fails resolves with the list as it was', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.delay = (_number, vars) => (vars.offset === 0 ? 60 : 5);
+    server.failIf = (vars) => vars.offset === 0;
+    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    const more = seen.feed!.loadMore();
+    expect(await refreshed).toBe('rejected');
+    await more;
+    expect(view.text()).toBe('t1,t2 +');
   });
 
   it('treats a partially failed later page as a failed loadMore', async () => {
