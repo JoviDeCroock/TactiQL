@@ -139,10 +139,10 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 Lists refresh because every type an operation can return goes into urql's `additionalTypenames`:
 after a mutation that returns a `Todo`, every query that can return a `Todo` refetches. With
 Graphcache, read the fields that change from the result (`const { status } = await
-mutation.toggleTodo({ id })`) so they are selected. `optimistic` shows `status` at once wherever
-the todo is; the server's answer replaces it, an error undoes it. Write the id and the fields
-that change: not `{ ...todo, status }` (NOGQL1070), not without `id` (NOGQL1071), not to add
-or remove items (lists refresh when the mutation returns, NOGQL1074); do not mirror it in `useState`.
+mutation.toggleTodo({ id })`) so they are selected. `optimistic` shows `status` at once; the
+server's answer replaces it, an error undoes it. Write the id and the fields that change, in the
+call: not `{ ...todo, status }` nor options (a variable, a spread) that may hold one (NOGQL1070),
+not without `id` (NOGQL1071), not to add or remove items (NOGQL1074); no mirror in `useState`.
 
 **5. A Refresh button.**
 

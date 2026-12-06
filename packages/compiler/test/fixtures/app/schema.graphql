@@ -33,6 +33,7 @@ type Todo implements Node {
   done: Boolean!
   author: User
   comments(first: Int): [Comment!]!
+  tags: [String!]!
 }
 
 type User implements Node {

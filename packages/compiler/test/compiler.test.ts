@@ -1148,6 +1148,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
       }
+
+      mutation optimistic_tag_updateTodoMutation($id: ID!) {
+        updateTodo(input: {id: $id}) {
+          __typename
+          id
+          tags
+        }
+      }
       "
     `);
     const { code } = compiler.transform(file('executors/optimistic.tsx'))!;
@@ -1156,6 +1164,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       [
         ""optimistic":{"keys":{"Todo":["id"]}}}",
         ""optimistic":{"keys":{"Todo":["id"]},"fields":{"author":{"keys":{"User":["id"]}}}}}",
+        ""optimistic":{"keys":{"Todo":["id"]}}}",
         ""optimistic":{"keys":{"Todo":["id"]}}}",
         ""optimistic":{"keys":{"Todo":["id"]}}}",
       ]
@@ -1174,9 +1183,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "12:54 NOGQL1072: "TodoEdge" is not a type pin() can be; it can be Comment, Todo, User.",
           "13:64 NOGQL1073: "comments" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
           "14:52 NOGQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns.",
-          "15:78 NOGQL1074: "todos" is a list of Todo: adding to it, removing from it or reordering it cannot be shown optimistically. Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) as the optimistic value of a mutation that returns it.",
+          "15:78 NOGQL1074: "todos" is a list of Todo: adding to it, removing from it or reordering it cannot be shown optimistically. Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)",
           "16:43 NOGQL1075: clearCompleted() returns Int!, not an object, so there is nothing an optimistic value could change. Leave it out, or return the changed object from the mutation.",
           "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
+          "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that value's fields to select them.",
+          "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler selects the fields of the optimistic value it reads in the call. Spread only options without one (a type without an optimistic property, like { context }), and write the optimistic value in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "20:78 NOGQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler selects the fields of the optimistic value it reads in the call. Spread only options without one (a type without an optimistic property, like { context }), and write the optimistic value in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "21:46 NOGQL1070: Write the options of updateTodo() with plain names, { optimistic: { id: todo.id, done: true } }: "[key]" may be "optimistic", and the compiler has to see the optimistic value to select its fields.",
+          "22:46 NOGQL1070: Write the options of updateTodo() with plain names, { optimistic: { id: todo.id, done: true } }: "[name]" may be "optimistic", and the compiler has to see the optimistic value to select its fields.",
         ]
       `);
   });
@@ -2821,7 +2835,7 @@ describe('schema module', () => {
     `);
   });
 
-  it('types optimistic values per mutation: key fields required, the rest optional, no lists or arguments', () => {
+  it('types optimistic values per mutation: key fields required, the rest optional, scalar lists but no lists of objects or arguments', () => {
     const code = generateSchemaModule(
       SchemaModel.fromSDL(`
         type Query { hello: String }

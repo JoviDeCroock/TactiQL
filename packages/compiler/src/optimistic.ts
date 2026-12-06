@@ -5,10 +5,13 @@
  * runtime gets, per object in the literal, how to find that object in query data
  * (its typename and key fields), so it never looks at the schema.
  *
- * Only syntax and the schema are involved: no checker requests.
+ * The literal is read from syntax and the schema. The checker is asked only about the
+ * options around it: whether a spread, a variable or a computed name there may carry
+ * an `optimistic` the compiler cannot read (one round trip for their types, one for
+ * their properties).
  */
 import { getNamedType, getNullableType, isCompositeType, isListType, type GraphQLField } from 'graphql';
-import type { Ast } from './backend.ts';
+import type { Ast, Sync } from './backend.ts';
 import { codes } from './diagnostics.ts';
 import { createSelectionSet, type OptimisticShape, type SelectionSet } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
@@ -19,6 +22,12 @@ export interface OptimisticHost {
   readonly schema: SchemaModel;
   /** The fields that identify an object of a type. */
   keyFieldsOf(type: string): readonly string[];
+  readonly sync: typeof Sync;
+  readonly checker: Sync.Checker;
+  /** Runs checker requests (their `.gen` forms) in one round trip. */
+  batch<T>(requests: readonly Generator<unknown, T, any>[]): T[];
+  /** The types of nodes, asked in one round trip. */
+  typesOf(nodes: readonly Ast.Node[]): Sync.Type[];
   skipOuter(node: Ast.Node): Ast.Node;
   nameOfProperty(name: Ast.Node | undefined): string | undefined;
   text(node: Ast.Node): string;
@@ -34,26 +43,115 @@ export function identityFields(schema: SchemaModel, keyFields: readonly string[]
 }
 
 /**
- * The `optimistic` property of a mutation call's options, when the options are an
- * object literal; reports an `optimistic` the compiler cannot read.
+ * The `optimistic` property of a mutation call's options. The options have to be an
+ * object literal the compiler reads completely, as far as `optimistic` goes: a variable,
+ * a spread or a computed name whose type may carry one is reported (it could hide the
+ * value, or replace the one the compiler read and selected fields for). Ones whose
+ * type cannot have it, like `{ context }`, are fine.
  */
-export function optimisticValue(host: OptimisticHost, options: Ast.Node | undefined): Ast.Node | undefined {
+export function optimisticValue(host: OptimisticHost, options: Ast.Node | undefined, where: string): Ast.Node | undefined {
   const k = host.kind;
   if (!options) return undefined;
   const node = host.skipOuter(options);
-  if (node.kind !== k.ObjectLiteralExpression) return undefined;
-  for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-    if (property.kind === k.ShorthandPropertyAssignment && host.nameOfProperty((property as Ast.ShorthandPropertyAssignment).name) === 'optimistic') {
-      host.report(codes.optimisticLiteral, property,
-        'Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, ' +
-        'not as a variable: the compiler selects every field written in it, so it has to see them.');
-      return undefined;
+  if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined') return undefined;
+  if (node.kind !== k.ObjectLiteralExpression) {
+    if (mayHave(host, [node], 'optimistic')[0]) {
+      host.report(codes.optimisticLiteral, options,
+        `Write the options of ${where} as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, ` +
+        `not "${host.text(options)}": its type allows an optimistic value, and the compiler has to see that value's fields ` +
+        'to select them.');
     }
-    if (property.kind === k.PropertyAssignment && host.nameOfProperty((property as Ast.PropertyAssignment).name) === 'optimistic') {
-      return (property as Ast.PropertyAssignment).initializer;
-    }
+    return undefined;
   }
-  return undefined;
+  let value: Ast.Node | undefined;
+  let ok = true;
+  const spreads: Ast.SpreadAssignment[] = [];
+  const computed: Ast.ComputedPropertyName[] = [];
+  for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+    if (property.kind === k.SpreadAssignment) {
+      spreads.push(property as Ast.SpreadAssignment);
+      continue;
+    }
+    const nameNode = (property as Ast.PropertyAssignment).name as Ast.Node | undefined;
+    const name = host.nameOfProperty(nameNode);
+    if (name === undefined) {
+      if (nameNode?.kind === k.ComputedPropertyName) computed.push(nameNode as Ast.ComputedPropertyName);
+      continue;
+    }
+    if (name !== 'optimistic') continue;
+    if (property.kind === k.PropertyAssignment) {
+      // The last one wins, as in JavaScript.
+      value = (property as Ast.PropertyAssignment).initializer;
+      continue;
+    }
+    ok = false;
+    host.report(codes.optimisticLiteral, property,
+      property.kind === k.ShorthandPropertyAssignment
+        ? 'Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, ' +
+            'not as a variable: the compiler selects every field written in it, so it has to see them.'
+        : 'Write the optimistic value as a property with an object literal, { optimistic: { id: todo.id, done: !todo.done } }: ' +
+            'the compiler selects every field written in it, so it has to see them.');
+  }
+  const carrying = mayHave(host, spreads.map((spread) => host.skipOuter(spread.expression)), 'optimistic');
+  spreads.forEach((spread, index) => {
+    if (!carrying[index]) return;
+    ok = false;
+    host.report(codes.optimisticLiteral, spread,
+      `"${host.text(spread.expression)}" may hold an optimistic value, which would ${value ? 'replace the one written here' : 'be hidden'} ` +
+      `when the options of ${where} are spread: the compiler selects the fields of the optimistic value it reads in the call. ` +
+      'Spread only options without one (a type without an optimistic property, like { context }), and write the optimistic ' +
+      'value in the call: { ...rest, optimistic: { id: todo.id, done: true } }.');
+  });
+  const named = mayName(host, computed.map((name) => host.skipOuter(name.expression)), 'optimistic');
+  computed.forEach((name, index) => {
+    if (!named[index]) return;
+    ok = false;
+    host.report(codes.optimisticLiteral, name,
+      `Write the options of ${where} with plain names, { optimistic: { id: todo.id, done: true } }: "${host.text(name)}" may be ` +
+      '"optimistic", and the compiler has to see the optimistic value to select its fields.');
+  });
+  return ok ? value : undefined;
+}
+
+/** The members of a type, unions taken apart, without `null` and `undefined`. */
+function members(host: OptimisticHost, type: Sync.Type): Sync.Type[] {
+  const { TypeFlags } = host.sync;
+  const all = type.flags & TypeFlags.Union ? [...(type as Sync.UnionOrIntersectionType).getTypes()] : [type];
+  return all.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void | TypeFlags.Never)));
+}
+
+/** Types the checker cannot tell the properties or values of. */
+const looseFlags = (host: OptimisticHost) => {
+  const { TypeFlags } = host.sync;
+  return TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.IndexedAccess | TypeFlags.Conditional |
+    TypeFlags.NonPrimitive | TypeFlags.Substitution;
+};
+
+/** Per node: whether its value may have a property `name` (declared, or by an index signature), by its type. */
+function mayHave(host: OptimisticHost, nodes: readonly Ast.Node[], name: string): boolean[] {
+  if (!nodes.length) return [];
+  const { TypeFlags } = host.sync;
+  const loose = looseFlags(host);
+  const objects = TypeFlags.Object | TypeFlags.Intersection;
+  const perNode = host.typesOf(nodes).map((type) => members(host, type));
+  const asked = perNode.flatMap((list) => list.filter((member) => !(member.flags & loose) && member.flags & objects));
+  const answers = host.batch<unknown>([
+    ...asked.map((member) => host.checker.getPropertyOfType.gen(member, name)),
+    ...asked.map((member) => host.checker.getIndexInfosOfType.gen(member)),
+  ]);
+  const known = new Map(asked.map((member, index) =>
+    [member, !!answers[index] || (answers[asked.length + index] as readonly unknown[]).length > 0]));
+  return perNode.map((list) => list.some((member) => !!(member.flags & loose) || !!known.get(member)));
+}
+
+/** Per node: whether its value may be the string `name`, by its type. */
+function mayName(host: OptimisticHost, nodes: readonly Ast.Node[], name: string): boolean[] {
+  if (!nodes.length) return [];
+  const { TypeFlags } = host.sync;
+  const loose = looseFlags(host);
+  return host.typesOf(nodes).map((type) => members(host, type).some((member) =>
+    member.flags & TypeFlags.StringLiteral ? (member as Sync.StringLiteralType).value === name
+      : !!(member.flags & (loose | TypeFlags.String | TypeFlags.TemplateLiteral | TypeFlags.StringMapping))));
 }
 
 /**
@@ -187,7 +285,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       host.report(codes.optimisticList, entry.property,
         `"${name}" is a list of ${named.name}: adding to it, removing from it or reordering it cannot be shown optimistically. ` +
         'Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) ' +
-        'as the optimistic value of a mutation that returns it.');
+        'as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)');
       continue;
     }
     for (const { owner } of definitions) {

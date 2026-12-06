@@ -554,19 +554,30 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   and page that has that object shows it at once; only components whose data changes
   re-render. Nested objects work the same way, each with its own `id`.
 - Every field written in it is selected, so the server's answer replaces each one. When
-  the mutation fails, the value is taken back and the call rejects. When it succeeds,
-  the server's values stay on screen until the queries show them too: a refetch that
-  answers with data from before the mutation does not flash the old value back, and a
-  refetch urql drops while another request for the same query is in flight is asked
-  for again.
+  the mutation fails, the value is taken back and the call rejects (with urql's document
+  cache, the queries that show its types refresh, as after any mutation: a failed one
+  may still have changed something). When it succeeds, the server's values stay on
+  screen until each query has data from after the mutation, or data that agrees with it
+  and no older request still on its way: a refetch that answers with data from before
+  the mutation does not flash the old value back, and a query that has nothing newer
+  coming is asked for once more.
 - Mutations that overlap stack: the later one wins a field, and each is taken back or
-  confirmed on its own.
+  confirmed on its own. A later one that succeeded keeps covering an earlier one still
+  running; when that one settles, what stays is the server's value from a request
+  after it.
+- In a `startPages()` feed it changes what the pages show, not which pages are loaded:
+  the second callback reads the server's data.
 - Write it as an object literal in the call, with the fields one by one: the compiler
-  has to see them. The generated module types it per mutation (key fields required,
-  the rest optional), so most mistakes are type errors first; NOGQL1070 to NOGQL1075
-  explain the rest. An interface or union result needs `__typename: 'Todo'`.
-- It changes objects that are on screen; it cannot add to or remove from a list, and
-  fields with arguments cannot be set. Lists refresh when the mutation returns.
+  has to see them. The options around it are read the same way: options in a variable,
+  spread or under a computed name are an error when their type allows `optimistic`
+  (spreading `{ context }` is fine). The generated module types it per mutation (key
+  fields required, the rest optional), so most mistakes are type errors first;
+  NOGQL1070 to NOGQL1075 explain the rest. An interface or union result needs
+  `__typename: 'Todo'`.
+- It changes objects that are on screen; it cannot add to or remove from a list of
+  objects, and fields with arguments cannot be set. Lists refresh when the mutation
+  returns. A list of scalars (`tags: ['urgent']`) is a value like any other and is
+  replaced whole.
 - Nothing to install: no exchange, any urql cache (Graphcache's own `optimistic` config
   keeps working). Without a running optimistic mutation, queries hand out urql's data
   as it is. In development, a value that matched nothing on screen logs a warning,
@@ -937,11 +948,11 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1064 | The page function reads nothing from its query | Return what the page reads: `query.todos({ limit: 10, offset })` |
 | NOGQL1065 | The page parameter holds schema data | Make it a cursor, an offset or an id |
 | NOGQL1066 | `refetch()` is not given what `startQuery()` or `startPages()` returned | Refetch where the query starts; pass an `onRefresh` callback to children |
-| NOGQL1070 | The optimistic value is not an object literal the compiler can read | Write `{ optimistic: { id: todo.id, done: !todo.done } }` in the call, without spreads |
+| NOGQL1070 | The optimistic value is not an object literal the compiler can read | Write `{ optimistic: { id: todo.id, done: !todo.done } }` in the call, without spreads; spread or pass in a variable only options whose type has no `optimistic` |
 | NOGQL1071 | An object in the optimistic value has no key fields | Write its `id`; leave out objects that are being created |
 | NOGQL1072 | The optimistic value does not say which type its object is | Write `__typename: 'Todo'` for an interface or union |
 | NOGQL1073 | A field with arguments is in the optimistic value | Leave it out; it updates when the mutation returns |
-| NOGQL1074 | The optimistic value adds to, removes from or replaces a list | Leave it out; lists refresh when the mutation returns |
+| NOGQL1074 | The optimistic value writes a list of objects | Leave it out; lists refresh when the mutation returns (a list of scalars can be written) |
 | NOGQL1075 | The optimistic value names a field the result does not have | Write fields of the object the mutation returns |
 | NOGQL1085 | A field is read on schema data that cannot have it | Check `__typename` on a value that can be several types; read the field where the schema has it |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |

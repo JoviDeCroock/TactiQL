@@ -119,8 +119,9 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   };
 
   // The optimistic value of a mutation is typed per type its result can reach, so a
-  // missing id, a field that is not there or a list is a type error before the
-  // compiler says so. Types without key fields cannot be found on screen: left out.
+  // missing id, a field that is not there or a list of objects is a type error before
+  // the compiler says so. A list of scalars is a plain value, replaced whole: typed as
+  // the field is. Types without key fields cannot be found on screen: left out.
   const optimistic = new Map<string, string | undefined>();
   const optimisticType = (name: string): string | undefined => {
     if (optimistic.has(name)) return optimistic.get(name);
