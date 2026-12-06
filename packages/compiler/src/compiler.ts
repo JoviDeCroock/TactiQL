@@ -77,6 +77,12 @@ export interface TransformOptions {
    * are the same either way. The Vite plugin turns it on in `serve`.
    */
   verify?: boolean;
+  /**
+   * Leave the document text out of the compiled module (only the id ships). Defaults to
+   * `persisted.stripDocuments === true`; build tools decide `'production'` (see
+   * `stripsDocuments` in `build.ts`).
+   */
+  stripDocuments?: boolean;
 }
 
 export interface CheckResult {
@@ -727,7 +733,7 @@ export class Compiler implements AnalysisHost {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }
 
-    const strip = this.config.persisted?.stripDocuments ?? false;
+    const strip = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
     const verify = !!options.verify;
     let declarations = '';
     const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));
