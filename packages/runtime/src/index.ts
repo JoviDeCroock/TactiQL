@@ -13,6 +13,8 @@ export interface OperationArtifact {
   document?: string;
 }
 
+export { setRuntimeGuard } from './guard.ts';
+
 const documents = new WeakMap<OperationArtifact, DocumentInput>();
 
 /**

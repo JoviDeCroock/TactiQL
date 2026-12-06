@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import nogql from '@nogql/vite-plugin';
@@ -16,20 +16,28 @@ interface Request {
   variables?: Record<string, unknown>;
 }
 
+type Mode = 'development' | 'production';
+
 interface Built {
   outDir: string;
   manifest: Record<string, string>;
+  mode: Mode;
 }
 
-/** Builds the example for Node through the Vite plugin: the server entry and the interaction script. */
-async function buildApp(name: string, stripDocuments: boolean): Promise<Built> {
+/**
+ * Builds the example for Node through the Vite plugin: the server entry and the
+ * interaction script. In development the runtime guard is on: reading a field that is
+ * not in a response throws.
+ */
+async function buildApp(name: string, stripDocuments: boolean, mode: Mode): Promise<Built> {
   const outDir = join(outRoot, name);
   const manifestFile = join(outRoot, `${name}.json`);
   // Build and run in the same mode; vitest would otherwise leave NODE_ENV as "test".
   const previous = process.env.NODE_ENV;
-  process.env.NODE_ENV = 'production';
+  process.env.NODE_ENV = mode;
   await build({
     root,
+    mode,
     configFile: false,
     logLevel: 'silent',
     plugins: [
@@ -47,7 +55,7 @@ async function buildApp(name: string, stripDocuments: boolean): Promise<Built> {
   }).finally(() => {
     process.env.NODE_ENV = previous;
   });
-  return { outDir, manifest: JSON.parse(readFileSync(manifestFile, 'utf8')) };
+  return { outDir, manifest: JSON.parse(readFileSync(manifestFile, 'utf8')), mode };
 }
 
 /** happy-dom's window as the global one, for code that runs in a browser. */
@@ -71,7 +79,7 @@ function run<T>(built: Built, entry: string, call: string, dom = false): { resul
   `;
   const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: root,
-    env: { ...process.env, NODE_ENV: 'production' },
+    env: { ...process.env, NODE_ENV: built.mode },
     encoding: 'utf8',
   });
   return JSON.parse(stdout);
@@ -87,8 +95,12 @@ describe('example app, compiled by the vite plugin', () => {
   let persisted: Built;
 
   it('renders with data fetched through the compiled queries', async () => {
-    documents = await buildApp('documents', false);
+    documents = await buildApp('documents', false, 'development');
     const { result: html, requests } = run<string>(documents, 'entry-server', 'render');
+    // A development build, run with NODE_ENV=development: the runtime guard is on, and
+    // every read of the app is in the response.
+    const chunks = readdirSync(join(documents.outDir, 'assets')).map((file) => readFileSync(join(documents.outDir, 'assets', file), 'utf8'));
+    expect(chunks.some((chunk) => chunk.includes('was read from the data of'))).toBe(true);
 
     // Root fields, and a variable hoisted from props.
     expect(html).toContain('Signed in as <!-- -->Ada');
@@ -140,7 +152,7 @@ describe('example app, compiled by the vite plugin', () => {
   });
 
   it('sends only ids when documents are stripped', async () => {
-    persisted = await buildApp('persisted', true);
+    persisted = await buildApp('persisted', true, 'production');
     const { result: html, requests } = run<string>(persisted, 'entry-server', 'render');
 
     expect(html).toContain('Write the compiler');

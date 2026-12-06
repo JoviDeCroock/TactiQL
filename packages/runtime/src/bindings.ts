@@ -14,6 +14,7 @@ import {
   type OperationArtifact,
   type SubscriptionOptions,
 } from './index.ts';
+import { guardData } from './guard.ts';
 
 /**
  * The hooks a view library's urql binding provides. `urql` (React) and `@urql/preact`
@@ -120,7 +121,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       reducer &&
         ((previous: Folded | null | undefined, data: Record<string, unknown>): Folded => ({
           key,
-          value: reducer(previous?.key === key ? previous.value : undefined, data[field]),
+          value: reducer(previous?.key === key ? previous.value : undefined, guardData(data, artifact)[field]),
         })),
     );
 
@@ -134,7 +135,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (result.error) throw result.error;
     if (result.data == null) return undefined;
     if (reducer) return folded!.key === key ? folded!.value : undefined;
-    return (result.data as Record<string, unknown>)[field];
+    return guardData(result.data as Record<string, unknown>, artifact)[field];
   };
   const subscriptionExecutor = guardUncompiled(subscribe, 'startSubscription');
 
@@ -143,7 +144,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (!artifact) notCompiled();
       const [result] = hooks.useQuery({ query: toDocument(artifact), variables, context: SUSPENSE });
       if (result.error && !result.data) throw result.error;
-      return result.data;
+      return guardData(result.data, artifact);
     },
 
     startMutation() {
@@ -157,7 +158,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             .toPromise()
             .then((result) => {
               if (result.error) throw result.error;
-              return (result.data as Record<string, unknown>)[field];
+              return guardData(result.data as Record<string, unknown>, artifact)[field];
             });
         };
         executor = guardUncompiled(mutate, 'startMutation');
