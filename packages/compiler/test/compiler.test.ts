@@ -786,6 +786,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(wrapped!.message).toContain(
       'The same object gets comments(first: 1) through argBindingErrors_One_todo (argBindingErrors.tsx:50:30) and comments(first: 2) through argBindingErrors_Two_todo',
     );
+    expect(wrapped!.help).toMatchInlineSnapshot(`
+      "Read comments with the same arguments on both paths:
+        comments(first: 1) through argBindingErrors_One_todo, at argBindingErrors.tsx:50:30
+        comments(first: 2) through argBindingErrors_Two_todo, at argBindingErrors.tsx:50:51
+      Or move one of them to a component that starts its own query."
+    `);
     // Guards: the native document widens them wherever they meet, so it stays valid.
     const wrappers = operation('argBindings.tsx', 'argBindings_GuardWrappersQuery', 'native');
     expect(wrappers.persistedDocument.match(/\.\.\.argBindings_Flag_todo\(on: true\)/g)).toHaveLength(2);

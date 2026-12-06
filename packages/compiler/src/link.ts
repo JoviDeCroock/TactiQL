@@ -73,6 +73,8 @@ export interface LinkProblem {
   at?: { file: string; start: number; end: number } | undefined;
   /** Other places that explain it, such as the first of two conflicting spreads. */
   related?: { file: string; start: number; end: number; message: string }[] | undefined;
+  /** How to fix it here, in the terms of the code involved; the registry's recipes otherwise. */
+  help?: string | undefined;
 }
 
 export interface LinkResult {
@@ -577,9 +579,35 @@ class OperationLink {
     }
   }
 
-  private problem(code: string, message: string, at?: LinkProblem['at'], related?: LinkProblem['related']): void {
+  private problem(code: string, message: string, at?: LinkProblem['at'], related?: LinkProblem['related'], help?: string): void {
     const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
-    if (!this.problems.has(id)) this.problems.set(id, related ? { code, message, at, related } : { code, message, at });
+    if (this.problems.has(id)) return;
+    const problem: LinkProblem = { code, message, at };
+    if (related) problem.related = related;
+    if (help) problem.help = help;
+    this.problems.set(id, problem);
+  }
+
+  /**
+   * A value bound to an argument as the source writes it, for help: an operation
+   * variable is the expression it is computed from where the query starts.
+   */
+  private sourceOf(value: ArgValue | undefined): string {
+    if (!value) return '(not passed)';
+    if (value.kind !== 'variable') return printValue(value);
+    const expr = this.variables.find((each) => each.name === value.name)?.expr;
+    if (expr === undefined) return `$${value.name}`;
+    return expr.length > 60 ? `${expr.slice(0, 59)}…` : expr;
+  }
+
+  /** `$size is props.big ? 64 : 24`, for each operation variable some arguments use. */
+  private variablesOf(args: readonly Argument[]): string[] {
+    const used = new Set<string>();
+    for (const arg of args) collectVariables(arg.value, used);
+    return [...used].flatMap((name) => {
+      const source = this.sourceOf(variable(name));
+      return source === `$${name}` ? [] : [`$${name} is ${source}`];
+    });
   }
 
   private resolve(spread: SpreadNode, stack: readonly string[], root: RootIR): FragmentIR | undefined {
@@ -747,28 +775,39 @@ class OperationLink {
 
   /** Spreads of one fragment in one selection set must agree on its value arguments. */
   private checkConflict(
-    seen: Map<string, { values: string; spread: SpreadNode }>,
+    seen: Map<string, { values: string; spread: SpreadNode; env: Env }>,
     spread: SpreadNode,
     child: FragmentIR,
     env: Env,
     root: RootIR,
   ): void {
-    const values = this.linker
-      .argumentsOf(child)
-      .filter((arg) => arg.use === 'value')
-      .map((arg) => `${propOf(arg)}: ${printed(env.get(arg.name)) || '(not passed)'}`)
-      .join(', ');
+    const valueArgs = this.linker.argumentsOf(child).filter((arg) => arg.use === 'value');
+    const values = valueArgs.map((arg) => `${propOf(arg)}: ${printed(env.get(arg.name)) || '(not passed)'}`).join(', ');
     const first = seen.get(child.name);
     if (!first) {
-      seen.set(child.name, { values, spread });
+      seen.set(child.name, { values, spread, env });
       return;
     }
     if (first.values === values) return;
+    // The help names only the props that differ, as the source passes them.
+    const differing = valueArgs.filter((arg) => printed(first.env.get(arg.name)) !== printed(env.get(arg.name)));
+    const props = [...new Set(differing.map(propOf))].map((prop) => `"${prop}"`).join(', ');
+    const [here, there] = [this.host.position(root.file, first.spread.start), this.host.position(root.file, spread.start)];
+    const width = Math.max(here.length, there.length);
+    const passedAt = (position: string, bound: Env) =>
+      `  ${position.padEnd(width)}  ` + differing.map((arg) => `${propOf(arg)}: ${this.sourceOf(bound.get(arg.name))}`).join(', ');
+    const help = [
+      `Pass ${child.name} the same ${props} in both places:`,
+      passedAt(here, first.env),
+      passedAt(there, env),
+      'Or render one of them from a component that starts its own query.',
+    ].join('\n');
     this.problem(codes.argumentConflict,
       `${child.name} is spread into the same selection at ${this.host.position(root.file, first.spread.start)} with ${first.values}, ` +
       `and here with ${values}. Both would read the same fields with different arguments. Pass the same values, or move one of them to its own query.`,
       { file: root.file, start: spread.start, end: spread.end },
-      [{ file: root.file, start: first.spread.start, end: first.spread.end, message: `first spread of ${child.name}, with ${first.values}` }]);
+      [{ file: root.file, start: first.spread.start, end: first.spread.end, message: `first spread of ${child.name}, with ${first.values}` }],
+      help);
   }
 
   /**
@@ -783,7 +822,7 @@ class OperationLink {
     env: Env | undefined,
     stack: readonly string[],
     out = createSelectionSet(set.type),
-    seen = new Map<string, { values: string; spread: SpreadNode }>(),
+    seen = new Map<string, { values: string; spread: SpreadNode; env: Env }>(),
   ): SelectionSet {
     for (const [key, field] of set.fields) {
       const include = resolveInclude(field.include, env);
@@ -859,7 +898,8 @@ class OperationLink {
       this.problem(codes.argumentConflict,
         `${root.name} reads ${field.name}${printArguments(field.args)} where ${existing.name}${printArguments(existing.args)} is read under the ` +
         `same response key "${existing.key}": one would overwrite the other. Read one of them from its own query.`,
-        { file: root.file, start: root.start, end: root.end });
+        { file: root.file, start: root.start, end: root.end }, undefined,
+        `Read ${existing.name}${printArguments(existing.args)} or ${field.name}${printArguments(field.args)} in a component that starts its own query.`);
       return;
     }
     if (existing.include !== field.include) existing.include = undefined;
@@ -941,11 +981,22 @@ class OperationLink {
             : `by ${root.name} itself`;
         const field = `${first.field.name}${printedArgs(first)}`;
         const other = `${second.field.name}${printedArgs(second)}`;
+        const read = (reached: ReachedField, text: string) =>
+          `  ${text} ${reached.via ? `through ${origin(reached.via) ?? reached.via.name}, at ${this.host.position(root.file, reached.via.start)}` : `in ${root.name} itself`}`;
+        const where = this.variablesOf([...first.field.args, ...second.field.args]);
+        const help = [
+          `Read ${first.field.name} with the same arguments on both paths:`,
+          read(first, field),
+          read(second, other),
+          ...(where.length ? [`  where ${where.join(', ')}`] : []),
+          'Or move one of them to a component that starts its own query.',
+        ].join('\n');
         this.problem(codes.argumentConflict,
           `The same object gets ${field} ${describe(first)} and ${other} ${describe(second)}: one field cannot be read with ` +
           'two sets of arguments. Pass the same values, or move one of them to its own query.',
           second.via && { file: root.file, start: second.via.start, end: second.via.end },
-          first.via && [{ file: root.file, start: first.via.start, end: first.via.end, message: `the other read: ${field}` }]);
+          first.via && [{ file: root.file, start: first.via.start, end: first.via.end, message: `the other read: ${field}` }],
+          help);
         return;
       }
     }
