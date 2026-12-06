@@ -208,7 +208,8 @@ export interface ReturnStep {
  */
 export type Returned =
   | { readonly kind: 'slot'; readonly index: number; readonly path: readonly string[]; readonly steps: readonly ReturnStep[] }
-  | { readonly kind: 'object'; readonly members: ReadonlyMap<string, readonly Returned[]> }
+  /** An object literal, or a list of them (`todos.map((todo) => ({ todo }))`) read like the pages of a feed. */
+  | { readonly kind: 'object'; readonly members: ReadonlyMap<string, readonly Returned[]>; readonly list?: true | undefined }
   /**
    * Data of the function's own operation (a query, a mutation, a subscription): each
    * caller reads it through a consumer fragment.
@@ -439,6 +440,8 @@ const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties',
 const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
 /** Array methods that change the array they are called on. */
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
+/** Array methods whose result is elements of the list they are called on, or a list of them. */
+const ELEMENT_KEEPERS = new Set(['filter', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse', 'find', 'findLast', 'at']);
 /** Array methods that call the function they are passed right away, with the elements. */
 const ARRAY_CALLBACKS = new Set([
   'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted',
@@ -6815,6 +6818,11 @@ export class ModuleAnalysis {
       return { targets: EMPTY.targets, why: this.acrossRenders(`"${hook}"`) + pages };
     }
 
+    // `todos.map((todo) => ({ todo, label: todo.text }))`: a list of the objects the callback
+    // makes, read like the pages of a feed (indexing and array callbacks keep their members).
+    const objects = receiver && this.listOfObjects(call, receiver);
+    if (objects) return objects;
+
     // A library function cannot make up schema data: what it returns can only be data
     // it was given, so the result reads from the same selections as its receiver and
     // arguments.
@@ -6826,6 +6834,30 @@ export class ModuleAnalysis {
     if (!targets.length) return EMPTY;
     // `useMemo(() => todo, [])`: the value may be the one an earlier render computed.
     return { targets: RENDER_HOOKS.has(this.hookName(callee) ?? '') ? lateTargets(targets) : targets };
+  }
+
+  /** Whether an expression is a list of objects the code makes (see `listOfObjects`), whose type says nothing of schema data. */
+  private madeList(node: Ast.Node): boolean {
+    return this.facts.isList(this.withoutNullish(this.typeAt(node))) && !!this.resolve(node).page;
+  }
+
+  /**
+   * A list of objects the code makes, from an array method of a list: `map` with a
+   * callback returning object literals, and what keeps the elements of such a list
+   * (`filter`, `slice`, `find`, ...). Undefined for anything else.
+   */
+  private listOfObjects(call: Ast.CallExpression, receiver: Ast.Node): Value | undefined {
+    const member = this.calleeMember(this.skipOuter(call.expression));
+    if (!member?.name || !this.mayBeList(receiver)) return undefined;
+    if (member.name === 'map') {
+      const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
+      if (!callback || !this.isFunctionLiteral(callback)) return undefined;
+      const made = this.union(this.returnsOf(callback as FnNode));
+      return made.members || made.lazy ? { ...made, page: true } : undefined;
+    }
+    if (!ELEMENT_KEEPERS.has(member.name)) return undefined;
+    const list = this.resolve(receiver);
+    return list.page ? list : undefined;
   }
 
   // ---------------------------------------------------------------------------
@@ -6894,7 +6926,7 @@ export class ModuleAnalysis {
       if (item.kind === 'object') {
         const members = new Map<string, readonly Returned[]>();
         for (const [member, nested] of item.members) members.set(member, this.withQueryTypes(fn, name, nested, [...path, member]));
-        return { kind: 'object', members };
+        return item.list ? { kind: 'object', members, list: true } : { kind: 'object', members };
       }
       if (item.kind !== 'query') return item;
       const own = this.ownReturns.get(keyOf(fn))?.get(path.join('.'));
@@ -6924,7 +6956,7 @@ export class ModuleAnalysis {
       // An object literal may hold functions it makes, which no type says carry data, and
       // a value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`).
       if (!carried && !this.typeHolds(this.typeAt(node)) && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
-        !(this.typeAt(node).flags & this.host.backend.sync.TypeFlags.TypeParameter)) continue;
+        !(this.typeAt(node).flags & this.host.backend.sync.TypeFlags.TypeParameter) && !this.madeList(node)) continue;
       this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
     }
     return out;
@@ -6990,11 +7022,12 @@ export class ModuleAnalysis {
       const computed: Returned[] = [];
       for (const { get } of value.computed ?? []) this.returned(fn, name, get(), false, node, [...path, COMPUTED], depth + 1, computed);
       if (computed.length) members.set(COMPUTED, [...(members.get(COMPUTED) ?? []), ...computed]);
-      out.push({ kind: 'object', members });
+      out.push(value.page ? { kind: 'object', members, list: true } : { kind: 'object', members });
       if (value.open) opaque(`"${name}" returns an object with properties the compiler cannot follow`);
     }
     // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
-    if (carried && !value.targets.length && !value.param && !value.feed) {
+    // A list of objects the code made (`todos.map((todo) => ({ todo }))`) is summarized by its members.
+    if (carried && !value.targets.length && !value.param && !value.feed && !value.page) {
       opaque(value.why ?? `"${name}" returns "${this.text(node)}", which cannot be traced`, value.lost ?? this.lossIn(node));
     }
   }
@@ -7051,7 +7084,7 @@ export class ModuleAnalysis {
           if (name === COMPUTED) computed = [{ get }];
           else lazy.set(name, get);
         }
-        return { targets: EMPTY.targets, lazy, computed };
+        return returned.list ? { targets: EMPTY.targets, lazy, computed, page: true } : { targets: EMPTY.targets, lazy, computed };
       }
       case 'slot': {
         const arg = call.arguments[returned.index];

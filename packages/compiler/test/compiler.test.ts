@@ -2737,6 +2737,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(module.aliased.variables({})[0]).toEqual({ limit: 10, include: false });
     });
 
+    it('puts reads of tuple slots and conditional roots under their own root, and follows objects a definition makes around its data', () => {
+      const { diagnostics } = compiler.transform(file('definitions/returned.ts'))!;
+      expect(diagnostics).toEqual([]);
+      const documents = ['returned_pairQuery', 'returned_eitherQuery', 'returned_rowsQuery'].map((name) => operation(name).document.replace(/\s+/g, ' ').trim());
+      expect(documents).toMatchInlineSnapshot(`
+        [
+          "query returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { text } } viewer { __typename ... on User { name } } }",
+          "query returned_eitherQuery($_nogql_param: Boolean!, $not__nogql_param: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $_nogql_param) { __typename ... on Todo { text } } viewer @include(if: $not__nogql_param) { __typename ... on User { name } } }",
+          "query returned_rowsQuery { todos_63f06fd0: todos(limit: 3) { __typename author { __typename name } text } }",
+        ]
+      `);
+    });
+
     it('runs definitions, ad-hoc queries, mutations and subscriptions on connect(client)', () => {
       const { code, diagnostics, operations } = compiler.transform(file('definitions/script.ts'))!;
       expect(diagnostics).toEqual([]);
@@ -3009,6 +3022,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
+      'returned_eitherQuery',
+      'returned_pairQuery',
+      'returned_rowsQuery',
       'returns_AuthorNameQuery',
       'returns_DashboardQuery',
       'returns_RenderedQuery',
@@ -3054,7 +3070,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([147, 8, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([150, 8, 6]);
   });
 });
 
