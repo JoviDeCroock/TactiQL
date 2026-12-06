@@ -5,3 +5,4 @@ declare function useContext<T>(context: { readonly value: T }): T;
 declare function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
 declare function createContext<T>(value: T): { readonly value: T };
 declare function useStore<T>(store: { get(): T }): { value: T };
+declare function useCallback<T>(fn: T, deps: readonly unknown[]): T;

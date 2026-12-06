@@ -1656,16 +1656,253 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "22:23 NOGQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, so it may call this function with such data from anywhere. For a callback, declare only the fields it reads (Pick<Todo, 'id' | 'text'>, naming the fields this function uses: those are selected where "forEachTodo" calls it) or pass the id. For a render prop, make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead.",
-          "26:22 NOGQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
-          "46:14 NOGQL1001: Cannot tell where "picked" comes from: the code of "props.pick" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "46:41 NOGQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "12:54 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "props.render" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
-          "25:36 NOGQL1018: Cannot tell which query the data in "todo" comes from: "Rows" declares "todo" as Todo, so it may call this function with such data from anywhere. For a callback, declare only the fields it reads (Pick<Todo, 'id' | 'text'>, naming the fields this function uses: those are selected where "Rows" calls it) or pass the id. For a render prop, make "Rows" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead.",
-          "35:36 NOGQL1018: Nothing passed to "withBorder" alongside "TodoItem" carries the Todo data it reads, so the compiler cannot tell which query to add its fields to. Render "TodoItem" where the data is passed to it (<TodoItem todo={...} />) instead of wrapping it, or pass the data to the same call.",
-          "45:29 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "props.pick" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "17:23 NOGQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "forEachTodo" calls it), or make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
+          "20:22 NOGQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
+          "40:14 NOGQL1001: Cannot tell where "made" comes from: the code of "props.make" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "40:38 NOGQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "17:15 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "forEachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "29:36 NOGQL1018: Nothing passed to "withBorder" alongside "TodoItem" carries the Todo data it reads, so the compiler cannot tell which query to add its fields to. Render "TodoItem" where the data is passed to it (<TodoItem todo={...} />) instead of wrapping it, or pass the data to the same call.",
         ]
       `);
+  });
+
+  it('adds what a callback reads to the data the component it is passed to calls it with', () => {
+    expect(documents('callbacks/List.tsx')).toMatchInlineSnapshot(`
+      "query ListQuery {
+        todos_40b2a072: todos(limit: 10) {
+          __typename
+          id
+          ...Row_todo
+        }
+      }
+
+      fragment Row_todo on Todo {
+        __typename
+        done
+        id
+        text
+      }
+      "
+    `);
+    const [list] = compiler.transform(file('callbacks/List.tsx'))!.operations;
+    // Merged into the selection, not spread: the callback's fragment is bookkeeping.
+    expect(list!.fragments).toContainEqual({ name: 'List_onSelect_t', file: file('callbacks/List.tsx'), merged: true });
+    expect(list!.dependencies).toEqual([file('callbacks/Row.tsx')]);
+  });
+
+  it('merges what every caller passing a callback reads into the query of the component that calls it', () => {
+    expect(documents('callbacks/Picker.tsx')).toMatchInlineSnapshot(`
+      "query PickerQuery {
+        todos_c05b16f7: todos(limit: 5) {
+          __typename
+          author {
+            __typename
+            name
+          }
+          done
+          id
+          text
+        }
+      }
+      "
+    `);
+    expect(compiler.transform(file('callbacks/pickers.tsx'))!.diagnostics).toEqual([]);
+    // Editing a caller's callback changes the query of the module that calls it.
+    expect(compiler.dependentsOf(file('callbacks/pickers.tsx'))).toEqual([file('callbacks/Picker.tsx')]);
+    expect(compiler.transform(file('callbacks/Picker.tsx'))!.dependencies).toEqual([file('callbacks/pickers.tsx')]);
+  });
+
+  it('follows render props, callbacks handed to list methods and callbacks passed on through components', () => {
+    expect(documents('callbacks/renderProps.tsx')).toMatchInlineSnapshot(`
+      "query renderProps_RenderPropsQuery {
+        todos_63f06fd0: todos(limit: 3) {
+          __typename
+          ...renderProps_Each_todos
+          ...renderProps_Items_todos
+        }
+      }
+
+      fragment TodoItem_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment TodoItem_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...TodoItem_Author_user
+        }
+        done
+        text
+      }
+
+      fragment renderProps_Each_todos on Todo {
+        __typename
+        done
+        ...TodoItem_todo
+      }
+
+      fragment renderProps_Items_todos on Todo {
+        __typename
+        text
+      }
+      "
+    `);
+    expect(documents('callbacks/chain.tsx')).toMatchInlineSnapshot(`
+      "query chain_ChainQuery {
+        todos_75e19de9: todos(limit: 2) {
+          __typename
+          ...chain_Outer_todos
+        }
+      }
+
+      fragment chain_Leaf_todo on Todo {
+        __typename
+        id
+        text
+      }
+
+      fragment chain_Middle_todos on Todo {
+        __typename
+        id
+        ...chain_Leaf_todo
+      }
+
+      fragment chain_Outer_todos on Todo {
+        __typename
+        ...chain_Middle_todos
+      }
+      "
+    `);
+  });
+
+  it('binds functions passed by name, through useCallback, conditionally and optionally, and reads what callbacks return', () => {
+    expect(documents('callbacks/kinds.tsx')).toMatchInlineSnapshot(`
+      "query kinds_KindsQuery {
+        todos_d834d857: todos(limit: 4) {
+          __typename
+          id
+          ...kinds_Chooser_todos
+          ...kinds_OptionalRow_todo
+        }
+      }
+
+      fragment kinds_Chooser_todos on Todo {
+        __typename
+        done
+        text
+      }
+
+      fragment kinds_OptionalRow_todo on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        comments_cfae54d3: comments(first: 1) {
+          __typename
+        }
+        done
+        id
+      }
+
+      mutation kinds_AddButton_addTodoMutation {
+        addTodo(text: "new") {
+          __typename
+          ...kinds_announce_todo
+        }
+      }
+
+      fragment kinds_announce_todo on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        done
+      }
+      "
+    `);
+  });
+
+  it('binds callbacks through library wrappers, and leaves structurally typed and generic callbacks as they were', () => {
+    expect(documents('callbacks/wrapped.tsx')).toMatchInlineSnapshot(`
+      "query wrapped_WrappedQuery {
+        todos_bdede9dc: todos(limit: 7) {
+          __typename
+          author {
+            __typename
+            name
+          }
+          id
+          ...wrapped_MemoRow_todo
+          ...wrapped_PickRow_todo
+        }
+      }
+
+      fragment wrapped_MemoRow_todo on Todo {
+        __typename
+        id
+        text
+      }
+
+      fragment wrapped_PickRow_todo on Todo {
+        __typename
+        done
+        id
+        text
+      }
+      "
+    `);
+  });
+
+  it('compiles a component whose callback nobody in the project passes, selecting only what it reads', () => {
+    const result = compiler.transform(file('callbacks/Unbound.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(compiler.analyze(file('callbacks/Unbound.tsx'))!.fragments.get('Unbound_todo')!.set.fields.has('text')).toBe(true);
+  });
+
+  it('reports callbacks the compiler cannot connect to where they are called', () => {
+    const { diagnostics } = compiler.transform(file('callbacks/callbackErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "19:14 NOGQL1056: "pick" returns what the function passed for it returns, and the one at callbackErrors.tsx:34:37 returns data it does not get through its parameters, so the fields read from the result here cannot be added to its query. Return data from what "pick" is called with, or read the fields in that function.",
+          "27:20 NOGQL1018: Cannot tell which query the data in "todo" comes from: "eachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "eachTodo" calls it), or make "eachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
+          "14:13 NOGQL1018: "subscribe" may call "onSelect" with data from anywhere: nothing passed to it alongside carries the data, and its code is out of sight or does not say which data it passes. Call "onSelect" here with the data, or pass it to a function of this project that does.",
+          "15:41 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "ref.current" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "27:12 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "eachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "30:35 NOGQL1055: Cannot see which function "props.handlers[props.kind]" is: "ERow" calls what is passed as "onSelect" with schema data, and what that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.",
+          "31:36 NOGQL1055: "Alias" calls what is passed as "onSelect" with schema data, but the compiler cannot connect this call of "Alias" to its code (it is called through a variable or a wrapper written in this project), so what this function reads would not be fetched. Call or render "Alias" by its name.",
+          "32:29 NOGQL1055: Cannot see which function "handlers" passes as "onSelect": "ERow" calls it with schema data, and what that function reads has to be added to the query. Pass "onSelect" explicitly after the spread.",
+        ]
+      `);
+  });
+
+  it('leaves a document and its id unchanged when a new caller\'s callback reads fields already selected', () => {
+    const later = file('callbacks/laterPicker.tsx');
+    const original = readFileSync(later, 'utf8');
+    const picker = () => compiler.transform(file('callbacks/Picker.tsx'))!.operations[0]!;
+    const before = picker();
+    expect(compiler.dependentsOf(later)).toEqual([]);
+    try {
+      compiler.update({
+        overlay: { [later]: "import { Picker } from './Picker';\nexport function Later() {\n  return <Picker onPick={(todo) => todo.done} />;\n}\n" },
+      });
+      expect(compiler.dependentsOf(later)).toEqual([file('callbacks/Picker.tsx')]);
+      const same = picker();
+      expect(same.fragments.map((fragment) => fragment.name)).toContain('laterPicker_Later_onPick_todo');
+      expect(same.document).toBe(before.document);
+      expect(same.id).toBe(before.id);
+      compiler.update({
+        overlay: { [later]: "import { Picker } from './Picker';\nexport function Later() {\n  return <Picker onPick={(todo) => todo.comments({ first: 1 })} />;\n}\n" },
+      });
+      expect(picker().document).toContain('comments_cfae54d3: comments(first: 1)');
+    } finally {
+      compiler.update({ overlay: { [later]: original } });
+    }
+    expect(picker().document).toBe(before.document);
   });
 
   it('adds what callers read of a hook\'s own query data to that query, through consumer fragments', () => {
@@ -1827,6 +2064,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'ArgList_ArgRowsQuery',
       'ArgList_ArgSpreadQuery',
       'ArgList_ArgTwiceQuery',
+      'ListQuery',
+      'PickerQuery',
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
@@ -1859,17 +2098,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'bindingErrors_UnfollowedQuery',
       'bindings_ReboundQuery',
       'byId_ByIdQuery',
+      'callbackErrors_CallbackErrorsQuery',
+      'chain_ChainQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
       'directive_viewerNameQuery',
       'errors_lateVariableQuery',
       'executorErrors_addAndCount_addTodoMutation',
+      'kinds_AddButton_addTodoMutation',
+      'kinds_KindsQuery',
       'mutations_clear_clearCompletedMutation',
       'mutations_onSubmit_addTodoMutation',
       'mutations_rename_updateTodoMutation',
       'mutations_save_addTodoMutation',
       'nestedQuery',
       'nestedQuery2',
+      'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
       'returns_AuthorNameQuery',
@@ -1905,9 +2149,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'useTodos_useDashboardQuery',
       'useTodos_useViewerQuery',
       'variables_filteredQuery',
+      'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([75, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([82, 6, 4]);
   });
 });
 

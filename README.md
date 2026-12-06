@@ -553,6 +553,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
 | NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
 | NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
+| NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name |
+| NOGQL1056 | A callback returns data it does not get through its parameters | Return data from the parameters; read the fields in the callback instead |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | A compiler bug: `nogql print` the operation and report it |

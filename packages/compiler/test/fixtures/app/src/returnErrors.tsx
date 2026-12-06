@@ -3,15 +3,10 @@ import { TodoItem } from './TodoItem';
 
 declare function log(value: unknown): void;
 
-// A callee that may call the callback with any todo.
-function forEachTodo(todos: readonly Todo[], visit: (todo: Todo) => void): void {
-  todos.forEach(visit);
-}
+// A callee whose code is out of sight may call the callback with any todo.
+declare function forEachTodo(todos: readonly Todo[], visit: (todo: Todo) => void): void;
 
-function Rows(props: { todos: readonly Todo[]; render: (todo: Todo) => JSX.Element }) {
-  return <ul>{props.todos.map((todo) => props.render(todo))}</ul>;
-}
-
+// Generic in the callback's data, but nothing passed alongside it carries any.
 function Lone<T>(props: { render: (item: T) => JSX.Element }) {
   return <div />;
 }
@@ -22,7 +17,6 @@ export function NotGeneric() {
   forEachTodo(todos, (todo) => log(todo.text));
   return (
     <div>
-      <Rows todos={todos} render={(todo) => <TodoItem todo={todo} />} />
       <Lone render={(todo: Todo) => <i>{todo.done}</i>} />
     </div>
   );
@@ -39,9 +33,9 @@ function limited(todo: Todo, first: number) {
   return todo.comments({ first });
 }
 
-export function OutOfSight(props: { pick: (todos: readonly Todo[]) => Todo | undefined; first: number }) {
+export function OutOfSight(props: { make: () => Todo; first: number }) {
   const q = startQuery();
   const todos = q.todos({});
-  const picked = props.pick(todos);
-  return <b>{picked?.text} {todos[0] && limited(todos[0], props.first)[0]?.body}</b>;
+  const made = props.make();
+  return <b>{made.text} {todos[0] && limited(todos[0], props.first)[0]?.body}</b>;
 }

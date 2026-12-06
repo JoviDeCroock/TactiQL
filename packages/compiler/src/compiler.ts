@@ -2,7 +2,17 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import MagicString, { type SourceMap } from 'magic-string';
-import { ModuleAnalysis, type AnalysisHost, type Consumer, type Entry, type FnNode, type ParameterWrite, type Returned } from './analyze.ts';
+import {
+  MAX_CALLBACK_HOPS,
+  ModuleAnalysis,
+  type AnalysisHost,
+  type Binders,
+  type Consumer,
+  type Entry,
+  type FnNode,
+  type ParameterWrite,
+  type Returned,
+} from './analyze.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
@@ -107,6 +117,8 @@ export class Compiler implements AnalysisHost {
   private links = new Map<OperationIR, LinkedOperation>();
   private linker!: Linker;
   private overlay = new Map<string, string>();
+  private binders = new Map<string, Binders>();
+  private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
 
   private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
     this.config = config;
@@ -143,6 +155,8 @@ export class Compiler implements AnalysisHost {
     this.facts = new TypeFacts(this.backend, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
+    this.binders.clear();
+    this.callSites.clear();
     this.keyFields.clear();
     this.linker = new Linker({
       schema: this.schema.schema,
@@ -269,6 +283,86 @@ export class Compiler implements AnalysisHost {
     // Spreads print in the order they are added: keep it independent of the language service.
     found.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start));
     return found.map(({ file, base }) => ({ file, base }));
+  }
+
+  position(node: Ast.Node): string {
+    const file = node.getSourceFile().fileName;
+    const at = this.analysisOf(file)?.diagnostic('error', '', node.getStart(node.getSourceFile()), node.end, '');
+    return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
+  }
+
+  /**
+   * Where a function is called or rendered in the project, found through its declaration:
+   * the function itself, or the const it is assigned to, also when wrapped in a library
+   * call (`const Row = memo(function Row() { ... })`).
+   */
+  private callSitesOf(fn: FnNode): readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[] {
+    const k = this.backend.ast.SyntaxKind;
+    const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
+    const cached = this.callSites.get(key);
+    if (cached) return cached;
+    let declaration: Ast.Node | undefined = fn;
+    if (fn.kind === k.ArrowFunction || fn.kind === k.FunctionExpression) {
+      let node = fn.parent;
+      while (
+        node &&
+        (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression ||
+          node.kind === k.CallExpression)
+      ) {
+        node = node.parent;
+      }
+      declaration = node && node.kind === k.VariableDeclaration ? node : undefined;
+    }
+    const sites: (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[] = [];
+    for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
+      const call = usage.call?.resolve();
+      if (call && (call.kind === k.CallExpression || call.kind === k.NewExpression)) {
+        sites.push(call as Ast.CallExpression);
+        continue;
+      }
+      // JSX: the reference is the tag name.
+      const name = usage.name.resolve();
+      const element = name?.parent;
+      if (element && (element.kind === k.JsxSelfClosingElement || element.kind === k.JsxOpeningElement) &&
+          (element as Ast.JsxSelfClosingElement).tagName.pos === name.pos && (element as Ast.JsxSelfClosingElement).tagName.end === name.end) {
+        sites.push(element as Ast.JsxSelfClosingElement);
+      }
+    }
+    this.callSites.set(key, sites);
+    return sites;
+  }
+
+  bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
+    const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${index}:${path.join('.')}`;
+    const cached = this.binders.get(key);
+    if (cached) return cached;
+    const found = new Map<string, FnNode>();
+    const seen = new Set<string>();
+    let overflow = false;
+    // Callbacks passed on (`<Row onSelect={onSelect} />`) lead to the callers of the component passing them.
+    const visit = (callee: FnNode, at: number, into: readonly string[], hops: number) => {
+      const id = `${callee.getSourceFile().fileName}:${callee.pos}:${at}:${into.join('.')}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      if (hops > MAX_CALLBACK_HOPS) {
+        overflow = true;
+        return;
+      }
+      for (const site of this.callSitesOf(callee)) {
+        const passed = this.analysisOf(site.getSourceFile().fileName)?.callbacksPassed(site, at, into);
+        for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
+        for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
+      }
+    };
+    visit(fn, index, path, 0);
+    // Spreads print in the order they are added: keep it independent of the language service.
+    const fns = [...found.values()].sort((a, b) => {
+      const [fa, fb] = [a.getSourceFile().fileName, b.getSourceFile().fileName];
+      return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
+    });
+    const binders: Binders = { fns, overflow };
+    this.binders.set(key, binders);
+    return binders;
   }
 
   /**
