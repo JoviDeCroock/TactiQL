@@ -231,11 +231,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos_c05b16f7: todos(limit: 5) {
           __typename
           id
-          ...ArgItem_todo_9f32d70f
+          ...ArgItem_todo_05442731
         }
       }
 
-      fragment ArgItem_todo_9f32d70f on Todo {
+      fragment ArgItem_todo_05442731 on Todo {
         __typename
         author @include(if: $detailed) {
           __typename
@@ -253,11 +253,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           __typename
           done
           id
-          ...ArgItem_todo_f430039d
+          ...ArgItem_todo_4da97800
         }
       }
 
-      fragment ArgItem_todo_f430039d on Todo {
+      fragment ArgItem_todo_4da97800 on Todo {
         __typename
         author {
           __typename
@@ -275,20 +275,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos_40b2a072: todos(limit: 10) {
           __typename
           id
-          ...ArgBoth_todo_15a5d70e
-          ...ArgProps_todo_9112f5af
-          ...ArgSection_todos_eba8e7c0
+          ...ArgBoth_todo_9d26a7f7
+          ...ArgProps_todo_2daeff7d
+          ...ArgSection_todos_07cb16a6
         }
       }
 
-      fragment ArgBoth_todo_15a5d70e on Todo {
+      fragment ArgBoth_todo_9d26a7f7 on Todo {
         __typename
         comments_4b8075e8: comments(first: $count) @include(if: $has_count) {
           __typename
         }
       }
 
-      fragment ArgItem_todo_fa116dcf on Todo {
+      fragment ArgItem_todo_fe6d1ceb on Todo {
         __typename
         author @include(if: $expanded) {
           __typename
@@ -302,7 +302,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      fragment ArgProps_todo_9112f5af on Todo {
+      fragment ArgProps_todo_2daeff7d on Todo {
         __typename
         author @include(if: $expanded) {
           __typename
@@ -310,20 +310,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         }
       }
 
-      fragment ArgSection_todos_eba8e7c0 on Todo {
+      fragment ArgSection_todos_07cb16a6 on Todo {
         __typename
         id
-        ...ArgItem_todo_fa116dcf
+        ...ArgItem_todo_fe6d1ceb
       }
 
       query ArgList_ArgSpreadQuery {
         todo_58c353e4: todo(id: "1") {
           __typename
-          ...ArgItem_todo_4f502827
+          ...ArgItem_todo_2de8a4f2
         }
       }
 
-      fragment ArgItem_todo_4f502827 on Todo {
+      fragment ArgItem_todo_2de8a4f2 on Todo {
         __typename
         author {
           __typename
@@ -340,13 +340,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       query ArgList_ArgTwiceQuery {
         todo_6eb47651: todo(id: "2") {
           __typename
-          ...ArgItem_todo_281f2f17
-          ...ArgItem_todo_f430039d
+          ...ArgItem_todo_4da97800
+          ...ArgItem_todo_be83eb14
         }
       }
 
-      fragment ArgItem_todo_281f2f17 on Todo {
+      fragment ArgItem_todo_4da97800 on Todo {
         __typename
+        author {
+          __typename
+          name
+        }
         comments_6f3bf6b4: comments(first: 3) {
           __typename
           body
@@ -355,12 +359,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      fragment ArgItem_todo_f430039d on Todo {
+      fragment ArgItem_todo_be83eb14 on Todo {
         __typename
-        author {
-          __typename
-          name
-        }
         comments_6f3bf6b4: comments(first: 3) {
           __typename
           body
@@ -387,18 +387,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todo_8d3818bc: todo(id: "3") {
           __typename
           ...ArgEdge_Flipped_todo
-          ...ArgEdge_Pair_todo_2ef7cf02
-          ...ArgEdge_Whole_todo_7742b8c9
+          ...ArgEdge_Pair_todo_5bd6b78c
+          ...ArgEdge_Whole_todo_c514e8e0
         }
       }
 
-      fragment ArgEdge_Flag_todo_965de1fe on Todo {
-        __typename
-      }
-
-      fragment ArgEdge_Flag_todo_f8569208 on Todo {
+      fragment ArgEdge_Flag_todo_6f66eab7 on Todo {
         __typename
         done @include(if: $expanded)
+      }
+
+      fragment ArgEdge_Flag_todo_f4fd6c1e on Todo {
+        __typename
       }
 
       fragment ArgEdge_Flipped_todo on Todo {
@@ -406,13 +406,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      fragment ArgEdge_Pair_todo_2ef7cf02 on Todo {
+      fragment ArgEdge_Pair_todo_5bd6b78c on Todo {
         __typename
-        ...ArgEdge_Flag_todo_965de1fe
-        ...ArgEdge_Flag_todo_f8569208
+        ...ArgEdge_Flag_todo_6f66eab7
+        ...ArgEdge_Flag_todo_f4fd6c1e
       }
 
-      fragment ArgEdge_Whole_todo_7742b8c9 on Todo {
+      fragment ArgEdge_Whole_todo_c514e8e0 on Todo {
         __typename
         id
       }
@@ -620,6 +620,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       compiler.transform(file('argBindings.tsx'), source);
       native.transform(file('argBindings.tsx'), source);
     }
+  });
+
+  it('names specializations apart when their hashes clash', () => {
+    // Both hashes start with 344429be: the names take one more character each.
+    const { document } = operation('argBindings.tsx', 'argBindings_HashClashQuery');
+    expect(document).toContain('todo(id: "1") {\n    __typename\n    ...argBindings_Page_todo_344429bef\n');
+    expect(document).toContain('todo(id: "2") {\n    __typename\n    ...argBindings_Page_todo_344429bea\n');
+    expect(document).toContain('fragment argBindings_Page_todo_344429bef on Todo {\n  __typename\n  comments_193cb8ad: comments(first: 39145)');
+    expect(document).toContain('fragment argBindings_Page_todo_344429bea on Todo {\n  __typename\n  comments_193cb8ad: comments(first: 61908)');
   });
 
   it('picks up edited files', () => {
@@ -835,6 +844,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
       'argBindings_DottedKeysQuery',
+      'argBindings_HashClashQuery',
       'argBindings_ReadOrderQuery',
       'argErrors_ConflictQuery',
       'argErrors_MissingSizeQuery',
@@ -861,7 +871,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([25, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([26, 5, 4]);
     for (const operation of operations) expect(manifest[operation.id]).toBe(operation.document);
   });
 });

@@ -71,7 +71,7 @@ type Env = ReadonlyMap<string, ArgValue | undefined>;
 const TRUE: ArgValue = { kind: 'constant', text: 'true' };
 const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 const variable = (name: string): ArgValue => ({ kind: 'variable', name });
-const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
+const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
 const graphqlName = (text: string): string => {
   const name = text.replace(/[^A-Za-z0-9_]/g, '_');
   return /^[0-9]/.test(name) ? `_${name}` : name;
@@ -90,6 +90,15 @@ const bySite = (set: SelectionSet): SpreadNode[] =>
 /** Map key a linked spread prints under; sorting by it sorts by the printed line. */
 const spreadKey = (spread: SpreadNode): string =>
   spread.name + (spread.include === undefined ? '' : ` @include(if: $${spread.include})`);
+
+/** A fragment specialized for one set of argument values, and the spreads that use it. */
+interface Specialization {
+  readonly child: FragmentIR;
+  /** Every argument value, in a form no two different sets of values share. */
+  readonly signature: string;
+  readonly fragment: FragmentIR;
+  readonly uses: { set: SelectionSet; node: SpreadNode }[];
+}
 
 /** Follows a slot's property path into what was passed for an enclosing value. */
 function dig(value: PassedValue, path: readonly string[]): PassedValue | undefined {
@@ -274,6 +283,7 @@ class OperationLink {
   private readonly problems = new Map<string, LinkProblem>();
   private readonly fragments = new Map<string, FragmentIR>();
   private readonly inlineFragments = new Map<string, FragmentIR>();
+  private readonly specializations = new Map<string, Specialization>();
   private readonly nativeFragments = new Map<string, FragmentIR>();
   private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
 
@@ -288,6 +298,7 @@ class OperationLink {
   run(): LinkResult {
     const operation = this.operation;
     const inlineSet = this.inline(operation.set, operation, undefined, []);
+    this.nameSpecializations();
     const nativeSet = this.mode === 'native' ? this.native(operation.set, operation, []) : undefined;
 
     // Folding constant guards can leave a variable unused, which GraphQL rejects.
@@ -524,17 +535,64 @@ class OperationLink {
 
       const include = resolveInclude(spread.include, env);
       if (include === false) continue;
-      const signature = args.map((arg) => `${arg.name}=${printed(childEnv.get(arg.name))}`).join(',');
-      const name = args.length ? `${child.name}_${shortHash(signature)}` : child.name;
-      if (!this.inlineFragments.has(name)) {
-        const specialized: FragmentIR = { ...child, name, arguments: [], set: createSelectionSet(child.on) };
-        this.inlineFragments.set(name, specialized);
-        specialized.set = this.inline(child.set, child, childEnv, [...stack, child.name]);
+      // Spreads get their final names once every specialization is known; until then
+      // they carry an id that cannot clash with a fragment name.
+      const signature = JSON.stringify(args.map((arg) => [arg.name, printed(childEnv.get(arg.name))]));
+      const id = `${child.name} ${signature}`;
+      let specialization = this.specializations.get(id);
+      if (!specialization) {
+        const fragment: FragmentIR = { ...child, arguments: [], set: createSelectionSet(child.on) };
+        specialization = { child, signature, fragment, uses: [] };
+        this.specializations.set(id, specialization);
+        fragment.set = this.inline(child.set, child, childEnv, [...stack, child.name]);
       }
-      const node: SpreadNode = { ...spread, name, include, bindings: undefined };
+      const node: SpreadNode = { ...spread, name: id, include, bindings: undefined };
+      specialization.uses.push({ set: out, node });
       out.spreads.set(spreadKey(node), node);
     }
     return out;
+  }
+
+  /**
+   * Names each specialization after its fragment and a hash of its argument values.
+   * The hash is cut to 8 characters, longer where that is needed to tell two
+   * specializations apart, so names never depend on the order fragments were linked in.
+   */
+  private nameSpecializations(): void {
+    const all = [...this.specializations.values()].map((specialization) => ({ specialization, hash: hash(specialization.signature) }));
+    all.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0));
+    const taken = new Set([...this.fragments.keys()]);
+    const named = new Map<Specialization, string>();
+    for (const { specialization, hash: full } of all) {
+      const { child } = specialization;
+      if (!this.linker.argumentsOf(child).length) {
+        named.set(specialization, child.name);
+        continue;
+      }
+      const siblings = all.filter((other) => other.specialization.child === child && other.specialization !== specialization);
+      let length = 8;
+      const clashes = (name: string) =>
+        taken.has(name) || siblings.some((other) => other.hash.slice(0, length) === full.slice(0, length));
+      while (length < full.length && clashes(`${child.name}_${full.slice(0, length)}`)) length++;
+      const name = `${child.name}_${full.slice(0, length)}`;
+      taken.add(name);
+      named.set(specialization, name);
+    }
+
+    const sets = new Set<SelectionSet>();
+    for (const [specialization, name] of named) {
+      specialization.fragment.name = name;
+      this.inlineFragments.set(name, specialization.fragment);
+      for (const { set, node } of specialization.uses) {
+        node.name = name;
+        sets.add(set);
+      }
+    }
+    for (const set of sets) {
+      const spreads = [...set.spreads.values()];
+      set.spreads.clear();
+      for (const node of spreads) set.spreads.set(spreadKey(node), node);
+    }
   }
 
   /**

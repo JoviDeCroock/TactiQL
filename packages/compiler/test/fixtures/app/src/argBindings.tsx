@@ -19,3 +19,15 @@ export function ReadOrder() {
   const todo = startQuery().todo({ id: '1' });
   return todo && <Ordered todo={todo} a b />;
 }
+
+function Page({ todo, n }: { todo: Todo; n?: number }) {
+  return todo.comments({ first: n }).length;
+}
+
+// The argument values of these two specializations hash alike in their first 8 characters.
+export function HashClash() {
+  const query = startQuery();
+  const one = query.todo({ id: '1' });
+  const two = query.todo({ id: '2' });
+  return [one && <Page todo={one} n={39145} />, two && <Page todo={two} n={61908} />];
+}
