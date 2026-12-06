@@ -199,6 +199,26 @@ describe('nogql CLI', () => {
     expect(nogql('why', 'src/soundness/lossErrors.ts:11').stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
   });
 
+  it('why: an argument expression says which variable of which operation it is, and what computes it', () => {
+    const { json } = nogql('why', 'src/variables.ts:29:58', '--json');
+    expect(json.arguments).toEqual([{
+      text: 'props.done ?? false',
+      line: 29,
+      column: 53,
+      root: { kind: 'operation', name: 'variables_namedQuery' },
+      argument: 'filter.done',
+      variable: { name: 'filter_done', type: 'Boolean', expr: 'props.done ?? false' },
+    }]);
+    // On a line, every argument of each read; constants are folded into the document.
+    expect(nogql('why', 'src/variables.ts:29').stdout).toContain(
+      '29:27 PAGE + 1 (argument offset): a constant, written into the document of operation variables_namedQuery as 6',
+    );
+    expect(nogql('why', 'src/variables.ts:32', '--brief').stdout).toBe(
+      '32:11  query.search  read  variables_namedQuery data.search_1a8b33e9\n' +
+        '32:26  `${PREFIX}-${props.size}`  argument  variables_namedQuery $text = `${PREFIX}-${props.size}`\n',
+    );
+  });
+
   it('why: a line without reads lists its calls and what each does with schema data', () => {
     const { json } = nogql('why', 'src/soundness/lossErrors.ts:10', '--json');
     expect(json.reads).toEqual([]);

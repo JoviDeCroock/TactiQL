@@ -216,13 +216,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       for (const key of Object.keys(o)) o[key] = typeof o[key] === 'boolean' ? !o[key] : (o[key] as number) + 1;
     };
     await expect(run('verify.ts', 'OutOfSight', { n: 1 }, touch)).rejects.toThrow(
-      'nogql: "todos" is read from the data of verify_OutOfSightQuery with limit = 2, but verify_OutOfSightQuery was started with $limit = 1 for it',
+      'nogql: "todos" is read from the data of verify_OutOfSightQuery with limit = 2, but verify_OutOfSightQuery was started with $n = 1 for it',
     );
     let reads = 0;
     await expect(run('verify.ts', 'Getter', { get n() { return ++reads; } })).rejects.toThrow(stale);
     await expect(run('verify.ts', 'Nested', { done: false }, touch)).rejects.toThrow('with filter.done = true, but verify_NestedQuery was started with $done = false');
     await expect(run('verify.ts', 'AfterMutation', { n: 1 }, touch)).rejects.toThrow(
-      'with first = 2, but the mutation verify_AfterMutation_addTodoMutation was sent with $first = 1 for it',
+      'with first = 2, but the mutation verify_AfterMutation_addTodoMutation was sent with $n = 1 for it',
     );
     // Inside a fragment, against the value the operation binds its argument to.
     await expect(run('verify.ts', 'FragmentArgument', { n: 1 }, touch)).rejects.toThrow(
@@ -297,7 +297,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
     const peeked = await run('signals.ts', 'Peeked', signal(2), signal(true));
     expect(peeked.value).toEqual([['todo 1', 'todo 2'], 'user 0']);
-    expect(peeked.sent).toEqual([{ operation: 'signals_PeekedQuery', variables: { limit: 2, value: true } }]);
+    expect(peeked.sent).toEqual([{ operation: 'signals_PeekedQuery', variables: { limit: 2, show: true } }]);
     expect((await run('signals.ts', 'Peeked', signal(1), signal(false))).value).toEqual([['todo 1'], null]);
     const effect = await run('signals.ts', 'Effect', signal(1));
     expect(effect.value).toEqual([1, 1]);
@@ -324,7 +324,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // A read inside another read's computed key or callback keeps its check.
     expect((await run('verifyExact.ts', 'NestedKey', { n: 1, m: 2 }, () => {}, [])).value).toBe(1);
     await expect(run('verifyExact.ts', 'NestedKey', { n: 1, m: 2 }, (o: { n: number }) => void o.n++, [])).rejects.toThrow(
-      'with limit = 2, but verifyExact_NestedKeyQuery was started with $limit_2 = 1 for it',
+      'with limit = 2, but verifyExact_NestedKeyQuery was started with $n = 1 for it',
     );
     await expect(run('verifyExact.ts', 'NestedCallback', { n: 1 }, touch)).rejects.toThrow(stale);
     // An input object changed in place is compared with what was sent.
@@ -442,7 +442,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(errors('writeAxesErrors.ts')).toEqual(reads);
     const p = () => ({ n: 1 });
     for (const [fn, limit] of [['NewBefore', 2], ['AwaitedBefore', 2], ['AsyncBeforeAwait', 2], ['CallbackBefore', 2], ['CallbackOverridden', 1]] as const) {
-      expect([fn, (await run('writeAxes.ts', fn, p())).sent[0]!.variables]).toEqual([fn, { limit }]);
+      expect([fn, (await run('writeAxes.ts', fn, p())).sent[0]!.variables]).toEqual([fn, { n: limit }]);
     }
   });
 
@@ -479,8 +479,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
     // Changes before the query starts are done by then, through calls and other names too.
-    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_CalledBeforeQuery', variables: { limit: 2 } }]);
-    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'writes_DestructuredBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_CalledBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'writes_DestructuredBeforeQuery', variables: { n: 2 } }]);
     // A binding of the same name in an inner block is another object.
     expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
@@ -513,13 +513,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
     expect(diagnostics[1]!.message).toContain('`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) may change "p.n" after that');
     expect(diagnostics[11]!.message).toContain('`bumpLimits()` at line 103 (it runs `limits.n++` at counter.ts:13:3) may change "limits.n" after that');
-    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'writes_MethodBeforeQuery', variables: { limit: 2 } }]);
-    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'writes_ForEachBeforeQuery', variables: { limit: 2 } }]);
-    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_RestBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'writes_MethodBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'writes_ForEachBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_RestBeforeQuery', variables: { n: 2 } }]);
     expect((await run('writes.ts', 'OtherMember', { n: 3 })).value).toBe(3);
     // The guard widens: the field is fetched whatever the flag was when the query started.
     expect((await run('writes.ts', 'GuardByMethod')).value).toBe('todo 1');
-    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { limit: 1 } }]);
+    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { n: 1 } }]);
   });
 
   it('sees writes through every other name for an object, and only those', async () => {
@@ -533,7 +533,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(errors('aliasWriteErrors.ts')).toEqual(reads);
     // Writes that cannot change what the query read: they send the value the source reads.
     const p = () => ({ o: { n: 1 }, n: 1 });
-    const limit = async (name: string, ...args: unknown[]) => (await run('aliasWrites.ts', name, ...args)).sent[0]!.variables!.limit;
+    // One variable each, named after what it reads.
+    const limit = async (name: string, ...args: unknown[]) => Object.values((await run('aliasWrites.ts', name, ...args)).sent[0]!.variables!)[0];
     for (const name of ['AssignOther', 'ReflectOther', 'DefineOther', 'CopyOwn', 'CopyAssigned', 'CopyPassed', 'ReassignedInLoop']) {
       expect([name, await limit(name, p())]).toEqual([name, 1]);
     }
@@ -584,7 +585,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       ['MappedCopies', list(), [1, 6]],
     ] as const) {
       const { value: got, sent } = await run('fieldWrites.ts', name, arg);
-      expect([name, got, sent[0]!.variables]).toEqual([name, value, { limit: 1 }]);
+      expect([name, got, Object.values(sent[0]!.variables!)]).toEqual([name, value, [1]]);
     }
   });
 
@@ -798,8 +799,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const cursor = await run('pages.ts', 'CursorFeed', 2, true);
     expect(cursor.value).toEqual({ texts: ['todo 1', 'todo 2', 'todo 3'], viewer: 'user 0', authors: ['user 1', 'user 2', 'user 3'] });
     expect(cursor.sent).toEqual([
-      { operation: 'pages_CursorFeed_feedPagesQuery', variables: { first: 2, after: null, include: true } },
-      { operation: 'pages_CursorFeed_feedPagesQuery', variables: { first: 2, after: '2', include: false } },
+      { operation: 'pages_CursorFeed_feedPagesQuery', variables: { size: 2, after: null, include: true } },
+      { operation: 'pages_CursorFeed_feedPagesQuery', variables: { size: 2, after: '2', include: false } },
     ]);
     expect((await run('pages.ts', 'CursorFeed', 5, false)).value).toEqual({ texts: ['todo 1', 'todo 2', 'todo 3'], viewer: null, authors: ['user 1', 'user 2', 'user 3'] });
     const offsets = await run('pages.ts', 'OffsetFeed', true);

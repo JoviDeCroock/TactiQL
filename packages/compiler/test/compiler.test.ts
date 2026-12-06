@@ -162,11 +162,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('inlines constant arguments and hoists the rest into variables', () => {
     expect(documents('variables.ts')).toMatchInlineSnapshot(`
-      "query variables_filteredQuery($done: Boolean, $authorIds: [ID!], $size: Int!) {
+      "query variables_filteredQuery($done: Boolean, $authors: [ID!], $size: Int!) {
         todos {
           __typename
         }
-        todos_a02f0fe8: todos(filter: {done: $done, authorIds: $authorIds}, limit: 5, status: DONE) {
+        todos_957bc19d: todos(filter: {done: $done, authorIds: $authors}, limit: 5, status: DONE) {
           __typename
           comments_253c1bf9: comments(first: 3) {
             __typename
@@ -179,11 +179,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           avatar_8958ccf1: avatar(size: $size)
         }
       }
+
+      query variables_namedQuery($filter_done: Boolean, $status: Status, $text: String!) {
+        search_1a8b33e9: search(text: $text) {
+          __typename
+        }
+        search_dea0bae0: search(text: "%todo%") {
+          __typename
+        }
+        todos_be322052: todos(filter: {done: $filter_done}, offset: 6) {
+          __typename
+        }
+        todos_f326adb8: todos(limit: 9, status: $status) {
+          __typename
+        }
+        viewer {
+          __typename
+          avatar_76fffaa5: avatar(size: 16)
+        }
+      }
       "
     `);
     const { code } = compiler.transform(file('variables.ts'))!;
     expect(code).toContain(
-      'startQuery($nogql_variables_filteredQuery, { done: props.done, authorIds: props.authors, size: props.size })',
+      'startQuery($nogql_variables_filteredQuery, { done: props.done, authors: props.authors, size: props.size })',
     );
   });
 
@@ -1534,7 +1553,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
       export function Feed() {
         const subscription = startSubscription();
-        return subscription($nogql_nested_Feed_todoAddedSubscription, "todoAdded", { authorId: startQuery($nogql_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
+        return subscription($nogql_nested_Feed_todoAddedSubscription, "todoAdded", { id: startQuery($nogql_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
       }
       "
     `);
@@ -2362,14 +2381,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(result.diagnostics).toEqual([]);
     const variables = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`)]));
     expect(variables).toEqual({
-      signals_CursorQuery: ['$after = cursor.value'],
+      // Named after the signal.
+      signals_CursorQuery: ['$cursor = cursor.value'],
       signals_MoreCommentsQuery: ['$id = id', '$first = first.value'],
-      signals_ReceivedQuery: ['$id = id.value', '$id_2 = trimmed.value', '$id_3 = id.peek()'],
-      signals_DetailsQuery: ['$value = !!(details.value)'],
-      signals_ModuleQuery: ['$limit = limit.value', '$offset = doubled.peek()', '$value = !!(shown.value)'],
+      signals_ReceivedQuery: ['$id = id.value', '$trimmed = trimmed.value', '$id_2 = id.peek()'],
+      signals_DetailsQuery: ['$details = !!(details.value)'],
+      signals_ModuleQuery: ['$limit = limit.value', '$doubled = doubled.peek()', '$shown = !!(shown.value)'],
     });
     // A signal guard is decided as the query starts.
-    expect(result.operations.find((operation) => operation.name === 'signals_DetailsQuery')!.document).toContain('text @include(if: $value)');
+    expect(result.operations.find((operation) => operation.name === 'signals_DetailsQuery')!.document).toContain('text @include(if: $details)');
     // A write while rendering (directly, or in a function called then or handed to code
     // out of sight) is still stale, and only signals re-render: a plain `value` is not one.
     const { diagnostics } = compiler.transform(file('signals/signalErrors.tsx'))!;
@@ -2539,8 +2559,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         }
       }
 
-      query Feed_Board_openPagesQuery($first: Int!, $after: String, $include: Boolean!) {
-        todoPages_94b6ec02: todoPages(after: $after, first: $first, status: OPEN) {
+      query Feed_Board_openPagesQuery($size: Int!, $after: String, $include: Boolean!) {
+        todoPages_09cf8841: todoPages(after: $after, first: $size, status: OPEN) {
           __typename
           edges {
             __typename
@@ -2605,7 +2625,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(calls.join('\n')).toMatchInlineSnapshot(`
       "  const feed = startPages($nogql_Feed_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param, status: status }, $nogql_param], (query, after: string | null = null) => query.todoPages_4c2f651e,
         const feed = startPages($nogql_Feed_Offsets_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param }, $nogql_param], (query, offset = 0) => query.todos_dcffc55c,
-        const open = startPages($nogql_Feed_Board_openPagesQuery, ($nogql_param: string | null = null) => [{ first: size, after: $nogql_param, include: !!($nogql_param === null) }, $nogql_param], (query, after: string | null = null) => ({
+        const open = startPages($nogql_Feed_Board_openPagesQuery, ($nogql_param: string | null = null) => [{ size: size, after: $nogql_param, include: !!($nogql_param === null) }, $nogql_param], (query, after: string | null = null) => ({
         const done = startPages($nogql_Feed_Board_donePagesQuery, ($nogql_param: { after: string | null; first: number } = { after: null, first: size }) => { const { after: $nogql_p_after, first: $nogql_p_first } = $nogql_param; return [{ first: $nogql_p_first, after: $nogql_p_after }, $nogql_param]; }, (query, { after, first }: { after: string | null; first: number } = { after: null, first: size }) =>
         const feed = startPages($nogql_Feed_Discussed_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param, first: first }, $nogql_param], (query, offset = 0) => query.todos_92e396f8,"
     `);
@@ -2613,8 +2633,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('compiles a hook that returns a feed like one that returns its query data', () => {
     expect(documents('pages/useFeed.ts')).toMatchInlineSnapshot(`
-      "query useFeed_useTodoFeedPagesQuery($limit: Int, $offset: Int) {
-        todos_f83836c2: todos(limit: $limit, offset: $offset) {
+      "query useFeed_useTodoFeedPagesQuery($first: Int, $offset: Int) {
+        todos_7c929263: todos(limit: $first, offset: $offset) {
           __typename
           ...TodoItem_todo
         }
@@ -2840,11 +2860,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'useTodos_useDashboardQuery',
       'useTodos_useViewerQuery',
       'variables_filteredQuery',
+      'variables_namedQuery',
       'whyDestructured_DestructuredQuery',
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([120, 6, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([121, 6, 4]);
   });
 });
 

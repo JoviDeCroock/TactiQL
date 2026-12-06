@@ -8,7 +8,7 @@
  * selects nothing where it is written: the callers that pass schema data select what
  * the type names. `why` finds those call sites through the property's declaration.
  */
-import type { LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+import type { ArgumentSite, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { CheckResult, Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { FragmentIR, RootIR, SelectionSet } from './ir.ts';
@@ -18,9 +18,25 @@ import type { FragmentIR, RootIR, SelectionSet } from './ir.ts';
  * - `untraced`: a read of schema data the compiler could not follow back (an error).
  * - `structural`: a read of a plain object type that callers hand schema data to; it is
  *   selected at those call sites.
+ * - `argument`: an argument expression of a read, not a read itself; see `arguments`.
  * - `none`: no read of schema data at the position.
  */
-export type WhyKind = 'none' | 'read' | 'untraced' | 'structural';
+export type WhyKind = 'none' | 'read' | 'untraced' | 'structural' | 'argument';
+
+/** What an argument expression becomes: a variable, computed where the query starts, or a literal. */
+export interface WhyArgument {
+  text: string;
+  line: number;
+  column: number;
+  /** The operation (or fragment) whose document has it. */
+  root: { kind: 'operation' | 'fragment'; name: string };
+  /** The argument, then the input fields down to the expression (`filter.done`). */
+  argument: string;
+  /** The variable it is sent as, and the expression evaluated where the query starts. */
+  variable?: { name: string; type: string; expr: string };
+  /** The literal it is folded into, when it is a constant. */
+  literal?: string;
+}
 
 export interface WhyLanding {
   /** The fragment or operation the field is selected in. */
@@ -74,6 +90,8 @@ export interface WhyResult {
   selectedAt: WhySite[];
   /** When there is no read at the position: the closest read on the same line. */
   nearest: { line: number; column: number; text: string } | undefined;
+  /** The argument expressions at the position (or, for a whole line, in the read's argument list). */
+  arguments: WhyArgument[];
   /** Diagnostics at the position. */
   diagnostics: Diagnostic[];
 }
@@ -187,6 +205,14 @@ class Why {
     return this.analysis.plainReadsIn(start, end).filter((read) => this.selectionsOf(read).length);
   }
 
+  /** Argument expressions that start on a line and are not inside another one, by their offset. */
+  argumentsOnLine(line: number): number[] {
+    const { start, end } = this.lineRange(line);
+    const sites = this.analysis.argumentsIn(start, end).filter((site) => site.start >= start && site.start <= end);
+    const outer = sites.filter((site) => !sites.some((other) => other !== site && other.start <= site.start && other.end >= site.end));
+    return [...new Set(outer.map((site) => site.start))].sort((a, b) => a - b);
+  }
+
   /** Reads that start on a line, schema data or structural, by the offset of their name. */
   readsOnLine(line: number): number[] {
     const { start, end } = this.lineRange(line);
@@ -194,7 +220,19 @@ class Why {
     return [...new Set(offsets)].sort((a, b) => a - b);
   }
 
-  at(line: number, offset: number): WhyResult {
+  private describeArguments(sites: readonly ArgumentSite[]): WhyArgument[] {
+    return sites.map((site) => ({
+      text: this.text.slice(site.start, site.end),
+      ...this.position(site.start),
+      root: site.root,
+      argument: site.argument,
+      ...(site.variable ? { variable: site.variable } : {}),
+      ...(site.literal !== undefined ? { literal: site.literal } : {}),
+    }));
+  }
+
+  /** `whole`: the position is a read's name, standing for its line: its arguments are all of interest. */
+  at(line: number, offset: number, whole = false): WhyResult {
     const { analysis, text } = this;
     const result: WhyResult = {
       file: analysis.file,
@@ -206,9 +244,14 @@ class Why {
       untraced: undefined,
       selectedAt: [],
       nearest: undefined,
+      arguments: [],
       diagnostics: [],
     };
     const read = analysis.readAt(offset);
+    // An argument expression: the innermost one at the position, or each one a read is called with.
+    const sites = whole && read?.callEnd !== undefined ? analysis.argumentsIn(read.start, read.callEnd) : analysis.argumentsIn(offset, offset);
+    const inner = whole ? sites : sites.filter((site) => site.start === sites[0]!.start && site.end === sites[0]!.end);
+    result.arguments = this.describeArguments(inner.sort((a, b) => a.start - b.start));
     const { start, end } = this.lineRange(line);
     const plain = read ? undefined : innermost(this.structuralReads(start, end), offset);
     const range = read ?? plain ?? { start: offset, end: offset };
@@ -220,6 +263,10 @@ class Why {
     );
     if (read) return this.describeRead(result, read);
     if (plain) return this.describeStructural(result, plain);
+    if (result.arguments.length) {
+      result.kind = 'argument';
+      return result;
+    }
 
     const candidates = this.readsOnLine(line);
     const closest = candidates.sort((a, b) => Math.abs(a - offset) - Math.abs(b - offset))[0];
@@ -361,5 +408,8 @@ export function whyLine(compiler: Compiler, file: string, line: number): WhyResu
   const analysis = compiler.analyze(file);
   if (!analysis) return undefined;
   const context = new Why(compiler, analysis);
-  return context.readsOnLine(line).map((offset) => context.at(line, offset));
+  const reads = context.readsOnLine(line);
+  if (reads.length) return reads.map((offset) => context.at(line, offset, true));
+  // A line of a call written over several: the argument expressions on it.
+  return context.argumentsOnLine(line).map((offset) => context.at(line, offset));
 }

@@ -7,6 +7,7 @@ import {
   isInputObjectType,
   isListType,
   isNonNullType,
+  isScalarType,
   print,
   valueToLiteral,
   type GraphQLArgument,
@@ -510,6 +511,19 @@ interface Guard {
 }
 
 /** Where the fields of one read ended up, or which hop could not be followed: for `nogql why`. */
+/** What an argument expression becomes (`nogql why` on it): a variable of an operation, or a literal. */
+export interface ArgumentSite {
+  start: number;
+  end: number;
+  root: { kind: 'operation' | 'fragment'; name: string };
+  /** Where it is written: the argument, then the input fields down to it (`filter.done`). */
+  argument: string;
+  /** The variable it is sent as, and the expression computing it where the query starts. */
+  variable?: { name: string; type: string; expr: string };
+  /** The literal it is printed as, when it is a constant. */
+  literal?: string;
+}
+
 export interface ReadProvenance {
   /** Range of the read: a property access or a destructured binding. */
   start: number;
@@ -872,6 +886,8 @@ export class ModuleAnalysis {
   private throwingCalls = new Map<string, boolean>();
   /** The guards each condition `conditionOf` builds tests, in the order they hold. */
   private conjuncts = new Map<string, readonly string[]>();
+  /** The variable name of a guard (`!!(shown.value)` → `shown`), by its text. */
+  private guardNames = new Map<string, string>();
   /** Field write summaries of this module's functions, and those being computed (see `fieldWrites`). */
   private fieldSummaries = new Map<string, FieldWrites>();
   private fieldComputing = new Set<string>();
@@ -887,6 +903,8 @@ export class ModuleAnalysis {
   private provenance = new Map<string, ReadProvenance>();
   /** Fields selected for structural types this module passes schema data to, for `why`. */
   readonly structural: StructuralSelection[] = [];
+  /** Argument expressions of the module and what each becomes, for `nogql why`. */
+  readonly argumentSites: ArgumentSite[] = [];
   /** Names this module assigns to anywhere; bindings with other names are never written. */
   private writtenNames: Set<string> | undefined;
   private writes = new Map<string, readonly Write[]>();
@@ -2763,6 +2781,14 @@ export class ModuleAnalysis {
     return name;
   }
 
+  /** One guard as tested where the query starts, remembering the name its variable gets. */
+  private guardPart(expression: Ast.Node, text: string, positive: boolean, nullish: boolean | undefined): string {
+    const part = nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`;
+    const name = nullish ? undefined : this.nameOfValue(expression);
+    if (name !== undefined && !this.guardNames.has(part)) this.guardNames.set(part, `${positive ? '' : 'not_'}${name}`);
+    return part;
+  }
+
   /**
    * The condition under which an access runs, as far as it can be decided where the
    * query starts. Guards that depend on later values are dropped, which only ever
@@ -2789,7 +2815,7 @@ export class ModuleAnalysis {
       }
       const text = this.totalText(expression, known);
       if (text === undefined) return;
-      parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
+      parts.push(this.guardPart(expression, text, positive, nullish));
       if (positive && !nullish) for (const ref of this.testedReferences(expression)) known.add(ref);
     };
     for (const { expression, positive, nullish } of guards?.hoisted ?? []) add(expression, positive, nullish);
@@ -5228,7 +5254,7 @@ export class ModuleAnalysis {
         unsure = true;
         continue;
       }
-      parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
+      parts.push(this.guardPart(guarded, text, positive, nullish));
       if (positive && !nullish) for (const ref of this.testedReferences(guarded)) known.add(ref);
     }
     return { when: parts.length ? parts.join(' && ') : undefined, unsure, unmodeled, before };
@@ -5560,10 +5586,99 @@ export class ModuleAnalysis {
     return undefined;
   }
 
-  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
+  /**
+   * Arithmetic and string concatenation over literals and constants (`PAGE + 1`,
+   * `` `%${PREFIX}%` ``), printed as the literal it always evaluates to. Undefined when it
+   * is anything else, or when the result is not a value of the argument's type: then it
+   * stays a variable, which gets the same value at runtime.
+   */
+  private foldedValue(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
+    const nullable = getNullableType(type) as GraphQLInputType;
+    if (!isScalarType(nullable) && !isEnumType(nullable)) return undefined;
+    const value = this.fold(expression, 0);
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return undefined;
+      const scalar = nullable.name;
+      if (scalar === 'Float' || scalar === 'ID' || (scalar === 'Int' && Number.isInteger(value) && Math.abs(value) < 2 ** 31)) {
+        return constant(String(value));
+      }
+      return undefined;
+    }
+    if (typeof value !== 'string') return undefined;
+    if (isEnumType(nullable)) return nullable.getValue(value) ? constant(value) : undefined;
+    return nullable.name === 'String' || nullable.name === 'ID' ? constant(JSON.stringify(value)) : undefined;
+  }
+
+  /** The value of an expression made of literals, constants, `+ - * / %` and templates. */
+  private fold(expression: Ast.Node, depth: number): string | number | undefined {
+    const k = this.kind;
+    if (depth > 16) return undefined;
+    const node = this.skipOuter(expression);
+    switch (node.kind) {
+      case k.NumericLiteral:
+        return Number((node as Ast.NumericLiteral).text);
+      case k.StringLiteral:
+      case k.NoSubstitutionTemplateLiteral:
+        return (node as Ast.StringLiteral).text;
+      case k.PrefixUnaryExpression: {
+        const unary = node as Ast.PrefixUnaryExpression;
+        const operand = this.fold(unary.operand, depth + 1);
+        if (typeof operand !== 'number') return undefined;
+        if (unary.operator === k.MinusToken) return -operand;
+        return unary.operator === k.PlusToken ? operand : undefined;
+      }
+      case k.TemplateExpression: {
+        const template = node as Ast.TemplateExpression;
+        let text = template.head.text;
+        for (const span of template.templateSpans) {
+          const part = this.fold(span.expression, depth + 1);
+          if (part === undefined) return undefined;
+          text += String(part) + span.literal.text;
+        }
+        return text;
+      }
+      case k.BinaryExpression: {
+        const binary = node as Ast.BinaryExpression;
+        const left = this.fold(binary.left, depth + 1);
+        const right = left === undefined ? undefined : this.fold(binary.right, depth + 1);
+        if (left === undefined || right === undefined) return undefined;
+        const operator = binary.operatorToken.kind;
+        if (operator === k.PlusToken) return typeof left === 'string' || typeof right === 'string' ? String(left) + String(right) : left + right;
+        if (typeof left !== 'number' || typeof right !== 'number') return undefined;
+        if (operator === k.MinusToken) return left - right;
+        if (operator === k.AsteriskToken) return left * right;
+        if (operator === k.SlashToken) return left / right;
+        if (operator === k.PercentToken) return left % right;
+        return undefined;
+      }
+      case k.Identifier: {
+        // A constant: what its initializer folds to, or the literal type it is declared with.
+        const declaration = this.declarationOf(node);
+        if (declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+          const variable = declaration as Ast.VariableDeclaration;
+          if (variable.name.kind === k.Identifier && variable.initializer) {
+            const folded = this.fold(variable.initializer, depth + 1);
+            if (folded !== undefined) return folded;
+          }
+        }
+        const { TypeFlags } = this.host.backend.sync;
+        const known = this.typeAt(node);
+        if (known.flags & TypeFlags.NumberLiteral) return (known as Sync.NumberLiteralType).value;
+        if (known.flags & TypeFlags.StringLiteral) return (known as Sync.StringLiteralType).value;
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, path: readonly string[], root: RootIR): ArgValue | undefined {
+    const hint = path[path.length - 1]!;
     // Inlining drops the expression, so only one that cannot have effects (`next()` typed 'fixed' can).
-    const constant = this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined;
-    if (constant !== undefined) return constant;
+    const constant = (this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined) ?? this.foldedValue(expression, type);
+    if (constant !== undefined) {
+      if (constant.kind === 'constant') this.recordArgument(expression, root, path, { literal: constant.text });
+      return constant;
+    }
     if (root.kind !== 'operation') {
       const hook = this.consumers.get(root);
       if (hook !== undefined) {
@@ -5620,7 +5735,9 @@ export class ModuleAnalysis {
     const hoisted = this.hoistedText(expression, root, true);
     if (!hoisted) return undefined;
     if (!hoisted.guarded || !isNonNullType(type)) {
-      return { kind: 'variable', name: this.addVariable(root, hint, String(type), hoisted.text, expression) };
+      const name = this.addVariable(root, this.variableHint(expression, path), String(type), hoisted.text, expression);
+      this.recordArgument(expression, root, path, { variable: name });
+      return { kind: 'variable', name };
     }
     // When the guard does not hold the value is undefined and nothing reads the field,
     // but a required variable must still be given: it falls back to a placeholder.
@@ -5635,7 +5752,50 @@ export class ModuleAnalysis {
     }
     // `null` would be sent as is (and rejected); `undefined` leaves the variable out.
     const text = `${/^[\w$.]+$/.test(hoisted.text) ? hoisted.text : `(${hoisted.text})`} ?? undefined`;
-    return { kind: 'variable', name: this.addVariable(root, hint, String(type.ofType), text, expression, placeholder) };
+    const name = this.addVariable(root, this.variableHint(expression, path), String(type.ofType), text, expression, placeholder);
+    this.recordArgument(expression, root, path, { variable: name });
+    return { kind: 'variable', name };
+  }
+
+  /**
+   * The name of the variable an argument value becomes: that of the expression when it
+   * is a plain name or member (`continent`, `props.continent`, a signal's `.value`),
+   * else the path of input fields it is written at (`filter_continent_eq`).
+   */
+  private variableHint(expression: Ast.Node, path: readonly string[]): string {
+    return this.nameOfValue(expression) ?? path.join('_');
+  }
+
+  private recordArgument(expression: Ast.Node, root: RootIR, path: readonly string[], value: { literal: string } | { variable: string }): void {
+    const node = this.skipOuter(expression);
+    const start = node.getStart(this.sourceFile), end = node.end;
+    if (this.argumentSites.some((site) => site.start === start && site.end === end && site.root.name === root.name)) return;
+    const site: ArgumentSite = { start, end, root: { kind: root.kind, name: root.name }, argument: path.join('.') };
+    if ('literal' in value) site.literal = value.literal;
+    else {
+      const variable = (root as OperationIR).variables.find((candidate) => candidate.name === value.variable)!;
+      site.variable = { name: variable.name, type: variable.type, expr: variable.expr };
+    }
+    this.argumentSites.push(site);
+  }
+
+  /** The argument expressions within a range, innermost first. */
+  argumentsIn(start: number, end: number): ArgumentSite[] {
+    return this.argumentSites.filter((site) => site.start <= end && site.end >= start).sort((a, b) => a.end - a.start - (b.end - b.start));
+  }
+
+  /** The name a plain name or member reads (`continent`, `props.continent`, `shown.value`). */
+  private nameOfValue(expression: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    const signal = this.signalRead(node);
+    if (signal) return this.nameOfValue(signal);
+    if (node.kind === k.Identifier) return (node as Ast.Identifier).text;
+    if (node.kind === k.PropertyAccessExpression) {
+      const name = (node as Ast.PropertyAccessExpression).name;
+      return name.kind === k.Identifier ? (name as Ast.Identifier).text : undefined;
+    }
+    return undefined;
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
@@ -5648,7 +5808,7 @@ export class ModuleAnalysis {
   }
 
   /** Prints a JavaScript expression as a GraphQL value, hoisting whatever is not a literal. */
-  private argumentValue(expression: Ast.Node, type: GraphQLInputType, hint: string, root: RootIR): ArgValue | undefined {
+  private argumentValue(expression: Ast.Node, type: GraphQLInputType, path: readonly string[], root: RootIR): ArgValue | undefined {
     const k = this.kind;
     const node = this.skipOuter(expression);
     const nullable = getNullableType(type) as GraphQLInputType;
@@ -5680,7 +5840,7 @@ export class ModuleAnalysis {
         if (!isListType(nullable)) break;
         const elements = (node as Ast.ArrayLiteralExpression).elements;
         if (elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) break;
-        const items = elements.map((element) => this.argumentValue(element, nullable.ofType, hint, root) ?? constant('null'));
+        const items = elements.map((element) => this.argumentValue(element, nullable.ofType, path, root) ?? constant('null'));
         return { kind: 'list', items };
       }
       case k.ObjectLiteralExpression: {
@@ -5698,14 +5858,14 @@ export class ModuleAnalysis {
             literal = false;
             break;
           }
-          const printed = this.argumentValue(value, field.type, field.name, root);
+          const printed = this.argumentValue(value, field.type, [...path, field.name], root);
           if (printed !== undefined) pairs.push({ name: field.name, value: printed });
         }
         if (literal) return { kind: 'object', fields: pairs };
         break;
       }
     }
-    return this.dynamicValue(node, type, hint, root);
+    return this.dynamicValue(node, type, path, root);
   }
 
   /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order. */
@@ -5731,7 +5891,7 @@ export class ModuleAnalysis {
       }
       const definition = field.args.find((arg) => arg.name === name);
       if (!definition) continue; // the type checker reports unknown arguments
-      const printed = this.argumentValue(value, definition.type, name, root);
+      const printed = this.argumentValue(value, definition.type, [name], root);
       if (printed !== undefined) pairs.push({ name, value: printed });
     }
     // Sorted as printed, so the alias does not depend on the order they are written in.
@@ -9551,7 +9711,7 @@ export class ModuleAnalysis {
       const expr = parts.length === 1 ? parts[0]! : parts.map((part) => `(${part})`).join(' || ');
       // `!!(props.showAuthor)` reads best as `$showAuthor`.
       const simple = /^(!!?)\(([\w$.]+)\)$/.exec(expr);
-      const hint = simple ? `${simple[1] === '!' ? 'not_' : ''}${simple[2]!.split('.').pop()}` : 'include';
+      const hint = this.guardNames.get(expr) ?? (simple ? `${simple[1] === '!' ? 'not_' : ''}${simple[2]!.split('.').pop()}` : 'include');
       return this.addVariable(operation, hint, 'Boolean!', expr);
     };
     walkSelectionSets(operation.set, (set) => {
