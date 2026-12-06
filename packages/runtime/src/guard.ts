@@ -217,6 +217,24 @@ function isPlain(value: unknown): value is object {
   return prototype === Object.prototype || prototype === Array.prototype || prototype === null;
 }
 
+/**
+ * How a fragment the operation spreads with different values binds an argument for the
+ * data at `path`: the spread nearest above it (the longest response path it starts with,
+ * list indexes left out). Data under no spread of it binds nothing.
+ */
+function spreadBinding(artifact: OperationArtifact, root: string, name: string, path: readonly string[]) {
+  const spreads = artifact.verify?.spreads?.[root];
+  if (!spreads) return undefined;
+  // Response keys are GraphQL names, which never start with a digit; list indexes do.
+  const keys = path.filter((step) => !/^\d/.test(step));
+  let best: (typeof spreads)[number] | undefined;
+  for (const spread of spreads) {
+    if (spread.path.length > keys.length || (best && best.path.length >= spread.path.length)) continue;
+    if (spread.path.every((key, index) => keys[index] === key)) best = spread;
+  }
+  return best?.args[name];
+}
+
 function verify(check: Check, origin: Origin): void {
   const { artifact, variables } = origin.run;
   const defaults = artifact.verify?.defaults;
@@ -231,7 +249,7 @@ function verify(check: Check, origin: Origin): void {
         if ((variables && Object.hasOwn(variables, name)) || (defaults && Object.hasOwn(defaults, name))) expected = { value: sentValue(name), variable: name };
       } else {
         // A fragment argument: the value or variable the operation binds it to, when it binds one.
-        const bound = artifact.verify?.fragments?.[root]?.[name];
+        const bound = artifact.verify?.fragments?.[root]?.[name] ?? spreadBinding(artifact, root, name, origin.path);
         if (bound) expected = 'variable' in bound ? { value: sentValue(bound.variable), variable: bound.variable } : { value: bound.value, variable: undefined };
       }
       if (expected) break;

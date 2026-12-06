@@ -23,8 +23,13 @@ export interface OperationArtifact {
    * explain a read that does not match how the operation was started.
    */
   verify?: {
-    /** Fragment arguments by fragment, bound to an operation variable or a value; absent when spreads disagree. */
+    /** Fragment arguments by fragment, bound to an operation variable or a value; only those every spread binds alike. */
     fragments?: Readonly<Record<string, Readonly<Record<string, { variable: string } | { value: unknown }>>>>;
+    /**
+     * Fragments spread with different values: each spread's response path (response
+     * keys, list indexes left out) and how it binds the fragment's arguments there.
+     */
+    spreads?: Readonly<Record<string, readonly { path: readonly string[]; args: Readonly<Record<string, { variable: string } | { value: unknown }>> }[]>>;
     /** Defaults of the operation's variable definitions (`$n: Int = 2`): the value of a variable left out. */
     defaults?: Readonly<Record<string, unknown>>;
     /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */

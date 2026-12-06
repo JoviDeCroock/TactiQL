@@ -130,8 +130,37 @@ describe('the development check of hoisted arguments', () => {
       /with first = 4, but FilteredQuery was started with \$count = 3 for it/,
     );
     expect(() => todo[verifyArguments(todo, 'comments_87654321', ['Row_todo'], ['size', 'size'], { size: 5 })]).toThrow(/with size = 5, but FilteredQuery was started with 2 for it/);
-    // A fragment the operation binds no values for, or binds differently at two spreads, is not checked.
+    // A fragment the operation binds no values for is not checked.
     expect(todo[verifyArguments(todo, 'comments_87654321', ['Other_todo'], ['first', 'first'], { first: 4 })]).toEqual([]);
+  });
+
+  it('checks a fragment spread with different values against the spread the data is under', () => {
+    const twice: OperationArtifact = {
+      kind: 'query',
+      name: 'TwiceQuery',
+      id: 'twice',
+      verify: {
+        fragments: { Detail_todo: { size: { value: 2 } } },
+        spreads: {
+          Detail_todo: [
+            { path: ['todo_11111111'], args: { first: { variable: 'a' } } },
+            { path: ['todo_22222222'], args: { first: { variable: 'b' } } },
+            { path: ['todos_33333333'], args: { first: { value: 5 } } },
+          ],
+        },
+      },
+    };
+    const todo = () => ({ comments_87654321: [] });
+    const query = guardData({ todo_11111111: todo(), todo_22222222: todo(), todos_33333333: [todo(), todo()] }, twice, { a: 1, b: 3 }) as any;
+    const read = (todo: any, args: Record<string, unknown>) => todo[verifyArguments(todo, 'comments_87654321', ['Detail_todo'], Object.keys(args).flatMap((key) => [key, key]), args)];
+    expect(read(query.todo_11111111, { first: 1, size: 2 })).toEqual([]);
+    expect(read(query.todo_22222222, { first: 3 })).toEqual([]);
+    expect(read(query.todos_33333333[1], { first: 5 })).toEqual([]);
+    expect(() => read(query.todo_11111111, { first: 3 })).toThrow(/at todo_11111111 with first = 3, but TwiceQuery was started with \$a = 1 for it/);
+    expect(() => read(query.todo_22222222, { first: 1 })).toThrow(/with first = 1, but TwiceQuery was started with \$b = 3 for it/);
+    expect(() => read(query.todos_33333333[0], { first: 1 })).toThrow(/at todos_33333333\.0 with first = 1, but TwiceQuery was started with 5 for it/);
+    // An argument every spread binds alike is checked wherever the data is.
+    expect(() => read(query.todo_22222222, { size: 4 })).toThrow(/with size = 4, but TwiceQuery was started with 2 for it/);
   });
 
   it('is a plain read of the key on data the guard does not wrap, and leaves nothing behind for later reads', async () => {

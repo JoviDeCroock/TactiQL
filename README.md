@@ -148,7 +148,9 @@ query was started with, naming the operation, the argument and both values. It
 compares with the values as they were sent, so an input object changed in place
 afterwards counts as a change; a read off a copy of the data (`{ ...todo }`) is not
 checked. Inside a component that receives data it compares with the value the parent
-passed, or the default of its parameter when the parent left it out. A field
+passed, or the default of its parameter when the parent left it out; a component one
+query renders twice with different values is compared with the values passed where the
+data it reads came from. A field
 behind a condition that changed after the start (`show && q.todos(...)` with `show`
 turned on later) is missing from the response, and the guard says so. Build output is
 unchanged (same documents and ids, plain reads), and `setRuntimeGuard(false)` turns the

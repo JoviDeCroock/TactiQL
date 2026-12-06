@@ -4,6 +4,10 @@
  * arguments, so a read inside a fragment component can be compared with the value the
  * operation was started with, the defaults of its variables, and which response keys
  * are selected only under a condition, so the guard can say why such a field is missing.
+ *
+ * A fragment spread with different values in one operation is printed once per set of
+ * values. Each one is spread at its own place in the response, so the runtime tells
+ * them apart by the response path of the data a read is made on (`spreads`).
  */
 import {
   Kind,
@@ -16,8 +20,16 @@ import {
 } from 'graphql';
 import type { ArgValue } from './ir.ts';
 
+type Bound = { variable: string } | { value: unknown };
+
 export interface VerifyInfo {
-  fragments?: Record<string, Record<string, { variable: string } | { value: unknown }>>;
+  /** Per fragment, the arguments every spread of it binds to the same value or variable. */
+  fragments?: Record<string, Record<string, Bound>>;
+  /**
+   * Per fragment spread with different values: each spread's response path (response
+   * keys, without list indexes) and what it binds its arguments to there.
+   */
+  spreads?: Record<string, { path: string[]; args: Record<string, Bound> }[]>;
   defaults?: Record<string, unknown>;
   conditions?: Record<string, string[]>;
 }
@@ -49,23 +61,68 @@ function conditionVariables(directives: readonly DirectiveNode[] | undefined): s
   return out;
 }
 
-export function verifyInfo(document: string, bindings: ReadonlyMap<string, ReadonlyMap<string, ArgValue | undefined>>): VerifyInfo | undefined {
+/** The arguments of an environment the runtime can compare. */
+function boundArgs(env: ReadonlyMap<string, ArgValue | undefined>): Record<string, Bound> {
+  const args: Record<string, Bound> = {};
+  for (const [name, value] of env) {
+    const known = bound(value);
+    if (known) args[name] = known;
+  }
+  return args;
+}
+
+export function verifyInfo(
+  document: string,
+  bindings: ReadonlyMap<string, ReadonlyMap<string, ArgValue | undefined>>,
+  specialized: ReadonlyMap<string, { fragment: string; env: ReadonlyMap<string, ArgValue | undefined> }> = new Map(),
+): VerifyInfo | undefined {
   const info: VerifyInfo = {};
+  const ast = parse(document, { noLocation: true });
+  const definitions = new Map<string, FragmentDefinitionNode>();
+  for (const definition of ast.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) definitions.set(definition.name.value, definition);
 
   const fragments: NonNullable<VerifyInfo['fragments']> = {};
   for (const [fragment, env] of bindings) {
-    const args: Record<string, { variable: string } | { value: unknown }> = {};
-    for (const [name, value] of env) {
-      const known = bound(value);
-      if (known) args[name] = known;
-    }
+    const args = boundArgs(env);
     if (Object.keys(args).length) fragments[fragment] = args;
   }
+
+  // Fragments spread with different values: where each specialization is spread.
+  const spreads: NonNullable<VerifyInfo['spreads']> = {};
+  const place = (set: SelectionSetNode | undefined, path: readonly string[], seen: ReadonlySet<string>): void => {
+    for (const selection of set?.selections ?? []) {
+      if (selection.kind === Kind.FIELD) {
+        place(selection.selectionSet, [...path, selection.alias?.value ?? selection.name.value], seen);
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        place(selection.selectionSet, path, seen);
+      } else {
+        const name = selection.name.value;
+        const specialization = specialized.get(name);
+        if (specialization && !bindings.has(specialization.fragment)) {
+          const list = (spreads[specialization.fragment] ??= []);
+          const args = boundArgs(specialization.env);
+          const key = JSON.stringify([path, args]);
+          if (!list.some((entry) => JSON.stringify([entry.path, entry.args]) === key)) list.push({ path: [...path], args });
+        }
+        if (!seen.has(name)) place(definitions.get(name)?.selectionSet, path, new Set([...seen, name]));
+      }
+    }
+  };
+  for (const definition of ast.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) place(definition.selectionSet, [], new Set());
+  for (const [fragment, list] of Object.entries(spreads)) {
+    list.sort((a, b) => (JSON.stringify(a.path) < JSON.stringify(b.path) ? -1 : 1));
+    // An argument every spread binds alike is checked wherever the data comes from.
+    const agreed: Record<string, Bound> = {};
+    for (const [name, value] of Object.entries(list[0]!.args)) {
+      if (list.every((entry) => name in entry.args && JSON.stringify(entry.args[name]) === JSON.stringify(value))) agreed[name] = value;
+    }
+    if (Object.keys(agreed).length) fragments[fragment] = agreed;
+  }
   if (Object.keys(fragments).length) info.fragments = fragments;
+  if (Object.keys(spreads).length) info.spreads = spreads;
 
   // A field is selected under a condition when it, or an inline fragment or fragment
   // spread between it and its parent field, has one.
-  const ast = parse(document, { noLocation: true });
   // A variable left out takes the default of its definition (`$n: Int = 2`, from a fragment argument's default).
   const defaults: Record<string, unknown> = {};
   for (const definition of ast.definitions) {
@@ -75,8 +132,6 @@ export function verifyInfo(document: string, bindings: ReadonlyMap<string, Reado
     }
   }
   if (Object.keys(defaults).length) info.defaults = defaults;
-  const definitions = new Map<string, FragmentDefinitionNode>();
-  for (const definition of ast.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) definitions.set(definition.name.value, definition);
   const conditions = new Map<string, Set<string>>();
   const visit = (set: SelectionSetNode | undefined, around: readonly string[], seen: ReadonlySet<string>): void => {
     for (const selection of set?.selections ?? []) {
@@ -101,5 +156,5 @@ export function verifyInfo(document: string, bindings: ReadonlyMap<string, Reado
   for (const definition of ast.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) visit(definition.selectionSet, [], new Set());
   if (conditions.size) info.conditions = Object.fromEntries([...conditions].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, names]) => [key, [...names].sort()]));
 
-  return info.fragments || info.defaults || info.conditions ? info : undefined;
+  return info.fragments || info.spreads || info.defaults || info.conditions ? info : undefined;
 }

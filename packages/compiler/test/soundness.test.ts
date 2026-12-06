@@ -229,6 +229,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     );
     expect((await run('verify.ts', 'FragmentArgument', { n: 1 }, () => {})).value).toBe(1);
     expect((await run('verify.ts', 'FragmentLiteral')).value).toBe(2);
+    // Spread twice with different values: against the spread the data is under.
+    expect((await run('verify.ts', 'FragmentTwice', { a: 1, b: 3 }, () => {})).value).toEqual([1, 3]);
+    await expect(run('verify.ts', 'FragmentTwice', { a: 1, b: 3 }, (o: { a: number }) => void o.a++)).rejects.toThrow(
+      /at todo_\w+ with first = 2, but verify_FragmentTwiceQuery was started with \$a = 1 for it/,
+    );
+    await expect(run('verify.ts', 'FragmentTwice', { a: 1, b: 3 }, (o: { b: number }) => void o.b--)).rejects.toThrow(
+      /at todo_\w+ with first = 2, but verify_FragmentTwiceQuery was started with \$b = 3 for it/,
+    );
     // A guard that changed: the field is not in the response, and the message says why.
     await expect(run('verify.ts', 'Guarded', { show: false }, touch)).rejects.toThrow(
       /selects it only under a condition, and verify_GuardedQuery was started with \$\w+ = false/,
