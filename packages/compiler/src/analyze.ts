@@ -7152,14 +7152,48 @@ export class ModuleAnalysis {
 
   /** What a call passes for a parameter of the function it calls: argument `index`, then `path` into it. */
   private passedAt(call: Ast.CallExpression, index: number, path: readonly string[]): Value {
-    const arg = call.arguments[index];
-    if (!arg || arg.kind === this.kind.SpreadElement) return EMPTY;
-    let value = this.resolve(arg);
-    for (const segment of path) {
-      if (value.why && !value.targets.length) break;
-      value = this.memberOf(value, segment, arg, undefined);
+    const values = this.argumentsAt(call, index).map((arg) => {
+      let value = this.resolve(arg);
+      for (const segment of path) {
+        if (value.why && !value.targets.length) break;
+        value = this.memberOf(value, segment, arg, undefined);
+      }
+      return value;
+    });
+    return values.length ? this.mergeLost(values) : EMPTY;
+  }
+
+  /**
+   * What a call may pass as its parameter `index`: the argument there, the element of a
+   * spread array written out (`cb(...[a, b])`, `const args = [a] as const; cb(...args)`),
+   * and from a spread of anything else on, any element of it or any argument after it.
+   */
+  private argumentsAt(call: Ast.CallExpression | Ast.NewExpression, index: number): Ast.Node[] {
+    const k = this.kind;
+    const expanded: (Ast.Node | { spread: Ast.Node })[] = [];
+    for (const arg of call.arguments ?? []) {
+      if (arg.kind !== k.SpreadElement) {
+        expanded.push(arg);
+        continue;
+      }
+      let list = this.skipOuter((arg as Ast.SpreadElement).expression);
+      if (list.kind === k.Identifier) {
+        const declaration = this.declarationOf(list);
+        const variable = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration) : undefined;
+        if (variable?.initializer && this.isConstName(variable.name) && this.skipOuter(variable.initializer).kind === k.ArrayLiteralExpression) {
+          list = this.skipOuter(variable.initializer);
+        }
+      }
+      const elements = list.kind === k.ArrayLiteralExpression ? (list as Ast.ArrayLiteralExpression).elements : undefined;
+      if (elements && !elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) expanded.push(...elements);
+      else expanded.push({ spread: (arg as Ast.SpreadElement).expression });
     }
-    return value;
+    const unknown = expanded.findIndex((arg) => 'spread' in arg);
+    if (unknown < 0 || index < unknown) {
+      const arg = expanded[index];
+      return arg && !('spread' in arg) ? [arg] : [];
+    }
+    return expanded.slice(unknown).map((arg) => ('spread' in arg ? arg.spread : arg));
   }
 
   /**
@@ -7185,9 +7219,7 @@ export class ModuleAnalysis {
     }
     const signature = this.checker.getResolvedSignature(call);
     for (const index of fixed) {
-      const arg = call.arguments[index];
-      if (!arg || arg.kind === this.kind.SpreadElement) continue;
-      this.sink(arg, this.checker.getParameterType(signature, index), undefined);
+      for (const arg of this.argumentsAt(call, index)) this.sink(arg, this.checker.getParameterType(signature, index), undefined);
     }
   }
 

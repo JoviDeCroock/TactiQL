@@ -537,8 +537,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const fn of ['Held', 'Method', 'Getter', 'ComputedKey', 'SpreadConst', 'Overridden', 'OverriddenBySpread', 'Member', 'TupleSpread']) {
       expect([fn, (await run('callbackObjects.ts', fn)).value]).toEqual([fn, 'todo 1']);
     }
+    // Every argument a spread hands the callback, after an explicit one or as a list.
+    expect((await run('callbackObjects.ts', 'SpreadAfter')).value).toBe('todo 1 true');
+    expect((await run('callbackObjects.ts', 'SpreadList')).value).toBe('todo 1 true');
     // An overridden callback never runs: it adds nothing to the document.
-    expect(documents('callbackObjects.ts').callbackObjects_firstQuery).not.toContain('author');
+    const docs = documents('callbackObjects.ts');
+    expect(docs.callbackObjects_pickOverriddenQuery).not.toContain('author');
+    expect(docs.callbackObjects_pickLaterQuery).not.toContain('author');
     expect(errors('callbackObjectErrors.ts')).toEqual([
       // A computed key that may be "cb", and objects from code out of sight.
       '11:56 NOGQL1001',
