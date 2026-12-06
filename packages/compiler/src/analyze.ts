@@ -795,7 +795,8 @@ export class ModuleAnalysis {
         return {
           why:
             `"${callee}" declares ${what} as ${this.checker.typeToString(expected)}, so it may call this function with such data from anywhere. ` +
-            `Make "${callee}" generic in it ` +
+            `For a callback, declare only the fields it reads (${this.pickHint(this.facts.direct(this.withoutNullish(expected))[0])}, naming ` +
+            `the fields this function uses: those are selected where "${callee}" calls it) or pass the id. For a render prop, make "${callee}" generic in it ` +
             `(<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead`,
         };
       }
@@ -4190,7 +4191,8 @@ export class ModuleAnalysis {
     if (direct.length) {
       this.report('error', codes.slotNotTraceable, site,
         `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}. ` +
-        'Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.');
+        `Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, ` +
+        `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`);
       return;
     }
     const properties = this.checker.getPropertiesOfType(type);
@@ -4500,6 +4502,18 @@ export class ModuleAnalysis {
       if (!best || size(entry) < size(best)) best = entry;
     }
     return best;
+  }
+
+  /**
+   * `Pick<Todo, 'id' | 'text'>` for a schema type: a type naming a few of its fields,
+   * for messages that suggest declaring only what a callback reads.
+   */
+  private pickHint(typename: string | undefined): string {
+    if (!typename) return 'a type that names only those fields';
+    const type = this.schema.type(typename);
+    const fields = type && 'getFields' in type ? Object.values(type.getFields()).filter((field) => !field.args.length).map((field) => field.name) : [];
+    const picked = [...(fields.includes('id') ? ['id'] : []), ...fields.filter((name) => name !== 'id')].slice(0, 2);
+    return picked.length ? `Pick<${typename}, ${picked.map((name) => `'${name}'`).join(' | ')}>` : typename;
   }
 
   /**

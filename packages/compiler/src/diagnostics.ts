@@ -200,9 +200,18 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'When a function takes schema data inside an object parameter, callers spread its fragment where they build that ' +
       'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
       'are not added to the caller\'s query. The same goes the other way: schema data handed to code the compiler cannot ' +
-      'see (a function without a body, a component held in a variable, a property of an object stored for later) is typed ' +
-      'with the full schema type, so whatever that code reads would not be fetched.',
+      'see (a function without a body, a callback prop, a component held in a variable, a property of an object stored ' +
+      'for later) is typed with the full schema type, so whatever that code reads would not be fetched. A parameter typed ' +
+      'with only some fields (`Pick<Todo, \'id\' | \'done\'>`) selects exactly those fields where the data is passed.',
     recipes: [
+      {
+        title: 'Type a callback prop with the fields it reads, or pass the id',
+        before: "function Row(props: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  return <li onClick={() => props.onSelect(props.todo)} />;",
+        after:
+          "function Row(props: { todo: Todo; onSelect: (todo: Pick<Todo, 'id' | 'done'>) => void }) {\n" +
+          '  return <li onClick={() => props.onSelect(props.todo)} />;\n' +
+          '// or: onSelect: (id: string) => void, called as props.onSelect(props.todo.id)',
+      },
       {
         title: 'Pass an object literal at the call',
         before: 'const props = { todo };\nrenderItem(props);',
@@ -383,8 +392,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'A function or component handed to another one (a render prop, a callback, a higher-order component) is called by ' +
       'that code, with whatever data it chooses. The compiler can only tell which query the data comes from when the callee ' +
       'is generic in it (`<T>(items: T[], render: (item: T) => ...)`) or a library function: then it can only pass on what ' +
-      'is given alongside. A project function that is not generic could pass data from anywhere.',
+      'is given alongside. A project function that is not generic could pass data from anywhere. A callback that only ' +
+      'needs some fields can say so in its type: those fields are then selected where the callee calls it.',
     recipes: [
+      {
+        title: 'Type a callback\'s parameter with the fields it reads, or pass the id',
+        before: '<Row todo={todo} onSelect={(picked) => select(picked.id)} />\n// Row: onSelect: (todo: Todo) => void',
+        after: "<Row todo={todo} onSelect={(picked) => select(picked.id)} />\n// Row: onSelect: (todo: Pick<Todo, 'id'>) => void",
+      },
       {
         title: 'Make the callee generic in the data it passes on',
         before: 'function List(props: { items: Todo[]; renderItem: (item: Todo) => JSX.Element })',
