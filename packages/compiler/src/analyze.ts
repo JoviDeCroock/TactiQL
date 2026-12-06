@@ -209,6 +209,13 @@ const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'se
 /** Array methods that change the array they are called on. */
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 
+/** A guard hoisted to where the query starts: `x` (positive), `!x`, or `x == null` (nullish, for `x ?? ...`). */
+interface HoistedGuard {
+  expression: Ast.Node;
+  positive: boolean;
+  nullish?: true;
+}
+
 interface OperationMeta {
   call: Ast.CallExpression;
   callStart: number;
@@ -1560,41 +1567,45 @@ export class ModuleAnalysis {
     // A guard that could throw where the query starts is dropped, which widens.
     const known = new Set<string>();
     const parts: string[] = [];
-    for (const { expression, positive } of guards?.hoisted ?? []) {
+    for (const { expression, positive, nullish } of guards?.hoisted ?? []) {
       const text = this.totalText(expression, known);
       if (text === undefined) continue;
-      parts.push(`${positive ? '!!' : '!'}(${text})`);
-      if (positive) for (const ref of this.testedReferences(expression)) known.add(ref);
+      parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
+      if (positive && !nullish) for (const ref of this.testedReferences(expression)) known.add(ref);
     }
     return parts.length ? new Set([parts.join(' && ')]) : null;
   }
 
   /**
    * The guards on the way from an access up to the function that starts the query,
-   * outermost first: branches of `if`, `?:`, `&&` and `||`, and early exits before it
-   * (`if (!user) return null;`). `hoisted` are those that can be evaluated where the
-   * query starts; `blocked` is the first that cannot. A guard is only as good as the
-   * moment it runs, and code in a nested function may run long after the query
-   * started, so unless `throughFunctions` is set only array callbacks are seen
-   * through; undefined when the walk cannot reach that function.
+   * outermost first: branches of `if`, `?:`, `&&`, `||` and `??`, and early exits
+   * before it (`if (!user) return null;`). `hoisted` are those that can be evaluated
+   * where the query starts; `blocked` is the first that cannot. `unmodeled` is the
+   * outermost statement that decides whether the access runs in a way that is not a
+   * guard: a loop, `try`, a `switch` case, an exit after the query starts that is not
+   * an `if` of its own. A guard is only as good as the moment it runs, and code in a
+   * nested function may run long after the query started, so unless
+   * `throughFunctions` is set only array callbacks are seen through; undefined when
+   * the walk cannot reach that function.
    */
   private guardsOnPath(
     access: Ast.Node,
     operation: OperationIR,
     throughFunctions: boolean,
-  ): { hoisted: { expression: Ast.Node; positive: boolean }[]; blocked: Ast.Node | undefined } | undefined {
+  ): { hoisted: HoistedGuard[]; blocked: Ast.Node | undefined; unmodeled: Ast.Node | undefined } | undefined {
     const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
-    const hoisted: { expression: Ast.Node; positive: boolean }[] = [];
+    const hoisted: HoistedGuard[] = [];
     let blocked: Ast.Node | undefined;
-    const guard = (expression: Ast.Node, positive: boolean) => {
+    let unmodeled: Ast.Node | undefined;
+    const guard = (expression: Ast.Node, positive: boolean, nullish?: true) => {
       // `if (!user) return` guards on `user`.
       expression = this.skipOuter(expression);
-      while (expression.kind === k.PrefixUnaryExpression && (expression as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
+      while (!nullish && expression.kind === k.PrefixUnaryExpression && (expression as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
         positive = !positive;
         expression = this.skipOuter((expression as Ast.PrefixUnaryExpression).operand);
       }
-      if (this.canHoist(expression, operation)) hoisted.push({ expression, positive });
+      if (this.canHoist(expression, operation)) hoisted.push(nullish ? { expression, positive, nullish } : { expression, positive });
       else blocked = expression; // the outermost one, since the walk goes outwards
     };
 
@@ -1615,6 +1626,7 @@ export class ModuleAnalysis {
         if (same(child, binary.right)) {
           if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard(binary.left, true);
           else if (binary.operatorToken.kind === k.BarBarToken) guard(binary.left, false);
+          else if (binary.operatorToken.kind === k.QuestionQuestionToken) guard(binary.left, true, true);
         }
       } else if (node.kind === k.Block || node.kind === k.SourceFile) {
         // Statements before this one that leave early: `if (!user) return null;`. The
@@ -1622,16 +1634,76 @@ export class ModuleAnalysis {
         const exits: Ast.IfStatement[] = [];
         for (const statement of (node as Ast.Block).statements) {
           if (same(statement, child)) break;
-          if (statement.kind !== k.IfStatement) continue;
           const conditional = statement as Ast.IfStatement;
-          if (!conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
+          if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
+          // Exits that ran before the query started did not stop it from starting.
+          else if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = statement;
         }
         for (const exit of exits.reverse()) guard(exit.expression, false);
+      } else if (this.isConditionalStatement(node, child)) {
+        unmodeled = node;
       }
     }
     // Reads outside the function that starts the query cannot be tied to its guards.
     if (meta.boundary && !node) return undefined;
-    return { hoisted: hoisted.reverse(), blocked };
+    return { hoisted: hoisted.reverse(), blocked, unmodeled };
+  }
+
+  /**
+   * Whether `child` of `node` runs only under a condition that is not a guard: the
+   * body of a loop, a `switch` case, a `try` block (what throws there is caught) or
+   * `catch` clause, a labeled statement (it can be left with `break`).
+   */
+  private isConditionalStatement(node: Ast.Node, child: Ast.Node): boolean {
+    const k = this.kind;
+    switch (node.kind) {
+      case k.ForStatement:
+        return !same((node as Ast.ForStatement).initializer, child);
+      case k.ForOfStatement:
+      case k.ForInStatement:
+        return same((node as Ast.ForOfStatement).statement, child);
+      case k.WhileStatement:
+      case k.DoStatement:
+      case k.CaseClause:
+      case k.DefaultClause:
+      case k.CatchClause:
+      case k.LabeledStatement:
+        return true;
+      case k.TryStatement:
+        return same((node as Ast.TryStatement).tryBlock, child);
+    }
+    return false;
+  }
+
+  /**
+   * Whether a statement may leave the code after it unrun: it returns, throws, or
+   * breaks out of or continues a loop around it.
+   */
+  private mayLeave(statement: Ast.Node): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (node: Ast.Node, loops: number, switches: number) => {
+      if (found || this.isFunctionBoundary(node)) return;
+      switch (node.kind) {
+        case k.ReturnStatement:
+        case k.ThrowStatement:
+          found = true;
+          return;
+        case k.BreakStatement:
+        case k.ContinueStatement: {
+          // One without a label leaves the innermost loop (or, for `break`, switch) in the statement.
+          const jump = node as Ast.BreakStatement;
+          const inside = node.kind === k.BreakStatement ? loops + switches : loops;
+          if (jump.label || !inside) found = true;
+          return;
+        }
+      }
+      const loop = node.kind === k.ForStatement || node.kind === k.ForOfStatement || node.kind === k.ForInStatement ||
+        node.kind === k.WhileStatement || node.kind === k.DoStatement;
+      node.forEachChild((inner) => visit(inner, loops + (loop ? 1 : 0), switches + (node.kind === k.SwitchStatement ? 1 : 0)));
+    };
+    visit(statement, 0, 0);
+    return found;
   }
 
   /** Whether a statement always returns or throws. */
@@ -1668,6 +1740,71 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Whether evaluating an expression can throw other than by reading a property of
+   * null or undefined: `in` or `instanceof` on the wrong operand, a bigint divided by
+   * zero (or raised to a negative power), a symbol converted to a string or a number.
+   * Operands are taken at the types they are declared with, before any narrowing, and
+   * one whose type says nothing (`any`, a type parameter) may be anything.
+   */
+  private throwsOtherwise(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.IndexedAccess | TypeFlags.Conditional;
+    const bigint = TypeFlags.BigInt | TypeFlags.BigIntLiteral | loose;
+    const symbol = TypeFlags.ESSymbol | TypeFlags.UniqueESSymbol | loose;
+    const checks: { node: Ast.Node; flags: number }[] = [];
+    let found = false;
+    const visit = (node: Ast.Node) => {
+      if (found || this.isFunctionBoundary(node)) return;
+      if (node.kind === k.BinaryExpression) {
+        const binary = node as Ast.BinaryExpression;
+        switch (binary.operatorToken.kind) {
+          case k.InKeyword:
+          case k.InstanceOfKeyword:
+            found = true;
+            return;
+          case k.SlashToken:
+          case k.PercentToken:
+          case k.AsteriskAsteriskToken:
+            checks.push({ node: binary.left, flags: bigint | symbol }, { node: binary.right, flags: bigint | symbol });
+            break;
+          case k.PlusToken:
+          case k.MinusToken:
+          case k.AsteriskToken:
+          case k.LessThanLessThanToken:
+          case k.GreaterThanGreaterThanToken:
+          case k.GreaterThanGreaterThanGreaterThanToken:
+          case k.AmpersandToken:
+          case k.BarToken:
+          case k.CaretToken:
+          case k.LessThanToken:
+          case k.LessThanEqualsToken:
+          case k.GreaterThanToken:
+          case k.GreaterThanEqualsToken:
+            checks.push({ node: binary.left, flags: symbol }, { node: binary.right, flags: symbol });
+            break;
+        }
+      } else if (node.kind === k.PrefixUnaryExpression) {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.PlusToken) checks.push({ node: unary.operand, flags: bigint | symbol });
+        else if (unary.operator === k.MinusToken || unary.operator === k.TildeToken) checks.push({ node: unary.operand, flags: symbol });
+      } else if (node.kind === k.TemplateExpression) {
+        for (const span of (node as Ast.TemplateExpression).templateSpans) checks.push({ node: span.expression, flags: symbol });
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    if (found) return true;
+    if (!checks.length) return false;
+    this.prefetchTypes(checks.map(({ node }) => this.skipOuter(node)));
+    return checks.some(({ node, flags }) => {
+      const type = this.declaredType(node) ?? this.typeAt(this.skipOuter(node));
+      const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+      return members.some((member) => !!(member.flags & flags));
+    });
+  }
+
+  /**
    * Source text that evaluates an expression where the operation starts. One that may
    * throw there is wrapped in the guards it is written under: `p.opts ? q.todos({
    * limit: p.opts.limit }) : []` hoists `p.opts ? p.opts.limit : undefined`. Undefined
@@ -1678,20 +1815,24 @@ export class ModuleAnalysis {
   private hoistedText(expression: Ast.Node, operation: OperationIR, report: boolean): { text: string; guarded: boolean } | undefined {
     const text = this.text(expression);
     if (this.isInPlace(expression, operation)) return { text, guarded: false };
-    if (!this.mayThrow(expression)) return { text, guarded: this.mayBeNullish(this.skipOuter(expression)) };
+    const otherwise = this.throwsOtherwise(expression);
+    if (!otherwise && !this.mayThrow(expression)) return { text, guarded: this.mayBeNullish(this.skipOuter(expression)) };
     const where = operation.operation === 'query' ? `query starts (${START_QUERY}() runs)` : `${operation.operation} is sent`;
     // What narrows the value in the source (an early exit, a `switch`, a type guard) has
     // not run yet where it is computed: optional chaining keeps it from throwing there.
-    const safe = this.totalText(expression);
-    if (safe === undefined) {
+    // Anything else that throws has to be kept from running by the guards themselves.
+    const safe = this.totalText(expression, new Set(), true);
+    const guards = safe === undefined ? undefined : this.guardsOnPath(expression, operation, true);
+    if (safe === undefined || (otherwise && (!guards || guards.unmodeled))) {
       if (report) {
+        const unmodeled = guards?.unmodeled;
         this.report('error', codes.guardNotHoistable, expression,
-          `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}. ` +
-          'Compute the value with property reads only, or pass it in from a parent.');
+          `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}` +
+          (unmodeled ? `, and whether it runs depends on "${this.text(unmodeled).split('\n')[0]!.replace(/\s*\{$/, '')}", which the query cannot evaluate there. ` : '. ') +
+          'Compute the value with property reads only, guard the read with values known when the query starts (if, ?:, &&, ||, ??), or pass the value in from a parent.');
       }
       return undefined;
     }
-    const guards = this.guardsOnPath(expression, operation, true);
     if (!guards) return { text: safe, guarded: true };
     const blocked = guards.blocked ?? guards.hoisted.find(({ expression: guard }) => this.guardText(guard) === undefined)?.expression;
     if (blocked) {
@@ -1702,17 +1843,18 @@ export class ModuleAnalysis {
       }
       return undefined;
     }
-    if (!guards.hoisted.length) return { text: safe, guarded: true };
+    if (!guards.hoisted.length) return { text: safe, guarded: !otherwise || safe !== text || this.mayBeNullish(this.skipOuter(expression)) };
     // References the guards test before the value is computed are not nullish there.
     const known = new Set<string>();
-    for (const { expression: guard, positive } of guards.hoisted) {
-      if (positive) for (const ref of this.testedReferences(guard)) known.add(ref);
+    for (const { expression: guard, positive, nullish } of guards.hoisted) {
+      if (positive && !nullish) for (const ref of this.testedReferences(guard)) known.add(ref);
     }
-    const value = this.totalText(expression, known) ?? safe;
+    const value = this.totalText(expression, known, true) ?? safe;
     const condition = guards.hoisted
-      .map(({ expression: guard, positive }) => {
+      .map(({ expression: guard, positive, nullish }) => {
         const inner = this.guardText(guard)!;
         const simple = /^[\w$.?]+$/.test(inner);
+        if (nullish) return `${simple ? inner : `(${inner})`} == null`;
         return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;
       })
       .join(' && ');
@@ -2379,14 +2521,15 @@ export class ModuleAnalysis {
    * can be hoisted as well, as one condition, and whether any other might be about
    * the value (a guard on query data cannot be: the value is read before the data).
    */
-  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean } {
+  private hoistContext(site: Ast.Node, operation: OperationIR): { when: string | undefined; unsure: boolean; unmodeled: boolean } {
     const meta = this.operationMeta.get(operation)!;
     const k = this.kind;
     // One group per guard, innermost first; within a guard, the source's operand order,
     // since an earlier operand can be what makes a later one safe (`p.opts && p.opts.size > 0`).
-    const groups: { node: Ast.Node; positive: boolean }[][] = [];
+    const groups: { node: Ast.Node; positive: boolean; nullish?: true }[][] = [];
     let unsure = false;
-    const atom = (expression: Ast.Node, positive: boolean, parts: { node: Ast.Node; positive: boolean }[]): void => {
+    let unmodeled = false;
+    const atom = (expression: Ast.Node, positive: boolean, parts: { node: Ast.Node; positive: boolean; nullish?: true }[]): void => {
       let node = this.skipOuter(expression);
       while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
         positive = !positive;
@@ -2413,7 +2556,7 @@ export class ModuleAnalysis {
     let child = site;
     let node = site.parent;
     for (; node && !same(node, meta.boundary); child = node, node = node.parent) {
-      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true };
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true, unmodeled: true };
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
         if (same(child, statement.thenStatement)) guard(statement.expression, true);
@@ -2427,23 +2570,36 @@ export class ModuleAnalysis {
         if (same(child, binary.right)) {
           if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard(binary.left, true);
           else if (binary.operatorToken.kind === k.BarBarToken) guard(binary.left, false);
+          else if (binary.operatorToken.kind === k.QuestionQuestionToken) {
+            const left = this.skipOuter(binary.left);
+            if (this.canHoist(left, operation)) groups.push([{ node: left, positive: true, nullish: true }]);
+            else unsure = true;
+          }
         }
+      } else if (node.kind === k.Block || node.kind === k.SourceFile) {
+        // A way out after the query starts is not part of `when`.
+        for (const statement of (node as Ast.Block).statements) {
+          if (same(statement, child)) break;
+          if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = true;
+        }
+      } else if (this.isConditionalStatement(node, child)) {
+        unmodeled = true;
       }
     }
     if (meta.boundary && !node) unsure = true;
     // Outermost first; what an earlier operand proves present is not made optional later.
     const known = new Set<string>();
     const parts: string[] = [];
-    for (const { node: guarded, positive } of groups.reverse().flat()) {
+    for (const { node: guarded, positive, nullish } of groups.reverse().flat()) {
       const text = this.totalText(guarded, known);
       if (text === undefined) {
         unsure = true;
         continue;
       }
-      parts.push(`${positive ? '!!' : '!'}(${text})`);
-      if (positive) for (const ref of this.testedReferences(guarded)) known.add(ref);
+      parts.push(nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`);
+      if (positive && !nullish) for (const ref of this.testedReferences(guarded)) known.add(ref);
     }
-    return { when: parts.length ? parts.join(' && ') : undefined, unsure };
+    return { when: parts.length ? parts.join(' && ') : undefined, unsure, unmodeled };
   }
 
   /**
@@ -2483,10 +2639,12 @@ export class ModuleAnalysis {
    * there, though the code passing it may only run behind a guard (`p && <C s={p.s} />`):
    * member accesses on a base that may be nullish by its declared type become
    * optional. Wherever the original does not throw, both evaluate the same. Undefined
-   * when the expression can throw in another way (`in`, `instanceof`).
+   * when the expression can throw in another way (see `throwsOtherwise`), unless
+   * `otherwise` says the caller keeps it from running where it would.
    */
-  private totalText(expression: Ast.Node, tested: ReadonlySet<string> = new Set()): string | undefined {
+  private totalText(expression: Ast.Node, tested: ReadonlySet<string> = new Set(), otherwise = false): string | undefined {
     const k = this.kind;
+    if (!otherwise && this.throwsOtherwise(expression)) return undefined;
     const edits: Edit[] = [];
     const known = new Set(tested);
     let throws = false;
@@ -2494,7 +2652,6 @@ export class ModuleAnalysis {
       if (node.kind === k.BinaryExpression) {
         const binary = node as Ast.BinaryExpression;
         const operator = binary.operatorToken.kind;
-        if (operator === k.InKeyword || operator === k.InstanceOfKeyword) throws = true;
         visit(binary.left);
         // `a && a.b`: the right operand only runs once the left one held.
         const added = operator === k.AmpersandAmpersandToken ? [...this.testedReferences(binary.left)].filter((ref) => !known.has(ref)) : [];
@@ -2585,7 +2742,7 @@ export class ModuleAnalysis {
     expression: Ast.Node,
     root: RootIR,
     timely: boolean,
-    context?: { when: string | undefined; unsure: boolean },
+    context?: { when: string | undefined; unsure: boolean; unmodeled: boolean },
   ): PassedValue | undefined {
     const node = this.skipOuter(expression);
     const literal = this.literalOf(node);
@@ -2594,8 +2751,11 @@ export class ModuleAnalysis {
       // Before `canHoist`, which rules out reassigned bindings too but says less.
       if (this.isReassigned(node)) return this.unknownPassed('written', node);
       if (!this.canHoist(node, root)) return this.unknownPassed('late', node);
-      const expr = this.totalText(node);
-      if (expr === undefined) return this.unknownPassed('throws', node);
+      // A value that can throw other than on a missing object only runs where its guards hold.
+      const otherwise = this.throwsOtherwise(node);
+      const total = this.totalText(node, new Set(), true);
+      if (total === undefined || (otherwise && (!context || context.unsure || context.unmodeled))) return this.unknownPassed('throws', node);
+      const expr = otherwise && context?.when ? `${context.when} ? ${/^[\w$.?]+$/.test(total) ? total : `(${total})`} : undefined` : total;
       const text = this.text(node);
       const hint = /^[\w$.]+$/.test(text) ? text.split('.').pop() : undefined;
       let when = context?.when;

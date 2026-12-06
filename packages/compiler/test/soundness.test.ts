@@ -133,6 +133,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     ]);
   });
 
+  it('evaluates hoisted values that can throw only where the guards of their read hold', async () => {
+    expect((await run('throwing.ts', 'Divided', false, 0n)).value).toBe(false);
+    expect((await run('throwing.ts', 'Divided', true, 1n)).sent).toEqual([{ operation: 'throwing_DividedQuery', variables: { limit: 1, on: true } }]);
+    expect((await run('throwing.ts', 'Fallback', 5, 0n)).value).toBe(5);
+    expect((await run('throwing.ts', 'Fallback', undefined, 1n)).value).toBe(1);
+    expect((await run('throwing.ts', 'KeyIn', { o: 1 })).value).toBe(false);
+    expect((await run('throwing.ts', 'KeyIn', { o: { n: 1 } })).value).toBe(1);
+    expect((await run('throwing.ts', 'Template', Symbol('s'))).value).toBe(false);
+    expect((await run('throwing.ts', 'Template', 'ab')).value).toBe(2);
+    expect((await run('throwing.ts', 'Passed', false, 0n)).value).toBe(false);
+    expect((await run('throwing.ts', 'Passed', true, 1n)).value).toBe('avatar-1');
+    // Where the guards cannot be evaluated as the query starts: a loop, a call, `try`,
+    // an exit that is not an `if` of its own.
+    expect(errors('throwingErrors.ts')).toEqual(['8:29 NOGQL1015', '20:41 NOGQL1015', '28:29 NOGQL1015', '40:27 NOGQL1015']);
+    expect(compile('throwingErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "for (const on of [false])"');
+  });
+
   it('does not hoist values that are changed after the operation starts', async () => {
     expect(errors('writeErrors.ts')).toEqual([
       '8:27 NOGQL1004',
