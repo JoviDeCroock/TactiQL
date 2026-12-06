@@ -545,7 +545,13 @@ export class ModuleAnalysis {
   private prefetchSignatures(nodes: readonly CallLike[]): void {
     const missing = nodes.filter((node) => !this.signatures.has(keyOf(node)));
     if (!missing.length) return;
-    const signatures = this.host.batch(missing.map((node) => this.checker.getResolvedSignature.gen(node)));
+    let signatures: Sync.Signature[];
+    try {
+      signatures = this.host.batch(missing.map((node) => this.checker.getResolvedSignature.gen(node)));
+    } catch {
+      // A prefetch only saves round trips: calls are asked one by one when needed.
+      return;
+    }
     missing.forEach((node, index) => this.signatures.set(keyOf(node), signatures[index]!));
   }
 
@@ -649,7 +655,12 @@ export class ModuleAnalysis {
     const missing = nodes.filter((node) =>
       node.kind === k.Identifier && !(node.parent && node.parent.kind === k.ShorthandPropertyAssignment) && !this.symbols.has(keyOf(node)));
     if (!missing.length) return;
-    const symbols = this.checker.getSymbolAtLocation(missing);
+    let symbols: (Sync.Symbol | undefined)[];
+    try {
+      symbols = this.checker.getSymbolAtLocation(missing);
+    } catch {
+      return; // looked up one by one when needed
+    }
     missing.forEach((node, index) => this.symbols.set(keyOf(node), symbols[index] ?? null));
   }
 
