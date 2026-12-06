@@ -1106,6 +1106,81 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
   });
 
+  it('selects what an optimistic value writes, and tells the runtime how to find its objects', () => {
+    expect(documents('executors/optimistic.tsx')).toMatchInlineSnapshot(`
+      "mutation optimistic_toggle_updateTodoMutation($id: ID!) {
+        updateTodo(input: {id: $id}) {
+          __typename
+          done
+          id
+          text
+        }
+      }
+
+      mutation optimistic_assign_updateTodoMutation($id: ID!) {
+        updateTodo(input: {id: $id}) {
+          __typename
+          author {
+            __typename
+            id
+            name
+          }
+          id
+        }
+      }
+
+      mutation optimistic_unassign_updateTodoMutation($id: ID!) {
+        updateTodo(input: {id: $id}) {
+          __typename
+          author {
+            __typename
+          }
+          id
+        }
+      }
+
+      mutation optimistic_pin_pinMutation($id: ID!) {
+        pin(id: $id) {
+          __typename
+          ... on Todo {
+            done
+            id
+          }
+        }
+      }
+      "
+    `);
+    const { code } = compiler.transform(file('executors/optimistic.tsx'))!;
+    const artifacts = code!.split('\n')[0]!.match(/"optimistic":\{.*?\}\}+/g);
+    expect(artifacts).toMatchInlineSnapshot(`
+      [
+        ""optimistic":{"keys":{"Todo":["id"]}}}",
+        ""optimistic":{"keys":{"Todo":["id"]},"fields":{"author":{"keys":{"User":["id"]}}}}}",
+        ""optimistic":{"keys":{"Todo":["id"]}}}",
+        ""optimistic":{"keys":{"Todo":["id"]}}}",
+      ]
+    `);
+  });
+
+  it('reports optimistic values it cannot read or show', () => {
+    expect(compiler.transform(file('executors/optimisticErrors.tsx'))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true }, not "value": the compiler selects every field written in it, so it has to see them.",
+          "8:46 NOGQL1070: Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, not as a variable: the compiler selects every field written in it, so it has to see them.",
+          "9:60 NOGQL1070: Write the fields of updateTodo() one by one instead of spreading "todo", like { id: todo.id, done: !todo.done }: every field in an optimistic value is selected by the mutation, and a spread hides which ones (and would copy everything else the object has).",
+          "10:58 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: lists refresh when the mutation returns.",
+          "11:40 NOGQL1072: pin() is a Node, which can be Comment or Todo or User: write which one this object is, { __typename: 'Comment', ... }, so the runtime knows which objects to change.",
+          "12:54 NOGQL1072: "TodoEdge" is not a type pin() can be; it can be Comment, Todo, User.",
+          "13:64 NOGQL1073: "comments" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
+          "14:52 NOGQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns.",
+          "15:78 NOGQL1074: "todos" is a list of Todo: adding to it, removing from it or reordering it cannot be shown optimistically. Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) as the optimistic value of a mutation that returns it.",
+          "16:43 NOGQL1075: clearCompleted() returns Int!, not an object, so there is nothing an optimistic value could change. Leave it out, or return the changed object from the mutation.",
+          "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
+        ]
+      `);
+  });
+
   const messages = (name: string) =>
     compiler.transform(file(name))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`);
 
@@ -2713,10 +2788,13 @@ describe('schema module', () => {
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
         /** Adds a todo. */
-        addTodo(args: { text: string }, options?: $MutationOptions): globalThis.Promise<Todo>;
+        addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
         clearCompleted(options?: $MutationOptions): globalThis.Promise<number | null>;
-        touch(args?: { id?: string | null }, options?: $MutationOptions): globalThis.Promise<Todo | null>;
+        touch(args?: { id?: string | null }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo | null>;
       }
+
+      /** What \`optimistic\` takes per object: its key fields, and the fields to show while the mutation runs. */
+      type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string };
 
       /**
        * Returns the mutation executor. Call it while rendering and run mutations with it
@@ -2743,6 +2821,36 @@ describe('schema module', () => {
     `);
   });
 
+  it('types optimistic values per mutation: key fields required, the rest optional, no lists or arguments', () => {
+    const code = generateSchemaModule(
+      SchemaModel.fromSDL(`
+        type Query { hello: String }
+        interface Node { id: ID! }
+        type Todo implements Node { key: ID!, id: ID!, text: String!, tags: [String!]!, owner: User, comments(first: Int): [String!]!, related: [Todo!]! }
+        type User implements Node { key: ID!, id: ID!, name: String }
+        type Log { line: String! }
+        type Mutation { toggle(id: ID!): Todo!, pin(id: ID!): Node, rename: [Todo!]!, log: Log, count: Int! }
+      `),
+      { runtime: '@nogql/runtime/react', keyFields: ['key'] },
+    );
+    expect(code.slice(code.indexOf('export interface $Mutation'), code.indexOf('/**\n * Returns the mutation executor'))).toMatchInlineSnapshot(`
+      "export interface $Mutation {
+        toggle(args: { id: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
+        pin(args: { id: string }, options?: $MutationOptions<$OptimisticNode>): globalThis.Promise<Node | null>;
+        rename(options?: $MutationOptions): globalThis.Promise<readonly Todo[]>;
+        log(options?: $MutationOptions): globalThis.Promise<Log | null>;
+        count(options?: $MutationOptions): globalThis.Promise<number>;
+      }
+
+      /** What \`optimistic\` takes per object: its key fields, and the fields to show while the mutation runs. */
+      type $OptimisticUser = { readonly __typename?: 'User'; readonly key: string; readonly id?: string; readonly name?: string | null };
+      type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly key: string; readonly id?: string; readonly text?: string; readonly tags?: readonly string[]; readonly owner?: $OptimisticUser | null };
+      type $OptimisticNode = ($OptimisticTodo & { readonly __typename: 'Todo' }) | ($OptimisticUser & { readonly __typename: 'User' });
+
+      "
+    `);
+  });
+
   it('names generated identifiers so that no schema type can shadow them', () => {
     const code = generate(`
       type Query { hello: String }
@@ -2752,7 +2860,7 @@ describe('schema module', () => {
       type Subscription { stringEnum: R }
     `);
     expect(code).toContain('export type R = \'RED\';');
-    expect(code).toContain('  promise(options?: $MutationOptions): globalThis.Promise<Promise>;');
+    expect(code).toContain('  promise(options?: $MutationOptions<$OptimisticPromise>): globalThis.Promise<Promise>;');
     expect(code).toContain(
       '  stringEnum<$R>(reducer: (previous: $R | undefined, event: R | null) => $R, options?: $SubscriptionOptions): $R | undefined;',
     );

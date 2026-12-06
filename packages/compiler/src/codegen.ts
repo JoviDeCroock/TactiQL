@@ -1,4 +1,7 @@
 import {
+  getNamedType,
+  getNullableType,
+  isCompositeType,
   isEnumType,
   isInputObjectType,
   isInterfaceType,
@@ -12,6 +15,7 @@ import {
   type GraphQLInputType,
   type GraphQLOutputType,
 } from 'graphql';
+import { identityFields } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
 
 export interface CodegenOptions {
@@ -19,6 +23,8 @@ export interface CodegenOptions {
   runtime: string;
   /** TypeScript types for custom scalars, e.g. `{ DateTime: 'string' }`. */
   scalars?: Record<string, string> | undefined;
+  /** The `keyFields` config: what finds an object of an optimistic value on screen (`id` when empty or left out). */
+  keyFields?: readonly string[] | undefined;
 }
 
 const BUILTIN_SCALARS: Record<string, string> = {
@@ -112,9 +118,56 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     return [first, ...extra].join(', ');
   };
 
+  // The optimistic value of a mutation is typed per type its result can reach, so a
+  // missing id, a field that is not there or a list is a type error before the
+  // compiler says so. Types without key fields cannot be found on screen: left out.
+  const optimistic = new Map<string, string | undefined>();
+  const optimisticType = (name: string): string | undefined => {
+    if (optimistic.has(name)) return optimistic.get(name);
+    const alias = `$Optimistic${name}`;
+    optimistic.set(name, alias);
+    let text: string | undefined;
+    const type = model.schema.getType(name);
+    if (isObjectType(type)) {
+      const keys = identityFields(model, options.keyFields ?? [], name);
+      if (keys.length) {
+        const members = [`readonly __typename?: '${name}'`];
+        for (const def of Object.values(type.getFields())) {
+          if (def.args.length) continue;
+          const named = getNamedType(def.type);
+          let value: string | undefined;
+          if (isCompositeType(named)) {
+            const nested = isListType(getNullableType(def.type)) ? undefined : optimisticType(named.name);
+            value = nested && (isNonNullType(def.type) ? nested : `${nested} | null`);
+          } else {
+            value = output(def.type);
+          }
+          if (value) members.push(`readonly ${def.name}${keys.includes(def.name) ? '' : '?'}: ${value}`);
+        }
+        text = `{ ${members.join('; ')} }`;
+      }
+    } else {
+      const members = model.possibleTypes(name).flatMap((member) => {
+        const each = optimisticType(member);
+        return each ? [`(${each} & { readonly __typename: '${member}' })`] : [];
+      });
+      if (members.length) text = members.join(' | ');
+    }
+    if (!text) {
+      optimistic.set(name, undefined);
+      return undefined;
+    }
+    optimisticTypes += `type ${alias} = ${text};
+`;
+    return alias;
+  };
+  let optimisticTypes = '';
+
   const mutationField = (def: GraphQLField<unknown, unknown>): string => {
     const comment = doc(def.description, def.deprecationReason, '  ');
-    const params = executorParams(def, ['options?: $MutationOptions']);
+    const named = getNamedType(def.type);
+    const value = isCompositeType(named) && !isListType(getNullableType(def.type)) ? optimisticType(named.name) : undefined;
+    const params = executorParams(def, [`options?: $MutationOptions${value ? `<${value}>` : ''}`]);
     // A schema type may be called `Promise`; the global one is meant.
     return `${comment}  ${def.name}(${params}): globalThis.Promise<${output(def.type)}>;\n`;
   };
@@ -229,6 +282,10 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += `export interface ${MUTATION_EXECUTOR} {\n`;
     for (const def of Object.values(mutationType.getFields())) out += mutationField(def);
     out += '}\n\n';
+    if (optimisticTypes) {
+      out += '/** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */\n';
+      out += `${optimisticTypes}\n`;
+    }
     out += '/**\n';
     out += ' * Returns the mutation executor. Call it while rendering and run mutations with it\n';
     out += ' * later, e.g. in an event handler; every call site is one GraphQL mutation.\n';

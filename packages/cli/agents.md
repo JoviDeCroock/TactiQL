@@ -119,26 +119,30 @@ export function TodoPicker() {
 query TodoPickerQuery { todos_eae30699: todos(limit: 20) { id status text } }
 ```
 
-**4. A mutation that makes lists refresh.**
+**4. A mutation that shows its result at once, and makes lists refresh.**
 
 ```tsx
 // src/ToggleButton.tsx
 import { startMutation, type Todo } from './graphql';
 export function ToggleButton({ todo }: { todo: Todo }) {
   const mutation = startMutation();
-  const label = todo.status === 'OPEN' ? 'Mark done' : 'Mark open';
-  return <button onClick={() => mutation.toggleTodo({ id: todo.id })}>{label}</button>;
+  const next = todo.status === 'OPEN' ? 'DONE' : 'OPEN';
+  const toggle = () => mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: next } });
+  return <button onClick={toggle}>{next === 'DONE' ? 'Mark done' : 'Mark open'}</button>;
 }
 ```
 
 ```graphql
-mutation ToggleButton_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
-Lists refresh because the compiler puts every type an operation can return into urql's
-`additionalTypenames`: after a mutation that returns a `Todo`, every query that can return
-a `Todo` refetches. With a normalized cache (Graphcache), read the fields that change from
-the result (`const { status } = await mutation.toggleTodo({ id })`) so they are selected.
+Lists refresh because every type an operation can return goes into urql's `additionalTypenames`:
+after a mutation that returns a `Todo`, every query that can return a `Todo` refetches. With
+Graphcache, read the fields that change from the result (`const { status } = await
+mutation.toggleTodo({ id })`) so they are selected. `optimistic` shows `status` at once wherever
+the todo is; the server's answer replaces it, an error undoes it. Write the id and the fields
+that change: not `{ ...todo, status }` (NOGQL1070), not without `id` (NOGQL1071), not to add
+or remove items (lists refresh when the mutation returns, NOGQL1074); do not mirror it in `useState`.
 
 **5. A Refresh button.**
 

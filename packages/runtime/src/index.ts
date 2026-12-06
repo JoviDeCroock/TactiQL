@@ -1,4 +1,5 @@
 import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
+import type { OptimisticShape } from './optimistic.ts';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -27,7 +28,14 @@ export interface OperationArtifact {
     /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */
     conditions?: Readonly<Record<string, readonly string[]>>;
   };
+  /**
+   * Set on a mutation called with `optimistic`: how to find the objects its literal
+   * names in query data, without looking at the schema at runtime.
+   */
+  optimistic?: OptimisticShape;
 }
+
+export type { OptimisticShape };
 
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
 
@@ -60,9 +68,20 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
   return document as DocumentInput<Data, Variables>;
 }
 
-/** Options of a compiled mutation call: the last argument of `mutation.field(...)`. */
-export interface MutationOptions {
+/**
+ * Options of a compiled mutation call: the last argument of `mutation.field(...)`.
+ * `Optimistic` is what the field's result type takes as an optimistic value; the
+ * generated module fills it in per mutation field.
+ */
+export interface MutationOptions<Optimistic = never> {
   context?: Partial<OperationContext>;
+  /**
+   * Values to show while the mutation runs, as an object literal written in the call:
+   * the key fields of each object (`id`), and the fields to change. Every mounted query
+   * showing those objects shows these values until the mutation returns; then the
+   * server's, until the queries have caught up. Lists refresh when the mutation returns.
+   */
+  optimistic?: Optimistic;
 }
 
 /** Options of a compiled subscription call: the last argument of `subscription.field(...)`. */

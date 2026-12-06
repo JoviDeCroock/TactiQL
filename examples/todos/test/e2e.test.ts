@@ -165,8 +165,11 @@ describe('example app, compiled by the vite plugin', () => {
     // component, and the reducer's count.
     expect(result.added).toMatch(/<p>1 added, latest: <label>.*Try mutations<\/label><\/p>/);
     expect(find(requests, documents.manifest, 'subscription LatestTodo_todoAddedSubscription')).toHaveLength(2);
-    // Toggling refetched the list.
+    // Toggling showed the optimistic value while the server's answer was held back,
+    // then refetched the list.
     expect(result.loaded).not.toContain('<s>Write the compiler</s>');
+    expect(result.optimistic).toContain('<s>Write the compiler</s>');
+    expect(result.heldWhileShown).toBe('1');
     expect(result.toggled).toContain('<s>Write the compiler</s>');
     // TodoItem passed the todo itself to the list's callback, which read it.
     expect(result.toggled).toContain('<p>Marked “Write the compiler” done</p>');

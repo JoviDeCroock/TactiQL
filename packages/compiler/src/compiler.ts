@@ -21,6 +21,7 @@ import { generateSchemaModule } from './codegen.ts';
 import type { ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
+import { identityFields } from './optimistic.ts';
 import { artifactBinding, type FragmentIR, type OperationIR, type OperationType, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
@@ -107,7 +108,7 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 
 /** Generates the schema module for a config; returns whether the file changed. */
 export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): boolean {
-  const code = generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars });
+  const code = generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields });
   const { output } = config;
   if (existsSync(output) && readFileSync(output, 'utf8') === code) return false;
   mkdirSync(dirname(output), { recursive: true });
@@ -203,6 +204,14 @@ export class Compiler implements AnalysisHost {
       this.keyFields.set(type, keys);
     }
     return keys;
+  }
+
+  /**
+   * The fields that find an object on screen for an optimistic value: the configured
+   * key fields, or `id` when the config turns adding them to selections off.
+   */
+  identityOf(type: string): readonly string[] {
+    return this.config.keyFields.length ? this.keyFieldsOf(type) : identityFields(this.schema, [], type);
   }
 
   /** Brings the compiler up to date with file changes. Invalidates all analyses. */
@@ -688,6 +697,7 @@ export class Compiler implements AnalysisHost {
         const info = verifyInfo(linked.document, this.linkBindings.get(linked) ?? new Map());
         if (info) artifact.verify = info;
       }
+      if (operation.optimistic) artifact.optimistic = operation.optimistic;
       declarations += `const ${artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);

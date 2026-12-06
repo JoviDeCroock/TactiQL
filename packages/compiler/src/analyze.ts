@@ -17,6 +17,7 @@ import type { Ast, Backend, Sync } from './backend.ts';
 import { REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION } from './codegen.ts';
 import { codes, enrich, type Diagnostic, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, TypeFacts } from './facts.ts';
+import { optimisticShape, optimisticValue, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -133,6 +134,8 @@ export interface AnalysisHost {
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders;
   /** `file:line:column` of a node anywhere in the project, for messages. */
   position(node: Ast.Node): string;
+  /** The fields that find an object of a type on screen, for optimistic values. */
+  identityOf(type: string): readonly string[];
 }
 
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */
@@ -2142,7 +2145,24 @@ export class ModuleAnalysis {
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
     if (kind === 'subscription' && !spread) this.findReducer(call, executor);
+    if (kind === 'mutation' && !spread) {
+      const host = this.optimisticHost();
+      const optimistic = optimisticValue(host, call.arguments[field.args.length ? 1 : 0]);
+      if (optimistic) operation.optimistic = optimisticShape(host, field, optimistic, executor.target);
+    }
     return operation;
+  }
+
+  private optimisticHost(): OptimisticHost {
+    return {
+      kind: this.kind,
+      schema: this.schema,
+      keyFieldsOf: (type) => this.host.identityOf(type),
+      skipOuter: (node) => this.skipOuter(node),
+      nameOfProperty: (name) => this.nameOfProperty(name),
+      text: (node) => this.text(node),
+      report: (code, node, message) => this.report('error', code, node, message),
+    };
   }
 
   /**

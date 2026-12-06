@@ -9,6 +9,7 @@
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import type { OperationArtifact, Pages } from './index.ts';
+import * as optimism from './optimistic.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -22,7 +23,7 @@ export interface PagesHost {
   useClient(): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
-  /** An effect that runs when React or Preact commits the render, before it paints. */
+  /** An effect that runs when React or Preact commits the render, before it paints (see `UrqlHooks.useLayoutEffect`). */
   useLayoutEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** The result for a request, suspending (throwing a promise) until there is one. */
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>): OperationResult;
@@ -66,14 +67,26 @@ interface Page {
   subscription: { unsubscribe(): void } | undefined;
   /** The page `loadMore()` asked for, until it is in or failed. */
   more: Deferred | undefined;
-  /** What the first callback made of `good`, and with which callback. */
-  memo?: { good: OperationResult; page: PageCallback; value: unknown };
+  /** What the first callback made of `good` (with any optimistic overlays applied: `data`), and with which callback. */
+  memo?: { good: OperationResult; data: unknown; page: PageCallback; value: unknown };
 }
 
 /** A list handed out: it is consistent, and stays on screen until the next consistent one. */
 interface Shown {
   values: readonly unknown[];
   hasMore: boolean;
+  /**
+   * Per value, the page and result it was made of and the data it was made from (the
+   * result's data with the optimistic overlays of the time). While the chain is not
+   * consistent the list stays, but overlays that change are still applied to it.
+   */
+  sources: readonly Source[];
+}
+
+interface Source {
+  page: Page;
+  good: OperationResult;
+  data: unknown;
 }
 
 /** The callbacks of the latest render that used a feed. */
@@ -166,10 +179,37 @@ export function createPages(host: PagesHost) {
 
   const valueOf = (feed: Feed, page: Page, callbacks: Callbacks): unknown => {
     const good = page.good!;
-    if (page.memo?.good === good && page.memo.page === callbacks.page) return page.memo.value;
-    const value = callbacks.page(host.handOut(good.data, feed.artifact, page.variables), page.param);
-    page.memo = { good, page: callbacks.page, value };
+    // Optimistic overlays patch the page's data; the memo holds while the same ones apply.
+    const data = optimism.patch(feed.client, page.key, good.data);
+    if (page.memo?.good === good && page.memo.data === data && page.memo.page === callbacks.page) return page.memo.value;
+    const value = callbacks.page(host.handOut(data, feed.artifact, page.variables), page.param);
+    page.memo = { good, data, page: callbacks.page, value };
     return value;
+  };
+
+  /** What `valueOf` made the page's value of, right after it did. */
+  const sourceOf = (page: Page): Source => ({ page, good: page.good!, data: page.memo!.data });
+
+  /**
+   * The list on screen, while the chain is not consistent, with the optimistic overlays
+   * as they are now: the same results, so the same pages and `hasMore`, but a value
+   * whose overlays changed is made again from its result. The same list when none did.
+   */
+  const repatched = (feed: Feed, shown: Shown, callbacks: Callbacks): Shown => {
+    let sources: Source[] | undefined;
+    let values: unknown[] | undefined;
+    shown.sources.forEach((source, index) => {
+      const { page, good } = source;
+      const data = optimism.patch(feed.client, page.key, good.data);
+      if (data === source.data) return;
+      sources ??= [...shown.sources];
+      values ??= [...shown.values];
+      sources[index] = { page, good, data };
+      values[index] = page.good === good && page.memo?.good === good && page.memo.data === data && page.memo.page === callbacks.page
+        ? page.memo.value
+        : callbacks.page(host.handOut(data, feed.artifact, page.variables), page.param);
+    });
+    return sources && values ? { values, hasMore: shown.hasMore, sources } : shown;
   };
 
   const pageFor = (feed: Feed, param: unknown): Page => {
@@ -241,6 +281,8 @@ export function createPages(host: PagesHost) {
   };
 
   const receive = (feed: Feed, page: Page, result: OperationResult) => {
+    // Optimistic overlays let go by which request a result answers, so they see each one.
+    optimism.received(feed.client, page.key, result);
     if (result.stale) {
       // urql hands out what a page has again, marked stale, when a request for it is
       // sent: a refetch, or the cache refreshing it after a mutation.
@@ -349,6 +391,7 @@ export function createPages(host: PagesHost) {
    */
   const consistent = (feed: Feed, callbacks: Callbacks): Shown | undefined => {
     const values: unknown[] = [];
+    const sources: Source[] = [];
     const { pages } = feed;
     for (let index = 0; index < pages.length; index++) {
       const page = pages[index]!;
@@ -357,10 +400,11 @@ export function createPages(host: PagesHost) {
       if (before && page.sent < before.sent) return undefined;
       const value = valueOf(feed, page, callbacks);
       values.push(value);
+      sources.push(sourceOf(page));
       const param = callbacks.next(value, page.param);
       const following = pages[index + 1];
-      if (param === undefined) return { values, hasMore: false };
-      if (!following) return { values, hasMore: true };
+      if (param === undefined) return { values, hasMore: false, sources };
+      if (!following) return { values, hasMore: true, sources };
       if (!sameParam(param, following.param)) return undefined;
     }
     return undefined;
@@ -415,6 +459,29 @@ export function createPages(host: PagesHost) {
     if (!first || createRequest(query, variables).key !== first.key || !sameParam(param, first.param)) return false;
     return rest.every((page) => createRequest(query, callbacks.variables(page.param)[0]).key === page.key);
   };
+
+  /** Registers a mounted feed for optimistic updates. */
+  const watch = (feed: Feed) =>
+    optimism.watch(feed.client, {
+      shown: () => feed.pages.flatMap((page) => (page.good ? [[page.key, page.good.data] as const] : [])),
+      loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
+      changed: () => {
+        const owner = site(feed);
+        if (owner?.feed !== feed || !patchedAnew(feed)) return;
+        // What the pages show changed, not which results they hold: the chain stays as it is.
+        settle(feed);
+        owner.update();
+      },
+      reexecute: (key) => {
+        const page = feed.pages.find((candidate) => candidate.key === key);
+        if (page && feed.active) request(feed, page, 'network-only');
+      },
+    });
+
+  /** Whether the overlays now patch a page's data, or a result on screen, differently than when it was handed out. */
+  const patchedAnew = (feed: Feed): boolean =>
+    feed.pages.some((page) => page.good && page.memo && optimism.patch(feed.client, page.key, page.good.data) !== page.memo.data) ||
+    !!feed.shown?.sources.some((source) => optimism.patch(feed.client, source.page.key, source.good.data) !== source.data);
 
   const activate = (feed: Feed) => {
     feed.active = true;
@@ -526,6 +593,7 @@ export function createPages(host: PagesHost) {
         deactivate(current);
       };
     }, [site, current]);
+    host.useLayoutEffect(() => watch(current), [current]);
     // The second callback runs with this render's closure: when what it says about the
     // loaded pages changed (a lower cap), the chain is reloaded or cut where it differs.
     host.useEffect(() => {
@@ -547,11 +615,14 @@ export function createPages(host: PagesHost) {
       const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
         before.values.every((value, index) => value === now.values[index]);
       if (!same) feed.shown = now;
+    } else if (feed.shown) {
+      feed.shown = repatched(feed, feed.shown, callbacks);
     }
     // The first page is in, so the feed has been consistent at least with that page alone.
     const shown = (feed.shown ??= {
       values: [valueOf(feed, first, callbacks)],
       hasMore: next(valueOf(feed, first, callbacks), first.param) !== undefined,
+      sources: [sourceOf(first)],
     });
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);
     const last = site.last;
