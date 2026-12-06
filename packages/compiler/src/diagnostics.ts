@@ -202,17 +202,15 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'When a function takes schema data inside an object parameter, callers spread its fragment where they build that ' +
       'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
       'are not added to the caller\'s query. The same goes the other way: schema data handed to code the compiler cannot ' +
-      'see (a function without a body, a callback prop, a component held in a variable, a property of an object stored ' +
-      'for later) is typed with the full schema type, so whatever that code reads would not be fetched. A parameter typed ' +
-      'with only some fields (`Pick<Todo, \'id\' | \'done\'>`) selects exactly those fields where the data is passed.',
+      'see (a function without a body, a callback kept in a ref or a variable and called later, a component held in a ' +
+      'variable, a property of an object stored for later) is typed with the full schema type, so whatever that code reads ' +
+      'would not be fetched. A callback prop called where it is passed in is followed to every function passed for it. A ' +
+      'parameter typed with only some fields (`Pick<Todo, \'id\' | \'done\'>`) selects exactly those fields where the data is passed.',
     recipes: [
       {
-        title: 'Type a callback prop with the fields it reads, or pass the id',
-        before: "function Row(props: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  return <li onClick={() => props.onSelect(props.todo)} />;",
-        after:
-          "function Row(props: { todo: Todo; onSelect: (todo: Pick<Todo, 'id' | 'done'>) => void }) {\n" +
-          '  return <li onClick={() => props.onSelect(props.todo)} />;\n' +
-          '// or: onSelect: (id: string) => void, called as props.onSelect(props.todo.id)',
+        title: 'Call a callback where it is passed in, instead of keeping it to call later',
+        before: 'const ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)} />;',
+        after: 'return <li onClick={() => onSelect(todo)} />;',
       },
       {
         title: 'Pass an object literal at the call',
@@ -392,20 +390,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Callback or component passed by reference could get data from anywhere',
     explanation:
       'A function or component handed to another one (a render prop, a callback, a higher-order component) is called by ' +
-      'that code, with whatever data it chooses. The compiler can only tell which query the data comes from when the callee ' +
-      'is generic in it (`<T>(items: T[], render: (item: T) => ...)`) or a library function: then it can only pass on what ' +
-      'is given alongside. A project function that is not generic could pass data from anywhere. A callback that only ' +
-      'needs some fields can say so in its type: those fields are then selected where the callee calls it.',
+      'that code, with whatever data it chooses. When the callee is a function of this project and calls the callback where ' +
+      'it is passed in, the compiler adds what every function passed for it reads to the query there. When the callee\'s ' +
+      'code is out of sight (a declared function, a library typed with schema types) or it hands the callback to such code, ' +
+      'the compiler can only tell which query the data comes from when the callee is generic in it ' +
+      '(`<T>(items: T[], render: (item: T) => ...)`): then it can only pass on what is given alongside. A callback that ' +
+      'only needs some fields can say so in its type: those fields are then selected where the callee calls it.',
     recipes: [
       {
-        title: 'Type a callback\'s parameter with the fields it reads, or pass the id',
-        before: '<Row todo={todo} onSelect={(picked) => select(picked.id)} />\n// Row: onSelect: (todo: Todo) => void',
-        after: "<Row todo={todo} onSelect={(picked) => select(picked.id)} />\n// Row: onSelect: (todo: Pick<Todo, 'id'>) => void",
+        title: 'Make the callee whose code is out of sight generic in the data it passes on',
+        before: 'declare function eachTodo(todos: Todo[], visit: (todo: Todo) => void): void;',
+        after: 'declare function eachTodo<T>(todos: T[], visit: (todo: T) => void): void;',
       },
       {
-        title: 'Make the callee generic in the data it passes on',
-        before: 'function List(props: { items: Todo[]; renderItem: (item: Todo) => JSX.Element })',
-        after: 'function List<T>(props: { items: T[]; renderItem: (item: T) => JSX.Element })',
+        title: 'Type a callback\'s parameter with the fields it reads',
+        before: 'declare function subscribe(listener: (todo: Todo) => void): void;',
+        after: "declare function subscribe(listener: (todo: Pick<Todo, 'id' | 'text'>) => void): void;",
       },
       {
         title: 'Render the component where the data is, instead of wrapping it',
