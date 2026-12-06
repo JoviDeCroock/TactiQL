@@ -31,3 +31,8 @@ export async function loose(client: Client, read: (query: Parameters<Parameters<
   await api.query(read);
   return api.watch(todo, 'a', listener);
 }
+
+export async function byHand(client: Client) {
+  const events = connect(client).subscription.todoAdded({ authorId: '1' })[Symbol.asyncIterator]();
+  return (await events.next()).value?.text;
+}

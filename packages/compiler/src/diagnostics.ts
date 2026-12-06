@@ -90,6 +90,7 @@ export const codes = {
   serializedData: 'NOGQL1096',
   adhocCallback: 'NOGQL1097',
   watchListener: 'NOGQL1098',
+  streamUse: 'NOGQL1099',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -903,6 +904,20 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Write the listener inline, and hand on the values it reads',
         before: 'api.watch(todo, id, render);',
         after: 'api.watch(todo, id, (state) => render(state.data?.text, state.loading));',
+      },
+    ],
+  },
+  NOGQL1099: {
+    title: 'A subscription of connect(client) is not read with for await',
+    explanation:
+      'api.subscription.field(args) returns an async iterable of the events. The compiler selects what the body of a ' +
+      'for await loop reads from each event; an iterator driven by hand, or a stream passed to another function or ' +
+      'returned, could read anything. Breaking out of the loop (or returning from it) unsubscribes.',
+    recipes: [
+      {
+        title: 'Loop over the events with for await',
+        before: 'const events = api.subscription.todoAdded()[Symbol.asyncIterator]();\nconst { value } = await events.next();\nshow(value.text);',
+        after: 'for await (const todo of api.subscription.todoAdded()) {\n  show(todo.text);\n  break;\n}',
       },
     ],
   },

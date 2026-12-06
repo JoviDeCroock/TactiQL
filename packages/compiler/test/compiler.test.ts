@@ -2760,6 +2760,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "23:46 NOGQL1005",
           "31:9 NOGQL1097",
           "32:31 NOGQL1098",
+          "36:18 NOGQL1099",
           "7:61 NOGQL1092",
           "8:71 NOGQL1092",
           "9:55 NOGQL1091",
@@ -2887,6 +2888,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'chain_ChainQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
+      'definitionErrors_byHand_todoAddedSubscription',
       'definitionErrors_fromLetQuery',
       'definitionErrors_fromStoreQuery',
       'definitionErrors_localQuery',
@@ -2968,7 +2970,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([134, 7, 5]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([134, 7, 6]);
   });
 });
 

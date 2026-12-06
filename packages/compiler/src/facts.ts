@@ -123,6 +123,11 @@ export class TypeFacts {
     return known;
   }
 
+  /** What `connect(client).subscription` is: fields that return async iterables. */
+  isStream(type: Sync.Type): boolean {
+    return this.generated(type, SUBSCRIPTION_STREAM);
+  }
+
   /** What `connect(client)` returns. */
   isApi(type: Sync.Type): boolean {
     let known = this.apis.get(type.id);

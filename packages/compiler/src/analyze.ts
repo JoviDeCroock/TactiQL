@@ -2389,6 +2389,7 @@ export class ModuleAnalysis {
     const k = this.kind;
     for (const call of calls) {
       if (call.kind !== k.CallExpression) continue;
+      this.checkStream(call as Ast.CallExpression);
       const use = this.definitionUse(call as Ast.CallExpression);
       if (!use) continue;
       const entry = use.kind === 'start' ? `${START_QUERY}()` : `api.${use.kind}()`;
@@ -2407,6 +2408,43 @@ export class ModuleAnalysis {
           `Write the listener of api.watch() inline, (state) => ..., so the compiler sees what it reads from state.data and fetches it.`);
       }
     }
+  }
+
+  /**
+   * A subscription of `connect(client)` is read with `for await`, directly or through a
+   * const: what the loop variable reads is selected. Iterated any other way (`.next()`,
+   * passed on, returned), the events' fields could not be followed.
+   */
+  private checkStream(call: Ast.CallExpression): void {
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind !== k.PropertyAccessExpression && callee.kind !== k.ElementAccessExpression) return;
+    if (!this.facts.isStream(this.typeAt((callee as Ast.PropertyAccessExpression).expression))) return;
+    const outer = (node: Ast.Node) => {
+      while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+      return node;
+    };
+    const iterated = (node: Ast.Node) =>
+      node.parent?.kind === k.ForOfStatement && !!(node.parent as Ast.ForOfStatement).awaitModifier && same((node.parent as Ast.ForOfStatement).expression, node);
+    const node = outer(call);
+    if (iterated(node)) return;
+    const declaration = node.parent;
+    let ok = false;
+    if (declaration?.kind === k.VariableDeclaration && same((declaration as Ast.VariableDeclaration).initializer, node) && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+      const name = (declaration as Ast.VariableDeclaration).name;
+      ok = true;
+      const visit = (child: Ast.Node): void => {
+        if (!ok) return;
+        if (child.kind === k.Identifier && !same(child, name) && same(this.declarationOf(child), declaration)) ok = iterated(outer(child));
+        child.forEachChild(visit);
+      };
+      (this.functionOf(call) ?? this.sourceFile).forEachChild(visit);
+    }
+    if (ok) return;
+    this.report('error', codes.streamUse, call,
+      `Read the events of ${this.text(call.expression)}() with for await (const event of ...) { ... }: what the loop reads from each ` +
+      'event is selected. Iterated another way (next(), passed on or returned), the compiler cannot follow the events, and their ' +
+      'fields would not be fetched. Breaking out of the loop unsubscribes.');
   }
 
   /** Whether a function is the callback of a `defineQuery()` call, in any module. */
