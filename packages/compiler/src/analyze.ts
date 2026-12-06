@@ -4026,6 +4026,12 @@ export class ModuleAnalysis {
       }
     }
 
+    // Either of two functions (`(mine ? useViewer : useOther)()`): what either returns.
+    if (callee.kind === k.ConditionalExpression) {
+      const results = this.calledFunctions(callee)?.map((fn) => this.callResult(call, fn));
+      if (results?.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
+    }
+
     // A project function: what it returns says where the data comes from.
     const signature = this.checker.getResolvedSignature(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
@@ -4045,11 +4051,18 @@ export class ModuleAnalysis {
       const awaited = returned && !this.isGenericData(returned) ? this.checker.getAwaitedType(returned) : undefined;
       if (!returned || !(this.isGenericData(returned) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited)))) {
         const callee = this.text(call.expression);
+        const name = this.calleeName(call);
+        const declared = name && this.declarationOf(name);
+        // A function passed in (a prop, a parameter): any caller may pass any function.
+        const passed = declared && (declared.kind === k.Parameter || declared.kind === k.BindingElement || declared.kind === k.PropertySignature);
         return {
           targets: EMPTY.targets,
           why: body
             ? `"${callee}" returns schema data from somewhere the compiler cannot follow`
-            : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
+            : passed
+              ? `"${callee}" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. ` +
+                'Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead'
+              : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
         };
       }
     }
@@ -4245,8 +4258,8 @@ export class ModuleAnalysis {
         const name = this.functionName(fn) ?? 'the function';
         return {
           targets: EMPTY.targets,
-          why: `"${this.text(call.expression)}" runs "${name}", which returns data of its own query, and only calls that name it directly ` +
-            `(${name}(...)) get their reads added to that query`,
+          why: `"${this.text(call.expression)}" runs "${name}", which returns data of its own query, and only calls the compiler can follow ` +
+            `to it get their reads added to that query: call it by name (${name}(...)), through a const, a property of a const object, or a conditional`,
         };
       }
       case 'object': {
@@ -4278,6 +4291,74 @@ export class ModuleAnalysis {
     }
   }
 
+  /**
+   * Whether a call runs `fn` in a way its module finds the call (see
+   * `Compiler.consumersOf`): by its name, through imports, or through bindings that do
+   * not change (see `calledFunctions`).
+   */
+  private callsFunction(call: Ast.CallExpression, fn: FnNode): boolean {
+    if (this.isDirectCall(call, fn)) return true;
+    const file = fn.getSourceFile().fileName;
+    return !!this.calledFunctions(call.expression)?.some((other) => same(other, fn) && other.getSourceFile().fileName === file);
+  }
+
+  /**
+   * The functions a callee runs, followed through bindings that cannot change: a `const`
+   * initialized with one (`const useData = useViewer`), a property of a `const` object
+   * literal the module does not write (`const hooks = { useViewer }`, `hooks.useViewer`),
+   * and both branches of a conditional. Undefined when any of them cannot be followed.
+   * Only syntax the hook's module follows back from the function is accepted, so both
+   * agree on which calls read its data.
+   */
+  private calledFunctions(expression: Ast.Node, depth = 0): FnNode[] | undefined {
+    if (depth > 6) return undefined;
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (this.isFunctionLiteral(node)) return [node];
+    if (node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      const whenTrue = this.calledFunctions(conditional.whenTrue, depth + 1);
+      const whenFalse = whenTrue && this.calledFunctions(conditional.whenFalse, depth + 1);
+      return whenTrue && whenFalse && [...whenTrue, ...whenFalse.filter((fn) => !whenTrue.some((other) => same(other, fn)))];
+    }
+    const fromDeclaration = (declaration: Ast.Node | undefined): FnNode[] | undefined => {
+      if (!declaration) return undefined;
+      if (this.isFnNode(declaration)) return declaration.body ? [declaration] : undefined;
+      if (declaration.kind !== k.VariableDeclaration) return undefined;
+      const variable = declaration as Ast.VariableDeclaration;
+      if (variable.name.kind !== k.Identifier || !variable.initializer || !this.isConstName(variable.name)) return undefined;
+      return this.calledFunctions(variable.initializer, depth + 1);
+    };
+    if (node.kind === k.Identifier) return fromDeclaration(this.declarationOf(node));
+    if (node.kind !== k.PropertyAccessExpression) return undefined;
+    const access = node as Ast.PropertyAccessExpression;
+    const named = this.declarationOf(access.name);
+    if (named && this.isFnNode(named)) return named.body ? [named] : undefined; // a namespace import, a method
+    // A property of a constant object literal.
+    const object = this.skipOuter(access.expression);
+    const declaration = object.kind === k.Identifier ? this.declarationOf(object) : undefined;
+    if (!declaration || declaration.kind !== k.VariableDeclaration) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    const literal = variable.initializer && this.skipOuter(variable.initializer);
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || literal?.kind !== k.ObjectLiteralExpression) return undefined;
+    let value: Ast.Node | undefined;
+    for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+      // A spread after the property may replace it.
+      if (property.kind === k.SpreadAssignment) value = undefined;
+      else if (this.nameOfProperty((property as Ast.PropertyAssignment).name) === access.name.text) {
+        value = property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+          : property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : undefined;
+      }
+    }
+    if (!value) return undefined;
+    // The object's property is assigned somewhere: it may hold another function by the call.
+    const place = this.placeOf(access, true);
+    if (!place || this.writesTo(this.writeSitesIn(this.scopeOf(place)), place).length) return undefined;
+    if (place.declaration.getSourceFile().fileName !== this.file) return undefined;
+    return value.kind === k.Identifier ? fromDeclaration(this.declarationOf(value)) : this.calledFunctions(value, depth + 1);
+  }
+
   /** Whether a call names a function directly (through imports), the way its module finds its call sites. */
   private isDirectCall(call: Ast.CallExpression, fn: FnNode): boolean {
     const k = this.kind;
@@ -4301,8 +4382,31 @@ export class ModuleAnalysis {
    * order. Undefined when the call is not direct.
    */
   consumerBase(call: Ast.CallExpression, fn: FnNode): string | undefined {
-    if (!this.isDirectCall(call, fn)) return undefined;
-    return this.consumerBases().get(keyOf(call));
+    if (!this.callsFunction(call, fn)) return undefined;
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind !== this.kind.ConditionalExpression) return this.consumerBases().get(keyOf(call));
+    // A conditional callee: named after the branch that runs it.
+    for (const branch of this.branchesOf(callee)) {
+      const name = this.branchName(branch);
+      if (name !== undefined && this.calledFunctions(branch)?.some((other) => same(other, fn))) return this.consumerBases().get(`${keyOf(call)}#${name}`);
+    }
+    return undefined;
+  }
+
+  /** The branches of nested conditionals, outermost first. */
+  private branchesOf(conditional: Ast.Node): Ast.Node[] {
+    const node = this.skipOuter(conditional);
+    if (node.kind !== this.kind.ConditionalExpression) return [node];
+    return [...this.branchesOf((node as Ast.ConditionalExpression).whenTrue), ...this.branchesOf((node as Ast.ConditionalExpression).whenFalse)];
+  }
+
+  /** The name a callee is known by: `f` for `f` or `o.f`. */
+  private branchName(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const callee = this.skipOuter(node);
+    if (callee.kind === k.Identifier) return (callee as Ast.Identifier).text;
+    if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
+    return undefined;
   }
 
   /** The consumer base name of every call in the module that names its callee, computed in one pass. */
@@ -4333,18 +4437,21 @@ export class ModuleAnalysis {
     for (const call of this.prepare().calls) {
       if (call.kind !== k.CallExpression) continue;
       const callee = this.skipOuter((call as Ast.CallExpression).expression);
-      const name =
-        callee.kind === k.Identifier
-          ? (callee as Ast.Identifier).text
-          : callee.kind === k.PropertyAccessExpression
-            ? (callee as Ast.PropertyAccessExpression).name.text
-            : undefined;
-      if (name === undefined) continue;
-      const counter = `${ownerKey(call)}:${name}`;
-      const ordinal = (ordinals.get(counter) ?? 0) + 1;
-      ordinals.set(counter, ordinal);
-      const base = `${this.qualifiedName(ownerName(call))}_${graphqlName(name)}`;
-      bases.set(keyOf(call), ordinal > 1 ? `${base}_${ordinal}` : base);
+      const name = (name: string, key: string) => {
+        const counter = `${ownerKey(call)}:${name}`;
+        const ordinal = (ordinals.get(counter) ?? 0) + 1;
+        ordinals.set(counter, ordinal);
+        const base = `${this.qualifiedName(ownerName(call))}_${graphqlName(name)}`;
+        bases.set(key, ordinal > 1 ? `${base}_${ordinal}` : base);
+      };
+      if (callee.kind === k.ConditionalExpression) {
+        // Each branch runs a function of its own: `(a ? useA : useB)()` reads through both.
+        const names = this.branchesOf(callee).map((branch) => this.branchName(branch));
+        for (const branch of new Set(names)) if (branch !== undefined) name(branch, `${keyOf(call)}#${branch}`);
+        continue;
+      }
+      const named = this.branchName(callee);
+      if (named !== undefined) name(named, keyOf(call));
     }
     return (this.bases = bases);
   }
@@ -4387,20 +4494,31 @@ export class ModuleAnalysis {
     for (const call of candidates) {
       // A structural return type (`(): { text: string } => todo`) hides the data, not the consumer fragments.
       if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call))) continue;
-      const signature = this.checker.getResolvedSignature(call);
-      const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
-      if (!declaration || isExternalPath(declaration.path)) continue;
-      const resolved = declaration.resolve();
-      const fn = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) : undefined;
-      if (!fn) continue;
-      const visit = (items: readonly Returned[], path: readonly string[]) => {
-        for (const item of items) {
-          if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on);
-          else if (item.kind === 'object') for (const [name, nested] of item.members) visit(nested, [...path, name]);
-        }
-      };
-      visit(this.host.summaryFor(fn), []);
+      for (const fn of this.calleesOf(call)) {
+        const visit = (items: readonly Returned[], path: readonly string[]) => {
+          for (const item of items) {
+            if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on);
+            else if (item.kind === 'object') for (const [name, nested] of item.members) visit(nested, [...path, name]);
+          }
+        };
+        visit(this.host.summaryFor(fn), []);
+      }
     }
+  }
+
+  /** The project functions a call runs, as `resolveCall` follows them: each branch of a conditional callee, or its signature's. */
+  private calleesOf(call: Ast.CallExpression): FnNode[] {
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind === this.kind.ConditionalExpression) {
+      const fns = this.calledFunctions(callee);
+      if (fns?.length) return fns;
+    }
+    const signature = this.checker.getResolvedSignature(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return [];
+    const resolved = declaration.resolve();
+    const fn = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) : undefined;
+    return fn ? [fn] : [];
   }
 
   /** Spreads the consumer fragments of every direct call on what a function returns from its own query. */

@@ -1658,7 +1658,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         [
           "22:23 NOGQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, so it may call this function with such data from anywhere. For a callback, declare only the fields it reads (Pick<Todo, 'id' | 'text'>, naming the fields this function uses: those are selected where "forEachTodo" calls it) or pass the id. For a render prop, make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead.",
           "26:22 NOGQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
-          "46:14 NOGQL1001: Cannot tell where "picked" comes from: the code of "props.pick" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "46:14 NOGQL1001: Cannot tell where "picked" comes from: "props.pick" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
           "46:41 NOGQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
           "12:54 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "props.render" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "25:36 NOGQL1018: Cannot tell which query the data in "todo" comes from: "Rows" declares "todo" as Todo, so it may call this function with such data from anywhere. For a callback, declare only the fields it reads (Pick<Todo, 'id' | 'text'>, naming the fields this function uses: those are selected where "Rows" calls it) or pass the id. For a render prop, make "Rows" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead.",
@@ -1730,13 +1730,58 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('hooks/callers.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('adds what callers read to a hook\'s query through a const, a property of a const object and a conditional', () => {
+    const { diagnostics } = compiler.transform(file('hooks/aliases.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      // A `let`, a property the module assigns, and a hook passed as a prop are not followed.
+      '44:11 NOGQL1001',
+      '44:29 NOGQL1001',
+      '49:10 NOGQL1001',
+    ]);
+    expect(diagnostics[2]!.message).toContain('Call it where the function is named (for a hook, in the component that passes it)');
+    const hook = compiler.transform(file('hooks/aliasHooks.ts'))!;
+    const consumers = Object.fromEntries(hook.operations.map((operation) => [operation.name, operation.fragments.map((fragment) => fragment.name)]));
+    expect(consumers).toEqual({
+      aliasHooks_useProfileQuery: ['aliases_Aliased_useData', 'aliases_Either_useData', 'aliases_Property_useProfile'],
+      aliasHooks_useListQuery: ['aliases_Local_load', 'aliases_Renamed_todos'],
+      aliasHooks_useMeQuery: ['aliases_Either_useMe', 'aliases_Namespace_useMe'],
+    });
+    expect(documents('hooks/aliasHooks.ts')).toMatchInlineSnapshot(`
+      "query aliasHooks_useProfileQuery {
+        viewer {
+          __typename
+          avatar_b2d56369: avatar(size: 2)
+          id
+          name
+        }
+      }
+
+      query aliasHooks_useListQuery($limit: Int) {
+        todos_10fafee0: todos(limit: $limit) {
+          __typename
+          done
+          text
+        }
+      }
+
+      query aliasHooks_useMeQuery {
+        viewer {
+          __typename
+          avatar_b2d56369: avatar(size: 2)
+          name
+        }
+      }
+      "
+    `);
+  });
+
   it('reports hook data read through indirect calls, and dynamic arguments in consumer fragments', () => {
     const { diagnostics } = compiler.transform(file('hooks/hookErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "7:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls that name it directly (useTodos(...)) get their reads added to that query. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "7:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result.",
+          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "8:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result.",
         ]
       `);
   });
@@ -1830,6 +1875,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'aliasHooks_useListQuery',
+      'aliasHooks_useMeQuery',
+      'aliasHooks_useProfileQuery',
       'argBindingErrors_ComputedKeyQuery',
       'argBindingErrors_MutatedQuery',
       'argBindingErrors_OverflowQuery',
@@ -1907,7 +1955,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([75, 5, 4]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([78, 5, 4]);
   });
 });
 

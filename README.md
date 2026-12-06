@@ -300,7 +300,7 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names.
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property.
-- **Custom hooks with their own query** (pattern 1): what each direct call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. Call hooks by name: a hook stored in a variable and called later can't be tracked. Field arguments inside such reads must be constants; move dynamic ones into the hook.
+- **Custom hooks with their own query** (pattern 1): what each direct call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
 - **Render props and callbacks:** `<List items={todos} renderItem={(todo) => <Row todo={todo} />} />` works when `List` is generic in the item type (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or comes from a library. A non-generic callee could call the function with any data, so that is an error (NOGQL1018). A callback that only needs some fields says so in its type: `onSelect: (todo: Pick<Todo, 'id' | 'status'>) => void` selects `id` and `status` where the callee calls it; or pass the id. For higher-order components, render the component where the data is passed to it.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
 
@@ -564,8 +564,6 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 - **Pagination**: no connection helpers or `fetchMore`; page by changing arguments.
 - **Refetching** a query on demand (beyond what urql's cache invalidation does).
 - **Optimistic updates** for mutations.
-- **Hooks called through a variable**: data a custom hook returns from its own query
-  only reaches call sites that name the hook (see [Data flows](#data-flows-the-compiler-follows)).
 
 ## Packages
 

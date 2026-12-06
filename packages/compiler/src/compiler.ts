@@ -257,17 +257,70 @@ export class Compiler implements AnalysisHost {
       declaration = node && node.kind === k.VariableDeclaration ? node : undefined;
     }
     if (!declaration) return [];
-    const found: (Consumer & { start: number })[] = [];
-    for (const usage of this.languageService.getSignatureUsage(declaration)) {
-      const call = usage.call?.resolve();
-      if (!call || call.kind !== k.CallExpression) continue;
+    const calls = new Map<string, Ast.CallExpression>();
+    this.callsThrough(declaration, undefined, calls, 0);
+    const found = new Map<string, Consumer & { start: number }>();
+    for (const call of calls.values()) {
+      // The caller's module decides whether it reads through the call, and names it.
       const analysis = this.analysisOf(call.getSourceFile().fileName);
-      const base = analysis?.consumerBase(call as Ast.CallExpression, fn);
-      if (analysis && base) found.push({ file: analysis.file, base, start: call.pos });
+      const base = analysis?.consumerBase(call, fn);
+      if (analysis && base) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start: call.pos });
     }
     // Spreads print in the order they are added: keep it independent of the language service.
-    found.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start));
-    return found.map(({ file, base }) => ({ file, base }));
+    return [...found.values()]
+      .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start))
+      .map(({ file, base }) => ({ file, base }));
+  }
+
+  /**
+   * The calls of what a declaration declares (or of its property `property`): by name,
+   * and through what `ModuleAnalysis.calledFunctions` follows: a `const` it initializes,
+   * a property of a `const` object literal, either branch of a conditional.
+   */
+  private callsThrough(declaration: Ast.Node, property: string | undefined, out: Map<string, Ast.CallExpression>, depth: number): void {
+    if (depth > 6) return;
+    const k = this.backend.ast.SyntaxKind;
+    for (const usage of this.languageService.getSignatureUsage(declaration)) {
+      const call = usage.call?.resolve();
+      if (property === undefined && call?.kind === k.CallExpression) {
+        out.set(`${call.getSourceFile().fileName}:${call.pos}:${call.end}`, call as Ast.CallExpression);
+        continue;
+      }
+      let node = usage.name.resolve() as Ast.Node | undefined;
+      if (!node) continue;
+      let pending = property;
+      for (;;) {
+        const parent: Ast.Node | undefined = node.parent;
+        if (!parent) break;
+        const outer = parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression ||
+          parent.kind === k.NonNullExpression || parent.kind === k.TypeAssertionExpression;
+        const branch = parent.kind === k.ConditionalExpression && (parent as Ast.ConditionalExpression).condition !== node;
+        const member = pending !== undefined && parent.kind === k.PropertyAccessExpression &&
+          (parent as Ast.PropertyAccessExpression).expression === node && (parent as Ast.PropertyAccessExpression).name.text === pending;
+        if (!outer && !branch && !member) break;
+        if (member) pending = undefined;
+        node = parent;
+      }
+      const parent = node.parent;
+      if (!parent) continue;
+      if (pending === undefined && parent.kind === k.CallExpression && (parent as Ast.CallExpression).expression === node) {
+        out.set(`${parent.getSourceFile().fileName}:${parent.pos}:${parent.end}`, parent as Ast.CallExpression);
+      } else if (parent.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === node) {
+        // `const use = useViewer`: calls of `use`. The caller's module checks it is a `const`.
+        this.callsThrough(parent, pending, out, depth + 1);
+      } else if (pending === undefined && (parent.kind === k.ShorthandPropertyAssignment ||
+          (parent.kind === k.PropertyAssignment && (parent as Ast.PropertyAssignment).initializer === node))) {
+        // `const hooks = { useViewer }`: calls of `hooks.useViewer`.
+        const name = (parent as Ast.PropertyAssignment).name;
+        let object: Ast.Node = parent.parent;
+        while (object.parent && (object.parent.kind === k.ParenthesizedExpression || object.parent.kind === k.AsExpression ||
+          object.parent.kind === k.SatisfiesExpression)) object = object.parent;
+        const holder = object.parent;
+        if (name.kind === k.Identifier && holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).initializer === object) {
+          this.callsThrough(holder, (name as Ast.Identifier).text, out, depth + 1);
+        }
+      }
+    }
   }
 
   /**
