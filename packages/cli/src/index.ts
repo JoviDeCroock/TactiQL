@@ -10,6 +10,7 @@ import {
   registry,
   useColor,
   why,
+  whyLine,
   writeSchemaModule,
   type Diagnostic,
   type LinkedOperation,
@@ -64,12 +65,16 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
-    usage: 'nogql why <file>:<line>:<column>',
-    summary: 'Explain where the read at a position ends up, or why it cannot be traced',
+    usage: 'nogql why <file>:<line>[:<column>]',
+    summary: 'Explain where the reads at a position or on a line end up, or why they cannot be traced',
     details:
-      'Prints the field the read selects, the fragment or operation it lands in, the response path, and every\n' +
-      'operation that includes it through which fragments. Lines and columns start at 1.',
-    example: 'nogql why src/TodoItem.tsx:5:20',
+      'Prints the field a read selects, the fragment or operation it lands in, the response path, and every\n' +
+      'operation that includes it through which fragments. Lines and columns start at 1; a column anywhere in\n' +
+      '"todo.author.avatar({ size: 48 })" past "author" means avatar. Without a column, explains every read on the line.\n' +
+      'Each answer has a kind: read (selected), untraced (an error: which hop was lost), structural (a value typed\n' +
+      'like { name: string }: selected where callers pass schema data in, listed with their positions), or none\n' +
+      '(no read there: the nearest read on the line is named).',
+    example: 'nogql why src/TodoItem.tsx:5',
   },
   persist: {
     usage: 'nogql persist [file]',
@@ -172,8 +177,10 @@ class Context {
     console.error(message);
   }
 
+  /** One JSON document on stdout; nothing goes to stderr unless the command failed to run. */
   emit(payload: Record<string, unknown>): void {
-    console.log(JSON.stringify({ version: JSON_VERSION, ...payload }, null, 2));
+    const durationMs = Math.round(performance.now() - this.started);
+    console.log(JSON.stringify({ version: JSON_VERSION, ...payload, durationMs }, null, 2));
   }
 
   diagnostic(diagnostic: Diagnostic): JsonDiagnostic {
@@ -214,7 +221,7 @@ class Context {
     return errors === 0;
   }
 
-  operation(operation: LinkedOperation) {
+  operation(operation: LinkedOperation, compiler: Compiler) {
     return {
       name: operation.name,
       kind: operation.kind,
@@ -228,9 +235,24 @@ class Context {
         expression: variable.expr,
         ...(variable.default !== undefined ? { default: variable.default } : {}),
       })),
-      fragments: operation.fragments.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file) })),
+      fragments: operation.fragments.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file), ...ownerOf(compiler, fragment) })),
     };
   }
+}
+
+/**
+ * The function a fragment holds the reads of, and for the fragment of a call that returns
+ * another function's query data (a hook), that function: who contributes to an operation.
+ */
+function ownerOf(compiler: Compiler, fragment: { name: string; file: string }): { function?: string; readsFrom?: string } {
+  const analysis = compiler.analyze(fragment.file);
+  const ir = analysis?.fragments.get(fragment.name);
+  if (!analysis || !ir) return {};
+  const owner = analysis.ownerOf(ir);
+  return {
+    ...(owner.function ? { function: owner.function } : {}),
+    ...(owner.readsFrom ? { readsFrom: owner.readsFrom } : {}),
+  };
 }
 
 export async function main(argv: string[]): Promise<void> {
@@ -338,10 +360,10 @@ async function run(
               file: context.display(operation.file),
             })),
           });
-        } else if (ok) {
-          console.log(`${result.operations.length} operation(s) OK`);
+        } else {
+          if (ok) console.log(`${result.operations.length} operation(s) OK`);
+          context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
         }
-        context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
         return ok ? 0 : 1;
       });
     case 'print':
@@ -418,7 +440,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     context.emit({
       ok,
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
-      operations: selected.map((operation) => context.operation(operation)),
+      operations: selected.map((operation) => context.operation(operation, compiler)),
       fragments,
     });
     return ok ? 0 : 1;
@@ -426,7 +448,13 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
   for (const operation of selected) {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
     for (const variable of operation.variables) lines.push(`# $${variable.name}: ${variable.type} = ${variable.expr}`);
-    for (const fragment of operation.fragments) lines.push(`# includes ${fragment.name} from ${context.display(fragment.file)}`);
+    for (const fragment of operation.fragments) {
+      const owner = ownerOf(compiler, fragment);
+      const who = owner.function
+        ? ` (${owner.function}${owner.readsFrom ? `, what it reads from ${owner.readsFrom}()` : ''})`
+        : '';
+      lines.push(`# includes ${fragment.name} from ${context.display(fragment.file)}${who}`);
+    }
     console.log(`${lines.join('\n')}\n${operation.document}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.document) {
@@ -439,58 +467,103 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
 }
 
 function explainRead(context: Context, compiler: Compiler, spec: string | undefined): number {
-  const match = spec && /^(.*):(\d+):(\d+)$/.exec(spec);
-  if (!match) throw new UsageError(`Expected <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
+  const match = spec && /^(.*?):(\d+)(?::(\d+))?$/.exec(spec);
+  if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
   const [, file, line, column] = match;
   const [path] = modules(context, compiler, [file!]);
-  const result = why(compiler, path!, Number(line), Number(column))!;
-  const ok = !result.diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+  const results = column === undefined ? whyLine(compiler, path!, Number(line))! : [why(compiler, path!, Number(line), Number(column))!];
+  const diagnostics = [...new Set(results.flatMap((result) => result.diagnostics))];
+  const ok = !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
   if (context.json) {
-    context.emit({
-      ok,
-      diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
-      read: result.read && {
-        field: result.read.field,
-        text: result.read.text,
-        range: context.positions.range(result.file, result.read.start, result.read.end),
-      },
-      landings: result.landings.map((landing) => ({ ...landing, root: { ...landing.root, file: context.display(landing.root.file) } })),
-      operations: result.operations.map((inclusion) => ({
-        ...inclusion,
-        operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
-      })),
-      untraced: result.untraced,
-    });
+    if (column === undefined) {
+      context.emit({
+        ok,
+        diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+        file: context.display(path!),
+        line: Number(line),
+        reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
+      });
+    } else {
+      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!) });
+    }
   } else {
-    console.log(formatWhy(context, result));
-    context.report(result.diagnostics);
+    const where = `${context.display(path!)}:${line}`;
+    if (!results.length) console.log(`${where}: no read of schema data on this line.`);
+    else console.log(results.map((result) => formatWhy(context, result)).join('\n\n'));
+    context.report(diagnostics);
   }
   return ok ? 0 : 1;
 }
 
+function whyJson(context: Context, result: WhyResult) {
+  const landing = <T extends { root: { file: string } }>(value: T) => ({ ...value, root: { ...value.root, file: context.display(value.root.file) } });
+  return {
+    kind: result.kind,
+    read: result.read && {
+      field: result.read.field,
+      text: result.read.text,
+      range: context.positions.range(result.file, result.read.start, result.read.end),
+    },
+    landings: result.landings.map(landing),
+    operations: result.operations.map((inclusion) => ({
+      ...inclusion,
+      operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
+    })),
+    untraced: result.untraced,
+    selectedAt: result.selectedAt.map((site) => ({ ...landing(site), file: context.display(site.file) })),
+    nearest: result.nearest,
+  };
+}
+
 function formatWhy(context: Context, result: WhyResult): string {
   const where = `${context.display(result.file)}:${result.line}:${result.column}`;
-  if (!result.read) return `${where}: no read of schema data here.`;
-  const lines = [`${where}: ${result.read.text}`];
-  if (result.untraced) {
-    lines.push(
-      `  "${result.read.field}" is not fetched: the compiler cannot follow "${result.untraced.text}" ` +
-        `(${result.untraced.line}:${result.untraced.column}) back to a query or a parameter.`,
-    );
-    return lines.join('\n');
+  const lines: string[] = [];
+  const operations = () => {
+    for (const inclusion of result.operations) {
+      const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
+      lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+    }
+  };
+  switch (result.kind) {
+    case 'none': {
+      const nearest = result.nearest
+        ? ` The nearest read on line ${result.nearest.line} is "${result.nearest.text}" at column ${result.nearest.column}.`
+        : ` Line ${result.line} has no reads of schema data.`;
+      return `${where}: no read of schema data at this position.${nearest}`;
+    }
+    case 'untraced':
+      lines.push(
+        `${where}: ${result.read!.text}`,
+        `  "${result.read!.field}" is not fetched: the compiler cannot follow "${result.untraced!.text}" ` +
+          `(${result.untraced!.line}:${result.untraced!.column}) back to a query or a parameter.`,
+      );
+      return lines.join('\n');
+    case 'structural':
+      lines.push(
+        `${where}: ${result.read!.text}`,
+        `  not schema-typed here: "${result.read!.field}" is read on a plain object type. It is selected where schema data is passed in:`,
+      );
+      for (const site of result.selectedAt) {
+        lines.push(
+          `  ${context.display(site.file)}:${site.line}:${site.column} ${site.text}: selects ${site.on}.${site.field} ` +
+            `in ${site.root.kind} ${site.root.name} at ${site.path.join('.')}`,
+        );
+      }
+      operations();
+      return lines.join('\n');
+    case 'read':
+      lines.push(`${where}: ${result.read!.text}`);
+      for (const landing of result.landings) {
+        const passed = landing.structural ? ' (named by the type it is passed to)' : '';
+        lines.push(
+          `  selects ${landing.on}.${landing.field}${passed} in ${landing.root.kind} ${landing.root.name} ` +
+            `(${context.display(landing.root.file)}) at ${landing.path.join('.')}`,
+        );
+      }
+      if (!result.operations.length) lines.push('  no operation includes it yet: nothing renders this with query data.');
+      operations();
+      return lines.join('\n');
   }
-  for (const landing of result.landings) {
-    lines.push(
-      `  selects ${landing.on}.${result.read.field} in ${landing.root.kind} ${landing.root.name} ` +
-        `(${context.display(landing.root.file)}) at ${landing.path.join('.')}`,
-    );
-  }
-  if (!result.operations.length) lines.push('  no operation includes it yet: nothing renders this with query data.');
-  for (const inclusion of result.operations) {
-    const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
-    lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
-  }
-  return lines.join('\n');
 }
 
 export type { Context };

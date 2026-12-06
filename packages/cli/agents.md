@@ -7,87 +7,189 @@ write: a compiler reads the TypeScript and writes the queries from what the code
 
 1. `startQuery()` (from the generated module, usually `src/graphql.ts`) returns the
    schema's `Query` type. Every property you read on it, however far the value travels,
-   becomes a field of that component's query.
+   becomes a field of the query of the function that called `startQuery()`.
 2. Fields with arguments are methods: `query.todos({ limit: 10 })`, `user.avatar({ size: 24 })`.
-3. A function parameter typed with a schema type (`{ todo }: { todo: Todo }`) is a
-   fragment. Passing data to it (a call or JSX) adds its fields to the caller's query.
-4. `startMutation()` / `startSubscription()` return executors: each
-   `mutation.addTodo({ ... })` call site is its own operation; what you read from the
-   awaited result is what it selects.
-5. Arguments that are not literals become query variables, computed where the query starts.
-6. Conditional reads (`show && todo.comments(...)`) become `@include`.
-7. Never write GraphQL strings, never call `fetch` for data, never cast schema data to `any`.
-8. Data is read-only server data. Keep local state next to it, not on it: `{ ...todo, editing }`.
-9. In development, reading a field that is not in the response throws (the runtime guard).
-10. `src/graphql.ts` is generated: never edit it; run `nogql codegen` after changing the schema.
+3. A parameter typed with a schema type (`{ todo }: { todo: Todo }`) is a fragment: passing
+   data to it (a call or JSX) spreads its fields into the caller's query. `Todo | undefined`
+   and `Todo | null` are fragments too.
+4. A parameter typed structurally (`{ author }: { author: { name: string } }`) accepts schema
+   data and plain objects. It selects exactly the fields its type names, where data is passed.
+5. A function (a hook) may start a query and return its data. The hook owns the query: one
+   operation, named after the hook. What each caller reads from the result becomes a
+   fragment owned by the caller, spread into the hook's query.
+6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })`
+   call site is its own operation; what you read from the awaited result is what it selects.
+7. Arguments that are not literals become variables, computed where the query starts.
+   Conditional reads (`show && todo.comments(...)`) become `@include`.
+8. Data is read-only server data. Keep local state next to it: `{ ...todo, editing }`.
+9. Never write GraphQL strings, `fetch` data, cast schema data to `any`, or edit the
+   generated `src/graphql.ts` (run `nogql codegen` after the schema changes).
+
+## What a query argument may be
+
+Allowed: literals, props and parameters (of a component or a hook), state, module
+constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`,
+`filter.status`. `null` or `undefined` for an optional argument is fine.
+
+Not allowed: function calls (`Number(x)`: convert where the value is made), query data
+(`todo.id` from the same query: start a second query in a child that takes the id), and
+bindings reassigned later. A mutation's arguments must be known when it is sent.
+Inside a component that receives data (a fragment), field arguments must be literals or
+the component's own props, with literal defaults.
+
+## Patterns
+
+Each pattern compiles as shown. Documents are what `nogql print` prints, on fewer lines and
+without the `__typename` nogql adds to every selection.
+
+**1. A hook that owns a query, read by a list and a child component.**
+
+```tsx
+// src/useOpenTodos.ts
+import { startQuery } from './graphql';
+export function useOpenTodos(limit: number) {
+  return startQuery().todos({ limit, status: 'OPEN' });
+}
+
+// src/OpenTodos.tsx
+import { TodoRow } from './TodoRow';
+import { useOpenTodos } from './useOpenTodos';
+export function OpenTodos() {
+  const todos = useOpenTodos(10);
+  return <ul>{todos.map((todo) => <TodoRow key={todo.id} todo={todo} />)}</ul>;
+}
+
+// src/TodoRow.tsx
+import type { Todo } from './graphql';
+export function TodoRow({ todo }: { todo: Todo }) {
+  return <li>{todo.text}</li>;
+}
+```
+
+```graphql
+query useOpenTodosQuery($limit: Int) {
+  todos_27b4e5cb: todos(limit: $limit, status: OPEN) { id ...OpenTodos_useOpenTodos }
+}
+fragment OpenTodos_useOpenTodos on Todo { id ...TodoRow_todo }
+fragment TodoRow_todo on Todo { id text }
+```
+
+**2. A presentational component typed structurally**: it takes any object with a name.
+
+```tsx
+// src/AuthorBadge.tsx
+export function AuthorBadge({ author }: { author: { name: string } }) {
+  return <b>{author.name}</b>;
+}
+
+// src/CommentItem.tsx
+import { AuthorBadge } from './AuthorBadge';
+import type { Comment } from './graphql';
+export function CommentItem({ comment }: { comment: Comment }) {
+  return <p>{comment.body} <AuthorBadge author={comment.author} /></p>;
+}
+```
+
+```graphql
+fragment CommentItem_comment on Comment { author { id name } body id }
+```
+
+**3. Keep a selection as an id in state** (state, refs, context and stores are not traced),
+and look it up in the current data.
+
+```tsx
+// src/TodoPicker.tsx
+import { useState } from 'react';
+import { startQuery } from './graphql';
+export function TodoPicker() {
+  const [selectedId, setSelectedId] = useState<string>();
+  const todos = startQuery().todos({ limit: 20 });
+  const selected = todos.find((todo) => todo.id === selectedId);
+  const pick = todos.map((todo) => <button key={todo.id} onClick={() => setSelectedId(todo.id)}>{todo.text}</button>);
+  return <div>{pick}<p>{selected ? selected.status : 'Pick a todo'}</p></div>;
+}
+```
+
+```graphql
+query TodoPickerQuery { todos_eae30699: todos(limit: 20) { id status text } }
+```
+
+**4. A mutation that makes lists refresh.**
+
+```tsx
+// src/ToggleButton.tsx
+import { startMutation, type Todo } from './graphql';
+export function ToggleButton({ todo }: { todo: Todo }) {
+  const mutation = startMutation();
+  const label = todo.status === 'OPEN' ? 'Mark done' : 'Mark open';
+  return <button onClick={() => mutation.toggleTodo({ id: todo.id })}>{label}</button>;
+}
+```
+
+```graphql
+mutation ToggleButton_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id } }
+```
+
+Lists refresh because the compiler puts every type an operation can return into urql's
+`additionalTypenames`: after a mutation that returns a `Todo`, every query that can return
+a `Todo` refetches. With a normalized cache (Graphcache), read the fields that change from
+the result (`const { status } = await mutation.toggleTodo({ id })`) so they are selected.
+
+## Costs to know
+
+- A fragment spread on a list item is fetched for every item: a details panel given
+  `todos.find(...)` adds its fields to every todo of the list. When the schema fetches one
+  item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
+- `todo.comments().length` fetches every comment (its id) to count them. Use a count
+  field when the schema has one, or a limit: `todo.comments({ first: 10 })`.
 
 ## Rules that produce errors
 
 - Read schema data only from `startQuery()`, an executor result, or a parameter of the
-  function you are in. Anything else cannot be traced (NOGQL1001).
+  function you are in; casts, `any` and module variables cannot be traced (NOGQL1001).
 - Write field arguments as an object literal, at the call (NOGQL1002, NOGQL1003).
-- Query arguments must be known when the query starts: props, state, constants. Not
-  query data, not function calls (NOGQL1004). For mutations: known when it is sent (NOGQL1009).
-- Inside a component that receives data (a fragment), values in field arguments must
-  be literals or that component's own props, with literal defaults (NOGQL1005).
-- Props that a child uses in field arguments must be passed with literals or props,
-  after any `{...spread}`, and the same values where it is rendered twice (NOGQL1011, NOGQL1012, NOGQL2005).
+- A callback that receives schema data: type it with the fields it reads
+  (`onSelect: (todo: Pick<Todo, 'id' | 'status'>) => void`) or pass the id. A render prop:
+  make the callee generic (`<T>(items: T[], render: (item: T) => ...)`) (NOGQL1007, NOGQL1018).
 - Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010).
-- A component cannot render itself with schema data (NOGQL2002).
-- Computed keys on schema data must be typed as field names: `key: 'text' | 'done'` (NOGQL1013).
-- A query argument under a guard is computed under that guard where the query starts:
-  the guard must be known then too, not query data (NOGQL1015).
-- Do not hand schema data to code the compiler cannot see (a function without a body,
-  a component in a variable): pass only the values it needs (NOGQL1007). A structural
-  type selects what it names; it cannot name fields with arguments (NOGQL1016) or nest
-  without end (NOGQL1017).
-- Render props, callbacks and higher-order components: the callee must be generic in
-  the data it passes on (`<T>`), or render the component where the data is (NOGQL1018).
-- `useState`, `useRef`, context and stores are not traced: keep an id there and look the
-  object up in the current data (`todos.find((todo) => todo.id === selectedId)`).
 
 ## Workflow
 
-1. Edit the code.
-2. Run `nogql check <changed files> --json`. Exit code 0: done. 1: fix every diagnostic
-   with `"severity": "error"`, then run it again. 2: the command or config is wrong.
-3. When a diagnostic has `fix`, apply its `edits` as they are. Otherwise follow `help`.
-4. To see what a component fetches: `nogql print <file> --json`.
-5. To see where a read goes, or why it is lost: `nogql why <file>:<line>:<column> --json`.
-6. A runtime error `nogql: "x" was read from the data of ...` means a read the compiler
-   did not see: find the cast or `any` around it and type the value with the generated types.
+1. Edit, then run `nogql check <changed files> --json`. Exit code 0: done. 1: fix every
+   diagnostic with `"severity": "error"` and run it again. 2: the command or config is wrong.
+2. When a diagnostic has `fix`, apply its `edits` as they are. Otherwise follow `help`, or
+   run `nogql explain <code>` for every recipe.
+3. `nogql print <file> --json`: what a component fetches, and which functions contribute.
+4. `nogql why <file>:<line> --json`: every read on a line, with its column, and where it
+   goes. `nogql why <file>:<line>:<column>` explains one read.
+5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not
+   see: find the cast or `any` around it and type the value with the generated types.
 
 ## Commands
 
-All commands take `--json` and then print exactly one JSON object on stdout; logs go to stderr.
+With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `diagnostics`,
+`durationMs`, and what is listed below) and nothing on stderr unless it failed (exit code 2).
 
 ```
-nogql check [files...]         { version, ok, diagnostics, operations: [{ name, kind, id, file }] }
-nogql print [files|names...]   { version, ok, diagnostics, operations: [{ name, kind, id, file, document,
-                                   variables: [{ name, type, expression }], fragments: [{ name, file }] }],
-                                 fragments: [{ name, on, file, arguments, document }] }
-nogql why <file>:<line>:<col>  { version, ok, diagnostics, read: { field, text, range },
-                                 landings: [{ root: { kind, name, file }, on, key, path }],
-                                 operations: [{ operation: { name, kind, id, file }, via, path }],
-                                 untraced: { text, line, column } | undefined }
-nogql explain [code]           { version, ok, codes: [{ code, title, explanation, recipes }] }
-nogql codegen | persist | init
+check [files...]           operations: [{ name, kind, id, file }]
+print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
+                             fragments: [{ name, file, function, readsFrom? }] }], fragments: [{ name, on, file, document }]
+why <file>:<line>[:<col>]  kind, read: { field, text, range }, landings: [{ root, on, field, key, path, structural? }],
+                           operations: [{ operation, via, path }], untraced?, selectedAt: [...], nearest?
+                           (without <col>: file, line, reads: [{ line, column, kind, ... }])
+explain [code]             codes: [{ code, title, explanation, recipes }]
+codegen | persist | init
 ```
 
-A diagnostic:
+`why` kinds: `read` (selected), `untraced` (an error; `untraced` is the lost hop), `structural`
+(a plain object type; `selectedAt` lists the call sites that select it), `none` (nothing
+there; `nearest` is the closest read on the line).
 
-```json
-{ "code": "NOGQL1001", "severity": "error", "title": "...", "message": "...", "help": "...",
-  "file": "src/App.tsx",
-  "range": { "start": { "line": 7, "column": 10, "offset": 123 }, "end": { "line": 7, "column": 14, "offset": 127 } },
-  "related": [{ "file": "...", "range": { ... }, "message": "..." }],
-  "fix": { "description": "...", "edits": [{ "file": "...", "range": { ... }, "text": "()" }] } }
-```
-
-Lines and columns start at 1; offsets are UTF-16 code units. `fix` is only present when it is certain.
+A diagnostic: `{ code, severity, title, message, help, file, range, related, fix? }`. A range is
+`{ start, end }` of `{ line, column, offset }`: 1-based lines and columns, UTF-16 offsets.
 
 ## Fixes by code
 
-`nogql explain <code>` prints the full explanation and every recipe.
+Run `nogql explain <code>` for the explanation and every recipe.
 
 <!-- nogql:recipes -->

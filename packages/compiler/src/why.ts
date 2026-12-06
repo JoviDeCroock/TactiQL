@@ -1,22 +1,40 @@
 /**
- * `nogql why file:line:col`: where the read at a position ends up. The analysis records
+ * `nogql why file:line[:col]`: where the read at a position ends up. The analysis records
  * every read it attributes (`ModuleAnalysis.readAt`); this follows the selection set it
  * landed in back to its root, and the root, when it is a fragment, up through the
  * spreads of every operation that includes it.
+ *
+ * A read of a value typed structurally (`author.name` where `author: { name: string }`)
+ * selects nothing where it is written: the callers that pass schema data select what
+ * the type names. `why` finds those call sites through the property's declaration.
  */
-import type { Compiler, LinkedOperation } from './compiler.ts';
+import type { ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+import type { CheckResult, Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { FragmentIR, RootIR, SelectionSet } from './ir.ts';
+
+/**
+ * - `read`: a read of schema data the compiler selected.
+ * - `untraced`: a read of schema data the compiler could not follow back (an error).
+ * - `structural`: a read of a plain object type that callers hand schema data to; it is
+ *   selected at those call sites.
+ * - `none`: no read of schema data at the position.
+ */
+export type WhyKind = 'none' | 'read' | 'untraced' | 'structural';
 
 export interface WhyLanding {
   /** The fragment or operation the field is selected in. */
   root: { kind: 'operation' | 'fragment'; name: string; file: string };
   /** GraphQL type the field is selected on. */
   on: string;
+  /** The field selected. */
+  field: string;
   /** Response key: the field name, or its alias when it has arguments. */
   key: string;
   /** Response keys from the root down to the field, the field's own key last. */
   path: string[];
+  /** Selected because the data is passed to a structural type that names the field, not read here. */
+  structural?: true;
 }
 
 export interface WhyInclusion {
@@ -27,17 +45,31 @@ export interface WhyInclusion {
   path: string[];
 }
 
+/** A call site where schema data is passed to a structural type, and the field it selects there. */
+export interface WhySite extends WhyLanding {
+  file: string;
+  /** The expression passed. */
+  text: string;
+  line: number;
+  column: number;
+}
+
 export interface WhyResult {
   file: string;
   line: number;
   column: number;
-  /** The read at the position; undefined when there is no read of schema data there. */
-  read: { field: string; text: string; start: number; end: number; line: number; column: number } | undefined;
+  kind: WhyKind;
+  /** The read at the position; undefined when there is none. `field` is undefined when the expression only passes data on. */
+  read: { field: string | undefined; text: string; start: number; end: number; line: number; column: number } | undefined;
   landings: WhyLanding[];
   /** Every operation whose document contains the field. */
   operations: WhyInclusion[];
   /** The hop the compiler could not follow, when the read is untraceable. */
   untraced: { text: string; line: number; column: number } | undefined;
+  /** For a structural read: the call sites that select it. */
+  selectedAt: WhySite[];
+  /** When there is no read at the position: the closest read on the same line. */
+  nearest: { line: number; column: number; text: string } | undefined;
   /** Diagnostics at the position. */
   diagnostics: Diagnostic[];
 }
@@ -79,79 +111,214 @@ function inclusions(
 
 const describeRoot = (root: RootIR): WhyLanding['root'] => ({ kind: root.kind, name: root.name, file: root.file });
 
-export function why(compiler: Compiler, file: string, line: number, column: number): WhyResult | undefined {
-  const analysis = compiler.analyze(file);
-  if (!analysis) return undefined;
-  const text = analysis.sourceText;
-  // 1-based line and column to an offset.
-  let offset = 0;
-  for (let current = 1; current < line; current++) {
-    const next = text.indexOf('\n', offset);
-    if (next === -1) break;
-    offset = next + 1;
-  }
-  // A column past the end of the line stays on that line.
-  const lineEnd = text.indexOf('\n', offset);
-  offset += Math.min(Math.max(0, column - 1), (lineEnd === -1 ? text.length : lineEnd) - offset);
-
-  const position = (at: number) => {
-    const diagnostic = analysis.diagnostic('error', '', at, at, '');
-    return { line: diagnostic.line, column: diagnostic.column };
-  };
-  const result: WhyResult = {
-    file: analysis.file,
-    line,
-    column,
-    read: undefined,
-    landings: [],
-    operations: [],
-    untraced: undefined,
-    diagnostics: [],
-  };
-
-  const read = analysis.readAt(offset);
-  const linked: LinkedOperation[] = analysis.operations.map((operation) => compiler.link(operation));
-  const all = [...analysis.diagnostics, ...linked.flatMap((operation) => operation.diagnostics)];
-  const range = read ?? { start: offset, end: offset };
-  result.diagnostics = all.filter(
-    (diagnostic) =>
-      diagnostic.file === analysis.file &&
-      ((diagnostic.start <= range.end && diagnostic.end >= range.start) ||
-        (read?.untraced && diagnostic.start === read.untraced.start && diagnostic.end === read.untraced.end)),
-  );
-  if (!read) return result;
-
-  result.read = { field: read.field, text: text.slice(read.start, read.end), start: read.start, end: read.end, ...position(read.start) };
-  if (read.untraced) result.untraced = { text: read.untraced.text, ...position(read.untraced.start) };
-
-  const { operations } = compiler.check();
-  for (const land of read.lands) {
-    const inRoot = pathTo(land.root.set, land.set);
-    if (!inRoot) continue;
-    const path = [...inRoot, land.key];
-    result.landings.push({ root: describeRoot(land.root), on: land.set.type, key: land.key, path });
-
-    if (land.root.kind === 'operation') {
-      const operation = operations.find((candidate) => candidate.name === land.root.name && candidate.file === land.root.file);
-      if (operation) result.operations.push({ operation: describeOperation(operation), via: [], path });
-      continue;
-    }
-    for (const operation of operations) {
-      const ir = compiler.analyze(operation.file)?.operations.find((candidate) => candidate.name === operation.name);
-      if (!ir) continue;
-      const found: { via: string[]; path: string[] }[] = [];
-      inclusions(compiler, ir.set, land.root, [], [], found);
-      for (const inclusion of found) {
-        result.operations.push({ operation: describeOperation(operation), via: inclusion.via, path: [...inclusion.path, ...path] });
-      }
-    }
-  }
-  return result;
-}
-
 const describeOperation = (operation: LinkedOperation): WhyInclusion['operation'] => ({
   name: operation.name,
   kind: operation.kind,
   id: operation.id,
   file: operation.file,
 });
+
+/** A read of a structurally typed value: no selection here, the declarations of its property lead to the callers. */
+type PlainRead = ReturnType<ModuleAnalysis['plainReadsIn']>[number];
+
+class Why {
+  private readonly compiler: Compiler;
+  private readonly analysis: ModuleAnalysis;
+  private readonly text: string;
+  private readonly checked: CheckResult;
+  private readonly diagnostics: Diagnostic[];
+  private structural: StructuralSelection[] | undefined;
+  private files = new Map<StructuralSelection, ModuleAnalysis>();
+
+  constructor(compiler: Compiler, analysis: ModuleAnalysis) {
+    this.compiler = compiler;
+    this.analysis = analysis;
+    this.text = analysis.sourceText;
+    this.checked = compiler.check();
+    const linked = analysis.operations.map((operation) => compiler.link(operation));
+    this.diagnostics = [...analysis.diagnostics, ...linked.flatMap((operation) => operation.diagnostics)];
+  }
+
+  /** 1-based line to the offsets of its start and end. */
+  lineRange(line: number): { start: number; end: number } {
+    let start = 0;
+    for (let current = 1; current < line; current++) {
+      const next = this.text.indexOf('\n', start);
+      if (next === -1) break;
+      start = next + 1;
+    }
+    const end = this.text.indexOf('\n', start);
+    return { start, end: end === -1 ? this.text.length : end };
+  }
+
+  position(at: number, analysis = this.analysis): { line: number; column: number } {
+    const diagnostic = analysis.diagnostic('error', '', at, at, '');
+    return { line: diagnostic.line, column: diagnostic.column };
+  }
+
+  /** Structural selections of every module, which only callers of a structural type have. */
+  private selections(): StructuralSelection[] {
+    if (!this.structural) {
+      this.structural = [];
+      const seen = new Set<ModuleAnalysis>();
+      for (const file of this.compiler.sourceFiles()) {
+        const analysis = this.compiler.analyze(file);
+        if (!analysis || seen.has(analysis)) continue;
+        seen.add(analysis);
+        for (const selection of analysis.structural) {
+          this.structural.push(selection);
+          this.files.set(selection, analysis);
+        }
+      }
+    }
+    return this.structural;
+  }
+
+  private selectionsOf(read: PlainRead): StructuralSelection[] {
+    return this.selections().filter((selection) => selection.declarations.some((key) => read.declarations.includes(key)));
+  }
+
+  /** Plain reads of a line that some caller selects for. */
+  private structuralReads(start: number, end: number): PlainRead[] {
+    return this.analysis.plainReadsIn(start, end).filter((read) => this.selectionsOf(read).length);
+  }
+
+  /** Reads that start on a line, schema data or structural, by the offset of their name. */
+  readsOnLine(line: number): number[] {
+    const { start, end } = this.lineRange(line);
+    const offsets = [...this.analysis.readsIn(start, end).map((read) => read.at), ...this.structuralReads(start, end).map((read) => read.at)];
+    return [...new Set(offsets)].sort((a, b) => a - b);
+  }
+
+  at(line: number, offset: number): WhyResult {
+    const { analysis, text } = this;
+    const result: WhyResult = {
+      file: analysis.file,
+      ...this.position(offset),
+      kind: 'none',
+      read: undefined,
+      landings: [],
+      operations: [],
+      untraced: undefined,
+      selectedAt: [],
+      nearest: undefined,
+      diagnostics: [],
+    };
+    const read = analysis.readAt(offset);
+    const { start, end } = this.lineRange(line);
+    const plain = read ? undefined : innermost(this.structuralReads(start, end), offset);
+    const range = read ?? plain ?? { start: offset, end: offset };
+    result.diagnostics = this.diagnostics.filter(
+      (diagnostic) =>
+        diagnostic.file === analysis.file &&
+        ((diagnostic.start <= range.end && diagnostic.end >= range.start) ||
+          (read?.untraced && diagnostic.start === read.untraced.start && diagnostic.end === read.untraced.end)),
+    );
+    if (read) return this.describeRead(result, read);
+    if (plain) return this.describeStructural(result, plain);
+
+    const candidates = this.readsOnLine(line);
+    const closest = candidates.sort((a, b) => Math.abs(a - offset) - Math.abs(b - offset))[0];
+    if (closest !== undefined) {
+      const near = analysis.readAt(closest) ?? innermost(this.structuralReads(start, end), closest);
+      if (near) result.nearest = { ...this.position(closest), text: text.slice(near.start, near.end) };
+    }
+    return result;
+  }
+
+  private describeRead(result: WhyResult, read: ReadProvenance): WhyResult {
+    result.kind = read.untraced ? 'untraced' : 'read';
+    result.read = { field: read.field, text: this.text.slice(read.start, read.end), start: read.start, end: read.end, ...this.position(read.start) };
+    if (read.untraced) result.untraced = { text: read.untraced.text, ...this.position(read.untraced.start) };
+    for (const land of read.lands) {
+      const inRoot = pathTo(land.root.set, land.set);
+      if (!inRoot) continue;
+      const path = [...inRoot, land.key];
+      result.landings.push({
+        root: describeRoot(land.root),
+        on: land.set.type,
+        field: land.field,
+        key: land.key,
+        path,
+        ...(land.structural ? { structural: true as const } : {}),
+      });
+      result.operations.push(...this.includedIn(land.root, path));
+    }
+    return result;
+  }
+
+  private describeStructural(result: WhyResult, read: PlainRead): WhyResult {
+    result.kind = 'structural';
+    result.read = { field: read.field, text: this.text.slice(read.start, read.end), start: read.start, end: read.end, ...this.position(read.start) };
+    for (const selection of this.selectionsOf(read)) {
+      const inRoot = pathTo(selection.root.set, selection.set);
+      if (!inRoot) continue;
+      const caller = this.files.get(selection)!;
+      const path = [...inRoot, selection.key];
+      result.selectedAt.push({
+        file: caller.file,
+        text: caller.sourceText.slice(selection.start, selection.end),
+        ...this.position(selection.start, caller),
+        root: describeRoot(selection.root),
+        on: selection.set.type,
+        field: selection.field,
+        key: selection.key,
+        path,
+        structural: true,
+      });
+      result.operations.push(...this.includedIn(selection.root, path));
+    }
+    result.selectedAt.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
+    return result;
+  }
+
+  /** The operations whose document contains a field of a root at a path. */
+  private includedIn(root: RootIR, path: string[]): WhyInclusion[] {
+    const { operations } = this.checked;
+    if (root.kind === 'operation') {
+      const operation = operations.find((candidate) => candidate.name === root.name && candidate.file === root.file);
+      return operation ? [{ operation: describeOperation(operation), via: [], path }] : [];
+    }
+    const out: WhyInclusion[] = [];
+    for (const operation of operations) {
+      const ir = this.compiler.analyze(operation.file)?.operations.find((candidate) => candidate.name === operation.name);
+      if (!ir) continue;
+      const found: { via: string[]; path: string[] }[] = [];
+      inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found);
+      for (const inclusion of found) {
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: [...inclusion.path, ...path] });
+      }
+    }
+    return out;
+  }
+}
+
+/** The smallest of some ranges around an offset; a called read also covers its argument list. */
+function innermost<T extends { start: number; end: number; callEnd: number | undefined }>(reads: readonly T[], offset: number): T | undefined {
+  let best: T | undefined;
+  const size = (read: T) => (read.callEnd ?? read.end) - read.start;
+  for (const read of reads) {
+    if (offset < read.start || offset > (read.callEnd ?? read.end)) continue;
+    if (!best || size(read) < size(best)) best = read;
+  }
+  return best;
+}
+
+/** `why` at a 1-based line and column. */
+export function why(compiler: Compiler, file: string, line: number, column: number): WhyResult | undefined {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return undefined;
+  const context = new Why(compiler, analysis);
+  const { start, end } = context.lineRange(line);
+  // A column past the end of the line stays on that line.
+  const offset = start + Math.min(Math.max(0, column - 1), end - start);
+  return { ...context.at(line, offset), line, column };
+}
+
+/** `why` for every read on a 1-based line, in source order; each one's column points at its name. */
+export function whyLine(compiler: Compiler, file: string, line: number): WhyResult[] | undefined {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return undefined;
+  const context = new Why(compiler, analysis);
+  return context.readsOnLine(line).map((offset) => context.at(line, offset));
+}

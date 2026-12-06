@@ -209,11 +209,36 @@ export interface ReadProvenance {
   /** Range of the read: a property access or a destructured binding. */
   start: number;
   end: number;
-  field: string;
-  /** Each selection set the field was added to, under which response key. */
-  lands: { root: RootIR; set: SelectionSet; key: string }[];
+  /** Start of the name the read is written with (`name` in `user.name`). */
+  at: number;
+  /** End of the argument list when the read is called (`avatar({ size: 48 })`): positions in it mean this read. */
+  callEnd: number | undefined;
+  /** The field read here; undefined when the expression only hands data to a structural type. */
+  field: string | undefined;
+  /**
+   * Each selection set a field was added to, under which response key. `structural`
+   * lands are fields a structural type the data is passed to selects, not the read itself.
+   */
+  lands: { root: RootIR; set: SelectionSet; key: string; field: string; structural?: boolean }[];
   /** The expression whose source the compiler lost, when the read is untraceable. */
   untraced?: { start: number; end: number; text: string } | undefined;
+}
+
+/**
+ * A field a structural type selects where schema data is passed to it, keyed by the
+ * declarations of the type's property: `why` inside the callee, where the read is
+ * of a plain object type, finds the call sites through them.
+ */
+export interface StructuralSelection {
+  /** `path:index` of each declaration of the property (see `declarationKeys`). */
+  declarations: readonly string[];
+  /** The expression passed: the call site. */
+  start: number;
+  end: number;
+  field: string;
+  root: RootIR;
+  set: SelectionSet;
+  key: string;
 }
 
 /** One element of an object passed as props, as far as fragment arguments go. */
@@ -289,6 +314,10 @@ function memo<T>(get: () => T): () => T {
 }
 
 const keyOf = (node: Ast.Node): string => `${node.pos}:${node.end}:${node.kind}`;
+
+/** Identities of a symbol's declarations, comparable between modules of one program. */
+const declarationKeys = (symbol: Sync.Symbol): string[] =>
+  symbol.declarations.map((declaration) => `${declaration.path}:${declaration.index}`);
 
 const same = (a: Ast.Node | undefined, b: Ast.Node | undefined): boolean =>
   !!a && !!b && a.pos === b.pos && a.end === b.end && a.kind === b.kind;
@@ -386,6 +415,8 @@ export class ModuleAnalysis {
   private selectedExpected = new Set<string>();
   private assignments = new Map<string, Set<string>>();
   private provenance = new Map<string, ReadProvenance>();
+  /** Fields selected for structural types this module passes schema data to, for `why`. */
+  readonly structural: StructuralSelection[] = [];
   /** Names this module assigns to anywhere; bindings with other names are never written. */
   private writtenNames: Set<string> | undefined;
   private writes = new Map<string, readonly Write[]>();
@@ -764,7 +795,8 @@ export class ModuleAnalysis {
         return {
           why:
             `"${callee}" declares ${what} as ${this.checker.typeToString(expected)}, so it may call this function with such data from anywhere. ` +
-            `Make "${callee}" generic in it ` +
+            `For a callback, declare only the fields it reads (${this.pickHint(this.facts.direct(this.withoutNullish(expected))[0])}, naming ` +
+            `the fields this function uses: those are selected where "${callee}" calls it) or pass the id. For a render prop, make "${callee}" generic in it ` +
             `(<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, or pass a component instead`,
         };
       }
@@ -2453,6 +2485,7 @@ export class ModuleAnalysis {
     fieldName: string,
     access: Ast.Node,
     known?: { readonly args: readonly Argument[]; readonly key: string },
+    structural?: Sync.Symbol,
   ): readonly Target[] {
     const out: Target[] = [];
     // `known` arguments come from another function's selection (see `Returned`).
@@ -2463,7 +2496,7 @@ export class ModuleAnalysis {
         const existing = target.set.fields.get(fieldName);
         if (existing) existing.cond = mergeCondition(existing.cond, cond);
         else target.set.fields.set(fieldName, { key: fieldName, name: fieldName, args: [], set: undefined, cond });
-        this.recordRead(access, fieldName, { root: target.root, set: target.set, key: fieldName });
+        this.recordRead(access, { root: target.root, set: target.set, key: fieldName, field: fieldName }, structural);
         continue;
       }
 
@@ -2515,7 +2548,7 @@ export class ModuleAnalysis {
         }
         if (field) field.cond = mergeCondition(field.cond, cond);
         else set.fields.set(key, (field = { key, name: fieldName, args, set: undefined, cond }));
-        this.recordRead(access, fieldName, { root: target.root, set, key });
+        this.recordRead(access, { root: target.root, set, key, field: fieldName }, structural);
 
         const childType = this.schema.compositeFieldType(definition);
         if (childType) {
@@ -4158,7 +4191,8 @@ export class ModuleAnalysis {
     if (direct.length) {
       this.report('error', codes.slotNotTraceable, site,
         `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}. ` +
-        'Pass it to a component or function defined in this project, or type the parameter as only the fields it needs.');
+        `Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, ` +
+        `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`);
       return;
     }
     const properties = this.checker.getPropertiesOfType(type);
@@ -4168,7 +4202,7 @@ export class ModuleAnalysis {
       const name = property.name;
       const definition = typenames.map((typename) => this.schema.field(typename, name)).find(Boolean);
       if (!definition) {
-        if (name === '__typename') this.selectField(targets, typenames, name, site);
+        if (name === '__typename') this.selectField(targets, typenames, name, site, undefined, property);
         return;
       }
       if (definition.args.length) {
@@ -4177,7 +4211,7 @@ export class ModuleAnalysis {
           `Call ${name}({ ... }) here and pass the result instead.`);
         return;
       }
-      const child = this.selectField(targets, typenames, name, site);
+      const child = this.selectField(targets, typenames, name, site, undefined, property);
       if (child.length) this.selectExpected(child, types[index]!, site, unseen, depth + 1);
     });
   }
@@ -4407,30 +4441,129 @@ export class ModuleAnalysis {
   // Provenance, for `nogql why`
   // ---------------------------------------------------------------------------
 
-  private provenanceOf(read: Ast.Node, field: string): ReadProvenance {
+  private provenanceOf(read: Ast.Node): ReadProvenance {
     const key = keyOf(read);
     let entry = this.provenance.get(key);
-    if (!entry) this.provenance.set(key, (entry = { start: read.getStart(this.sourceFile), end: read.end, field, lands: [] }));
+    if (!entry) {
+      const start = read.getStart(this.sourceFile);
+      entry = { start, end: read.end, at: this.nameStart(read) ?? start, callEnd: this.callOf(read)?.end, field: undefined, lands: [] };
+      this.provenance.set(key, entry);
+    }
     return entry;
   }
 
-  private recordRead(read: Ast.Node, field: string, land: ReadProvenance['lands'][number]): void {
-    const { lands } = this.provenanceOf(read, field);
-    if (!lands.some((other) => other.set === land.set && other.key === land.key)) lands.push(land);
+  /** Where the name of a property read starts: `name` in `user.name`, `"name"` in `user["name"]`. */
+  private nameStart(read: Ast.Node): number | undefined {
+    const k = this.kind;
+    if (read.kind === k.PropertyAccessExpression) return (read as Ast.PropertyAccessExpression).name.getStart(this.sourceFile);
+    if (read.kind === k.ElementAccessExpression) return (read as Ast.ElementAccessExpression).argumentExpression.getStart(this.sourceFile);
+    if (read.kind === k.BindingElement) {
+      const binding = read as Ast.BindingElement;
+      return (binding.propertyName ?? binding.name)?.getStart(this.sourceFile);
+    }
+    return undefined;
+  }
+
+  private recordRead(read: Ast.Node, land: ReadProvenance['lands'][number], structural?: Sync.Symbol): void {
+    const entry = this.provenanceOf(read);
+    if (structural) {
+      land.structural = true;
+      const seen = this.structural.some((other) => other.start === entry.start && other.end === entry.end && other.set === land.set && other.key === land.key);
+      if (!seen) this.structural.push({
+        declarations: declarationKeys(structural),
+        start: entry.start,
+        end: entry.end,
+        field: land.field,
+        root: land.root,
+        set: land.set,
+        key: land.key,
+      });
+    } else {
+      entry.field ??= land.field;
+    }
+    if (!entry.lands.some((other) => other.set === land.set && other.key === land.key)) entry.lands.push(land);
   }
 
   private recordUntraced(read: Ast.Node, field: string, lost: Ast.Node): void {
-    this.provenanceOf(read, field).untraced = { start: lost.getStart(this.sourceFile), end: lost.end, text: this.text(lost) };
+    const entry = this.provenanceOf(read);
+    entry.field ??= field;
+    entry.untraced = { start: lost.getStart(this.sourceFile), end: lost.end, text: this.text(lost) };
   }
 
-  /** The innermost read of schema data around an offset of this module. */
+  /**
+   * The innermost read of schema data around an offset of this module. A position in
+   * the argument list of a called read (`avatar({ size: 48 })`) means that read.
+   */
   readAt(offset: number): ReadProvenance | undefined {
     let best: ReadProvenance | undefined;
+    const size = (entry: ReadProvenance) => (entry.callEnd ?? entry.end) - entry.start;
     for (const entry of this.provenance.values()) {
-      if (offset < entry.start || offset > entry.end) continue;
-      if (!best || entry.end - entry.start < best.end - best.start) best = entry;
+      if (offset < entry.start || offset > (entry.callEnd ?? entry.end)) continue;
+      if (!best || size(entry) < size(best)) best = entry;
     }
     return best;
+  }
+
+  /**
+   * `Pick<Todo, 'id' | 'text'>` for a schema type: a type naming a few of its fields,
+   * for messages that suggest declaring only what a callback reads.
+   */
+  private pickHint(typename: string | undefined): string {
+    if (!typename) return 'a type that names only those fields';
+    const type = this.schema.type(typename);
+    const fields = type && 'getFields' in type ? Object.values(type.getFields()).filter((field) => !field.args.length).map((field) => field.name) : [];
+    const picked = [...(fields.includes('id') ? ['id'] : []), ...fields.filter((name) => name !== 'id')].slice(0, 2);
+    return picked.length ? `Pick<${typename}, ${picked.map((name) => `'${name}'`).join(' | ')}>` : typename;
+  }
+
+  /**
+   * Who a fragment of this module belongs to, for `print`: the function whose reads it
+   * holds and, for a consumer fragment, the function whose query it is read from.
+   */
+  ownerOf(fragment: FragmentIR): { function: string | undefined; readsFrom: string | undefined } {
+    const readsFrom = this.consumers.get(fragment);
+    let fn = this.fragmentFns.get(fragment);
+    if (!fn) {
+      // A consumer fragment spans the call it reads from: the owner is the function around it.
+      const find = (node: Ast.Node): Ast.Node | undefined => {
+        if (node.getStart(this.sourceFile) === fragment.start && node.end === fragment.end) return node;
+        if (node.getStart(this.sourceFile) > fragment.start || node.end < fragment.end) return undefined;
+        return node.forEachChild(find);
+      };
+      for (let node = find(this.sourceFile)?.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
+    }
+    return { function: fn && (this.functionName(fn) ?? '(anonymous)'), readsFrom };
+  }
+
+  /** Every read that starts in a range of this module (a line), in source order. */
+  readsIn(start: number, end: number): ReadProvenance[] {
+    return [...this.provenance.values()]
+      .filter((entry) => entry.at >= start && entry.at < end)
+      .sort((a, b) => a.at - b.at || a.end - b.end);
+  }
+
+  /**
+   * Property reads in a range that no query or fragment selects, with the declarations
+   * of the property they read: inside a function typed structurally (`{ name: string }`),
+   * `why` matches these against the `structural` selections of the callers.
+   */
+  plainReadsIn(start: number, end: number): { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] {
+    const k = this.kind;
+    const out: { start: number; end: number; at: number; callEnd: number | undefined; field: string; declarations: string[] }[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (node.end < start || node.getStart(this.sourceFile) > end) return;
+      if (node.kind === k.PropertyAccessExpression && !this.provenance.has(keyOf(node))) {
+        const name = (node as Ast.PropertyAccessExpression).name;
+        const at = name.getStart(this.sourceFile);
+        const symbol = at >= start && at <= end ? this.symbolAt(name) : undefined;
+        if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Property) {
+          out.push({ start: node.getStart(this.sourceFile), end: node.end, at, callEnd: this.callOf(node)?.end, field: name.text, declarations: declarationKeys(symbol) });
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return out.sort((a, b) => a.at - b.at);
   }
 
   /**
