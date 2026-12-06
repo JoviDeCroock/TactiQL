@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, writeSchemaModule } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
+import { writeAgentsFile } from './guide.ts';
 import type { Context } from './index.ts';
 
 const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
@@ -31,7 +32,7 @@ function configSource(schema: string, deps: Record<string, string>): string {
     : `export default ${body};\n`;
 }
 
-export async function initProject(context: Context): Promise<number> {
+export async function initProject(context: Context, options: { agents: boolean }): Promise<number> {
   const { cwd } = context;
   const created: string[] = [];
   const existing = CONFIG_FILES.find((name) => existsSync(join(cwd, name)));
@@ -48,17 +49,24 @@ export async function initProject(context: Context): Promise<number> {
   context.config = config;
   if (writeSchemaModule(config)) created.push(context.display(config.output));
 
+  if (options.agents) {
+    const outcome = writeAgentsFile(join(cwd, 'AGENTS.md'));
+    created.push(outcome === 'created' ? 'AGENTS.md' : `AGENTS.md (${outcome})`);
+  }
+
   const next = [
     `Make sure tsconfig.json includes ${context.display(config.output)}.`,
     'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin".',
     'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
-    'Run "nogql check" after every change; "nogql agents" prints the guide for coding agents.',
+    options.agents
+      ? 'Run "nogql check" after every change.'
+      : 'Run "nogql check" after every change; "nogql init --agents" adds the guide for coding agents to AGENTS.md.',
   ];
   if (context.json) {
     context.emit({ ok: true, diagnostics: [], created, config: existing ?? 'nogql.config.ts', next });
   } else {
     if (existing) console.log(`Using ${existing}.`);
-    for (const file of created) console.log(`Created ${file}`);
+    for (const file of created) console.log(`Wrote ${file}`);
     console.log(`\nNext:\n${next.map((step) => `  - ${step}`).join('\n')}`);
   }
   return 0;

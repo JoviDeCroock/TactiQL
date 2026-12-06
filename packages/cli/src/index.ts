@@ -17,6 +17,7 @@ import {
   type WhyResult,
 } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
+import { agentGuide } from './guide.ts';
 import { initProject } from './init.ts';
 
 /** Version of the `--json` envelope. Bumped on incompatible changes. */
@@ -31,10 +32,12 @@ interface Command {
 
 const COMMANDS: Record<string, Command> = {
   init: {
-    usage: 'nogql init',
+    usage: 'nogql init [--agents]',
     summary: 'Create nogql.config.ts (when missing) and generate the schema module',
-    details: 'Detects schema.graphql (or another *.graphql file) in the current directory.',
-    example: 'nogql init',
+    details:
+      'Detects schema.graphql (or another *.graphql file) in the current directory. With --agents, also writes the\n' +
+      'guide for coding agents into AGENTS.md, between markers, replacing the section when it is already there.',
+    example: 'nogql init --agents',
   },
   codegen: {
     usage: 'nogql codegen',
@@ -72,6 +75,12 @@ const COMMANDS: Record<string, Command> = {
     usage: 'nogql persist [file]',
     summary: 'Write the persisted operations manifest ({ id: document })',
     example: 'nogql persist dist/persisted-operations.json',
+  },
+  agents: {
+    usage: 'nogql agents',
+    summary: 'Print the guide for coding agents, to pipe into AGENTS.md or CLAUDE.md',
+    details: '"nogql init --agents" writes it into AGENTS.md instead, replacing the nogql section when there is one.',
+    example: 'nogql agents > CLAUDE.md',
   },
   explain: {
     usage: 'nogql explain [code]',
@@ -234,6 +243,7 @@ export async function main(argv: string[]): Promise<void> {
         config: { type: 'string' },
         cwd: { type: 'string' },
         json: { type: 'boolean' },
+        agents: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -294,13 +304,16 @@ async function run(
   context: Context,
   command: string,
   args: string[],
-  options: { config?: string | undefined },
+  options: { config?: string | undefined; agents?: boolean | undefined },
 ): Promise<number> {
   switch (command) {
     case 'explain':
       return explain(context, args[0]);
+    case 'agents':
+      process.stdout.write(agentGuide());
+      return 0;
     case 'init':
-      return initProject(context);
+      return initProject(context, { agents: options.agents ?? false });
     case 'codegen': {
       const config = await load(context, options.config);
       const changed = writeSchemaModule(config);

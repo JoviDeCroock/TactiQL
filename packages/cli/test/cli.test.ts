@@ -137,3 +137,27 @@ describe('nogql init', () => {
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export interface Query');
   });
 });
+
+describe('nogql agents', () => {
+  it('prints the guide with a recipe for every documented code', () => {
+    const { stdout, status } = nogql('agents');
+    expect(status).toBe(0);
+    expect(stdout).toMatch(/^# nogql: guide for coding agents/);
+    for (const code of ['NOGQL1001', 'NOGQL1012', 'NOGQL2005']) expect(stdout).toContain(`**${code}: `);
+    expect(stdout).not.toContain('<!-- nogql:recipes -->');
+    expect(stdout.split('\n').length).toBeLessThan(260);
+  });
+
+  it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {
+    const dir = mkdtempSync(join(scratch, 'agents-'));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');
+    writeFileSync(join(dir, 'AGENTS.md'), '# Project rules\n\nUse tabs.\n');
+    const init = () => spawnSync(process.execPath, [bin, 'init', '--agents'], { cwd: dir, encoding: 'utf8' });
+    expect(init().status).toBe(0);
+    const once = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
+    expect(once).toMatch(/^# Project rules\n\nUse tabs.\n\n<!-- nogql:start -->\n# nogql: guide/);
+    expect(once.trimEnd().endsWith('<!-- nogql:end -->')).toBe(true);
+    expect(init().status).toBe(0);
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(once);
+  });
+});
