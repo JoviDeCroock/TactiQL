@@ -282,6 +282,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(await limit('ReassignedInBlock', p(), true)).toBe(1);
   });
 
+  it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
+    for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
+      expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
+    }
+    // A callback whose code is out of sight, or a function that is not generic in what it returns.
+    expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 NOGQL1001', '19:10 NOGQL1001', '23:10 NOGQL1001', '29:10 NOGQL1001']);
+  });
+
   it('follows overloaded functions and methods into their implementation', async () => {
     expect((await run('overloads.ts', 'Overloaded')).value).toBe('todo 1');
     expect((await run('overloads.ts', 'OverloadedMethod')).value).toBe('user 2');

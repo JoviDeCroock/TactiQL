@@ -1168,16 +1168,34 @@ export class ModuleAnalysis {
 
   /**
    * What values handed to a call can pass on: each value itself, and for a function,
-   * what it returns (`pick(fallback, () => todo)`). Why not, when a function whose code
-   * is out of sight may return schema data.
+   * what it returns (`pick(fallback, () => todo)`), also when it is held in an object or
+   * array literal (`wrap({ make: () => todo })`). Why not, when a function whose code is
+   * out of sight may return schema data.
    */
-  private returnSources(nodes: readonly Ast.Node[]): Ast.Node[] | string {
+  private returnSources(nodes: readonly Ast.Node[], depth = 0): Ast.Node[] | string {
     const k = this.kind;
     const out: Ast.Node[] = [];
     for (const node of nodes) {
       const inner = this.skipOuter(node);
       if (inner.kind === k.ObjectLiteralExpression || inner.kind === k.ArrayLiteralExpression || inner.kind === k.SpreadElement) {
         out.push(node);
+        if (depth >= 4) continue;
+        // The functions it holds, and the object and array literals that may hold more.
+        const held = this.heldFunctions(inner);
+        this.prefetchTypes(held);
+        const functions = held.filter((value) => {
+          const expression = this.skipOuter(value);
+          return expression.kind === k.ObjectLiteralExpression || expression.kind === k.ArrayLiteralExpression ||
+            this.isFnNode(expression) || this.callSignaturesOf(this.typeAt(value)).length > 0;
+        });
+        const nested = this.returnSources(functions, depth + 1);
+        if (typeof nested === 'string') return nested;
+        // What the literals themselves hold is already reached through `node`.
+        out.push(...nested.filter((source) => !functions.includes(source)));
+        continue;
+      }
+      if (inner.kind === k.MethodDeclaration) {
+        out.push(...this.returnsOf(inner as Ast.MethodDeclaration));
         continue;
       }
       const literal = this.isFunctionLiteral(inner);
@@ -1198,6 +1216,27 @@ export class ModuleAnalysis {
       }
     }
     return out;
+  }
+
+  /** The values an object or array literal holds directly: elements, property values, methods. */
+  private heldFunctions(literal: Ast.Node): Ast.Node[] {
+    const k = this.kind;
+    if (literal.kind === k.ArrayLiteralExpression) return [...(literal as Ast.ArrayLiteralExpression).elements];
+    if (literal.kind === k.SpreadElement) return [(literal as Ast.SpreadElement).expression];
+    return (literal as Ast.ObjectLiteralExpression).properties.flatMap((property): Ast.Node[] => {
+      switch (property.kind) {
+        case k.PropertyAssignment:
+          return [(property as Ast.PropertyAssignment).initializer];
+        case k.ShorthandPropertyAssignment:
+          return [(property as Ast.ShorthandPropertyAssignment).name];
+        case k.SpreadAssignment:
+          return [(property as Ast.SpreadAssignment).expression];
+        case k.MethodDeclaration:
+          return [property];
+        default:
+          return [];
+      }
+    });
   }
 
   /** Call signatures of a function type, or of each function in a union (`ReactNode | ((item: T) => ReactNode)`). */
