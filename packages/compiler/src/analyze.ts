@@ -160,6 +160,8 @@ export interface AnalysisHost {
   position(node: Ast.Node): string;
   /** The fields that find an object of a type on screen, for optimistic values. */
   identityOf(type: string): readonly string[];
+  /** The key fields printing adds to every selection set of a type (`keyFields` in the config). */
+  keyFieldsOf(type: string): readonly string[];
 }
 
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */
@@ -5168,8 +5170,9 @@ export class ModuleAnalysis {
       if (!guard || !guard.defaults) return undefined;
       return this.guardArgument(fragment, guard, guard.defaults);
     };
+    const keyed = this.keyedFields(fragment.set, []);
     walkSelectionSets(fragment.set, (set) => {
-      for (const field of set.fields.values()) field.include = argument(field.cond);
+      for (const field of set.fields.values()) field.include = keyed.get(set)?.has(field.key) ? undefined : argument(field.cond);
       for (const spread of set.spreads.values()) spread.include = argument(spread.cond);
     });
   }
@@ -9911,10 +9914,29 @@ export class ModuleAnalysis {
       const hint = this.guardNames.get(expr) ?? (simple ? `${simple[1] === '!' ? 'not_' : ''}${simple[2]!.split('.').pop()}` : 'include');
       return this.addVariable(operation, hint, 'Boolean!', expr);
     };
+    const keyed = this.keyedFields(operation.set, undefined);
     walkSelectionSets(operation.set, (set) => {
-      for (const field of set.fields.values()) field.include = variable(field.cond);
+      for (const field of set.fields.values()) field.include = keyed.get(set)?.has(field.key) ? undefined : variable(field.cond);
       for (const spread of set.spreads.values()) spread.include = variable(spread.cond);
     });
+  }
+
+  /**
+   * The key fields printing selects in each set whatever the code reads (see `withKeys` in
+   * print.ts): a read of one behind a guard gets no variable, which would go unused.
+   * `inherited` is what the enclosing set selects; undefined at an operation's root.
+   */
+  private keyedFields(set: SelectionSet, inherited: readonly string[] | undefined): Map<SelectionSet, Set<string>> {
+    const result = new Map<SelectionSet, Set<string>>();
+    const visit = (set: SelectionSet, inherited: readonly string[] | undefined) => {
+      const keys = inherited === undefined ? [] : this.host.keyFieldsOf(set.type);
+      const missing = keys.filter((key) => !inherited?.includes(key));
+      if (missing.length) result.set(set, new Set(missing));
+      for (const field of set.fields.values()) if (field.set) visit(field.set, []);
+      for (const inline of set.inline.values()) visit(inline, inherited && keys);
+    };
+    visit(set, inherited);
+    return result;
   }
 
   /**

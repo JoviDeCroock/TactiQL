@@ -126,6 +126,22 @@ describe('key fields and typenames', () => {
     `);
   });
 
+  it('declares no variable for a guard of a key field only, which the id it selects anyway leaves unused', () => {
+    const { operations: [, deferred], diagnostics } = compiler.transform(file('conditions.tsx'))!;
+    expect(diagnostics).toEqual([]);
+    expect(deferred!.variables).toEqual([]);
+    expect(deferred!.document).toMatchInlineSnapshot(`
+      "query conditions_DeferredQuery {
+        viewer {
+          __typename
+          id
+          name
+        }
+      }
+      "
+    `);
+  });
+
   it('gives mutations an id to update a normalized cache with', () => {
     expect(operations('mutations.tsx').map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
       "mutation mutations_onSubmit_addTodoMutation($text: String!, $first: Int) {
