@@ -62,6 +62,10 @@ function createServer() {
     fail: (_request: Request): boolean => false,
     /** Holds the answer to a request until the promise it returns resolves. */
     hold: (_request: Request, _number: number): Promise<void> | undefined => undefined,
+    /** Holds a request before the server runs it, until the promise it returns resolves. */
+    arrive: (_request: Request): Promise<void> | undefined => undefined,
+    /** Mutations run so far, in the order the server ran them. */
+    ran: [] as Record<string, unknown>[],
     client(exchange = cacheExchange): Client {
       return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, fetchExchange], fetch, preferGetMethod: false });
     },
@@ -104,6 +108,8 @@ function createServer() {
     const request: Request = { operation: body.operationName, variables: body.variables ?? {}, after: server.answered };
     const number = server.requests.push(request);
     const mutation = body.query.trimStart().startsWith('mutation');
+    await server.arrive(request);
+    if (mutation) server.ran.push(request.variables);
     const hold = server.hold(request, number);
     const failed = server.fail(request);
     // The answer reflects the state on arrival, however long it takes to send.
@@ -859,6 +865,47 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
         await Promise.all(replies);
       }
     });
+  }
+
+  // Two mutations of one field at the same time: their results say what the server held
+  // after each, not in which order it ran them. Graphcache shows the one that answered
+  // last and refetches nothing; what stays on screen must be the server's final value.
+  for (const exchange of ['document cache', 'Graphcache'] as const) {
+    for (const ran of ['in order', 'reversed'] as const) {
+      for (const answered of ['in order', 'reversed'] as const) {
+        it(`shows the server's value after two overlapping edits with ${exchange}, run ${ran}, answered ${answered}`, async () => {
+          const server = createServer();
+          const values = [true, false];
+          const arrivals = values.map(gate);
+          const answers = values.map(gate);
+          const which = (request: Request) => (request.operation === 'SetDoneMutation' ? values.indexOf(request.variables.done as boolean) : -1);
+          server.arrive = (request) => arrivals[which(request)]?.promise;
+          server.hold = (request) => answers[which(request)]?.promise;
+          const client = start(server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+          await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:ot1:o t2:o'));
+          const replies = values.map((done) => seen.mutate(setDoneMutation, 'setDone', { id: 't1', done }, { optimistic: { id: 't1', done } }));
+          const order = (sequence: typeof ran) => (sequence === 'in order' ? [0, 1] : [1, 0]);
+          try {
+            for (const index of order(ran)) {
+              arrivals[index]!.release();
+              await until(() => expect(server.ran).toHaveLength(index === order(ran)[0] ? 1 : 2));
+            }
+            for (const index of order(answered)) {
+              answers[index]!.release();
+              await replies[index];
+            }
+            const final = server.todos[0]!.done ? 'x' : 'o';
+            await until(() => expect(plain(client)).toBe(true));
+            await until(() => expect(text()).toBe(`t1:${final} t2:o t3:o t4:o t5:ot1:${final} t2:o`));
+            await sleep(30);
+            expect(text()).toBe(`t1:${final} t2:o t3:o t4:o t5:ot1:${final} t2:o`);
+          } finally {
+            for (const { release } of [...arrivals, ...answers]) release();
+            await Promise.allSettled(replies);
+          }
+        });
+      }
+    }
   }
 
   it('matches objects by every part of a composite key, without coercing numbers and strings', async () => {

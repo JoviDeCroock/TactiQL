@@ -99,6 +99,13 @@ interface Overlay {
   readonly later: Map<number, number>;
   /** Keys requested again since `settled`: each at most once. */
   readonly asked: Set<number>;
+  /**
+   * Another mutation that writes the same fields ran at the same time. Their results
+   * say what the server held after each, not in which order it ran them, so data that
+   * agrees does not let go where it shows the object (a normalized cache such as
+   * Graphcache shows the result that answered last): only data from after `settled` does.
+   */
+  contested: boolean;
 }
 
 /** What the store knows about the requests of one query key, by the store's clock. */
@@ -109,6 +116,11 @@ interface KeyState {
   unknown: boolean;
   /** The stamp of the request the data on screen answers; -1 for one from before the store was active. */
   answer: number;
+  /**
+   * The latest stamp of a request whose answer came from the network and so reached the
+   * cache: what the cache hands out for the key after that is at least as new.
+   */
+  cached: number;
 }
 
 /**
@@ -131,8 +143,11 @@ export interface View {
   loading(key: number): boolean;
   /** The overlays changed: render again if what this view shows changes. */
   changed(): void;
-  /** Requests the key again from the network, keeping what is shown until it is in. */
-  reexecute(key: number): void;
+  /**
+   * Requests the key again from the network, keeping what is shown until it is in.
+   * False when the view cannot now (a feed that is not mounted yet).
+   */
+  reexecute(key: number): boolean;
 }
 
 interface Store {
@@ -447,7 +462,7 @@ export function watch(client: Client, view: View): () => void {
 
 const keyState = (store: Store, key: number): KeyState => {
   let state = store.keys.get(key);
-  if (!state) store.keys.set(key, (state = { pending: new Set(), unknown: false, answer: -1 }));
+  if (!state) store.keys.set(key, (state = { pending: new Set(), unknown: false, answer: -1, cached: -1 }));
   return state;
 };
 
@@ -514,7 +529,10 @@ function passed(store: Store, run: number, operation: Operation): void {
     // earlier run that was sent only now): it cannot be ordered, so it counts as from before.
     keyState(store, operation.key).unknown = true;
   }
-  // A request for a key asked again went out: newer data is on its way, the ask is spent.
+  // A request for a key asked again went to the network: newer data is on its way, the
+  // ask is spent. A normalized cache (Graphcache) runs a query again from its own data
+  // after a mutation, without the network: that brings nothing newer.
+  if (!network) return;
   for (const overlay of store.reexecuting.get(operation.key) ?? []) overlay.asked.add(operation.key);
   store.reexecuting.delete(operation.key);
 }
@@ -545,23 +563,28 @@ export function received(client: Client, key: number, result: Received): void {
   const state = keyState(store, key);
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
   let at = -1;
-  if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') {
+  const hit = (result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
+  if (hit) {
     // The cache answered, not the network: the result says nothing about the requests
-    // on their way, and its data is not newer than a request (a binding that subscribes
-    // again gets one, for an operation from before as well).
+    // on their way, and its data is as new as the latest answer from the network that
+    // reached the cache (a binding that subscribes late, or again, gets one; a
+    // normalized cache answers queries again from its own data after a mutation).
+    at = state.cached;
   } else if (stamp?.run === store.run) {
     // A cache answers some requests while they are being sent, before they pass the
     // exchanges' listener: numbered here, as they are answered.
     if (stamp.at < 0) stamp.at = ++store.clock;
     at = stamp.at;
     state.pending.delete(at);
+    if (!result.error && result.data != null) state.cached = Math.max(state.cached, at);
   } else {
     // From before this run of overlays, or sent past the client's methods: from before.
     state.unknown = false;
   }
   // urql drops a request for a key that is in flight already: one asked for again may
   // have been swallowed by the request that answered now, and is asked for once more.
-  store.reexecuting.delete(key);
+  // An answer of the cache swallowed nothing.
+  if (!hit) store.reexecuting.delete(key);
   // A failed request keeps the overlays: a value the server confirmed beats an older one.
   if (result.error || result.data == null) return;
   state.answer = at;
@@ -569,6 +592,24 @@ export function received(client: Client, key: number, result: Received): void {
     if (overlay.confirmed && overlay.held.has(key) && at > overlay.settled) overlay.later.set(key, (overlay.later.get(key) ?? 0) + 1);
   }
   review(store, key, result.data);
+}
+
+/**
+ * The answer to a request the bindings sent themselves (a refetch, or a key asked
+ * again) came in. The view may not have seen it: Preact's and React's urql hooks
+ * subscribe after the render commits, and until then nothing on screen listens to the
+ * key. Its request is no longer on its way, and the cache has its data, which the view
+ * gets once it subscribes.
+ */
+export function answered(client: Client, key: number, result: Received): void {
+  const store = stores.get(client);
+  if (!store?.overlays.length || result.stale) return;
+  const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
+  if (stamp?.run !== store.run || stamp.at < 0) return;
+  if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
+  const state = keyState(store, key);
+  state.pending.delete(stamp.at);
+  if (!result.error && result.data != null) state.cached = Math.max(state.cached, stamp.at);
 }
 
 /**
@@ -590,7 +631,7 @@ function review(store: Store, key: number, data: unknown): void {
     // render as another) holds an overlay only until a second answer from after.
     if (before(state, overlay) && (overlay.later.get(key) ?? 0) < 2) continue;
     const coming = [...state.pending].some((at) => at > overlay.settled);
-    if (state.answer > overlay.settled || agrees(store, overlay, key, data)) {
+    if (state.answer > overlay.settled || agreesFor(store, overlay, key, data)) {
       overlay.held.delete(key);
       overlay.later.delete(key);
       changed = true;
@@ -606,6 +647,13 @@ function review(store: Store, key: number, data: unknown): void {
   }
   if (changed) update(store);
 }
+
+/**
+ * Rule 1: whether data from before lets the overlay go because it agrees with it. A
+ * contested overlay needs data from after it wherever the data shows its objects.
+ */
+const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): boolean =>
+  agrees(store, overlay, key, data) && !(overlay.contested && contains(data, overlay.entities, store.typenames));
 
 /** Whether a request sent before the overlay settled may still answer for the key. */
 const before = (state: KeyState, overlay: Overlay): boolean =>
@@ -628,9 +676,10 @@ function reexecute(store: Store, key: number): void {
   if (!store.reexecuting.has(key)) return;
   for (const view of store.views) {
     for (const [shown] of view.shown()) {
-      if (shown === key) return view.reexecute(key);
+      if (shown === key && view.reexecute(key)) return;
     }
   }
+  // No view could ask: the next review asks again.
   store.reexecuting.delete(key);
 }
 
@@ -712,7 +761,12 @@ export function start(client: Client, artifact: OperationArtifact, shape: Optimi
     held: new Set(),
     later: new Map(),
     asked: new Set(),
+    contested: false,
   };
+  for (const other of store.overlays) {
+    // A mutation that answered before this one started ran before it; one still running may not have.
+    if (!other.confirmed && overlaps(other, overlay)) other.contested = overlay.contested = true;
+  }
   activate(store);
   store.overlays.push(overlay);
   rebuildTypenames(store);
@@ -757,7 +811,7 @@ function confirm(store: Store, overlay: Overlay, value: unknown): void {
   for (const [key, data] of shown) {
     // As pending, the overlay applied to the key; whether it still has to, is the question.
     overlay.held.add(key);
-    if (!before(keyState(store, key), overlay) && agrees(store, overlay, key, data)) overlay.held.delete(key);
+    if (!before(keyState(store, key), overlay) && agreesFor(store, overlay, key, data)) overlay.held.delete(key);
   }
   for (const later of covered) resettle(store, later);
   update(store);

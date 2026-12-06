@@ -322,6 +322,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       .query(request.query, request.variables, { ...request.context, requestPolicy })
       .toPromise()
       .then((result) => {
+        // The hook that shows it may not be subscribed yet; the overlays learn it was answered.
+        optimism.answered(request.client, request.key, result);
         if (result.error) throw result.error;
       })
       .finally(() => byKey.delete(request.key));
@@ -414,7 +416,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             },
             reexecute: () => {
               const request = site.request;
-              if (request) void request.client.query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' }).toPromise();
+              if (!request) return false;
+              void request.client
+                .query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' })
+                .toPromise()
+                .then((result) => optimism.answered(request.client, request.key, result));
+              return true;
             },
           }),
         [site, client],

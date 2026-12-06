@@ -493,7 +493,9 @@ export function createPages(host: PagesHost) {
       },
       reexecute: (key) => {
         const page = feed.pages.find((candidate) => candidate.key === key);
-        if (page && feed.active) request(feed, page, 'network-only');
+        if (!page || !feed.active) return false;
+        request(feed, page, 'network-only');
+        return true;
       },
     });
 
