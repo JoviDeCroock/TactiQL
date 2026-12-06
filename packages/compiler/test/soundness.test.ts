@@ -237,6 +237,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(document('Current')).toContain('text @include(if: $show)');
   });
 
+  it('knows hooks through namespaces, re-exports under other names and literal keys', () => {
+    const { diagnostics, operations } = compile('rendersNamespace.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:18 NOGQL1001']);
+    expect(diagnostics[0]!.message).toContain('"useState" keeps its value across renders');
+    const document = (name: string) => operations.find((operation) => operation.name === `rendersNamespace_${name}Query`)!.document;
+    expect(document('NamespaceDeferred')).toMatch(/\btext\b(?! @include)/);
+    expect(document('BracketDeferred')).toMatch(/\btext\b(?! @include)/);
+  });
+
   it('reads what functions passed to a generic function return', async () => {
     expect((await run('factories.ts', 'Factory')).value).toBe('todo 2');
     expect((await run('factories.ts', 'InlineFactory')).value).toBe('todo 3');

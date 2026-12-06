@@ -3981,13 +3981,31 @@ export class ModuleAnalysis {
     return name;
   }
 
-  /** The name a callee is declared with, through imports under another name (`useState as state`). */
+  /**
+   * The name a callee is declared with, through imports and re-exports under another
+   * name (`useState as state`), namespaces (`R.state`) and literal keys (`R['state']`).
+   */
   private hookName(callee: Ast.Node): string | undefined {
     const k = this.kind;
-    if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
-    if (callee.kind !== k.Identifier) return undefined;
-    const text = (callee as Ast.Identifier).text;
-    let symbol = this.symbolAt(callee);
+    let name: Ast.Node;
+    let text: string | undefined;
+    if (callee.kind === k.Identifier) {
+      name = callee;
+      text = (callee as Ast.Identifier).text;
+    } else if (callee.kind === k.PropertyAccessExpression) {
+      name = (callee as Ast.PropertyAccessExpression).name;
+      text = (name as Ast.Identifier).text;
+    } else if (callee.kind === k.ElementAccessExpression) {
+      name = this.skipOuter((callee as Ast.ElementAccessExpression).argumentExpression);
+      text = this.literalKey(name);
+      if (text === undefined) return undefined;
+    } else {
+      return undefined;
+    }
+    let symbol = this.symbolAt(name);
+    if (!symbol && callee.kind === k.ElementAccessExpression) {
+      symbol = this.checker.getPropertyOfType(this.typeAt((callee as Ast.ElementAccessExpression).expression), text);
+    }
     if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
     return symbol?.name ?? text;
   }
