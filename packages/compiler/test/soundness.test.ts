@@ -154,6 +154,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
   });
 
+  it('selects what every place a value is handed on to can read', async () => {
+    // Each function returns the value as the place it was handed to holds it; the
+    // test reads `text` from it, out of the compiler's sight, through the guard.
+    const positions = [
+      'Annotation', 'Return', 'ArrowBody', 'Cast', 'Satisfies', 'ObjectMember', 'ShorthandMember', 'ArrayElement',
+      'ArraySpread', 'CallArgument', 'NewArgument', 'Assignment', 'ParameterDefault', 'BindingDefault', 'Yield',
+      'Await', 'Union', 'IndexSignature', 'Computed', 'ComputedSpread', 'Bracket',
+    ];
+    for (const position of positions) {
+      const { value } = await run('sinks.ts', position);
+      expect([position, (value as { text: string }).text]).toEqual([position, 'todo 1']);
+    }
+    const sinks = documents('sinks.ts');
+    expect(Object.keys(sinks).sort()).toEqual([...positions, 'TemplateSpan'].map((name) => `sinks_${name}Query`).sort());
+    // A template span reads a string, and hands nothing on.
+    expect(sinks.sinks_TemplateSpanQuery).not.toContain('text');
+    const jsx = documents('sinksJsx.tsx');
+    for (const name of ['JsxAttribute', 'JsxSpread', 'JsxChild', 'NewArgument']) {
+      expect([name, /\btext\b/.test(jsx[`sinksJsx_${name}Query`]!)]).toEqual([name, true]);
+    }
+  });
+
+  it('rejects schema data cast back from a type that says nothing about its fields', () => {
+    expect(errors('erased.ts')).toEqual(['17:10 NOGQL1001', '7:11 NOGQL1001', '12:11 NOGQL1001']);
+    expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
+    expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
+  });
+
   it('follows a binding declared again with var', async () => {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
