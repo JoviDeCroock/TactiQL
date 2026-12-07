@@ -2864,10 +2864,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // A hook's caller (a guard, an argument), a context's reader (both), the hook after its
     // query starts, the provider's function before the provider, a hook's caller before the
     // element it hands the data to, a component the reader is the children of (here and
-    // in another module): each at the write, with the read it makes stale.
+    // in another module) or an element-valued prop of: each at the write, with the read it makes stale.
     expect(diagnostics.map(at).sort()).toEqual([
       '15:3 NOGQL1004 16', '20:3 NOGQL1004 21', '28:3 NOGQL1004 29', '37:3 NOGQL1004 38', '47:3 NOGQL1004 51',
-      '57:3 NOGQL1004 61', '73:3 NOGQL1004 66', '79:3 NOGQL1004 66', '6:3 NOGQL1004 66',
+      '57:3 NOGQL1004 61', '73:3 NOGQL1004 66', '79:3 NOGQL1004 66', '6:3 NOGQL1004 66', '93:3 NOGQL1004 66',
     ].sort());
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(15)).toContain('"shown.on" is computed where useTodos() starts its query, before CallerGuard reads what it returns, but `shown.on = true` at line 15');
@@ -2950,6 +2950,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     // Above the query, or around something else: fine.
     expect(compiler.transform(file('ambient/providers/fine.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('reports a provider in plain sight: around an element handed as a prop, given with a spread, inside the data\'s provider', () => {
+    const { diagnostics } = compiler.transform(file('ambient/providers/sight.tsx'))!;
+    expect(diagnostics.map((diagnostic) => [diagnostic.line, diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
+      [6, 'NOGQL1137', 'sight_PropOfLayoutQuery', 'sight.tsx:13:10'],
+      [6, 'NOGQL1137', 'sight_SpreadProviderQuery', 'sight.tsx:22:10'],
+      [33, 'NOGQL1137', 'sight_InsideDataProviderQuery', 'sight.tsx:37:32'],
+    ]);
+    expect(diagnostics[1]!.message).toContain('(its props are spread, so whatever they hold, it provides a value)');
+    // The advice applied: the provider above the component that starts the query, or the value as a prop.
+    expect(compiler.transform(file('ambient/providers/sightFine.tsx'))!.diagnostics).toEqual([]);
   });
 
   it('reports ambient values that a query cannot compute where it starts', () => {

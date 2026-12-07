@@ -119,6 +119,8 @@ export interface ProviderSite {
   readonly name: string;
   /** Its module, when not the root's: a function the spread is handed to renders it (see `providersAround`). */
   readonly file?: string | undefined;
+  /** Its props are spread (`<Ctx {...rest}>`): whatever they hold, it provides the context. */
+  readonly spread?: true | undefined;
   readonly start: number;
   readonly end: number;
 }

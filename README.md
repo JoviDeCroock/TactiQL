@@ -498,15 +498,16 @@ screen meanwhile). The value is computed before the reader renders, so the compi
 the way from where the query starts to the read: the function that starts it after
 `startQuery()` (a hook until it returns the data, a provider's component until the
 provider), the components between, a component the reader is the children of
-(`<Layout>{element}</Layout>`), a project function the element is handed to
-(`wrap(element)`), and the reader before the read (a hook's caller after the call, a
-context's reader). A write to the value there while rendering is an error at the write
+(`<Layout>{element}</Layout>`) or another prop of (`<Layout header={element} />`), a
+project function the element is handed to (`wrap(element)`), and the reader before the read
+(a hook's caller after the call, a context's reader, and, for one that gets its data through
+a context, what the provider of the data holds around it). A write to the value there while rendering is an error at the write
 (NOGQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
 `++`, `Object.assign`, `delete`, a project function that does one. A write in an event
 handler or an effect runs after rendering and is fine; set a signal there. A context is
 read again where the query starts, which gives the reader the same value unless a provider
 of that context sits on that way: where the compiler sees one, that is an error
-(NOGQL1137). Otherwise the development
+(NOGQL1137), whatever its props (`<Ctx {...rest}>` provides too). Otherwise the development
 check throws at the read, naming the context: the argument check, or, for a condition, the
 read of the field it left out. A context made in a component, or read through anything but a
 module-level `const`, is NOGQL1136. `defineQuery()` runs outside components, where no context

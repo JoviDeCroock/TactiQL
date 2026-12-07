@@ -1065,7 +1065,9 @@ class OperationLink {
         reported.add(provider.start);
         this.problem(codes.ambientProvider,
           `"${value.text}" reads ${provider.name}, which ${this.operation.name} reads where its query starts (${this.host.position(this.operation.file, this.operation.start)}), ` +
-          `but a provider of ${provider.name} at ${this.host.position(provider.file, provider.start)} is between them and gives this component another value. ` +
+          `but a provider of ${provider.name} at ${this.host.position(provider.file, provider.start)}` +
+          (provider.spread ? ' (its props are spread, so whatever they hold, it provides a value)' : '') +
+          ' is between them and gives this component another value. ' +
           `Provide ${provider.name} above the component that starts the query, or pass the value as a prop.`,
           { file: value.file, start: value.start, end: value.end },
           [{ file: provider.file, start: provider.start, end: provider.end, message: `the provider of ${provider.name}` }]);

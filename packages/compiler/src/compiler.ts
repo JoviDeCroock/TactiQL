@@ -196,7 +196,7 @@ const ARRAY_METHODS = new Set([
 function sortConsumers(found: ReadonlyMap<string, Consumer & { start: number }>): Consumer[] {
   return [...found.values()]
     .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start))
-    .map(({ file, base }) => ({ file, base }));
+    .map(({ file, base, start }) => ({ file, base, start }));
 }
 
 function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {

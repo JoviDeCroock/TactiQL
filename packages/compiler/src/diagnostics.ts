@@ -1200,8 +1200,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'A context read in a fragment\'s field argument or guard is computed where the query starts, from the context there. ' +
       'A provider of the same context between that component and the reader gives the reader another value, so the ' +
       'response would hold the field for the wrong one. The compiler reports the providers it sees on the way (components ' +
-      'between, a hook\'s caller, a function or component the element is handed to); the development check catches the ' +
-      'others at the read, naming the context.',
+      'between, a hook\'s caller, a function or component the element is handed to as children or another prop, one inside ' +
+      'the provider of the data around its reader; with a `value`, without one or with its props spread); the development ' +
+      'check catches the others at the read, naming the context.',
     recipes: [
       {
         title: 'Provide the context above the component that starts the query',

@@ -87,3 +87,13 @@ export function ChildrenOfImported() {
   const viewer = startQuery().viewer;
   return <Shell>{viewer && <Avatar user={viewer} />}</Shell>;
 }
+
+// A component the reader is an element-valued prop of.
+function Page({ header }: { header: ReactNode }) {
+  CFG.size = 20;
+  return <header>{header}</header>;
+}
+export function PropOf() {
+  const viewer = startQuery().viewer;
+  return <Page header={viewer && <Avatar user={viewer} />} />;
+}

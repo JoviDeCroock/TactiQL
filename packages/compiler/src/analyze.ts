@@ -240,6 +240,8 @@ export interface Consumer {
   readonly file: string;
   /** Name of the caller's consumer fragments, before the member path (see `consumerName`). */
   readonly base: string;
+  /** Where in its module the call or the context read is (its `pos`). */
+  readonly start?: number;
 }
 
 /** A field read on the way from a parameter's data down to what a function returns. */
@@ -8317,8 +8319,12 @@ export class ModuleAnalysis {
       for (const provider of more) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
     };
     const source = site.getSourceFile();
+    // Whether what is walked up from is an element yet: data handed to a component as a prop is not rendered by it.
+    const isElement = (node: Ast.Node) => node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement || node.kind === k.JsxFragment;
+    let element = isElement(site) || site.kind === k.JsxOpeningElement;
     for (let node = site.parent, child: Ast.Node = site; node; child = node, node = node.parent) {
       if (node.kind === k.FunctionDeclaration || node.kind === k.MethodDeclaration || node.kind === k.SourceFile) break;
+      if (isElement(node)) element = true;
       // A function literal is a callback rendered where it is written (`items.map(...)`, a render prop); a `const` holding one is a component.
       if ((node.kind === k.ArrowFunction || node.kind === k.FunctionExpression) && node.parent?.kind === k.VariableDeclaration) break;
       if (depth < 4 && node.kind === k.VariableDeclaration && same((node as Ast.VariableDeclaration).initializer, child)) {
@@ -8329,51 +8335,83 @@ export class ModuleAnalysis {
       }
       if (depth < 4 && node.kind === k.CallExpression) {
         const index = (node as Ast.CallExpression).arguments.findIndex((arg) => same(arg, child));
-        if (index >= 0) for (const fn of this.calleeBodies(node as Ast.CallExpression)) add(this.providersOfParameter(fn, index, false, depth + 1, through));
+        if (index >= 0) for (const fn of this.calleeBodies(node as Ast.CallExpression)) add(this.providersOfParameter(fn, index, undefined, depth + 1, through));
+        continue;
+      }
+      if (node.kind === k.JsxAttribute && child.kind === k.JsxExpression && element) {
+        // An element handed to a component as a prop (`<Layout header={element} />`), rendered where the component puts it.
+        const attribute = node as Ast.JsxAttribute;
+        const element = attribute.parent?.parent as Ast.JsxOpeningElement | undefined;
+        const prop = attribute.name.kind === k.Identifier ? (attribute.name as Ast.Identifier).text : undefined;
+        if (depth < 4 && element && prop !== undefined && prop !== 'key' && prop !== 'ref' && !this.providedBy(element)) {
+          const fn = this.componentOf(element);
+          if (fn) add(this.providersOfParameter(fn, 0, prop, depth + 1, through));
+        }
         continue;
       }
       if (node.kind !== k.JsxElement || same(child, (node as Ast.JsxElement).openingElement) || same(child, (node as Ast.JsxElement).closingElement)) continue;
       const opening = (node as Ast.JsxElement).openingElement;
-      const hasValue = opening.attributes.properties.some((attribute) =>
-        attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier && ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text === 'value');
-      let tag = this.skipOuter(opening.tagName);
-      if (!hasValue) {
-        // A component it is the children of, which renders them inside a provider.
-        const component = depth < 4 && (tag.kind !== k.Identifier || /^[A-Z]/.test((tag as Ast.Identifier).text));
-        const fn = component ? this.functionFromExpression(tag) : undefined;
-        if (fn) add(this.providersOfParameter(fn, 0, true, depth + 1, through));
+      const provider = this.providedBy(opening);
+      if (provider) {
+        add([provider]);
         continue;
       }
-      if (tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider') tag = (tag as Ast.PropertyAccessExpression).expression;
-      const context = this.contextBinding(tag);
-      if (context) {
-        add([{
-          context: ambientBindingKey(context), name: context.local, start: opening.getStart(source), end: opening.end,
-          ...(source.fileName !== this.file ? { file: source.fileName } : {}),
-        }]);
-      }
+      // A component it is the children of, which renders them inside a provider.
+      const fn = depth < 4 ? this.componentOf(opening) : undefined;
+      if (fn) add(this.providersOfParameter(fn, 0, 'children', depth + 1, through));
     }
     return out;
   }
 
-  /** The providers a function renders a parameter inside (its `children`, for a component): see `providersAround`. */
-  private providersOfParameter(fn: FnNode, index: number, children: boolean, depth: number, through: FnNode[]): ProviderSite[] {
+  /**
+   * The context a JSX element provides, as a provider site: `<Ctx.Provider>` and `<Ctx>`
+   * of a module-level context, with a `value`, without one (it provides `undefined`) or
+   * with its props spread (`<Ctx {...rest}>`), which provides whatever they hold.
+   */
+  private providedBy(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): ProviderSite | undefined {
+    const k = this.kind;
+    let tag = this.skipOuter(element.tagName);
+    if (tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider') tag = (tag as Ast.PropertyAccessExpression).expression;
+    if (tag.kind !== k.Identifier && tag.kind !== k.PropertyAccessExpression) return undefined;
+    const context = this.contextBinding(tag);
+    if (!context) return undefined;
+    const source = element.getSourceFile();
+    const spread = element.attributes.properties.some((attribute) => attribute.kind === k.JsxSpreadAttribute);
+    return {
+      context: ambientBindingKey(context), name: context.local, start: element.getStart(source), end: element.end,
+      ...(source.fileName !== this.file ? { file: source.fileName } : {}), ...(spread ? { spread: true as const } : {}),
+    };
+  }
+
+  /** The project component a JSX element renders, when the compiler finds its code. */
+  private componentOf(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): FnNode | undefined {
+    const tag = this.skipOuter(element.tagName);
+    if (tag.kind === this.kind.Identifier && !/^[A-Z]/.test((tag as Ast.Identifier).text)) return undefined;
+    return this.functionFromExpression(tag);
+  }
+
+  /**
+   * The providers a function renders a parameter inside: the parameter itself, or for a
+   * component the prop `prop` of it (its `children`, or an element handed as another
+   * prop): see `providersAround`.
+   */
+  private providersOfParameter(fn: FnNode, index: number, prop: string | undefined, depth: number, through: FnNode[]): ProviderSite[] {
     const k = this.kind;
     const parameter = fn.parameters[index];
     if (!parameter || !fn.body) return [];
     if (!through.some((other) => same(other, fn))) through.push(fn);
     const sites: Ast.Node[] = [];
-    if (children && parameter.name.kind === k.ObjectBindingPattern) {
+    if (prop !== undefined && parameter.name.kind === k.ObjectBindingPattern) {
       for (const element of (parameter.name as Ast.ObjectBindingPattern).elements) {
         const name = element.name;
         if (name?.kind !== k.Identifier) continue;
         const key = element.propertyName ? this.nameOfProperty(element.propertyName) : (name as Ast.Identifier).text;
-        if (key === 'children') sites.push(...this.usesOf(name as Ast.Identifier));
+        if (key === prop) sites.push(...this.usesOf(name as Ast.Identifier));
       }
     } else if (parameter.name.kind === k.Identifier) {
       for (const use of this.usesOf(parameter.name as Ast.Identifier)) {
-        if (!children) sites.push(use);
-        else if (use.parent?.kind === k.PropertyAccessExpression && (use.parent as Ast.PropertyAccessExpression).name.text === 'children') sites.push(use.parent);
+        if (prop === undefined) sites.push(use);
+        else if (use.parent?.kind === k.PropertyAccessExpression && (use.parent as Ast.PropertyAccessExpression).name.text === prop) sites.push(use.parent);
       }
     }
     const out: ProviderSite[] = [];
@@ -9738,6 +9776,7 @@ export class ModuleAnalysis {
       const above = this.hookReadsAround(element, context);
       const readers = this.host.contextReadersOf(context.declaration).filter((reader) => reader.file !== this.file || !above.has(reader.base));
       const start = element.getStart(this.sourceFile);
+      let inside: { provider: ProviderSite; fns: FnNode[] }[] | undefined;
       const walk = (items: readonly Returned[], value: Value, syntax: Ast.Node | undefined, path: readonly string[]) => {
         if (syntax && this.isNullish(syntax)) return;
         for (const item of items) {
@@ -9751,15 +9790,18 @@ export class ModuleAnalysis {
               // the same data on the way down, which every provider above already selects all readers' fields on.
               if (target.set === target.root.set && target.root.kind === 'fragment' && this.contextReaders.get(target.root) === context.name &&
                   this.contextReaderPaths.get(target.root) === path.join('.')) continue;
-              // On the way from the query's start to the readers: the providers and writes around this one.
+              // On the way from the query's start to the readers: the providers and writes around this one,
+              // and a provider inside it around the reader's own element.
               const around = readers.length ? this.renderedAround(element, target.root) : undefined;
               for (const reader of readers) {
                 const name = consumerName(reader.base, path);
                 const key = `${reader.file}#${name}`;
                 if (!target.set.spreads.has(key)) {
+                  const providers = [...(around?.providers ?? []), ...(inside ??= this.providersInside(element)).filter((each) => each.fns.some((fn) =>
+                    fn.getSourceFile().fileName === reader.file && reader.start !== undefined && fn.pos <= reader.start && reader.start < fn.end)).map((each) => each.provider)];
                   target.set.spreads.set(key, {
                     name, file: reader.file, cond: null, passed: NOTHING_PASSED, start, end: element.end,
-                    ...(around?.providers.length ? { providers: around.providers } : {}), ...(around?.writes.length ? { writes: around.writes } : {}),
+                    ...(providers.length ? { providers } : {}), ...(around?.writes.length ? { writes: around.writes } : {}),
                   });
                 }
               }
@@ -9774,6 +9816,34 @@ export class ModuleAnalysis {
       };
       walk(context.shape, this.resolve(source), source, []);
     }
+  }
+
+  /**
+   * The providers written inside a provider's element (`<Data value={x}><Size value={2}>
+   * <Reader /></Size></Data>`), each with the components whose elements it holds: a
+   * reader of `Data` rendered there reads `Size` from it, not from where the query starts.
+   */
+  private providersInside(element: Ast.Node): { provider: ProviderSite; fns: FnNode[] }[] {
+    const k = this.kind;
+    const out: { provider: ProviderSite; fns: FnNode[] }[] = [];
+    const open: { provider: ProviderSite; fns: FnNode[] }[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.FunctionDeclaration || node.kind === k.ClassDeclaration) return;
+      let entered: { provider: ProviderSite; fns: FnNode[] } | undefined;
+      if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement) {
+        const opening = node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node as Ast.JsxSelfClosingElement;
+        const provider = this.providedBy(opening);
+        const fn = provider ? undefined : open.length ? this.componentOf(opening) : undefined;
+        if (fn) for (const each of open) if (!each.fns.some((other) => same(other, fn))) each.fns.push(fn);
+        if (provider && node.kind === k.JsxElement) out.push((entered = { provider, fns: [] }));
+      }
+      if (entered) open.push(entered);
+      node.forEachChild(visit);
+      if (entered) open.pop();
+    };
+    const parent = element.parent;
+    if (parent?.kind === k.JsxElement) for (const child of (parent as Ast.JsxElement).children) visit(child);
+    return out.filter((each) => each.fns.length);
   }
 
   /** Base names of the reader fragments of `useContext(Ctx)`/`use(Ctx)` calls in the function a provider element is in. */
