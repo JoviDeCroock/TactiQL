@@ -2825,6 +2825,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(result.code).toContain('useContext(Locale)');
   });
 
+  it('names the prop an operator in a fragment\'s argument is over, and takes a module const indexed by one', () => {
+    const result = compiler.transform(file('ambient/operators/operators.tsx'))!;
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/(from the prop "\w+"|"\w+" in )/)?.[1]}`)).toEqual([
+      '8 NOGQL1005 from the prop "n"', '11 NOGQL1005 from the prop "n"', '14 NOGQL1005 from the prop "big"', '17 NOGQL1005 from the prop "big"',
+      '23 NOGQL1005 "size" in ',
+    ]);
+    expect(result.diagnostics[0]!.message).toContain('Compute the value in the parent and pass the result as a prop of Doubled.');
+    expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$size = CFG[KEY]', '$size_2 = n * 2']);
+  });
+
   it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
     const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
     // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.

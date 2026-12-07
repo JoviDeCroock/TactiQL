@@ -7074,11 +7074,22 @@ export class ModuleAnalysis {
           'hold what the caller passed when the query starts. Read the parameter without changing it, or compute the value in the parent and pass it in.');
         return undefined;
       }
-      this.report('error', codes.dynamicInFragment, expression,
-        `"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
-        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. A value every query can ` +
-        'compute for itself needs no prop: a module-level const, a module-level signal (currency.value), useContext(Ctx) of a ' +
-        'module-level context, and operators over them, without other calls.');
+      const values = 'A value every query can compute for itself needs no prop: a module-level const, a module-level signal ' +
+        '(currency.value), useContext(Ctx) of a module-level context, and operators over them, without other calls.';
+      // Which part is the problem: a prop under an operator, or something else (a local, a call).
+      const leaf = this.unknownLeaf(expression, fn);
+      if (leaf?.prop && !same(this.skipOuter(leaf.node), this.skipOuter(expression))) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${this.text(expression)}" computes a value from the prop "${this.text(leaf.node)}" of ${owner}, which the query cannot do where ` +
+          `it starts: a field argument in a fragment is a prop as the parent passes it, or a value every query can compute (a ` +
+          `module-level const or signal, useContext(Ctx)) and operators over those, not over a prop. Compute the value in the parent ` +
+          `and pass the result as a prop of ${owner}.`);
+        return undefined;
+      }
+      const part = leaf && !same(this.skipOuter(leaf.node), this.skipOuter(expression)) ? `"${this.text(leaf.node)}" in ` : '';
+      this.report('error', codes.dynamicInFragment, leaf && part ? leaf.node : expression,
+        `${part}"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
+        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. ${values}`);
       return undefined;
     }
     // A context read of the component's own, after the query starts (`const settings = useContext(Ctx)`): read again where it starts.
@@ -7537,9 +7548,12 @@ export class ModuleAnalysis {
       case k.ElementAccessExpression: {
         const access = node as Ast.ElementAccessExpression;
         const argument = this.skipOuter(access.argumentExpression);
-        if (argument.kind !== k.StringLiteral && argument.kind !== k.NumericLiteral && argument.kind !== k.NoSubstitutionTemplateLiteral) return undefined;
-        const base = sub(access.expression);
-        return base && [...base, access.questionDotToken ? '?.[' : '[', source(argument), ']'];
+        // A literal key, or one every query computes too (`CFG[KEY]`, `prices[currency.value]`).
+        const key = argument.kind === k.StringLiteral || argument.kind === k.NumericLiteral || argument.kind === k.NoSubstitutionTemplateLiteral
+          ? [source(argument)]
+          : sub(argument);
+        const base = key && sub(access.expression);
+        return base && key && [...base, access.questionDotToken ? '?.[' : '[', ...key, ']'];
       }
       case k.CallExpression: {
         const call = node as Ast.CallExpression;
@@ -10788,6 +10802,37 @@ export class ModuleAnalysis {
   }
 
   /** The first call in an expression, outside the functions written in it. */
+  /**
+   * The first part of a fragment's argument that is neither a constant nor a value every
+   * query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter
+   * of the fragment's function. For NOGQL1005.
+   */
+  private unknownLeaf(expression: Ast.Node, fn: FnNode | undefined): { node: Ast.Node; prop: boolean } | undefined {
+    const call = this.firstCall(expression);
+    for (const reference of this.referencesIn(expression)) {
+      if (call && within(reference, call)) continue;
+      const ambient = this.ambientOf(reference);
+      if (ambient && !('fail' in ambient)) continue;
+      // A `const` of a literal is a constant.
+      const root = this.rootOf(reference);
+      const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root as Ast.Identifier) : undefined;
+      const initializer = declaration?.kind === this.kind.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (initializer && this.isLiteralish(initializer)) continue;
+      const prop = !!fn && !!this.slotOf(reference, fn);
+      return { node: reference, prop };
+    }
+    return call && !this.signalRead(call as Ast.CallExpression) && !this.contextHook(call as Ast.CallExpression) ? { node: call, prop: false } : undefined;
+  }
+
+  /** A literal, under parentheses and `as`. */
+  private isLiteralish(node: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(node);
+    return inner.kind === k.StringLiteral || inner.kind === k.NumericLiteral || inner.kind === k.NoSubstitutionTemplateLiteral ||
+      inner.kind === k.TrueKeyword || inner.kind === k.FalseKeyword || inner.kind === k.NullKeyword;
+  }
+
   private firstCall(expression: Ast.Node): Ast.Node | undefined {
     const k = this.kind;
     let found: Ast.Node | undefined;

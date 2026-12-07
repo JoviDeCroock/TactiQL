@@ -251,8 +251,8 @@ export function Avatar({ user }: { user: User }) {
 }
 ```
 
-A query with `Avatar` in it computes `useContext(AvatarSize)` where it starts (`$size`, pattern 9); also a module
-const or signal's `.value`. A prop is still the default: reach for these only for what is truly global (currency).
+A query with `Avatar` in it computes `useContext(AvatarSize)` where it starts (`$size`, pattern 9); also a module const
+or signal's `.value`, and operators over these (`n * 2` of a prop: compute it in the parent). A prop is still the default.
 
 **9. Schema data through context**: a provider, and readers anywhere below it.
 
