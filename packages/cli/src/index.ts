@@ -104,7 +104,12 @@ const COMMANDS: Record<string, Command> = {
       'do not name, so it starts with // @ts-nocheck: type-check the sources (tsc --noEmit), not the output.\n' +
       '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
-      '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".',
+      '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".\n' +
+      "A module's output depends on other files: a query's document holds what the modules that read its data read\n" +
+      'and the fragments of the components it renders, and every compiled module the schema. A pipeline that keeps\n' +
+      'outputs between runs keys each module on its own text and its --json "dependencies", and when a file changes\n' +
+      'transforms again: that file, the modules whose dependencies list it, and the modules in its "dependents" as the\n' +
+      'run after the change reports them (a module that starts running a definition is not among its dependencies yet).',
     example: 'nogql transform --out-dir build/compiled && tsc -p build/compiled',
   },
   persist: {
