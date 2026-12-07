@@ -6469,7 +6469,7 @@ export class ModuleAnalysis {
     return true;
   }
 
-  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws', node: Ast.Node): PassedValue {
+  private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'definition', node: Ast.Node): Extract<PassedValue, { kind: 'unknown' }> {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
