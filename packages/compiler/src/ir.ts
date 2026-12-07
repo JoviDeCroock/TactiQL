@@ -49,6 +49,8 @@ export interface FieldNode {
    * variable in an operation, a guard argument in a fragment.
    */
   include?: string | undefined;
+  /** Why the field is selected when no code reads it, shown by `nogql print`: `selected for the cache`. */
+  note?: string | undefined;
 }
 
 export interface SpreadNode {
@@ -282,6 +284,8 @@ export interface OperationIR {
   argsStart: number;
   /** How the runtime finds the objects of a mutation's optimistic value (see optimistic.ts). */
   optimistic?: OptimisticShape | undefined;
+  /** Key fields of the types the options of a mutation call name (`remove`, `insert`), for the runtime. */
+  entities?: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */
   definition?: string | undefined;
   /**
@@ -292,10 +296,16 @@ export interface OperationIR {
   outsideRender?: string | undefined;
 }
 
-/** What the runtime gets for each object written in an optimistic value: its typenames' key fields, and its nested objects. */
+/**
+ * What the runtime gets for each object written in an optimistic value: its typenames' key
+ * fields (none for an object without them, a payload: it only leads to the objects inside
+ * it), and its nested objects. A mutation that returns a scalar takes objects that say
+ * their type: `typed` has the shape of each, by typename.
+ */
 export interface OptimisticShape {
   keys: Record<string, readonly string[]>;
   fields?: Record<string, OptimisticShape>;
+  typed?: Record<string, OptimisticShape>;
 }
 
 /** What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an object. */

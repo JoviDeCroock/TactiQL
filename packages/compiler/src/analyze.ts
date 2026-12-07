@@ -19,7 +19,7 @@ import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { optimisticShape, optimisticValue, type OptimisticHost } from './optimistic.ts';
+import { listOptions, optimisticShape, optimisticValue, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -1015,6 +1015,12 @@ export class ModuleAnalysis {
   private holdsReceiver = false;
   private reported = new Set<string>();
   private functions: FnNode[] = [];
+  /** Field reads that name a list for `insert.into` (see `listOptions`): not reads, nothing is selected for them. */
+  private notReads = new Set<string>();
+  /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
+  private keyReads: Ast.Node[] = [];
+  /** Lists `insert.into` names with arguments known at runtime: read as usual, and named by the response key that gives. */
+  private keyedReads: { access: Ast.Node; emit: (key: string | undefined) => void }[] = [];
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
   private fragmentFns = new Map<FragmentIR, FnNode>();
   private guards = new Map<FragmentIR, Map<string, Guard>>();
@@ -2872,10 +2878,71 @@ export class ModuleAnalysis {
     if (kind === 'subscription' && !spread) this.findReducer(call, executor);
     if (kind === 'mutation' && !spread) {
       const host = this.optimisticHost();
-      const optimistic = optimisticValue(host, call.arguments[field.args.length ? 1 : 0], `${field.name}()`);
+      const options = call.arguments[field.args.length ? 1 : 0];
+      const optimistic = optimisticValue(host, options, `${field.name}()`);
       if (optimistic) operation.optimistic = optimisticShape(host, field, optimistic, executor.target);
+      const entities: NonNullable<OperationIR['entities']> = {};
+      listOptions(this.listOptionsHost(host), field, options, entities);
+      if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
+  }
+
+  /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */
+  private listOptionsHost(host: OptimisticHost): ListOptionsHost {
+    const { TypeFlags } = this.host.backend.sync;
+    return {
+      ...host,
+      typeAt: (node) => this.typeAt(node),
+      direct: (type) => this.facts.direct(type),
+      carried: (type) => this.facts.carried(type),
+      isFeed: (type) => {
+        const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+        const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
+        return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages');
+      },
+      constantArgument: (node, type) => this.literalArgument(node, type),
+      responseKey: (name, args) => (args.length ? `${name}_${shortHash(printArguments(args))}` : name),
+      start: (node) => node.getStart(this.sourceFile),
+      edit: (start, end, text) => void this.edits.push({ start, end, text }),
+      notRead: (access) => void this.notReads.add(keyOf(access)),
+      readsKeys: (node) => void this.keyReads.push(node),
+      keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
+    };
+  }
+
+  /** An argument value that is a literal, or a constant the checker knows (`PAGE`, `PAGE + 1`): never a variable. */
+  private literalArgument(expression: Ast.Node, type: GraphQLInputType): ArgValue | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    const nullable = getNullableType(type) as GraphQLInputType;
+    switch (node.kind) {
+      case k.NullKeyword:
+        return constant('null');
+      case k.TrueKeyword:
+        return constant('true');
+      case k.FalseKeyword:
+        return constant('false');
+      case k.ArrayLiteralExpression: {
+        if (!isListType(nullable)) return undefined;
+        const items = (node as Ast.ArrayLiteralExpression).elements.map((element) => this.literalArgument(element, nullable.ofType));
+        return items.every((item) => item) ? { kind: 'list', items: items as ArgValue[] } : undefined;
+      }
+      case k.ObjectLiteralExpression: {
+        if (!isInputObjectType(nullable)) return undefined;
+        const fields = nullable.getFields();
+        const pairs: Argument[] = [];
+        for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : undefined;
+          const printed = name !== undefined && fields[name] && value ? this.literalArgument(value, fields[name].type) : undefined;
+          if (!printed) return undefined;
+          pairs.push({ name: name!, value: printed });
+        }
+        return { kind: 'object', fields: pairs };
+      }
+    }
+    return this.constantValue(node, type) ?? this.foldedValue(node, type);
   }
 
   private optimisticHost(): OptimisticHost {
@@ -11826,6 +11893,8 @@ export class ModuleAnalysis {
    * traced where they are read, so they need nothing here.
    */
   private sink(expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void {
+    // The list `insert.into` names is rewritten to where the runtime finds it: not handed on.
+    if (this.notReads.has(keyOf(this.skipOuter(expression)))) return;
     if (this.isLoose(expected)) {
       // `JSON.stringify(todos)`, `Response.json(data)`: whatever the place reads, it reads
       // all of it. Remembered, to warn when nothing selects a field of it (see `checkSerialized`).
@@ -12441,7 +12510,14 @@ export class ModuleAnalysis {
         (type.flags & objectLike && this.accessNames(access).some((name) => this.schema.isFieldName(name)));
     });
     this.prefetchSymbols(followed.map((access) => this.rootOf(access)));
-    for (const access of followed) this.resolve(access);
+    for (const access of followed) if (!this.notReads.has(keyOf(access))) this.resolve(access);
+    // The key fields of data handed to `remove` and `insert` are read by the runtime.
+    for (const node of this.keyReads) {
+      const types = this.facts.carried(this.typeAt(node));
+      const targets = this.resolve(node).targets;
+      if (!targets.length) continue;
+      for (const key of new Set(types.flatMap((type) => this.host.identityOf(type)))) this.selectField(targets, types, key, node);
+    }
     for (const binding of bindings) {
       const type = this.typeAt(binding.parent);
       if (this.facts.direct(type).length) this.resolveBindingElement(binding);
@@ -12499,6 +12575,13 @@ export class ModuleAnalysis {
     this.checkSerialized();
     for (const operation of this.operations) this.finalize(operation);
     for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
+    // A list `insert.into` names by a read: the response key replaces the read (see `listOptions`).
+    for (const { access, emit } of this.keyedReads) {
+      const id = keyOf(access);
+      const alias = this.aliasEdits.get(id);
+      for (const part of [id, `${id}:call`, `${id}:close`]) this.aliasEdits.delete(part);
+      emit(alias && /^[A-Za-z_]\w*$/.test(alias.text) ? alias.text : undefined);
+    }
     this.edits.push(...this.aliasEdits.values());
     this.groupUntraced();
     return this;

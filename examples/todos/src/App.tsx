@@ -1,6 +1,5 @@
 import { Suspense, useState } from 'react';
 import { QueryBoundary } from './graphql';
-import { AddTodo } from './AddTodo';
 import { AllTodos } from './AllTodos';
 import { Header } from './Header';
 import { LatestTodo } from './LatestTodo';
@@ -37,7 +36,6 @@ export function App() {
         <Suspense fallback={<p>Loading…</p>}>
           <TodoList limit={limit} showComments={showComments} />
         </Suspense>
-        <AddTodo />
         <LatestTodo />
 
         <h2>Search</h2>

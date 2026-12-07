@@ -23,9 +23,11 @@ declare module '@nogql/runtime/react' {
     (): void;
     update(arg: A): void;
   }
-  export interface StreamOptions {
+  export interface StreamOptions<Typename extends string = string> {
     context?: object;
+    refetch?: readonly Typename[];
   }
+  export function temporaryId(): string;
   export const errorsOf: unknown;
   export const isStale: unknown;
   export const QueryBoundary: unknown;
@@ -58,13 +60,21 @@ declare module '@nogql/runtime/react' {
     readonly error: Error | undefined;
     loadMore(): Promise<void>;
   }
-  export interface MutationOptions<Optimistic = never> {
+  export interface MutationOptions<Optimistic = never, Typename extends string = string> {
     context?: object;
     optimistic?: Optimistic;
+    refetch?: false | readonly Typename[];
+    remove?: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[];
+    insert?: {
+      into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+      value: object;
+      at?: 'start' | 'end';
+    };
   }
-  export interface SubscriptionOptions {
+  export interface SubscriptionOptions<Typename extends string = string> {
     pause?: boolean;
     context?: object;
+    refetch?: readonly Typename[];
   }
 }
 

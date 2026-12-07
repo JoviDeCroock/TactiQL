@@ -74,6 +74,14 @@ type Mutation {
   clearCompleted: Int!
   pin(id: ID!): Node
   addTodos(texts: [String!]!): [Todo!]!
+  saveTodo(input: TodoInput!): SaveTodoPayload!
+  deleteTodo(id: ID!): Boolean!
+}
+
+"""A payload wrapper: no key fields of its own."""
+type SaveTodoPayload {
+  todo: Todo
+  clientMutationId: String
 }
 
 type Subscription {

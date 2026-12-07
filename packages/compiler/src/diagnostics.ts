@@ -96,6 +96,11 @@ export const codes = {
   queryOutsideComponent: 'NOGQL1102',
   fixtureNeedsMock: 'NOGQL1110',
   apiMethodNotCalled: 'NOGQL1120',
+  optimisticPatch: 'NOGQL1125',
+  removeTarget: 'NOGQL1126',
+  insertTarget: 'NOGQL1127',
+  insertArguments: 'NOGQL1128',
+  insertValue: 'NOGQL1129',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -700,8 +705,10 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'An object in the optimistic value has no key fields',
     explanation:
       'An optimistic value changes objects that are already on screen, found by their key fields (the keyFields config, `id` ' +
-      'by default). Without them it would change nothing, and an object that is being created has no id yet: adding to a ' +
-      'list cannot be shown optimistically, lists refresh when the mutation returns.',
+      'by default). An object of a type with key fields changes nothing without them. An object of a type without key ' +
+      'fields, like a payload wrapper (`{ issue: Issue }`), is only the way to the keyed objects inside it: it can lead to ' +
+      'them, but its own scalar fields are shown nowhere. An object that is being created has no id yet: show it in a list ' +
+      'with `insert: { into, value }`.',
     recipes: [
       {
         title: 'Write the id of the object that changes',
@@ -709,9 +716,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },
       {
-        title: 'Leave out an object that is being created',
+        title: 'Write a payload wrapper as the path to the object inside it',
+        before: "mutation.updateIssue({ id, title }, { optimistic: { clientMutationId: '1', issue: { title } } })",
+        after: "mutation.updateIssue({ id, title }, { optimistic: { issue: { id, title } } })",
+      },
+      {
+        title: 'Insert an object that is being created',
         before: "mutation.addTodo({ text }, { optimistic: { text, done: false } })",
-        after: "mutation.addTodo({ text })",
+        after: "mutation.addTodo({ text }, { insert: { into: list.todos, value: { id: temporaryId(), text, done: false } } })",
       },
     ],
   },
@@ -746,8 +758,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'The optimistic value writes a list of objects',
     explanation:
       'An optimistic value changes objects on screen, found by their key fields. Lists of objects cannot be patched that way: ' +
-      'adding, removing or reordering items needs to know which lists hold them and where. Lists refresh when the mutation ' +
-      'returns. Changing an object that is in a list works: write that object as the value of a mutation that returns it. A ' +
+      'adding and removing items is written with `insert: { into, value }` and `remove: object`, which name the list and ' +
+      'the object. Lists refresh when the mutation returns. Changing an object that is in a list works: write that object as the value of a mutation that returns it. A ' +
       "list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
@@ -1024,6 +1036,85 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Call the method on what connect(client) returned',
         before: 'const { fetch } = connect(client);\nconst todo = await fetch(todoById, id);',
         after: 'const api = connect(client);\nconst todo = await api.fetch(todoById, id);',
+      },
+    ],
+  },
+  NOGQL1125: {
+    title: 'The optimistic value of a mutation that returns no object is not a typed patch',
+    explanation:
+      'A mutation that returns a scalar, like `deleteProject: Boolean`, has no object to show. Its optimistic value names ' +
+      'the objects it changes instead: an object literal with a `__typename` (a string literal of an object type), its key ' +
+      'fields and the fields to show, or an array of them. The patch is held until the mutation settles; on success the ' +
+      'queries that show those objects refetch, on failure the patch is taken back.',
+    recipes: [
+      {
+        title: 'Name the object with __typename and its key fields',
+        before: "mutation.archiveProject({ id }, { optimistic: { archived: true } })",
+        after: "mutation.archiveProject({ id }, { optimistic: { __typename: 'Project', id, archived: true } })",
+      },
+    ],
+  },
+  NOGQL1126: {
+    title: 'remove does not name an object',
+    explanation:
+      '`remove` hides objects from every list on screen until the mutation settles and the lists have their new data. It ' +
+      'finds them by typename and key fields, so it takes schema data read from a query (an object with a `__typename` the ' +
+      'compiler knows), an object literal with a `__typename` string literal and the key fields, or an array of those.',
+    recipes: [
+      {
+        title: 'Pass the object from the query',
+        before: "mutation.deleteTodo({ id }, { remove: { id } })",
+        after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
+      },
+      {
+        title: 'Or write its typename and id',
+        before: "mutation.deleteTodo({ id }, { remove: { id } })",
+        after: "mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })",
+      },
+    ],
+  },
+  NOGQL1127: {
+    title: 'insert.into is not a list of a query',
+    explanation:
+      '`insert.into` is resolved at compile time to the list it names: the parent object (by key), the field and its ' +
+      'arguments, or a root field of a query, or a feed. It must be written as a field read of schema data (`list.todos`, ' +
+      '`query.todos()`, `project.issues({ first: 10 })`) or a feed from `startPages`, inside an object literal written in ' +
+      'the call. An array made in code (`todos.filter(...)`, `feed.pages.flatMap(...)`) is in no query, so it cannot be ' +
+      'found again, and a parent object without key fields cannot be found either.',
+    recipes: [
+      {
+        title: 'Insert into the field read, not a derived array',
+        before: "const open = list.todos.filter((todo) => !todo.done);\nmutation.addTodo({ text }, { insert: { into: open, value } })",
+        after: "mutation.addTodo({ text }, { insert: { into: list.todos, value } })",
+      },
+    ],
+  },
+  NOGQL1128: {
+    title: 'The arguments of insert.into do not trace to a query',
+    explanation:
+      'A list field with arguments has a list per set of arguments, and the runtime finds the list to insert into by its response key. ' +
+      'Literals and constants give that key at compile time; other arguments are read like the query that shows the list reads them, ' +
+      'with the same variables, so the read in insert.into has to be one the compiler traces to that query.',
+    recipes: [
+      {
+        title: 'Name the list the way the component reads it',
+        before: "{ insert: { into: project.issues(options), value } }",
+        after: "{ insert: { into: project.issues({ first: pageSize }), value } }",
+      },
+    ],
+  },
+  NOGQL1129: {
+    title: 'insert.value is not an object of the list',
+    explanation:
+      '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
+      'item type, its key fields (use `temporaryId()` for an object that has no id yet) and a `__typename` when the list ' +
+      'holds an interface or union. Fields with arguments and lists of objects cannot be written. A nested object can be ' +
+      'data from a query, like the current user. It shows only in lists whose selection it satisfies.',
+    recipes: [
+      {
+        title: 'Give the new object a temporary id',
+        before: "{ insert: { into: list.todos, value: { text, done: false } } }",
+        after: "{ insert: { into: list.todos, value: { id: temporaryId(), text, done: false } } }",
       },
     ],
   },

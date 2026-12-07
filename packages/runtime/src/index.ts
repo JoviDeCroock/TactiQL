@@ -43,8 +43,15 @@ export interface OperationArtifact {
    */
   optimistic?: OptimisticShape;
   /**
+   * Set on a mutation or subscription whose result has objects with key fields, and on
+   * a mutation called with `remove` or `insert`: per typename, the key fields and the
+   * fields (response keys, without arguments) a result's object patches on screen.
+   */
+  entities?: Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[] }>>;
+  /**
    * Set on a query: what it selects under each nullable object field an optimistic
-   * value could fill in while it is `null`, by response path (lists left out).
+   * value could fill in while it is `null`, and on the items of each list `insert` can
+   * add to, by response path (lists left out).
    */
   nullable?: Readonly<Record<string, NullableShape>>;
   /**
@@ -100,22 +107,65 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
 
 /**
  * Options of a compiled mutation call: the last argument of `mutation.field(...)`.
- * `Optimistic` is what the field's result type takes as an optimistic value; the
- * generated module fills it in per mutation field.
+ * `Optimistic` is what the field's result type takes as an optimistic value, `Typename`
+ * the schema's object type names; the generated module fills them in per mutation field.
  */
-export interface MutationOptions<Optimistic = never> {
+export interface MutationOptions<Optimistic = never, Typename extends string = string> {
   context?: Partial<OperationContext>;
   /**
-   * Values to show while the mutation runs, as an object literal written in the call:
-   * the key fields of each object (`id`), and the fields to change. Every mounted query
-   * showing those objects shows these values until the mutation returns; then the
-   * server's, until the queries have caught up. Lists refresh when the mutation returns.
+   * Values to show while the mutation runs, as an object literal written in the call,
+   * shaped like the result: the key fields of each object (`id`), and the fields to
+   * change (a payload without keys leads to the objects inside it). A mutation that
+   * returns a scalar takes objects that say their type: `{ __typename: 'Todo', id, done }`.
+   * Every mounted query showing those objects shows these values until the mutation
+   * returns; then the server's, until the queries have caught up.
    */
   optimistic?: Optimistic;
+  /**
+   * What refetches once the mutation succeeds: `false` for nothing (its result patches
+   * what is on screen), or the object types whose queries refetch. By default, the
+   * queries of the types in its result (none for a scalar result).
+   */
+  refetch?: false | readonly Typename[];
+  /**
+   * Objects to hide from every list on screen while the mutation runs, until those
+   * queries have data from after it: query data, or `{ __typename, id }`. Taken back on failure.
+   */
+  remove?: EntityRef<Typename> | readonly EntityRef<Typename>[];
+  /** An object to show in one list while the mutation runs, until that list is refetched. */
+  insert?: Insert;
+}
+
+let temporaryIds = 0;
+
+/**
+ * A key for an object that is being created, to show it with `insert` before the server has
+ * given it one: unique in this page, and never one the server gives (it starts with `nogql:`).
+ */
+export function temporaryId(): string {
+  return `nogql:temporary:${++temporaryIds}`;
+}
+
+/** An object of the schema, as `remove` takes it: query data, or its typename and key fields. */
+export interface EntityRef<Typename extends string = string> {
+  readonly __typename: Typename;
+}
+
+/** What `insert` takes: the list, as it is read from query data, the object to show and where. */
+export interface Insert {
+  /**
+   * The list: a field read from query data (`issue.comments({ first: 20 })`, `query.todos`),
+   * a connection (its `edges` get the object), or what `startPages()` returned.
+   */
+  into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+  /** The object, with every field the list's queries select on its items; `temporaryId()` for its key. */
+  value: object;
+  /** `start` (the default) or `end`. On a feed with more pages to load, `end` shows nothing. */
+  at?: 'start' | 'end';
 }
 
 /** Options of a compiled subscription call: the last argument of `subscription.field(...)`. */
-export interface SubscriptionOptions {
+export interface SubscriptionOptions<Typename extends string = string> {
   /**
    * Do not subscribe (or stop) while true. The call returns `undefined` while paused;
    * resuming opens a new stream, which starts over like any other.
@@ -123,6 +173,8 @@ export interface SubscriptionOptions {
   pause?: boolean;
   /** Keep this object stable between renders: a new one restarts the subscription. */
   context?: Partial<OperationContext>;
+  /** The object types whose queries refetch on each event; by default, events only patch what is on screen. */
+  refetch?: readonly Typename[];
 }
 
 /** The options of `startQuery()`. */

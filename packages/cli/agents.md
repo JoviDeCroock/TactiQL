@@ -127,17 +127,19 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 ```
 
 ```graphql
-mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
 ```
 
-Lists refresh because every type an operation can return goes into urql's `additionalTypenames`: after a
-mutation returning a `Todo`, every query that can return a `Todo` refetches (for a scalar result: `{ context: {
-additionalTypenames: ['Todo'] } }`). Graphcache does not: read the fields that change from the result, and
-`refetch()` lists. `optimistic` shows `status` at once; the answer replaces it, an error undoes it. Write the id
-and the fields that change, in the call: not `{ ...todo, status }` nor a variable or spread that may hold one
-(NOGQL1070), not without `id` (NOGQL1071), not to add or remove items (NOGQL1074); no mirror in `useState`. The
-call resolves to the root field, rejects with `CombinedError`. `useAction(fn)` gives `[run, pending, error]`;
-`run` never rejects.
+The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
+`refetch: ['User']`: those). It selects what other queries read of them (`text`). `optimistic` has the
+result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
+for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }`,
+`{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } }`
+(`into`: a list read from a query or a feed, never a derived array; `value`: every field its items select).
+Mistakes: `{ ...todo, status }` or options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding
+to a list through `optimistic` (NOGQL1074); a scalar result with none of `optimistic`, `remove`, `refetch`
+(nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
+`CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
 
 **5. A Refresh button.**
 
@@ -221,7 +223,7 @@ query useInboxPagesQuery($offset: Int, $status: Status) {
   todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
 fragment InboxRow_todo on Todo { id status text }
-mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the first page's), then
@@ -340,7 +342,7 @@ passed as a value (NOGQL1120: call methods on the object).
    0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or config is wrong (`--config`, `--cwd`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
-   (`# merges X ... into Y`), and the `# typenames` that refetch it.
+   (`# merges X ... into Y`), the `# typenames` that refetch it, and `# for other queries` on mutations.
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast

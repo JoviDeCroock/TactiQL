@@ -23,7 +23,7 @@ import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
-import { type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
+import { walkSelectionSets, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
 import { verifyInfo } from './verify.ts';
@@ -62,6 +62,13 @@ export interface LinkedOperation {
   skip?: SkipInfo | undefined;
   /** The variables of the document's `@include` conditions. */
   guards: readonly string[];
+  /**
+   * A mutation or subscription: the objects with key fields its result can hold, by
+   * typename: their key fields, and the fields it writes on the same objects on screen.
+   */
+  entities?: Readonly<Record<string, { keys: readonly string[]; fields: readonly string[] }>> | undefined;
+  /** `document` with comments on the fields selected for the cache or for other queries, for `nogql print`. */
+  annotated?: string | undefined;
   diagnostics: readonly Diagnostic[];
 }
 
@@ -176,6 +183,17 @@ function coreRuntimeOf(runtime: string): string | undefined {
   return runtime === CORE_RUNTIME || runtime.startsWith(`${CORE_RUNTIME}/`) ? CORE_RUNTIME : undefined;
 }
 
+/** The objects of a result, with those the options of the call name (`remove`, `insert`, typed patches) added. */
+function mergeEntities(
+  result: LinkedOperation['entities'],
+  options: OperationIR['entities'],
+): LinkedOperation['entities'] {
+  if (!options) return result;
+  const out: Record<string, { keys: readonly string[]; fields: readonly string[] }> = { ...result };
+  for (const [name, entry] of Object.entries(options)) out[name] ??= entry;
+  return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
+}
+
 export class Compiler implements AnalysisHost {
   readonly config: ResolvedConfig;
   readonly backend: Backend;
@@ -271,6 +289,7 @@ export class Compiler implements AnalysisHost {
     this.facts = new TypeFacts(this.backend, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
+    this.selectedByQueries = undefined;
     this.binders.clear();
     this.callSites.clear();
     this.consumers.clear();
@@ -286,7 +305,38 @@ export class Compiler implements AnalysisHost {
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
       },
       keyFields: (type) => this.keyFieldsOf(type),
+      ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? { sharedFields: (type: string) => this.sharedFields(type) } : {}),
     });
+  }
+
+  /** Field names without arguments that the project's queries and fragments select, by type (see `sharedFields`). */
+  private selectedByQueries: Map<string, Set<string>> | undefined;
+
+  /**
+   * The fields without arguments that a query, a feed, a definition or a fragment of the
+   * project selects on a type: what mutation results and subscription events select too
+   * (`mutationResults: 'shared'`). Whole-program, like linking: every module is analyzed.
+   */
+  sharedFields(type: string): readonly string[] {
+    if (!this.selectedByQueries) {
+      const index = new Map<string, Set<string>>();
+      const record = (set: SelectionSet) => {
+        let names = index.get(set.type);
+        for (const field of set.fields.values()) {
+          if (field.args.length || field.name.startsWith('__')) continue;
+          if (!names) index.set(set.type, (names = new Set()));
+          names.add(field.name);
+        }
+      };
+      for (const file of this.sourceFiles()) {
+        const analysis = this.analyze(file);
+        if (!analysis) continue;
+        for (const fragment of analysis.fragments.values()) walkSelectionSets(fragment.set, record);
+        for (const operation of analysis.operations) if (operation.operation === 'query') walkSelectionSets(operation.set, record);
+      }
+      this.selectedByQueries = index;
+    }
+    return [...(this.selectedByQueries.get(type) ?? [])].sort();
   }
 
   private keyFields = new Map<string, readonly string[]>();
@@ -889,6 +939,8 @@ export class Compiler implements AnalysisHost {
       typenames: result.typenames,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
+      entities: mergeEntities(result.entities, operation.entities),
+      annotated: result.annotated,
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -949,6 +1001,7 @@ export class Compiler implements AnalysisHost {
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
+      if (linked.entities) artifact.entities = linked.entities;
       if (linked.kind === 'query') {
         const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
         if (nullable) artifact.nullable = nullable;

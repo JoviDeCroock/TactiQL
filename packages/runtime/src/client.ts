@@ -95,8 +95,10 @@ type Mutate = (artifact?: OperationArtifact, field?: string, variables?: Record<
 type Subscribe = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: StreamOptions) => AsyncIterable<unknown>;
 
 /** The options of a subscription through `connect(client).subscription`. */
-export interface StreamOptions {
+export interface StreamOptions<Typename extends string = string> {
   context?: Partial<OperationContext>;
+  /** The object types whose queries refetch on each event; by default, events only patch what is on screen. */
+  refetch?: readonly Typename[];
 }
 
 /** What `connect(client)` returns, as the runtime sees it (the generated module types it per schema). */
@@ -184,6 +186,22 @@ export function requestPolicyOf(client: Client, request: GraphQLRequest, policy:
 }
 
 const mutators = new WeakMap<Client, Mutate>();
+const warnedScalars = new Set<string>();
+
+/**
+ * A mutation that returns no object (no types in its result) changes nothing on screen
+ * and refetches nothing, unless its options say what it changes: said once per call site.
+ */
+function warnScalar(artifact: OperationArtifact, field: string, options: MutationOptions<unknown> | undefined): void {
+  if (artifact.typenames?.length || warnedScalars.has(artifact.name)) return;
+  if (options?.optimistic !== undefined || options?.remove !== undefined || options?.insert !== undefined || options?.refetch !== undefined) return;
+  warnedScalars.add(artifact.name);
+  console.warn(
+    `nogql: ${field}() returns no object (${artifact.name}): nothing on screen changes and nothing refetches when it succeeds. ` +
+      `Add { refetch: ['Todo'] } with the types it changes, { remove: todo } for what it deletes, or { refetch: false } when it ` +
+      'changes nothing on screen.',
+  );
+}
 
 /**
  * The mutation executor of a client: compiled `mutation.field(args, options)` calls it as
@@ -197,12 +215,15 @@ export function mutationExecutor(client: Client): Mutate {
   const mutate: Mutate = (artifact, field, variables = NO_VARIABLES, options) => {
     if (!artifact || field === undefined) notCompiled('startMutation');
     const literal = options?.optimistic;
-    if (literal !== undefined && !artifact.optimistic && process.env.NODE_ENV !== 'production') {
-      throw new Error(
-        `nogql: ${artifact.name} was called with an optimistic value the compiler did not see. Write it as an object ` +
-          'literal in the call itself, e.g. mutation.toggleTodo({ id }, { optimistic: { id, done: true } }), so the ' +
-          'compiler can select its fields and tell the runtime how to find its objects.',
-      );
+    if (process.env.NODE_ENV !== 'production') {
+      if (literal !== undefined && !artifact.optimistic) {
+        throw new Error(
+          `nogql: ${artifact.name} was called with an optimistic value the compiler did not see. Write it as an object ` +
+            'literal in the call itself, e.g. mutation.toggleTodo({ id }, { optimistic: { id, done: true } }), so the ' +
+            'compiler can select its fields and tell the runtime how to find its objects.',
+        );
+      }
+      warnScalar(artifact, field, options);
     }
     // Without the artifact's typenames: urql's document cache refetches the queries of
     // every type in `additionalTypenames` on any result, a failed one included. The
@@ -214,14 +235,18 @@ export function mutationExecutor(client: Client): Mutate {
       if (result.error) throw result.error;
       return guardData(result.data as Record<string, unknown>, artifact, sent)[field];
     };
-    if (literal === undefined || !artifact.optimistic) return source.toPromise().then(unwrap);
-    const pending = optimism.start(client, artifact, artifact.optimistic, literal);
+    const pending = optimism.start(client, artifact, {
+      optimistic: artifact.optimistic ? literal : undefined,
+      remove: options?.remove,
+      insert: options?.insert as optimism.Request['insert'],
+      refetch: options?.refetch,
+    });
     return new Promise((resolve, reject) => {
       // Settled where the result leaves the exchanges, before any refetch it causes is sent.
       source.subscribe((result) => {
         if (result.hasNext) return;
         if (result.error) pending.fail();
-        else pending.confirm((result.data as Record<string, unknown> | null | undefined)?.[field] ?? null);
+        else pending.confirm((result.data as Record<string, unknown> | null | undefined)?.[field] ?? null, result.data);
         try {
           resolve(unwrap(result));
         } catch (error) {
@@ -306,6 +331,8 @@ function subscriptionStream(client: Client): Subscribe {
             if (done) return;
             if (result.error) return finish(result.error);
             if (result.data == null) return;
+            // Its objects patch what is on screen, as a mutation's result does.
+            optimism.event(client, artifact, result.data, options?.refetch);
             const value = event(result);
             const read = waiting.shift();
             if (read) read.resolve({ done: false, value });
@@ -393,6 +420,7 @@ export function connect(client: Client): Api {
           // follows the first-load rule (a failure throws to its boundary).
           // A failure without data is not cached either; one with data may be.
           (result) => {
+            optimism.fetched(client, key, result);
             if (result.data == null) consumePreload(client, key);
             else recordPreload(client, key, result.error ? 'failed' : Date.now());
           },
@@ -456,6 +484,7 @@ export function connect(client: Client): Api {
         }
         let loading = true;
         const unwatch = optimism.watch(client, {
+          typenames: artifact.typenames,
           shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : []),
           loading: () => loading,
           changed: () => {

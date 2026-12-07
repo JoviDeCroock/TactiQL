@@ -9,8 +9,9 @@ export function TodoItem({ todo, showAuthor, comments = 2 }: { todo: Todo; showA
         <input
           type="checkbox"
           checked={done}
-          // Shown checked at once; the server's answer replaces it when it arrives.
-          onChange={() => mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: done ? 'OPEN' : 'DONE' } })}
+          // Shown checked at once; the server's answer replaces it when it arrives. The
+          // payload has no id: the optimistic value is the path to the todo inside it.
+          onChange={() => mutation.toggleTodo({ id: todo.id }, { optimistic: { todo: { id: todo.id, status: done ? 'OPEN' : 'DONE' } } })}
         />{' '}
         {done ? <s>{todo.text}</s> : todo.text}
       </label>

@@ -30,13 +30,19 @@ afterAll(() => {
 
 /**
  * What the samples need beyond the example's schema: the subscription sample in the
- * README subscribes to the todos of one list.
+ * README subscribes to the todos of one list, and the optimistic samples call a mutation
+ * that returns a payload wrapper and one that returns a scalar.
  */
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
-  const extended = schema.replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!');
-  if (extended === schema) throw new Error('The example schema changed: update snippetSchema()');
-  return extended;
+  const extended = schema
+    .replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!')
+    .replace(
+      '  deleteTodo(id: ID!): Boolean!\n',
+      '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n',
+    );
+  if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo')) throw new Error('The example schema changed: update snippetSchema()');
+  return `${extended}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n`;
 }
 
 interface Snippets {

@@ -5,7 +5,7 @@
  * arrives and sends the answer after a delay the test picks, so a slow fetch carries
  * data from before a mutation that overtakes it.
  */
-import { Client, cacheExchange, fetchExchange, type CombinedError } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, type CombinedError, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -32,7 +32,13 @@ const schema = buildSchema(`
     setDone(id: ID!, done: Boolean!): Todo
     assign(id: ID!, author: ID): Todo
     rename(id: ID!, text: String!): Todo
+    saveTodo(id: ID!, done: Boolean!, other: ID): SavePayload
+    archive(id: ID!): Boolean!
+    deleteTodo(id: ID!): Boolean!
+    addTodo(text: String!): Todo!
   }
+  type SavePayload { todo: Todo }
+  type Subscription { todoChanged: Todo! }
 `);
 
 interface Request {
@@ -51,7 +57,7 @@ interface Todo {
   author?: { id: string; name: string } | null;
 }
 
-function createServer() {
+export function createServer() {
   const server = {
     todos: Array.from({ length: 5 }, (_, index): Todo => ({ id: `t${index + 1}`, text: `todo ${index + 1}`, done: false })),
     requests: [] as Request[],
@@ -67,8 +73,10 @@ function createServer() {
     arrive: (_request: Request): Promise<void> | undefined => undefined,
     /** Mutations run so far, in the order the server ran them. */
     ran: [] as Record<string, unknown>[],
-    client(exchange = cacheExchange): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, fetchExchange], fetch, preferGetMethod: false });
+    /** Ids `addTodo` gives: t6, t7, ... */
+    serial: 5,
+    client(exchange = cacheExchange, ...more: Exchange[]): Client {
+      return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, ...more, fetchExchange], fetch, preferGetMethod: false });
     },
   };
   const find = (id: string) => server.todos.find((todo) => todo.id === id) ?? null;
@@ -103,6 +111,27 @@ function createServer() {
       if (todo && !server.locked.has(id)) todo.done = done;
       return todo;
     },
+    // A payload that returns another todo than the one it changed, or none (`other: "none"`).
+    saveTodo: ({ id, done, other }: { id: string; done: boolean; other?: string | null }) => {
+      const todo = find(id);
+      if (todo && !server.locked.has(id)) todo.done = done;
+      return { todo: other ? find(other) : todo };
+    },
+    archive: ({ id }: { id: string }) => {
+      const todo = find(id);
+      if (todo && !server.locked.has(id)) todo.done = true;
+      return !!todo;
+    },
+    deleteTodo: ({ id }: { id: string }) => {
+      const before = server.todos.length;
+      server.todos = server.todos.filter((todo) => todo.id !== id);
+      return server.todos.length < before;
+    },
+    addTodo: ({ text }: { text: string }) => {
+      const todo: Todo = { id: `t${++server.serial}`, text, done: false };
+      server.todos.unshift(todo);
+      return todo;
+    },
   };
   const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
     const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
@@ -125,7 +154,7 @@ function createServer() {
   return server;
 }
 
-const query = (name: string, document: string): OperationArtifact => ({ kind: 'query', name, id: name, document, typenames: ['Todo'] });
+export const query = (name: string, document: string): OperationArtifact => ({ kind: 'query', name, id: name, document, typenames: ['Todo'] });
 
 /**
  * `startQuery().todos({ limit })`, reading `id` and `done`. Each test passes its own
@@ -166,9 +195,9 @@ const setDonePlain = mutation(
 
 type Mutate = (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const show = (todos: readonly { id: string; done: boolean }[]) => todos.map((todo) => `${todo.id}:${todo.done ? 'x' : 'o'}`).join(' ');
+export const show = (todos: readonly { id: string; done: boolean }[]) => todos.map((todo) => `${todo.id}:${todo.done ? 'x' : 'o'}`).join(' ');
 
 /** Whether any text after the first one showing `now` shows `before` again. */
 const flashesBack = (texts: readonly string[], now: string, before: string) => {
@@ -177,7 +206,7 @@ const flashesBack = (texts: readonly string[], now: string, before: string) => {
 };
 
 /** A promise the test resolves: holds a server answer until `release()`. */
-function gate() {
+export function gate() {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => (release = resolve));
   return { promise, release };
@@ -189,7 +218,7 @@ function gate() {
  * through the global with no timer firing in between, it stops queuing them, which
  * ends the loop, and the test fails.
  */
-function watchdog() {
+export function watchdog() {
   const original = globalThis.queueMicrotask;
   let streak = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;

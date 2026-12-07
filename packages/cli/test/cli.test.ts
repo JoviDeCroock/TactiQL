@@ -162,6 +162,14 @@ describe('nogql CLI', () => {
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'AppQuery', file: 'src/context/App.tsx' }) })]);
   });
 
+  it('print: comments what a mutation selects for the cache and for other queries, which is never sent', () => {
+    const { stdout } = nogql('print', 'src/executors/lists.tsx');
+    expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {\n    __typename\n    todo {  # selected for the cache\n');
+    expect(stdout).toContain('      tags  # for other queries\n');
+    const { json } = nogql('print', 'src/executors/lists.tsx', '--json');
+    expect(JSON.stringify(json)).not.toContain('# for other queries');
+  });
+
   it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
     // Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
     const { stdout } = nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
@@ -558,7 +566,7 @@ describe('nogql agents', () => {
     // filter, rows that run a mutation) with the Pages contract. Then queries outside
     // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
     // Keep it near this size.
-    expect(stdout.split('\n').length).toBeLessThanOrEqual(440);
+    expect(stdout.split('\n').length).toBeLessThanOrEqual(450);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {

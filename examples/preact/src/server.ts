@@ -84,7 +84,7 @@ const rootValue = {
     const todo = todos.find((candidate) => candidate.id === id);
     if (!todo) throw new Error(`No todo with id ${id}`);
     todo.status = todo.status === 'DONE' ? 'OPEN' : 'DONE';
-    return todo;
+    return { todo };
   },
   todoAdded: todoAddedEvents,
 };

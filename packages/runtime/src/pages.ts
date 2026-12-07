@@ -179,9 +179,26 @@ function isPlain(value: unknown): value is object {
 
 const NO_ERROR = undefined;
 
+/** The feed behind a `Pages` object handed out, for `insert: { into: feed }`: what each `createPages` knows. */
+const feedLookups: ((pages: unknown) => { keys: readonly number[]; hasMore: boolean } | undefined)[] = [];
+optimism.setFeedLookup((pages) => {
+  for (const lookup of feedLookups) {
+    const found = lookup(pages);
+    if (found) return found;
+  }
+  return undefined;
+});
+
 export function createPages(host: PagesHost) {
   /** Which call site each `Pages` object handed out belongs to, for `refetch`. */
   const sites = new WeakMap<object, Site>();
+  // The pages on screen now, which may be more than when the Pages object was handed out.
+  feedLookups.push((pages) => {
+    const site = typeof pages === 'object' && pages !== null ? sites.get(pages) : undefined;
+    const feed = site?.feed;
+    if (!feed?.shown) return undefined;
+    return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore };
+  });
   const handed = new WeakMap<object, Handed>();
 
   /**
@@ -540,6 +557,7 @@ export function createPages(host: PagesHost) {
   /** Registers a mounted feed for optimistic updates. */
   const watch = (feed: Feed) =>
     optimism.watch(feed.client, {
+      typenames: feed.artifact.typenames,
       shown: () => feed.pages.flatMap((page) => (page.good ? [[page.key, page.good.data] as const] : [])),
       loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
       changed: () => {
@@ -684,6 +702,9 @@ export function createPages(host: PagesHost) {
     host.useEffect(() => {
       site.mounted = true;
       activate(current);
+      // Preact runs effects after paint: an overlay that changed what the pages show since
+      // the render (a mutation's result) could not re-render a site that was not mounted.
+      if (patchedAnew(current)) site.update();
       return () => {
         site.mounted = false;
         deactivate(current);

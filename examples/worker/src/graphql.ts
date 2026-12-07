@@ -3,6 +3,9 @@
 import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
 import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, StreamOptions as $StreamOptions } from "@nogql/runtime";
 
+/** A key for an object that is being created, for `insert: { into, value: { id: temporaryId(), ... } }`. */
+export { temporaryId } from "@nogql/runtime";
+
 export interface Comment {
   readonly __typename: 'Comment';
   readonly id: string;
@@ -123,12 +126,15 @@ export type Api = $Api;
 /** Binds definitions and operations to a urql client; the same client gives the same object. */
 export const connect: (client: $Client) => $Api = $connect as never;
 
+/** The object types of the schema, as mutation and subscription options name them. */
+type $Typename = 'Comment' | 'PageInfo' | 'Todo' | 'TodoConnection' | 'TodoEdge' | 'User';
+
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a todo, written by the viewer. */
-  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
+  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
   /** Marks an open todo done, or a done one open again. */
-  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
+  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
 }
 
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
@@ -142,5 +148,5 @@ type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string; read
  */
 export interface $SubscriptionStream {
   /** Every todo that is added, as it is added. */
-  todoAdded(options?: $StreamOptions): AsyncIterable<Todo>;
+  todoAdded(options?: $StreamOptions<$Typename>): AsyncIterable<Todo>;
 }
