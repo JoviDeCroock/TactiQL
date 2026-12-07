@@ -1377,9 +1377,9 @@ export function InboxScreen() {
   render that asks sends the request again, by a `QueryBoundary` retry; by input from the
   user anywhere in the page (a click, key or pointer press, a form submit, a back or
   forward navigation), which is what resets a hand-written error boundary or mounts the
-  component again; with Preact, by any commit after it; and otherwise a second after the
-  render pass that first threw it has finished (a reset or remount done by code alone, in
-  React, which tells a library nothing when it commits). That second starts once the pass
+  component again; and otherwise a second after the render pass that first threw it has
+  finished (a reset or remount done by code alone). Another component's render or commit
+  never lets it go. That second starts once the pass
   is over, so a render slower than a second does not send the request again before the
   boundary shows the error.
 - An error is never dropped because a cache answered: Graphcache keeps the data of a

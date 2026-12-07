@@ -378,11 +378,11 @@ function cacheless(client: Client, query: DocumentInput, variables: Record<strin
  * - While the error shows, the call site is not rendered at all: nothing is sent.
  * - Let go by a `QueryBoundary` retry; by input from the user anywhere in the page (a
  *   click, a key or pointer press, a form submit, a history navigation: what resets a
- *   hand-written error boundary or mounts the component again); with Preact, by the
- *   commit that follows the render that threw (Preact renders without yielding, so the
- *   next render is a new one); and otherwise a second after the render pass that first
- *   handed it out finished (a reset or a remount done by code alone, in React, which tells a
- *   library nothing when it commits). The second counts from the first task after that pass,
+ *   hand-written error boundary or mounts the component again); and otherwise a second after
+ *   the render pass that first handed it out finished (a reset or a remount done by code
+ *   alone). Never by another component's render or commit: in Preact a sibling commits
+ *   (its Suspense resolving, a clock ticking) while the failing one's boundary has not
+ *   shown the failure yet, and that render would send the request again. The second counts from the first task after that pass,
  *   not from the failure: a render that takes longer than that (a slow component, a busy
  *   CPU) must not let go of a failure the boundary has not shown yet.
  */
@@ -431,11 +431,6 @@ function listenForInput(): void {
 
 /** Called by `QueryBoundary` when it retries: failures thrown before are asked for anew. */
 export function boundaryRetried(): void {
-  nextMoment();
-}
-
-/** Called by a view library that renders without yielding when it commits: the renders after it are new ones. */
-export function renderCommitted(): void {
   nextMoment();
 }
 
@@ -491,12 +486,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * not) until a request replaces it: the renders of its moment throw it again, a render
    * after it asks for the request anew.
    */
-  const thrownFor = new WeakMap<Client, Map<number, Moment>>();
-  const thrown = (client: Client, key: number) => {
+  const thrownFor = new WeakMap<Client, Map<number, Moment & { error: CombinedError; data: boolean }>>();
+  const thrown = (client: Client, key: number, failed: { error?: CombinedError | undefined; data?: unknown }) => {
     listenForInput();
     let byKey = thrownFor.get(client);
     if (!byKey) thrownFor.set(client, (byKey = new Map()));
-    if (!byKey.has(key)) byKey.set(key, failedNow());
+    if (!byKey.has(key)) byKey.set(key, Object.assign(failedNow(), { error: failed.error!, data: failed.data != null }));
   };
 
   /**
@@ -889,8 +884,16 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       shot.policy = override;
       return () => {};
     }, [client, key, override, preload]);
+    // A failed first load held (see `moment`) is thrown again without asking: urql's hook lets
+    // go of a failure it handed out a microtask later, and a render that starts over (React
+    // restarts one another update interrupts, keeping nothing of a component that never
+    // mounted) would subscribe again, and send the request again, before the boundary shows it.
+    // A call site showing partial data shows one that has data instead.
+    const holding = skipped ? undefined : thrownFor.get(client)?.get(key);
+    const holds = !!holding && !released(holding) && !(partial && holding.data);
     // A skipped query keeps its hook, paused: hooks are called in the same order every render.
-    const [hooked] = hooks.useQuery({ query, variables, context, pause: skipped || held });
+    const [hooked] = hooks.useQuery({ query, variables, context, pause: skipped || held || holds });
+    if (holds) throw queryError(artifact, query, holding.error);
     // urql's hook carries what it held over to a new client, the result of the previous one
     // merged in (its data, its operation) until the new client answers: not this client's.
     const hookedOwn = hooked.operation && (clientOf(hooked.operation) ?? client) !== client ? PAUSED : hooked;
@@ -1026,7 +1029,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         const awaitedResult = cached ?? awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again);
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {
-          thrown(client, key);
+          thrown(client, key, awaitedResult);
           throw queryError(artifact, query, awaitedResult.error!);
         }
         good = snapshot(awaitedResult, data);
@@ -1037,7 +1040,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       good = had;
     } else if (fails(result)) {
       // A first load that failed goes to the error boundary, also with partial data.
-      thrown(client, key);
+      thrown(client, key, result);
       throw queryError(artifact, query, result.error!);
     } else {
       const data = dataOf(result)!;

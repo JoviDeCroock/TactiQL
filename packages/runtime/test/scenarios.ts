@@ -1387,6 +1387,74 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(limits()).toHaveLength(2);
   });
 
+  // Two boundaries: a cold navbar query, and a route query that fails while siblings commit
+  // (the navbar's Suspense resolving, a ticking clock). A failed first load is held until
+  // the user acts (a reset, a retry): no other component's render or commit asks again.
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) for (const kind of ['hand-written', 'QueryBoundary'] as const) {
+    for (const navbarDelay of [1, 9, 40]) {
+      it(`${cacheName}: a failed first load is asked again only after a ${kind} reset while siblings commit (navbar answers in ${navbarDelay} ms)`, async () => {
+        const server = createServer();
+        const client = makeClient(server);
+        holdFailures(60_000);
+        server.failIf = (variables) => variables.limit === 2;
+        server.delay = (_, variables) => (variables.limit === 1 ? navbarDelay : 8);
+        let tick: ((value: number) => void) | undefined;
+        function Clock() {
+          const [now, setNow] = view.hooks!.useState(0);
+          tick = setNow;
+          return h('i', null, now < 0 ? 'never' : '');
+        }
+        let ticks = 0;
+        const clock = setInterval(() => tick?.(++ticks), 1);
+        const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
+        const boundary = (child: unknown) =>
+          kind === 'QueryBoundary'
+            ? h(QueryBoundary, { pending: h('span', null, 'loading'), fallback: (error: Error, retry: () => void) => h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)) }, child)
+            : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
+        try {
+          view.render(h(bindings.Provider, { value: client }, h(Suspense, { fallback: h('span', null, 'app') }, h('div', null, h(Clock, null), boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 }))))));
+          await until(() => expect(view.text()).toContain('The server is down'));
+          await until(() => expect(view.text()).toContain('t1'));
+          await sleep(60);
+          const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
+          expect(route()).toHaveLength(1);
+          expect(view.text()).toContain('The server is down');
+          server.failIf = () => false;
+          view.reset();
+          await until(() => expect(view.text()).toBe('t1t1,t2'));
+          expect(route()).toHaveLength(2);
+        } finally {
+          clearInterval(clock);
+        }
+      });
+    }
+  }
+
+  // Two readers of one failing request under two boundaries: the first boundary showing the
+  // failure (a commit) does not let it go for the second reader rendering after it.
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) for (const kind of ['hand-written', 'QueryBoundary'] as const) {
+    it(`${cacheName}: a failed first load read under two ${kind} boundaries is asked once, and again only after a reset`, async () => {
+      const server = createServer();
+      const client = makeClient(server);
+      holdFailures(60_000);
+      server.failIf = (variables) => variables.limit === 2;
+      const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
+      const boundary = (child: unknown) =>
+        kind === 'QueryBoundary'
+          ? h(QueryBoundary, { pending: h('span', null, 'loading'), fallback: (error: Error, retry: () => void) => h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)) }, child)
+          : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
+      view.render(h(bindings.Provider, { value: client }, h('div', null, boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 })), boundary(h(Todos, { limit: 2 })))));
+      await until(() => expect(view.text()).toBe('t1error: TodosQuery failed: The server is downerror: TodosQuery failed: The server is down'));
+      await sleep(50);
+      const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
+      expect(route()).toHaveLength(1);
+      server.failIf = () => false;
+      view.reset();
+      await until(() => expect(view.text()).toBe('t1t1,t2error: TodosQuery failed: The server is down'));
+      expect(route()).toHaveLength(2);
+    });
+  }
+
   it('a loadMore queued behind a replacement page that fails settles, and the next loadMore asks again', async () => {
     const server = createServer();
     start(server, h(Feed, null));
