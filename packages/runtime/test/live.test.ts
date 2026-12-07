@@ -3,7 +3,7 @@
  * GraphQL executor behind urql's document cache.
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
-import { cacheExchange, fetchExchange, mapExchange, subscriptionExchange, type Exchange, type ExecutionResult } from '@urql/core';
+import { cacheExchange, Client, fetchExchange, mapExchange, subscriptionExchange, type Exchange, type ExecutionResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
@@ -690,6 +690,97 @@ describe('api.live(): what refetch() learns with nothing subscribed', () => {
     await tick();
     expect(texts(live.data.value)).toBe('t1');
     expect(live.error.value?.message).toContain('The server is down');
+  });
+});
+
+describe('api.live(): the request of refetch() is let go of with the live query', () => {
+  /** A client whose second and later requests wait for `release`, and record their abort signal. */
+  function held(cache: () => Exchange) {
+    const signals: AbortSignal[] = [];
+    let requests = 0;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const answer = (text: string) => Response.json({ data: { todos_1: [{ __typename: 'Todo', id: 't1', text }] } });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      fetch: async (_url, init) => {
+        if (++requests === 1) return answer('before');
+        signals.push(init!.signal!);
+        await released;
+        return answer('after');
+      },
+    });
+    return { client, signals, release };
+  }
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  it.each(caches)('dispose() lets go of a refetch made while subscribed: the fetch aborts and the promise rejects with an AbortError (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const live = connect(client).live(todos, 1);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('before'));
+    const pending = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    stop();
+    live.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals[0]!.aborted).toBe(true);
+    expect(live.loading.peek()).toBe(false);
+    release();
+  });
+
+  it.each(caches)('the last subscriber leaving lets go of it too; leaving and coming back in the same turn does not (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const live = connect(client).live(todos, 1);
+    let stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('before'));
+    const first = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    // StrictMode: away and back before the microtask.
+    stop();
+    stop = effect(() => void live.data.value);
+    await tick();
+    expect(signals[0]!.aborted).toBe(false);
+    stop();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals[0]!.aborted).toBe(true);
+    release();
+    live.dispose();
+  });
+
+  it.each(caches)('a refetch made with nothing subscribed is let go of by dispose() only, not by a subscriber that comes and goes (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const api = connect(client);
+    await api.fetch(todos, 1);
+    const live = api.live(todos, 1);
+    expect(texts(live.data.peek())).toBe('before');
+    const pending = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    const stop = effect(() => void live.data.value);
+    await tick();
+    stop();
+    await tick();
+    await tick();
+    expect(signals[0]!.aborted).toBe(false);
+    live.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals[0]!.aborted).toBe(true);
+    release();
+  });
+
+  it.each(caches)('a refetch answered before the live query goes resolves, with the data in the signals (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const live = connect(client).live(todos, 1);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('before'));
+    const pending = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    release();
+    await pending;
+    expect(texts(live.data.peek())).toBe('after');
+    stop();
+    live.dispose();
   });
 });
 

@@ -2061,7 +2061,10 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
   answer is in and rejects when it fails. What it learns shows in the signals whether or
   not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
-  with `partial`), until an answer without errors. `refetch`, `errorsOf` and `isStale` also take
+  with `partial`), until an answer without errors. Its request goes with the live query: one
+  made while something subscribes is let go of when the last subscriber leaves, one made
+  while nothing does by `dispose()` (which lets go of both); the promise then rejects with an
+  `AbortError`, and urql aborts the fetch when nothing else reads it. `refetch`, `errorsOf` and `isStale` also take
   `current.data.value`.
 - Options: `requestPolicy`, `partial`, `keepPrevious` and `context`, as for `startQuery()`.
 - The compiler follows the live query wherever it is read: `current.data.value?.text` and

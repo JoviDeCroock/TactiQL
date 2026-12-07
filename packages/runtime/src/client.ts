@@ -151,7 +151,7 @@ function abortReason(signal: AbortSignal): unknown {
  * and lets go of the request: urql tears it down when nothing else reads it, which aborts the
  * fetch. A result after that reaches nothing of this call.
  */
-function firstResult(source: { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void }; toPromise(): Promise<OperationResult> }, signal: AbortSignal | undefined): Promise<OperationResult> {
+export function firstResult(source: { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void }; toPromise(): Promise<OperationResult> }, signal: AbortSignal | undefined): Promise<OperationResult> {
   if (!signal) return source.toPromise();
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(abortReason(signal));

@@ -26,6 +26,7 @@ import {
   connect as connectCore,
   consumePreload,
   emptyRoot,
+  firstResult,
   isDefinition,
   onNetworkAnswer,
   onPreload,
@@ -143,6 +144,8 @@ interface Active {
   /** The value of `request` last switched to. */
   seen: Request | { thrown: Error } | undefined;
   current: Watched | undefined;
+  /** The requests of `refetch()` calls made meanwhile: let go of when the last subscriber leaves. */
+  refetches: Set<AbortController>;
 }
 
 /** The variables of an argument, what the definition's callback reads with, and the request's key. */
@@ -468,12 +471,20 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   const begin = () => {
     // Its own: what the variables read besides signals (a module object) is read again for each subscriber.
     const request = computed(requestNow);
-    const run: Active = { unfollow: undefined, request, seen: undefined, current: undefined };
+    const run: Active = { unfollow: undefined, request, seen: undefined, current: undefined, refetches: new Set() };
     active = run;
     run.unfollow = effect(() => {
       void request.value;
       untracked(apply);
     });
+  };
+
+  /** The requests of `refetch()` calls made while nothing subscribed: let go of by `dispose()`. */
+  const refetches = new Set<AbortController>();
+  /** Lets go of refetch requests nothing waits on any more: urql tears each down when nothing else reads it. */
+  const letGo = (requests: Set<AbortController>) => {
+    for (const request of [...requests]) request.abort();
+    requests.clear();
   };
 
   const end = () => {
@@ -483,6 +494,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     run.unfollow?.();
     run.current?.stop();
     run.current = undefined;
+    letGo(run.refetches);
   };
 
   const watched = () => {
@@ -504,7 +516,11 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   const loading = new Reading<boolean>(true, sync, follow, watched, unwatched);
   const error = new Reading<Error | undefined>(undefined, sync, follow, watched, unwatched);
 
-  /** `refetch(todo)`: asks the network for the current argument again. */
+  /**
+   * `refetch(todo)`: asks the network for the current argument again. The request belongs to
+   * what asked: made while something subscribes, the last subscriber leaving lets go of it;
+   * made while nothing does, `dispose()` does. Let go of, the promise rejects with an `AbortError`.
+   */
   const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
     if (disposed || mocked) return Promise.resolve();
     // The variables now: a value they read that is not a signal (a module object) may have changed.
@@ -518,9 +534,11 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const { key, variables, param } = request;
     // Nothing is sent for this argument: there is nothing to refresh.
     if (skippedBy(artifact, variables)) return Promise.resolve();
-    return client
-      .query(query, variables, { ...base, requestPolicy })
-      .toPromise()
+    const owner = active ? active.refetches : refetches;
+    const controller = new AbortController();
+    owner.add(controller);
+    return firstResult(client.query(query, variables, { ...base, requestPolicy }), controller.signal)
+      .finally(() => owner.delete(controller))
       .then((answer) => {
         const result = carried(client, answer);
         optimism.answered(client, key, result);
@@ -557,6 +575,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     dispose() {
       if (disposed) return;
       end();
+      letGo(refetches);
       disposed = true;
       stopPreloads();
       stopAnswers();
