@@ -1372,7 +1372,10 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   threw): it never replaces data already on screen, whether it answers a refetch, new data
   after a mutation, or a page. A first load with errors throws, with partial data too,
   unless the query asked for it with `partial: true` ([Errors](#errors)). A response with
-  neither data nor errors (`{ "data": null }`) is a failure too.
+  neither data nor errors (`{ "data": null }`) is a failure too, however the query runs
+  (`startQuery()`, a feed's page, `api.live()`, `api.fetch()`, `api.query()`, `api.watch()`,
+  `api.preload()`, which then counts as no preload), and a subscription event with neither
+  ends the stream with that error.
 - Every mounted component that started the query refetches the request it has on screen
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while

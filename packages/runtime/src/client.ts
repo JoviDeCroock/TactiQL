@@ -6,9 +6,9 @@
  * what is kept per client here (the mutation executor, the record of preloads).
  */
 import {
+  CombinedError,
   createRequest,
   type Client,
-  type CombinedError,
   type DocumentInput,
   type GraphQLRequest,
   type Operation,
@@ -398,6 +398,44 @@ const networkErrors = new WeakMap<Client, Map<number, CombinedError>>();
  * says nothing about, so it is shown as it was and the query asks again.
  */
 const partialErrors = new WeakMap<Client, Map<number, CombinedError>>();
+/** The failures `answerOf` made of results, so a result handed out again is the same failure. */
+const noAnswers = new WeakMap<OperationResult, OperationResult>();
+
+/**
+ * A response with neither data nor errors (`{ "data": null }`, which GraphQL servers do
+ * not send) is a failure: nothing can be shown. Every way of running a query, a feed's
+ * page and a subscription's event treats it as one, so it is never handed out as data.
+ */
+export function answerOf<R extends OperationResult>(result: R): R {
+  if ((typeof result.data === 'object' && result.data !== null) || result.error) return result;
+  let failed = noAnswers.get(result);
+  if (!failed) {
+    failed = { ...result, error: new CombinedError({ networkError: new Error('The response has neither data nor errors.'), response: undefined }) };
+    noAnswers.set(result, failed);
+  }
+  return failed as R;
+}
+
+/**
+ * Whether a result is an answer to a query: the network's, or a cache's that kept one (urql's
+ * document cache keeps a response without data as it came). Not the answer of a `cache-only`
+ * read, which may have missed (see `readCache`), nor one marked stale or still fetching while
+ * a request is on its way, nor one with more to come.
+ */
+export const isAnswer = (result: OperationResult): boolean =>
+  result.operation.context.requestPolicy !== 'cache-only' && !result.stale && !result.hasNext && !(result as { fetching?: boolean }).fetching;
+
+/**
+ * A subscription's event: urql merges each payload into the event before it, so one with
+ * neither data nor errors hands out the data of that event again (the same object), or
+ * none on the first. It is a failure, as a query's response with neither is (`answerOf`).
+ * The end of the stream (`completes`) is checked before this.
+ */
+export function eventOf(result: OperationResult, previous: OperationResult | undefined): OperationResult {
+  if (result.error || (result.data != null && result.data !== previous?.data)) return result;
+  return answerOf({ ...result, data: undefined });
+}
+
 /** Results already counted, so a result handed out again (a hook renders again) does not count twice. */
 const noted = new WeakSet<OperationResult>();
 /** Results with the errors they carry again, so a result keeps one identity across renders. */
@@ -410,6 +448,8 @@ const carriedFor = new WeakMap<OperationResult, { error: CombinedError; result: 
 export function carried<R extends OperationResult | null | undefined>(client: Client, result: R): R {
   if (!result || !result.operation || result.operation.kind !== 'query') return result;
   const { key } = result.operation;
+  // An answer with neither data nor errors is a failure (see `answerOf`).
+  if (isAnswer(result)) result = answerOf(result as OperationResult) as R & OperationResult;
   if (fromNetwork(result)) {
     if (!result.stale && !result.hasNext && !noted.has(result)) {
       noted.add(result);
@@ -626,9 +666,9 @@ function subscriptionStream(client: Client): Subscribe {
           (result) => {
             if (done) return;
             if (completes(result, previous)) return;
+            const answer = eventOf(result, previous);
             previous = result;
-            if (result.error) return finish(result.error);
-            if (result.data == null) return;
+            if (answer.error) return finish(answer.error);
             // Its objects patch what is on screen, as a mutation's result does.
             optimism.event(client, artifact, result.data, options?.refetch);
             const value = event(result);

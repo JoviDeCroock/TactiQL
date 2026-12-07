@@ -22,9 +22,11 @@
 import { batch, computed, effect, Signal, untracked, type ReadonlySignal } from '@preact/signals-core';
 import { createRequest, type Client, type OperationContext, type OperationResult } from '@urql/core';
 import {
+  answerOf,
   connect as connectCore,
   consumePreload,
   emptyRoot,
+  isAnswer,
   isDefinition,
   onNetworkAnswer,
   onPreload,
@@ -353,8 +355,10 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       },
     });
     let answered = false;
-    const received = (result: OperationResult) => {
+    const received = (answer: OperationResult) => {
       if (!current_()) return;
+      // An answer with neither data nor errors is a failure (see `answerOf`).
+      const result = isAnswer(answer) ? answerOf(answer) : answer;
       answered = true;
       optimism.received(client, key, result);
       watched.loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
@@ -467,7 +471,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     return client
       .query(query, variables, { ...base, requestPolicy })
       .toPromise()
-      .then((result) => {
+      .then((answer) => {
+        const result = answerOf(answer);
         optimism.answered(client, key, result);
         sync();
         if (result.error) throw queryError(artifact, query, result.error);

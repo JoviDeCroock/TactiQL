@@ -3,7 +3,7 @@
  * GraphQL executor behind urql's document cache.
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
-import { mapExchange } from '@urql/core';
+import { cacheExchange, fetchExchange, mapExchange, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
@@ -591,4 +591,91 @@ describe('api.live(): the context option', () => {
     expect(seen.map((operation) => operation.policy)).toContain('cache-only');
     expect(seen.map((operation) => operation.policy)).toContain('network-only');
   });
+});
+
+describe('api.live(): a response with neither data nor errors', () => {
+  /** `defineQuery((query) => query.viewer.name)`: one request, answered as `respond` says. */
+  const viewer: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'LiveEmptyQuery', id: 'live-empty', document: 'query LiveEmptyQuery { viewer { __typename id name } }', typenames: ['User'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { viewer: { name: string } }).viewer.name,
+  };
+  const ada = { data: { viewer: { __typename: 'User', id: '1', name: 'Ada' } } };
+  const setup = (cache: () => Exchange) => {
+    const server = { response: { data: null } as unknown, requests: 0 };
+    const api = connect({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      fetch: async () => {
+        server.requests++;
+        return Response.json(server.response);
+      },
+    });
+    return { server, api };
+  };
+
+  it.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)(
+    'is a failure (%s): a first load sets error and stops loading, refetch rejects, and asks again',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      const current = api.live(viewer);
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.error.peek()?.message).toMatch(/LiveEmptyQuery failed.*neither data nor errors/));
+        expect(current.loading.peek()).toBe(false);
+        expect(current.data.peek()).toBeUndefined();
+        await expect(refetch(current)).rejects.toThrow(/neither data nor errors/);
+        expect(current.loading.peek()).toBe(false);
+        server.response = ada;
+        await refetch(current);
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        expect(current.error.peek()).toBeUndefined();
+        expect(server.requests).toBe(3);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
+
+  it.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)(
+    'is a failed refresh (%s): the data stays, error is set, refetch rejects',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      server.response = ada;
+      const current = api.live(viewer);
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        server.response = { data: null };
+        await expect(refetch(current)).rejects.toThrow(/neither data nor errors/);
+        await until(() => expect(current.error.peek()?.message).toMatch(/neither data nor errors/));
+        expect(current.data.peek()).toBe('Ada');
+        expect(current.loading.peek()).toBe(false);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
+
+  it.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)(
+    'is never what an unwatched read or a new reader takes from the cache (%s)',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      await expect(api.fetch(viewer)).rejects.toThrow(/neither data nor errors/);
+      const current = api.live(viewer);
+      expect(current.data.peek()).toBeUndefined();
+      server.response = ada;
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        expect(server.requests).toBe(2);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
 });
