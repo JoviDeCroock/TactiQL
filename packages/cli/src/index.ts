@@ -621,7 +621,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
       lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
     }
-    console.log(`${lines.join('\n')}\n${operation.document}`);
+    // What is selected for the cache, or for other queries, is commented (never sent).
+    console.log(`${lines.join('\n')}\n${operation.annotated ?? operation.document}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.document) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);

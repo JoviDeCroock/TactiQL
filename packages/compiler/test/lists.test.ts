@@ -1,0 +1,224 @@
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { BackendName } from '../src/backend.ts';
+import { Compiler, resolveConfig } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const file = (name: string) => join(root, 'src', name);
+
+// Mutation results and subscription events patch what is on screen: payload wrappers,
+// the fields other queries read, `remove`, `insert` and typed patches.
+describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backend) => {
+  let compiler: Compiler;
+  let own: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
+  });
+  afterAll(() => {
+    compiler.close();
+    own.close();
+  });
+
+  const transform = (name: string, by = compiler) => by.transform(file(name))!;
+  const operation = (name: string, operationName: string, by = compiler) =>
+    transform(name, by).operations.find((candidate) => candidate.name === operationName)!;
+  const artifact = (code: string, name: string) => {
+    const line = code.split('\n')[0]!;
+    const start = line.indexOf(`const $nogql_${name} = `) + `const $nogql_${name} = `.length;
+    const end = line.indexOf('};', start) + 1;
+    return JSON.parse(line.slice(start, end)) as Record<string, unknown>;
+  };
+
+  it('selects on every keyed object of a result what other queries read, and marks it in print', () => {
+    const wrapper = operation('executors/lists.tsx', 'lists_Wrapper_saveTodoMutation');
+    expect(wrapper.annotated).toMatchInlineSnapshot(`
+      "mutation lists_Wrapper_saveTodoMutation($id: ID!) {
+        saveTodo(input: {id: $id}) {
+          __typename
+          todo {
+            __typename
+            author {  # for other queries
+              __typename
+              id
+            }
+            done
+            id
+            tags  # for other queries
+            text  # for other queries
+          }
+        }
+      }
+      "
+    `);
+    expect(transform('executors/lists.tsx').diagnostics).toEqual([]);
+    // The first transform analyzes the whole project, for what its queries select.
+  }, 30_000);
+
+  it('selects only what the code reads with mutationResults: own, and the keyed objects of a payload', () => {
+    expect(operation('executors/lists.tsx', 'lists_Plain_saveTodoMutation', own).annotated).toMatchInlineSnapshot(`
+      "mutation lists_Plain_saveTodoMutation($id: ID!) {
+        saveTodo(input: {id: $id, text: "a"}) {
+          __typename
+          todo {  # selected for the cache
+            __typename
+            id
+          }
+        }
+      }
+      "
+    `);
+    expect(operation('executors/lists.tsx', 'lists_Wrapper_saveTodoMutation', own).document).toMatchInlineSnapshot(`
+      "mutation lists_Wrapper_saveTodoMutation($id: ID!) {
+        saveTodo(input: {id: $id}) {
+          __typename
+          todo {
+            __typename
+            done
+            id
+          }
+        }
+      }
+      "
+    `);
+  });
+
+  it('selects what other queries read on the objects of subscription events', () => {
+    expect(operation('executors/lists.tsx', 'lists_Events_todoAddedSubscription').annotated).toMatchInlineSnapshot(`
+      "subscription lists_Events_todoAddedSubscription {
+        todoAdded {
+          __typename
+          author {  # for other queries
+            __typename
+            id
+          }
+          done  # for other queries
+          id
+          tags  # for other queries
+          text  # for other queries
+        }
+      }
+      "
+    `);
+  });
+
+  it('tells the runtime which objects a result patches, and how to find what an optimistic value names', () => {
+    const { code } = transform('executors/lists.tsx');
+    const pick = (name: string) => {
+      const { optimistic, entities } = artifact(code!, name);
+      return { optimistic, entities };
+    };
+    expect(pick('lists_Wrapper_saveTodoMutation')).toMatchInlineSnapshot(`
+      {
+        "entities": {
+          "Todo": {
+            "fields": [
+              "author",
+              "done",
+              "id",
+              "tags",
+              "text",
+            ],
+            "keys": [
+              "id",
+            ],
+          },
+          "User": {
+            "fields": [],
+            "keys": [
+              "id",
+            ],
+          },
+        },
+        "optimistic": {
+          "fields": {
+            "todo": {
+              "keys": {
+                "Todo": [
+                  "id",
+                ],
+              },
+            },
+          },
+          "keys": {},
+        },
+      }
+    `);
+    expect(pick('lists_archive_deleteTodoMutation')).toMatchInlineSnapshot(`
+      {
+        "entities": undefined,
+        "optimistic": {
+          "keys": {},
+          "typed": {
+            "Todo": {
+              "keys": {
+                "Todo": [
+                  "id",
+                ],
+              },
+            },
+          },
+        },
+      }
+    `);
+    expect(pick('lists_drop_deleteTodoMutation')).toMatchInlineSnapshot(`
+      {
+        "entities": {
+          "Todo": {
+            "fields": [],
+            "keys": [
+              "id",
+            ],
+          },
+        },
+        "optimistic": undefined,
+      }
+    `);
+  });
+
+  it('resolves insert.into to the parent object, the response key and the item type', () => {
+    const { code } = transform('executors/lists.tsx');
+    expect(code!.match(/into: \{[^}]*\}/g)).toMatchInlineSnapshot(`
+      [
+        "into: { parent: null, key: "todos_de8f7383", type: "Todo" }",
+        "into: { parent: viewer, key: "todos", type: "Todo" }",
+        "into: { feed: feed, type: "Todo", edge: "TodoEdge" }",
+      ]
+    `);
+    // The list named in `into` is not a read: nothing is selected for it.
+    expect(operation('executors/lists.tsx', 'lists_InsertQuery').document).toMatchInlineSnapshot(`
+      "query lists_InsertQuery {
+        viewer {
+          __typename
+          id
+          name
+        }
+      }
+      "
+    `);
+  });
+
+  it('reports payload wrappers, typed patches, remove and insert it cannot read', () => {
+    expect(transform('executors/listErrors.tsx').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "10:68 NOGQL1071: SaveTodoPayload in saveTodo() has no key fields, so nothing finds it on screen and its own fields ("clientMutationId") cannot be shown: it only leads to the objects inside it that have them. Leave it out, and write the objects with an id, like { issue: { id: issue.id, status: 'DONE' } }.",
+          "11:57 NOGQL1125: deleteTodo() returns Boolean!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+          "12:57 NOGQL1125: deleteTodo() returns Boolean!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true } ("TodoInput" is not an object type of the schema).",
+          "13:53 NOGQL1126: Cannot tell which object "{ id: props.id }" removed by deleteTodo() is: pass an object read from query data, or write its type and key fields, { __typename: 'Comment', id: comment.id }.",
+          "14:53 NOGQL1126: The Todo removed by deleteTodo() has no id: lists on screen find it by its key fields. Write { __typename: 'Todo', id: ... }, or pass the object read from query data.",
+          "15:53 NOGQL1126: SaveTodoPayload has no key fields (the keyFields config, \`id\` by default), so nothing finds it in the lists on screen: deleteTodo() cannot remove it while it runs. Leave remove out; the lists refresh when the mutation returns.",
+          "16:55 NOGQL1127: "todos.filter((todo) => !todo.done)" is not a list the compiler can find on screen, so addTodo() cannot insert into it (a list made in the code, like feed.pages.flatMap(...) or a filtered copy, is in no query). Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed).",
+          "17:39 NOGQL1127: Write the insert option of addTodo() as an object literal in the call, { into: todo.comments({ first: 20 }), value: { ... } }, not "insert": the compiler resolves the list it names when it compiles the call.",
+          "18:37 NOGQL1127: Write the options of addTodo() as an object literal in the call, like { insert: { into: todo.comments({ first: 20 }), value } }, not "props.options": the compiler resolves the list insert.into names when it compiles the call.",
+          "19:39 NOGQL1127: "props.options" may hold an insert option, which the compiler cannot see when the options of addTodo() are spread: write insert: { into, value } in the call, and spread only options without one.",
+          "20:69 NOGQL1128: The arguments of "todos" in insert.into have to be literals or constants (todos({ first: 20 })): the compiler finds the list by the response key its arguments give, and "limit: props.size" is only known when the code runs.",
+          "21:90 NOGQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
+          "22:111 NOGQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
+          "23:111 NOGQL1129: "comments" takes arguments, and the queries read it by theirs: the value addTodo() inserts cannot give it. Leave it out; lists whose items read it show the object once they are refetched.",
+          "24:91 NOGQL1129: The value addTodo() inserts is a SearchResult, which can be Todo or User: write which one it is, { __typename: 'Todo', ... }.",
+        ]
+      `);
+  });
+});

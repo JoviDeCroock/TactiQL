@@ -14,9 +14,12 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  getNamedType,
   getNullableType,
   isAbstractType,
+  isCompositeType,
   isEnumType,
+  isInterfaceType,
   isInputObjectType,
   isListType,
   isNonNullType,
@@ -68,6 +71,13 @@ export interface LinkHost {
   position(file: string, offset: number): string;
   /** Fields every selection set of a type selects (`id`), for normalized caches. */
   keyFields?(type: string): readonly string[];
+  /**
+   * The fields without arguments that queries, feeds, definitions and fragments of the
+   * project select on a type: what a mutation result or subscription event also selects
+   * on each object of that type with key fields (`mutationResults: 'shared'`). Absent
+   * when results select only what their callers read.
+   */
+  sharedFields?(type: string): readonly string[];
 }
 
 export interface LinkProblem {
@@ -144,6 +154,14 @@ export interface LinkResult {
    * results a mutation may change, even when a list came back empty.
    */
   typenames: string[];
+  /**
+   * For a mutation or subscription: the objects with key fields its result can hold, by
+   * typename, with their key fields and the fields without arguments it selects on them
+   * (lists of objects left out). The runtime writes them on the same objects on screen.
+   */
+  entities: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
+  /** The document with comments on what was selected for the cache or for other queries; when anything was. */
+  annotated: string | undefined;
   problems: LinkProblem[];
 }
 
@@ -589,10 +607,18 @@ class OperationLink {
     for (const name of this.nativeInlined) usedVariables(this.nativeFragments.get(name)!.set, nativeUsed);
     const variables = this.variables.filter((v) => inlineUsed.has(v.name) || nativeUsed?.has(v.name));
 
+    // A mutation's result and a subscription's events are written over what is on screen:
+    // they select the objects a payload leads to, and what other queries show of them.
+    let noted = false;
+    if (operation.operation !== 'query') {
+      noted = this.forTheCache(inlineSet);
+      if (nativeSet) this.forTheCache(nativeSet);
+    }
+
     const options = { keyFields: this.host.keyFields?.bind(this.host) };
-    const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>) =>
+    const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>, notes = false) =>
       [
-        printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, options),
+        printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, { ...options, notes }),
         ...byKey(fragments).map((fragment) => printFragment(fragment, options)),
       ].join('\n\n') + '\n';
     const document = print(inlineSet, inlineUsed, this.inlineFragments);
@@ -614,8 +640,101 @@ class OperationLink {
       specialized: new Map([...this.specializations.values()].flatMap(({ child, env, fragment }) =>
         this.linker.argumentsOf(child).length ? [[fragment.name, { fragment: child.name, env }] as const] : [])),
       typenames: this.typenames(inlineSet),
+      entities: operation.operation === 'query' ? undefined : this.entities(inlineSet),
+      annotated: noted ? print(inlineSet, inlineUsed, this.inlineFragments, true) : undefined,
       problems: [...this.problems.values()],
     };
+  }
+
+  /**
+   * What a mutation result or subscription event selects for the cache, whatever its
+   * caller reads: a payload's objects with key fields (`IssuePayload { issue { id } }`),
+   * so a caller that reads only `userErrors` still updates the issue on screen; and, with
+   * `mutationResults: 'shared'`, on every object with key fields, the fields without
+   * arguments that other queries of the project select on its type (an object field with
+   * its key fields only). Fields added are noted for `nogql print`. Returns whether any was.
+   */
+  private forTheCache(root: SelectionSet): boolean {
+    const { schema } = this.host;
+    const keysOf = (type: string) => this.host.keyFields?.(type) ?? [];
+    let noted = false;
+    const add = (set: SelectionSet, name: string, child: string | undefined, note: string) => {
+      if (set.fields.has(name)) return;
+      set.fields.set(name, { key: name, name, args: [], set: child === undefined ? undefined : createSelectionSet(child), cond: null, note });
+      noted = true;
+    };
+    const keyed = (type: string) => !!schema.getType(type) && keysOf(type).length > 0;
+    const objectType = (name: string) => {
+      const type = schema.getType(name);
+      return isObjectType(type) ? type : undefined;
+    };
+
+    // The payload: the root field's object, when it has no key fields itself.
+    for (const field of root.fields.values()) {
+      if (this.operation.operation !== 'mutation' || !field.set) continue;
+      const payload = objectType(field.set.type);
+      if (!payload || keysOf(payload.name).length) continue;
+      for (const definition of Object.values(payload.getFields())) {
+        if (definition.args.length) continue;
+        const named = getNamedType(definition.type);
+        if (isCompositeType(named) && keyed(named.name)) add(field.set, definition.name, named.name, 'selected for the cache');
+      }
+    }
+
+    const shared = this.host.sharedFields;
+    if (!shared) return noted;
+    // The sets written now, before any is added to.
+    const sets: SelectionSet[] = [];
+    for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, (set) => sets.push(set));
+    for (const set of sets) {
+      if (!keysOf(set.type).length) continue;
+      const type = schema.getType(set.type);
+      if (!isObjectType(type) && !isInterfaceType(type)) continue;
+      const fields = type.getFields();
+      const names = new Set(shared(set.type));
+      // What queries select on an interface the object implements is selected on it too.
+      if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of shared(parent.name)) names.add(name);
+      for (const name of [...names].sort()) {
+        const definition = fields[name];
+        if (!definition || definition.args.length || name.startsWith('__')) continue;
+        const named = getNamedType(definition.type);
+        if (!isCompositeType(named)) add(set, name, undefined, 'for other queries');
+        else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) add(set, name, named.name, 'for other queries');
+      }
+    }
+    return noted;
+  }
+
+  /** The objects with key fields a result can hold, by typename (see `LinkResult.entities`). */
+  private entities(root: SelectionSet): LinkResult['entities'] {
+    const { schema } = this.host;
+    const out: Record<string, { keys: string[]; fields: Set<string> }> = {};
+    const visit = (set: SelectionSet) => {
+      const type = schema.getType(set.type);
+      if (!type) return;
+      const concrete = isAbstractType(type) ? schema.getPossibleTypes(type).map((each) => each.name) : [type.name];
+      for (const name of concrete) {
+        const keys = this.host.keyFields?.(name) ?? [];
+        const object = objectType(name);
+        if (!keys.length || !object) continue;
+        const entry = (out[name] ??= { keys: [...keys], fields: new Set() });
+        for (const field of set.fields.values()) {
+          const definition = object.getFields()[field.name];
+          if (!definition || field.args.length || field.key !== field.name || field.name.startsWith('__')) continue;
+          if (isCompositeType(getNamedType(definition.type)) && isListType(getNullableType(definition.type))) continue;
+          entry.fields.add(field.name);
+        }
+      }
+    };
+    const objectType = (name: string) => {
+      const type = schema.getType(name);
+      return isObjectType(type) ? type : undefined;
+    };
+    for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, visit);
+    for (const fragment of this.inlineFragments.values()) walkSelectionSets(fragment.set, visit);
+    const names = Object.keys(out).sort();
+    if (!names.length) return undefined;
+    return Object.fromEntries(names.map((name) => [name, { keys: out[name]!.keys, fields: [...out[name]!.fields].sort() }]));
   }
 
   /**

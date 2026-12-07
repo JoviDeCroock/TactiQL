@@ -1628,10 +1628,10 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1065 | The page parameter holds schema data | Make it a cursor, an offset or an id |
 | NOGQL1066 | `refetch()` is not given what `startQuery()` or `startPages()` returned | Refetch where the query starts; pass an `onRefresh` callback to children |
 | NOGQL1070 | The optimistic value is not an object literal the compiler can read | Write `{ optimistic: { id: todo.id, done: !todo.done } }` in the call, without spreads; spread or pass in a variable only options whose type has no `optimistic` |
-| NOGQL1071 | An object in the optimistic value has no key fields | Write its `id`; leave out objects that are being created |
+| NOGQL1071 | An object in the optimistic value has no key fields | Write its `id`; write a payload wrapper only as the path to the keyed objects inside it; show a created object with `insert: { into, value }` |
 | NOGQL1072 | The optimistic value does not say which type its object is | Write `__typename: 'Todo'` for an interface or union |
 | NOGQL1073 | A field with arguments is in the optimistic value | Leave it out; it updates when the mutation returns |
-| NOGQL1074 | The optimistic value writes a list of objects | Leave it out; lists refresh when the mutation returns (a list of scalars can be written) |
+| NOGQL1074 | The optimistic value writes a list of objects | Leave it out, or add and remove items with `insert` and `remove` (a list of scalars can be written) |
 | NOGQL1075 | The optimistic value names a field the result does not have | Write fields of the object the mutation returns |
 | NOGQL1085 | A field is read on schema data that cannot have it | Check `__typename` on a value that can be several types; read the field where the schema has it |
 | NOGQL1090 | A definition is not a module-level const with an inline callback | `export const todo = defineQuery((query, id: string) => query.todo({ id }))` at the top of a module; pass what changes as the argument |
@@ -1649,6 +1649,11 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1102 | `startQuery()` is called in a function that is neither a component nor a hook (warning) | Name the function `use...` and call it while rendering; outside of rendering use `defineQuery()` and `connect()` |
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
+| NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Project', id, ...fields }` or an array of those |
+| NOGQL1126 | `remove` does not name an object | Pass the object from the query, or `{ __typename: 'Todo', id }` |
+| NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`list.todos`, `query.todos()`) or the feed, not an array made in code |
+| NOGQL1128 | The arguments of `insert.into` are not known at compile time | Write them as literals or constants |
+| NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

@@ -152,11 +152,19 @@ describe('key fields and typenames', () => {
       "mutation mutations_onSubmit_addTodoMutation($text: String!, $first: Int) {
         addTodo(done: false, text: $text) {
           __typename
-          comments_115ad97c: comments(first: $first) {
+          author {
             __typename
             id
           }
+          comments_115ad97c: comments(first: $first) {
+            __typename
+            body
+            id
+          }
+          done
           id
+          tags
+          text
           ...TodoItem_todo
         }
       }
@@ -182,7 +190,13 @@ describe('key fields and typenames', () => {
       mutation mutations_save_addTodoMutation($text: String!, $done: Boolean! = true) {
         addTodo(done: $done, text: $text) {
           __typename
+          author {
+            __typename
+            id
+          }
+          done
           id
+          tags
           text
         }
       }
@@ -190,7 +204,14 @@ describe('key fields and typenames', () => {
       mutation mutations_rename_updateTodoMutation($id: ID!, $text: String) {
         updateTodo(input: {id: $id, text: $text}) {
           __typename
+          author {
+            __typename
+            id
+          }
+          done
           id
+          tags
+          text
         }
       }
 
@@ -199,7 +220,8 @@ describe('key fields and typenames', () => {
       }
       "
     `);
-  });
+    // Its mutations select what the project's queries read: the first transform analyzes them all.
+  }, 30_000);
 
   it('lists every object type a response can contain', () => {
     const typenames = Object.fromEntries(

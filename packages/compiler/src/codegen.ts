@@ -156,7 +156,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   // The optimistic value of a mutation is typed per type its result can reach, so a
   // missing id, a field that is not there or a list of objects is a type error before
   // the compiler says so. A list of scalars is a plain value, replaced whole: typed as
-  // the field is. Types without key fields cannot be found on screen: left out.
+  // the field is. A type without key fields (a payload) cannot be found on screen: only
+  // its objects that lead to ones with keys can be written, none of its own values.
   const optimistic = new Map<string, string | undefined>();
   const optimisticType = (name: string): string | undefined => {
     if (optimistic.has(name)) return optimistic.get(name);
@@ -166,22 +167,22 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     const type = model.schema.getType(name);
     if (isObjectType(type)) {
       const keys = identityFields(model, options.keyFields ?? [], name);
-      if (keys.length) {
-        const members = [`readonly __typename?: '${name}'`];
-        for (const def of Object.values(type.getFields())) {
-          if (def.args.length) continue;
-          const named = getNamedType(def.type);
-          let value: string | undefined;
-          if (isCompositeType(named)) {
-            const nested = isListType(getNullableType(def.type)) ? undefined : optimisticType(named.name);
-            value = nested && (isNonNullType(def.type) ? nested : `${nested} | null`);
-          } else {
-            value = output(def.type);
-          }
-          if (value) members.push(`readonly ${def.name}${keys.includes(def.name) ? '' : '?'}: ${value}`);
+      const members = [`readonly __typename?: '${name}'`];
+      for (const def of Object.values(type.getFields())) {
+        if (def.args.length) continue;
+        const named = getNamedType(def.type);
+        let value: string | undefined;
+        if (isCompositeType(named)) {
+          const nested = isListType(getNullableType(def.type)) ? undefined : optimisticType(named.name);
+          // `null` over a payload's object says nothing about objects on screen.
+          value = nested && (isNonNullType(def.type) || !keys.length ? nested : `${nested} | null`);
+        } else if (keys.length) {
+          value = output(def.type);
         }
-        text = `{ ${members.join('; ')} }`;
+        if (value) members.push(`readonly ${def.name}${keys.includes(def.name) ? '' : '?'}: ${value}`);
       }
+      // A payload that leads to no object with keys takes no optimistic value.
+      if (keys.length || members.length > 1) text = `{ ${members.join('; ')} }`;
     } else {
       const members = model.possibleTypes(name).flatMap((member) => {
         const each = optimisticType(member);
@@ -199,11 +200,28 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   };
   let optimisticTypes = '';
 
+  // The object types, by name, as mutation and subscription options name them.
+  const objectTypes = Object.values(model.schema.getTypeMap())
+    .filter((type) => isObjectType(type) && !type.name.startsWith('__') && type !== model.schema.getQueryType() &&
+      type !== model.schema.getMutationType() && type !== model.schema.getSubscriptionType())
+    .map((type) => type.name)
+    .sort();
+  /**
+   * What a mutation that returns a scalar takes as its optimistic value: objects that say
+   * their type, one or an array of them (`{ __typename: 'Todo', id, done: true }`).
+   */
+  let typedPatches = false;
+  const typedPatch = (): string => {
+    typedPatches = true;
+    return '$OptimisticPatch | readonly $OptimisticPatch[]';
+  };
+
   const mutationField = (def: GraphQLField<unknown, unknown>): string => {
     const comment = doc(def.description, def.deprecationReason, '  ');
     const named = getNamedType(def.type);
-    const value = isCompositeType(named) && !isListType(getNullableType(def.type)) ? optimisticType(named.name) : undefined;
-    const params = executorParams(def, [`options?: $MutationOptions${value ? `<${value}>` : ''}`]);
+    const list = isListType(getNullableType(def.type));
+    const value = isCompositeType(named) ? (list ? undefined : optimisticType(named.name)) : typedPatch();
+    const params = executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename>`]);
     // A schema type may be called `Promise`; the global one is meant.
     return `${comment}  ${def.name}(${params}): globalThis.Promise<${output(def.type)}>;\n`;
   };
@@ -212,10 +230,10 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     const comment = doc(def.description, def.deprecationReason, '  ');
     // `undefined` means "no event yet", so it stays apart from a nullable payload.
     const event = output(def.type);
-    const latest = executorParams(def, ['options?: $SubscriptionOptions']);
+    const latest = executorParams(def, ['options?: $SubscriptionOptions<$Typename>']);
     // The type parameter starts with `$`, so it cannot shadow a schema type (`enum R`).
     const reducer = `reducer: (previous: $R | undefined, event: ${event}) => $R`;
-    const folded = executorParams(def, [reducer, 'options?: $SubscriptionOptions'], true);
+    const folded = executorParams(def, [reducer, 'options?: $SubscriptionOptions<$Typename>'], true);
     // The reducer overload comes first: it only matches when a function is passed.
     return (
       `${comment}  ${def.name}<$R>(${folded}): $R | undefined;\n` +
@@ -288,6 +306,10 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   if (hooks && model.queryType) {
     out += '\n/** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */\n';
     out += `export { ${QUERY_BOUNDARY} } from ${runtime};\n`;
+  }
+  if (model.schema.getMutationType()) {
+    out += '\n/** A key for an object that is being created, for `insert: { into, value: { id: temporaryId(), ... } }`. */\n';
+    out += `export { temporaryId } from ${runtime};\n`;
   }
   if (hooks) {
     out += '\n/**\n';
@@ -413,11 +435,24 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += `export const ${CONNECT}: (client: $Client) => ${API} = $${CONNECT} as never;\n`;
   }
 
+  if (mutationType || subscriptionType) {
+    out += '\n/** The object types of the schema, as mutation and subscription options name them. */\n';
+    out += `type $Typename = ${objectTypes.length ? objectTypes.map((name) => `'${name}'`).join(' | ') : 'never'};\n`;
+  }
+
   if (mutationType) {
     out += `\n/** Runs mutations: \`await mutation.field(args)\`. What you read from the result is selected. */\n`;
     out += `export interface ${MUTATION_EXECUTOR} {\n`;
     for (const def of Object.values(mutationType.getFields())) out += mutationField(def);
     out += '}\n\n';
+    if (typedPatches) {
+      const patches = objectTypes.flatMap((name) => {
+        const each = identityFields(model, options.keyFields ?? [], name).length ? optimisticType(name) : undefined;
+        return each ? [`(${each} & { readonly __typename: '${name}' })`] : [];
+      });
+      out += '/** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */\n';
+      out += `type $OptimisticPatch = ${patches.length ? patches.join(' | ') : 'never'};\n`;
+    }
     if (optimisticTypes) {
       out += '/** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */\n';
       out += `${optimisticTypes}\n`;
@@ -450,7 +485,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += `export interface ${SUBSCRIPTION_STREAM} {\n`;
     for (const def of Object.values(subscriptionType.getFields())) {
       const comment = doc(def.description, def.deprecationReason, '  ');
-      out += `${comment}  ${def.name}(${executorParams(def, ['options?: $StreamOptions'])}): AsyncIterable<${output(def.type)}>;\n`;
+      out += `${comment}  ${def.name}(${executorParams(def, ['options?: $StreamOptions<$Typename>'])}): AsyncIterable<${output(def.type)}>;\n`;
     }
     out += '}\n';
   }

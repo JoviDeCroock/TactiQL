@@ -33,6 +33,8 @@ export interface PrintOptions {
    * default, so normalized caches can identify objects.
    */
   keyFields?: ((type: string) => readonly string[]) | undefined;
+  /** Print each field's `note` as a comment after it, for `nogql print`; never in a document that is sent. */
+  notes?: boolean | undefined;
 }
 
 interface SetOptions {
@@ -79,6 +81,7 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
     // A parent that is already guarded by the same variable makes this directive redundant.
     const guarded = field.include !== undefined && field.include !== options.include;
     if (guarded) line += ` @include(if: $${field.include})`;
+    const note = options.print.notes && field.note ? `  # ${field.note}` : '';
     if (field.set) {
       const inner = printSelections(field.set, indent + '  ', {
         typename: true,
@@ -86,7 +89,9 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
         keys: [],
         print: options.print,
       });
-      line += ` {\n${inner}\n${indent}}`;
+      line += ` {${note}\n${inner}\n${indent}}`;
+    } else {
+      line += note;
     }
     lines.push(line);
   }

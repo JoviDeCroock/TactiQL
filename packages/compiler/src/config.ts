@@ -45,6 +45,14 @@ export interface NogqlConfig {
    * to `['id']`; `false` selects only what the code reads.
    */
   keyFields?: string[] | false;
+  /**
+   * What a mutation result or subscription event selects on each object with key fields.
+   * `shared` (the default) also selects the fields without arguments that the project's
+   * queries select on its type, so the result updates what they show; `own` selects only
+   * what the caller reads. With `shared`, a read added to a query changes the documents
+   * (and persisted ids) of the mutations that return its type.
+   */
+  mutationResults?: 'shared' | 'own';
 }
 
 export interface ResolvedConfig {
@@ -58,6 +66,7 @@ export interface ResolvedConfig {
   persisted: Required<PersistedConfig> | undefined;
   fragmentArguments: 'inline' | 'native';
   keyFields: readonly string[];
+  mutationResults: 'shared' | 'own';
 }
 
 /**
@@ -110,6 +119,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     },
     fragmentArguments: config.fragmentArguments ?? 'inline',
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
+    mutationResults: config.mutationResults ?? 'shared',
   };
 }
 
