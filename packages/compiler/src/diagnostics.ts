@@ -107,6 +107,7 @@ export const codes = {
   ambientContextOutsideRender: 'NOGQL1138',
   contextData: 'NOGQL1139',
   helperOnScalar: 'NOGQL1161',
+  typedAny: 'NOGQL1160',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1205,6 +1206,27 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Provide and read the context in JSX and with its hook, not as a value',
         before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
         after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
+      },
+    ],
+  },
+  NOGQL1160: {
+    title: 'Schema data typed any',
+    explanation:
+      'The compiler fetches the fields code reads from schema data, which it knows by its type. Typed any (an annotation on ' +
+      'the const that holds it, a cast, a parameter typed any that gets it), a value is no longer schema data to the type ' +
+      'checker: the fields read from it after that cannot be followed back to the query, and only its key fields are ' +
+      'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. Data ' +
+      'handed to code out of sight that takes any or unknown (JSON.stringify, a library) is another matter: NOGQL1096.',
+    recipes: [
+      {
+        title: 'Leave out the annotation',
+        before: 'const todos: any = startQuery().todos({ limit: 10 });',
+        after: 'const todos = startQuery().todos({ limit: 10 });',
+      },
+      {
+        title: 'Type a parameter with the generated type',
+        before: 'function describe(todo: any) {\n  return todo.text;\n}',
+        after: "import type { Todo } from './graphql';\n\nfunction describe(todo: Todo) {\n  return todo.text;\n}",
       },
     ],
   },

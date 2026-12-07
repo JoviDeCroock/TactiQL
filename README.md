@@ -2044,6 +2044,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop |
 | NOGQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
 | NOGQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
+| NOGQL1160 | Schema data is typed `any` (an annotation, a cast, a parameter that gets it): the fields read from it are not fetched | Leave the annotation or cast out, or type it with the generated type |
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |

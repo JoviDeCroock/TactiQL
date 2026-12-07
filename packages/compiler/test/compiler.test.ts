@@ -3316,6 +3316,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(diagnostics[1]!.message).toContain('or make the definition return an object');
     });
 
+    it('reports schema data typed any (an annotation, a cast, a parameter that gets it), and leaves code out of sight to NOGQL1096', () => {
+      const { diagnostics } = compiler.transform(file('definitions/anyErrors.tsx'))!;
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toEqual([
+        '10:15 error NOGQL1160',
+        '16:27 error NOGQL1160',
+        '20:18 error NOGQL1160',
+        '24:25 error NOGQL1160',
+        '36:45 warning NOGQL1096',
+        '5:16 error NOGQL1160',
+      ]);
+      const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+      expect(message(5)).toBe(
+        '"todos" holds schema data (readonly Todo[]) typed any here, so the fields read from it cannot be followed back to the query ' +
+          'and are not fetched. Remove the annotation, or type it as readonly Todo[].',
+      );
+      expect(message(10)).toContain('"page" holds schema data (readonly Todo[]) typed any here');
+      expect(message(16)).toContain('"todo" gets schema data (Todo) and is typed any here');
+      expect(message(20)).toContain('"startQuery().viewer" is schema data (User | null) cast to any here');
+      expect(message(24)).toContain('"todo" is schema data (Todo) passed to "todo" of describe, which is typed any');
+      // Removing the annotation or the cast is the fix.
+      const fixed = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.fix!.edits[0]!;
+      expect(fixed(5)).toMatchObject({ text: '' });
+      expect(compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(5).start, fixed(5).end)).toBe(': any');
+      expect(compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(20).start, fixed(20).end)).toBe(' as any');
+    });
+
     it('reports a signal read in a definition, as an argument or a guard: signals are state, and a definition runs outside components', () => {
       const { diagnostics } = compiler.transform(file('definitions/signalReads.ts'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(1, diagnostic.message.indexOf('" must'))}`)).toEqual([
@@ -3510,6 +3536,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'aliasHooks_useListQuery',
       'aliasHooks_useMeQuery',
       'aliasHooks_useProfileQuery',
+      'anyErrors_AnnotatedListQuery',
+      'anyErrors_AnnotatedPage_pageQuery',
+      'anyErrors_CallbackParameterQuery',
+      'anyErrors_CastQuery',
+      'anyErrors_ParameterQuery',
+      'anyErrors_SerializedQuery',
       'argBindingErrors_ComputedKeyQuery',
       'argBindingErrors_MutatedQuery',
       'argBindingErrors_OverflowQuery',
@@ -3677,7 +3709,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([170, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([176, 10, 6]);
   });
 });
 

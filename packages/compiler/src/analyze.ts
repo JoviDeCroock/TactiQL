@@ -12324,6 +12324,7 @@ export class ModuleAnalysis {
       }
       return;
     }
+    if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
     this.sink(input.expression, expected, this.unseen(context));
   }
 
@@ -12810,6 +12811,97 @@ export class ModuleAnalysis {
     return why;
   }
 
+  /**
+   * Schema data given the type `any` (NOGQL1160): an annotation on the `const` it is
+   * declared with, a cast, or a parameter of a callback that gets it. Reads of an `any` are
+   * not reads of the schema type, so nothing after it is followed and only key fields are
+   * fetched. A cast on the way to another type (`x as any as Todo`) is not one.
+   */
+  private checkAnyTyped(casts: readonly Ast.Node[]): void {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const isAny = (type: Ast.Node | undefined): type is Ast.Node => !!type && type.kind === k.AnyKeyword;
+    const shown = (type: Sync.Type) => this.checker.typeToString(type);
+    for (const cast of casts) {
+      const type = (cast as Ast.AsExpression).type;
+      if (!isAny(type)) continue;
+      let parent = cast.parent;
+      while (parent && parent.kind === k.ParenthesizedExpression) parent = parent.parent;
+      if (parent && (parent.kind === k.AsExpression || parent.kind === k.TypeAssertionExpression || parent.kind === k.SatisfiesExpression)) continue;
+      const operand = (cast as Ast.AsExpression).expression;
+      if (!this.carriedAt(operand).length) continue;
+      this.report('error', codes.typedAny, cast,
+        `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to any here, so the fields read from it cannot be ` +
+          `followed back to the query and are not fetched. Remove the cast; to name its type, use ${shown(this.typeAt(operand))}.`,
+        { fix: { description: 'Remove the cast', edits: [{ file: this.file, start: operand.end, end: cast.end, text: '' }] } });
+    }
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.VariableDeclaration) {
+        const declaration = node as Ast.VariableDeclaration;
+        const initializer = declaration.initializer;
+        if (isAny(declaration.type) && initializer && this.carriedAt(initializer).length) {
+          const type = shown(this.typeAt(initializer));
+          this.report('error', codes.typedAny, declaration.type,
+            `"${this.text(declaration.name)}" holds schema data (${type}) typed any here, so the fields read from it cannot be followed ` +
+              `back to the query and are not fetched. Remove the annotation, or type it as ${type}.`,
+            { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type.end, text: '' }] } });
+        }
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    // A callback's parameter typed any where it is called with schema data: `todos.map((todo: any) => ...)`.
+    for (const fn of this.functions) {
+      if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) continue;
+      const annotated = fn.parameters.filter((parameter) => isAny(parameter.type));
+      if (!annotated.length) continue;
+      const contextual = this.checker.getContextualType(fn as Ast.Expression);
+      const signature = contextual && !(contextual.flags & TypeFlags.Any) ? this.callSignaturesOf(contextual)[0] : undefined;
+      if (!signature) continue;
+      for (const parameter of annotated) {
+        const index = fn.parameters.indexOf(parameter);
+        if (parameter.dotDotDotToken) continue;
+        const expected = this.checker.getParameterType(signature, index);
+        if (!this.facts.carried(expected).length) continue;
+        this.report('error', codes.typedAny, parameter.type!,
+          `"${this.text(parameter.name)}" gets schema data (${shown(expected)}) and is typed any here, so the fields read from it cannot be ` +
+            `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}.`,
+          { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
+      }
+    }
+  }
+
+  /**
+   * A parameter of a function of the project, with a body, typed `any` where schema data
+   * is passed to it (NOGQL1160): reported at the annotation in this module, else at what is passed.
+   */
+  private anyParameter(context: SinkContext, index: number, expression: Ast.Node): boolean {
+    const k = this.kind;
+    if (!this.isCallLike(context.node)) return false;
+    let declaration = context.fn;
+    let here = !!declaration && this.functions.includes(declaration);
+    if (!declaration) {
+      const signature = this.signatureOf(context.node);
+      if (this.checker.isUnknownSignature(signature) || !signature.declaration || isExternalPath(signature.declaration.path)) return false;
+      if (signature.declaration.path === this.host.generatedPath) return false;
+      declaration = signature.declaration.resolve() as FnNode | undefined;
+      here = signature.declaration.path === this.file;
+    }
+    if (!declaration || !declaration.body || !declaration.parameters) return false;
+    const parameter = declaration.parameters[index];
+    if (!parameter || parameter.dotDotDotToken || !parameter.type || parameter.type.kind !== k.AnyKeyword) return false;
+    const carried = this.carriedAt(expression);
+    if (!carried.length) return false;
+    const type = this.checker.typeToString(this.typeAt(expression));
+    const callee = this.shortText(context.node.kind === k.CallExpression ? (context.node as Ast.CallExpression).expression : context.node);
+    const name = this.text(parameter.name);
+    const message = `"${this.shortText(expression)}" is schema data (${type}) passed to "${name}" of ${callee}, which is typed any, so the fields ` +
+      `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
+    if (here) this.report('error', codes.typedAny, parameter.type, message);
+    else this.report('error', codes.typedAny, expression, message);
+    return true;
+  }
+
   /** Casts out of an erased type into a structural one: nothing reads them as schema data, so report them here. */
   private checkErasures(casts: readonly Ast.Node[]): void {
     for (const cast of casts) {
@@ -12991,6 +13083,7 @@ export class ModuleAnalysis {
     for (const store of stores) this.storeInProperty(store);
     this.sinkFlows(flows);
     this.checkErasures(casts);
+    this.checkAnyTyped(casts);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);
