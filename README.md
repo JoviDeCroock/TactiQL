@@ -1601,7 +1601,11 @@ export async function firstAdded(client: Client): Promise<string> {
 
 - In a route loader, start the preload and return: `void api.preload(todo, params.id)`.
   Awaiting it holds the navigation until the data is in; without, the page renders at
-  once and suspends on the request in flight.
+  once and suspends on the request in flight. The preload is used when the render passes
+  an equal argument (key order and `undefined` members do not count); in development, a
+  render of the same definition with another argument within 5 seconds of a preload
+  nothing used warns that it sends a second request: compute the argument once, from the
+  route, for both.
 - Data handed to a place that takes anything (`JSON.stringify`, `Response.json`,
   `postMessage`, `console.log`) is read there at runtime, where the compiler cannot see
   it: only the fields code reads are fetched. When nothing reads a field of it, that is a
