@@ -1148,6 +1148,74 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
   });
 
+  // Pages that overlap (the list moved between their requests) show each object once,
+  // judged on the server's pages: an insert does not make the overlap look like a page
+  // asked for with one more item than it shows.
+  describe('an insert into pages that overlap', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
+    const listQuery: OperationArtifact = {
+      ...query('OverlapListQuery', 'query OverlapListQuery($offset: Int!) { todoList(offset: $offset, limit: 2) { __typename id done } }'),
+      keys: { Todo: ['id'] },
+    };
+    const addTodo: OperationArtifact = {
+      ...mutation('OverlapAddMutation', 'mutation OverlapAddMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    let list: Pages<Todo[]> | undefined;
+    function List() {
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset }, offset],
+        (data) => (data as { todoList: Todo[] }).todoList,
+        (_page, offset) => (offset === 0 ? 2 : null),
+      );
+      list = feed;
+      return h('p', null, feed.pages.flat().map((todo) => todo.id).join(','));
+    }
+
+    for (const [cacheName, exchange] of caches) {
+      for (const at of ['start', 'end'] as const) {
+        it(`${cacheName}: an insert at the ${at} shows with each server object once while the overlap is asked for again`, async () => {
+          const answer = gate();
+          const refreshing = gate();
+          let requests = 0;
+          // A row moved between the two pages: [t1, t2] then [t2, t3]. Neither asks for one more than it shows.
+          const fetch = async (_url: unknown, init?: { body?: unknown }) => {
+            const { operationName, variables } = JSON.parse(String(init?.body)) as { operationName: string; variables: { offset: number } };
+            if (operationName === addTodo.name) {
+              await answer.promise;
+              return Response.json({ errors: [{ message: 'Rejected' }] });
+            }
+            if (++requests > 2) await refreshing.promise;
+            const ids = variables.offset === 0 ? ['t1', 't2'] : ['t2', 't3'];
+            return Response.json({ data: { todoList: ids.map((id) => ({ __typename: 'Todo', id, done: false })) } });
+          };
+          const client = new Client({ url: 'http://localhost/graphql', exchanges: [exchange(), fetchExchange], fetch, preferGetMethod: false });
+          const id = temporaryId();
+          let added: Promise<unknown> | undefined;
+          try {
+            view.render(strict(app(client, [h(List, { key: 'list' }), h(Mutator, { key: 'mutator' })])));
+            await until(() => expect(text()).toBe('t1,t2'));
+            void list!.loadMore();
+            await until(() => expect(text()).toBe('t1,t2,t3'));
+            added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+              insert: { into: { feed: list, type: 'Todo' }, value: { __typename: 'Todo', id, done: false }, ...(at === 'end' ? { at } : {}) },
+            }).catch((error: unknown) => error);
+            const during = at === 'start' ? `${id},t1,t2,t3` : `t1,t2,t3,${id}`;
+            await until(() => expect(text()).toBe(during));
+            await sleep(20);
+            expect(text()).toBe(during);
+          } finally {
+            answer.release();
+            refreshing.release();
+            await added;
+          }
+        });
+      }
+    }
+  });
+
   // The list an insert or a remove goes to is the one picked when the mutation is called:
   // the caller's feed changing its arguments meanwhile leaves it in the other readers of that list.
   describe('the list a mutation was called for', () => {

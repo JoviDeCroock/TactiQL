@@ -540,18 +540,22 @@ export function createPages(host: PagesHost) {
     const values = sources.map((source) => source.raw);
     if (!keys) return values;
     const seen = new Set<string>();
-    sources.forEach(({ page, data, raw }, index) => {
+    sources.forEach(({ page, good, data, raw }, index) => {
       const path = locate(data, raw);
       const items = path && listAt(data, path);
       if (!items) return;
       const drop: number[] = [];
-      // The items the next page was asked for again (one more than shown) stay where both have them.
-      const ahead = items.length - lookahead(page.param, sources[index + 1]?.page.param, items.length);
+      // The items the next page was asked for again (one more than shown) stay where both
+      // have them. Which those are is the server's list's to say: an item an overlay
+      // inserted or removed does not change how many the page was asked for.
+      const server = listAt(good.data, path) ?? items;
+      const count = lookahead(page.param, sources[index + 1]?.page.param, server.length);
+      const ahead = new Set(server.slice(server.length - count).map((item) => itemKey(keys, item)));
       items.forEach((item, at) => {
         const key = itemKey(keys, item);
         if (key === undefined) return;
         if (seen.has(key)) drop.push(at);
-        else if (at < ahead) seen.add(key);
+        else if (!count || !ahead.has(key)) seen.add(key);
       });
       // Page one handed over by the parent is its parent's data: nothing before it.
       if (drop.length && !page.given) values[index] = distinctValue(feed, page, callbacks, data, path!, drop);

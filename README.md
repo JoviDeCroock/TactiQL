@@ -1667,8 +1667,9 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   lists, so the feed asks for its loaded pages again, once, showing each object once
   meanwhile with `isStale(feed)` true; when they still overlap, that list stays. An offset
   feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
-  one in both pages by design: no overlap, both keep it. Objects of types without key
-  fields show as the server sent them.
+  one in both pages by design: no overlap, both keep it. Which those are is read from the
+  server's pages, so an optimistic `insert` or `remove` changes neither. Objects of types
+  without key fields show as the server sent them.
 - No page is shown from a request sent before the request of a page ahead of it: such a
   page may predate an insertion or removal that moved items across its boundary, so it is
   requested again first. Pages refreshed together (by the cache, after a mutation) are
