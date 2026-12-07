@@ -561,6 +561,11 @@ export interface ListOptionsHost extends OptimisticHost {
   notRead(node: Ast.Node): void;
   /** Schema data whose key fields the runtime reads: they are selected wherever it comes from. */
   readsKeys(node: Ast.Node): void;
+  /**
+   * The read is a read like any other (its arguments are hoisted as the query's are):
+   * `emit` gets the response key it was given once the module is resolved, or undefined.
+   */
+  keyOfRead(access: Ast.Node, emit: (key: string | undefined) => void): void;
 }
 
 /** Option names whose value the compiler reads in the call: hidden ones (a spread, a variable) are errors. */
@@ -747,41 +752,51 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     }
     // The arguments as the read prints them, so the response key is the one the queries use.
     const args: Argument[] = [];
+    let constant = true;
     const literal = call?.arguments[0] && host.skipOuter(call.arguments[0]);
     if (literal && !(literal.kind === k.Identifier && (literal as Ast.Identifier).text === 'undefined')) {
-      if (literal.kind !== k.ObjectLiteralExpression) {
-        host.report(codes.insertArguments, literal, `Write the arguments of "${name}" in insert.into as an object literal of literals or constants.`);
-        return;
-      }
-      for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
-        const argName = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
-          ? host.nameOfProperty((property as Ast.PropertyAssignment).name) : undefined;
-        const argValue = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
-        const argument = argName === undefined ? undefined : definition.args.find((arg) => arg.name === argName);
-        if (argName !== undefined && !argument) continue; // the type checker reports unknown arguments
-        const constant = argument && argValue ? host.constantArgument(argValue, argument.type) : undefined;
-        if (!argument || !argValue || !constant) {
-          host.report(codes.insertArguments, property,
-            `The arguments of "${name}" in insert.into have to be literals or constants (${name}({ first: 20 })): the compiler finds ` +
-            `the list by the response key its arguments give, and "${host.text(property)}" is only known when the code runs.`);
-          return;
+      if (literal.kind !== k.ObjectLiteralExpression) constant = false;
+      else {
+        for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+          const argName = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+            ? host.nameOfProperty((property as Ast.PropertyAssignment).name) : undefined;
+          const argValue = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+            : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+          const argument = argName === undefined ? undefined : definition.args.find((arg) => arg.name === argName);
+          if (argName !== undefined && !argument) continue; // the type checker reports unknown arguments
+          const value = argument && argValue ? host.constantArgument(argValue, argument.type) : undefined;
+          if (!value) constant = false;
+          else args.push({ name: argName!, value });
         }
-        args.push({ name: argName!, value: constant });
       }
     }
-    const sortKey = (arg: Argument) => `(${arg.name}: ${printValue(arg.value)})`;
-    args.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
-    const key = host.responseKey(name, args);
-    host.notRead(access);
+    const emit = (key: string) => {
+      const tail = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''} }`;
+      if (root) {
+        host.edit(host.start(target), target.end, `{ parent: null${tail}`);
+      } else {
+        host.edit(host.start(target), host.start(target), '{ parent: ');
+        host.edit(receiver.end, target.end, tail);
+      }
+    };
     host.notRead(target);
-    const tail = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''} }`;
-    if (root) {
-      host.edit(host.start(target), target.end, `{ parent: null${tail}`);
+    if (!root) host.readsKeys(receiver);
+    if (constant) {
+      const sortKey = (arg: Argument) => `(${arg.name}: ${printValue(arg.value)})`;
+      args.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
+      host.notRead(access);
+      emit(host.responseKey(name, args));
     } else {
-      host.readsKeys(receiver);
-      host.edit(host.start(target), host.start(target), '{ parent: ');
-      host.edit(receiver.end, target.end, tail);
+      // Arguments known when the code runs (`{ limit }`, a prop): read like the query reads
+      // them, with the same variables, so the response key is the one its list has.
+      host.keyOfRead(access, (key) => {
+        if (key !== undefined) emit(key);
+        else {
+          host.report(codes.insertArguments, call!.arguments[0] ?? into,
+            `The arguments of "${name}" in insert.into could not be read like a query reads them: write them as in the read that ` +
+            `shows the list (${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`);
+        }
+      });
     }
   }
 

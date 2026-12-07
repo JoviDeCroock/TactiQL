@@ -38,6 +38,15 @@ export function Insert() {
   return [viewer?.name, add, own, paged];
 }
 
+// A list read with arguments known when the code runs: the same read, so the same response key.
+export function InsertShown({ limit }: { limit: number }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const todos = query.todos({ limit });
+  const add = (text: string) => mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false } } });
+  return [todos.length, add];
+}
+
 // Events patch what is on screen too: the keyed objects in them select what other queries read.
 export function Events() {
   const subscription = startSubscription();

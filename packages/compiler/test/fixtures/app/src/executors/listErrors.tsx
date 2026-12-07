@@ -17,7 +17,6 @@ export function ListErrors(props: { id: string; size: number; options: { insert?
     mutation.addTodo({ text: 'a' }, { insert }),
     mutation.addTodo({ text: 'a' }, props.options),
     mutation.addTodo({ text: 'a' }, { ...props.options }),
-    mutation.addTodo({ text: 'a' }, { insert: { into: query.todos({ limit: props.size }), value: { id: temporaryId(), text: 'a' } } }),
     mutation.addTodo({ text: 'a' }, { insert: { into: query.todos({ limit: 10 }), value: { text: 'a' } } }),
     mutation.addTodo({ text: 'a' }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), isDone: true } } }),
     mutation.addTodo({ text: 'a' }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), comments: [] } } }),

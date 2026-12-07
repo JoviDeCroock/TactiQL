@@ -1652,7 +1652,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Project', id, ...fields }` or an array of those |
 | NOGQL1126 | `remove` does not name an object | Pass the object from the query, or `{ __typename: 'Todo', id }` |
 | NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`list.todos`, `query.todos()`) or the feed, not an array made in code |
-| NOGQL1128 | The arguments of `insert.into` are not known at compile time | Write them as literals or constants |
+| NOGQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it |
 | NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |

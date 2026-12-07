@@ -1085,15 +1085,16 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1128: {
-    title: 'The arguments of insert.into are not known at compile time',
+    title: 'The arguments of insert.into do not trace to a query',
     explanation:
-      'A list field with arguments has a list per set of arguments, and the runtime finds the list to insert into by them. ' +
-      'The compiler resolves them when it compiles the call, so they are literals or constants, written in the call.',
+      'A list field with arguments has a list per set of arguments, and the runtime finds the list to insert into by its response key. ' +
+      'Literals and constants give that key at compile time; other arguments are read like the query that shows the list reads them, ' +
+      'with the same variables, so the read in insert.into has to be one the compiler traces to that query.',
     recipes: [
       {
-        title: 'Write the arguments as literals',
-        before: "{ insert: { into: project.issues({ first: pageSize }), value } }",
-        after: "{ insert: { into: project.issues({ first: 20 }), value } }",
+        title: 'Name the list the way the component reads it',
+        before: "{ insert: { into: project.issues(options), value } }",
+        after: "{ insert: { into: project.issues({ first: pageSize }), value } }",
       },
     ],
   },

@@ -184,7 +184,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "into: { parent: null, key: "todos_de8f7383", type: "Todo" }",
         "into: { parent: viewer, key: "todos", type: "Todo" }",
         "into: { feed: feed, type: "Todo", edge: "TodoEdge" }",
+        "into: { parent: null, key: "todos_10fafee0", type: "Todo" }",
       ]
+    `);
+    // A list read with runtime arguments is read like the list on screen: one field, one response key.
+    expect(operation('executors/lists.tsx', 'lists_InsertShownQuery').document).toMatchInlineSnapshot(`
+      "query lists_InsertShownQuery($limit: Int) {
+        todos_10fafee0: todos(limit: $limit) {
+          __typename
+          id
+        }
+      }
+      "
     `);
     // The list named in `into` is not a read: nothing is selected for it.
     expect(operation('executors/lists.tsx', 'lists_InsertQuery').document).toMatchInlineSnapshot(`
@@ -213,11 +224,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
           "17:39 NOGQL1127: Write the insert option of addTodo() as an object literal in the call, { into: todo.comments({ first: 20 }), value: { ... } }, not "insert": the compiler resolves the list it names when it compiles the call.",
           "18:37 NOGQL1127: Write the options of addTodo() as an object literal in the call, like { insert: { into: todo.comments({ first: 20 }), value } }, not "props.options": the compiler resolves the list insert.into names when it compiles the call.",
           "19:39 NOGQL1127: "props.options" may hold an insert option, which the compiler cannot see when the options of addTodo() are spread: write insert: { into, value } in the call, and spread only options without one.",
-          "20:69 NOGQL1128: The arguments of "todos" in insert.into have to be literals or constants (todos({ first: 20 })): the compiler finds the list by the response key its arguments give, and "limit: props.size" is only known when the code runs.",
-          "21:90 NOGQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
-          "22:111 NOGQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
-          "23:111 NOGQL1129: "comments" takes arguments, and the queries read it by theirs: the value addTodo() inserts cannot give it. Leave it out; lists whose items read it show the object once they are refetched.",
-          "24:91 NOGQL1129: The value addTodo() inserts is a SearchResult, which can be Todo or User: write which one it is, { __typename: 'Todo', ... }.",
+          "20:90 NOGQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
+          "21:111 NOGQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
+          "22:111 NOGQL1129: "comments" takes arguments, and the queries read it by theirs: the value addTodo() inserts cannot give it. Leave it out; lists whose items read it show the object once they are refetched.",
+          "23:91 NOGQL1129: The value addTodo() inserts is a SearchResult, which can be Todo or User: write which one it is, { __typename: 'Todo', ... }.",
         ]
       `);
   });

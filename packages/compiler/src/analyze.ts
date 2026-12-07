@@ -962,6 +962,8 @@ export class ModuleAnalysis {
   private notReads = new Set<string>();
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
   private keyReads: Ast.Node[] = [];
+  /** Lists `insert.into` names with arguments known at runtime: read as usual, and named by the response key that gives. */
+  private keyedReads: { access: Ast.Node; emit: (key: string | undefined) => void }[] = [];
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
   private fragmentFns = new Map<FragmentIR, FnNode>();
   private guards = new Map<FragmentIR, Map<string, Guard>>();
@@ -2823,6 +2825,7 @@ export class ModuleAnalysis {
       edit: (start, end, text) => void this.edits.push({ start, end, text }),
       notRead: (access) => void this.notReads.add(keyOf(access)),
       readsKeys: (node) => void this.keyReads.push(node),
+      keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
     };
   }
 
@@ -11375,6 +11378,13 @@ export class ModuleAnalysis {
     this.checkSerialized();
     for (const operation of this.operations) this.finalize(operation);
     for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
+    // A list `insert.into` names by a read: the response key replaces the read (see `listOptions`).
+    for (const { access, emit } of this.keyedReads) {
+      const id = keyOf(access);
+      const alias = this.aliasEdits.get(id);
+      for (const part of [id, `${id}:call`, `${id}:close`]) this.aliasEdits.delete(part);
+      emit(alias && /^[A-Za-z_]\w*$/.test(alias.text) ? alias.text : undefined);
+    }
     this.edits.push(...this.aliasEdits.values());
     this.groupUntraced();
     return this;
