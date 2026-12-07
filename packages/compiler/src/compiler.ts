@@ -1501,6 +1501,8 @@ export class Compiler implements AnalysisHost {
       const subjectOf = finding.unit ? 'its module' : 'it';
       const root = finding.root === 'entry'
         ? `${subjectOf} is one of the files serverComponents.entries names, which the framework runs on the server`
+        : finding.root === 'server action'
+          ? `${subjectOf} is a server action ('use server'), which runs on the server when it is invoked`
         : finding.root && finding.root !== 'unimported'
           ? `${subjectOf} is a Next.js route file (${finding.root}), which runs on the server`
           : `nothing in the project imports ${finding.unit ? 'its module' : 'it'}, so it is a route of its own (a page or a layout)`;

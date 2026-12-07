@@ -2169,7 +2169,9 @@ fragment Author_todo on Todo { author { id name } id }
   `<Hydrate url="/graphql">` gives the browser another address than the server's.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
-  `export { default } from './Impl'`, `export * from`, through barrels), or one a server
+  `export { default } from './Impl'`, `export * from`, through barrels), a server action
+  (the exports of a `'use server'` module, or a function whose body starts with `'use
+  server'`, whoever imports it: a client component's button, usually), or one a server
   component calls or renders (through the project's functions and components), with no
   `'use client'` module on the way; the error names where it is called or rendered. A
   module may export both a helper the server calls and a component only client components

@@ -200,6 +200,12 @@ add('c54', "an action passed as a prop to a client component", 'error', ['app/c5
   'app/c54/Form.tsx': `'use client';\nexport function Form({ action }: { action: () => Promise<void> }) { return <form action={action}><button>save</button></form>; }\n`,
   'app/c54/page.tsx': `import { save } from './actions';\nimport { Form } from './Form';\nexport default function Page() { return <Form action={save} />; }\n`,
 }, 'when the form is submitted');
+add('c77', "an inline 'use server' function in a module only a client component imports", 'error', ['app/c77/useTitles.ts:4'], {
+  'app/c77/useTitles.ts': useTitles('app/c77/useTitles.ts', 'useTitles77'),
+  'app/c77/save.ts': `import { useTitles77 } from './useTitles';\nexport async function save77() {\n  'use server';\n  return useTitles77();\n}\n`,
+  'app/c77/Button.tsx': `'use client';\nimport { save77 } from './save';\nexport function Button() { return <button onClick={() => save77()}>save</button>; }\n`,
+  'app/c77/page.tsx': `import { Button } from './Button';\nexport default function Page() { return <Button />; }\n`,
+});
 
 // --- lazy loading (item 4) ---------------------------------------------------------------------
 add('c05', 'await import() in an async page', 'error', ['app/c05/Hook.tsx:4'], {

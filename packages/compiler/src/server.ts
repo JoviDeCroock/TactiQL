@@ -34,9 +34,10 @@ const TEST_FILE = /(^|\/)(__tests__|__mocks__)\/|\.(test|spec|stories)\.[cm]?[jt
 
 /**
  * Why the framework runs a root on the server: a Next.js route file of a kind, a file the
- * config's `entries` name, or (outside Next.js) a module nothing in the project imports.
+ * config's `entries` name, (outside Next.js) a module nothing in the project imports, or a
+ * `'use server'` module (or function): server actions, whoever imports them.
  */
-export type RootKind = RouteKind | 'entry' | 'unimported';
+export type RootKind = RouteKind | 'entry' | 'unimported' | 'server action';
 
 /** Where the server reaches code: an import of its module, or a call or a render of its function. */
 export interface ServerReach {
@@ -79,8 +80,8 @@ export class ServerGraph {
   private server: Map<string, { file: string; node: Ast.Node } | null> | undefined;
   /** The roots of the server modules, with what makes each one a root. */
   private roots: Map<string, RootKind> | undefined;
-  /** The top-level declarations the server runs, each with what reached it first (none: a route exports it). */
-  private run: Map<string, ServerReach | null> | undefined;
+  /** The functions and top-level declarations the server runs, each with what reached it first, or the kind of root that runs it. */
+  private run: Map<string, ServerReach | RootKind> | undefined;
 
   constructor(host: ServerHost) {
     this.host = host;
@@ -178,7 +179,11 @@ export class ServerGraph {
         if (config.serverEntries.some((glob) => matchesGlob(path, glob))) roots.set(file, roots.get(file) ?? 'entry');
       }
     }
-    for (const [file, info] of modules) if (info.directive === 'use client') roots.delete(file);
+    for (const [file, info] of modules) {
+      // A server action runs on the server whoever imports it: a client component's button, usually.
+      if (info.directive === 'use server' && !roots.has(file)) roots.set(file, 'server action');
+      if (info.directive === 'use client') roots.delete(file);
+    }
     this.roots = roots;
     return roots;
   }
@@ -224,33 +229,35 @@ export class ServerGraph {
    * from an object at run time, handed to another function) is not followed: the compiler
    * cannot tell where it runs, and React's own error is the backstop there.
    */
-  private serverRun(): Map<string, ServerReach | null> {
+  private serverRun(): Map<string, ServerReach | RootKind> {
     if (this.run) return this.run;
     const k = this.kind;
     const modules = this.serverModules();
-    const run = new Map<string, ServerReach | null>();
+    const project = this.build();
+    const roots = this.rootsOf();
+    const run = new Map<string, ServerReach | RootKind>();
     let next: Unit[] = [];
-    const reach = (unit: Unit, how: ServerReach | null) => {
+    const reach = (unit: Unit, how: ServerReach | RootKind) => {
       const key = this.keyOf(unit);
       if (run.has(key)) return;
       run.set(key, how);
       next.push(unit);
     };
     // References waiting to be resolved, with how they reach what they name ('exported': a root's export, run by the framework).
-    let references: { node: Ast.Node; file: string; how: 'called' | 'rendered' | 'exported' }[] = [];
+    let references: { node: Ast.Node; file: string; how: 'called' | 'rendered' | 'exported'; root?: RootKind }[] = [];
     /**
      * What a root exports runs: its exported declarations, what `export default memo(Page)`
      * renders, and what it re-exports (`export { default } from './Impl'`, `export { GET as
      * POST }`, `export * from './handlers'`, which leaves out `default`), through barrels.
      */
     const exported = new Set<string>();
-    const seed = (file: string, withDefault: boolean) => {
+    const seed = (file: string, withDefault: boolean, root: RootKind) => {
       const key = `${file}:${withDefault}`;
       const sourceFile = this.host.sourceFileOf(file);
       if (exported.has(key) || !sourceFile) return;
       exported.add(key);
       for (const statement of sourceFile.statements) {
-        if (this.isExported(statement) && (withDefault || !this.isDefault(statement))) for (const unit of this.unitsOf(statement)) reach(unit, null);
+        if (this.isExported(statement) && (withDefault || !this.isDefault(statement))) for (const unit of this.unitsOf(statement)) reach(unit, root);
         if (statement.kind === k.ExportAssignment && withDefault) {
           // `export default Page`, `export default memo(Page)`: what the framework renders.
           const expression = (statement as Ast.ExportAssignment).expression;
@@ -263,18 +270,46 @@ export class ServerGraph {
           // The checker follows each name to its declaration, here or in the module it comes from.
           for (const element of (clause as Ast.NamedExports).elements) {
             if (element.isTypeOnly || (!withDefault && element.name.kind === k.Identifier && (element.name as Ast.Identifier).text === 'default')) continue;
-            references.push({ node: element.name, file, how: 'exported' });
+            references.push({ node: element.name, file, how: 'exported', root });
           }
         }
       }
-      for (const target of this.build().get(file)?.stars ?? []) seed(target, false);
+      for (const target of project.get(file)?.stars ?? []) seed(target, false, root);
     };
-    for (const [file, reached] of modules) {
+    for (const file of modules.keys()) {
       const sourceFile = this.host.sourceFileOf(file);
       if (!sourceFile) continue;
-      if (reached === null || this.directiveOf(sourceFile) === 'use server') seed(file, true);
+      const root = roots.get(file);
+      if (root) seed(file, true, root);
       // Top-level code runs when the server loads the module (function bodies only when called).
       for (const statement of sourceFile.statements) this.collect(statement, file, references, false);
+    }
+    // A function marked 'use server' is a server action wherever it is written (a server
+    // component's form action, a module client components import): its body runs on the server,
+    // and so do the modules it imports (with no 'use client' module on the way).
+    const reachable = new Set(modules.keys());
+    for (const [file, info] of project) {
+      const sourceFile = this.host.sourceFileOf(file);
+      if (info.directive === 'use client' || !sourceFile || !sourceFile.text.includes('use server')) continue;
+      let found = false;
+      const visit = (node: Ast.Node) => {
+        if (this.isFunction(node) && this.isServerFunction(node)) {
+          reach(node, 'server action');
+          found = true;
+        }
+        node.forEachChild(visit);
+      };
+      sourceFile.forEachChild(visit);
+      if (!found || reachable.has(file)) continue;
+      const queue = [file];
+      reachable.add(file);
+      while (queue.length) {
+        for (const target of project.get(queue.pop()!)!.imports) {
+          if (reachable.has(target.file) || project.get(target.file)!.directive === 'use client') continue;
+          reachable.add(target.file);
+          queue.push(target.file);
+        }
+      }
     }
     const { SymbolFlags } = this.host.backend.sync;
     while (next.length || references.length) {
@@ -287,14 +322,16 @@ export class ServerGraph {
       batch.forEach((reference, index) => {
         let symbol = symbols[index];
         if (symbol && symbol.flags & SymbolFlags.Alias) symbol = this.host.facts.aliased(symbol);
-        // A declaration in a server module (`path` is folded to lower case on some systems: compare file names).
+        // A declaration in a module the server reaches with no 'use client' module on the way:
+        // past one, the server only has a reference to what the browser runs (`path` is folded
+        // to lower case on some systems: compare file names).
         const resolved = symbol?.declarations?.[0]?.resolve();
-        if (!resolved || !modules.has(resolved.getSourceFile().fileName)) return;
+        if (!resolved || !reachable.has(resolved.getSourceFile().fileName)) return;
         // Only a declaration at the top of its module: a local (`const View = views[kind]`) is a value.
         const node = resolved && this.unitsOf(this.topOf(resolved)).find((unit) => unit.pos === resolved.pos && unit.end === resolved.end);
         if (!node) return;
         const at = reference.node;
-        reach(node, reference.how === 'exported' ? null : { how: reference.how, file: reference.file, start: at.getStart(), end: at.end, node: at });
+        reach(node, reference.how === 'exported' ? reference.root! : { how: reference.how, file: reference.file, start: at.getStart(), end: at.end, node: at });
       });
     }
     this.run = run;
@@ -302,7 +339,7 @@ export class ServerGraph {
   }
 
   /** Calls and JSX renders of named things in a node; inside functions too when `deep`. */
-  private collect(root: Ast.Node, file: string, out: { node: Ast.Node; file: string; how: 'called' | 'rendered' }[], deep: boolean) {
+  private collect(root: Ast.Node, file: string, out: { node: Ast.Node; file: string; how: 'called' | 'rendered' | 'exported' }[], deep: boolean) {
     const k = this.kind;
     const nameOf = (callee: Ast.Node) =>
       callee.kind === k.Identifier ? callee : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name : undefined;
@@ -330,7 +367,47 @@ export class ServerGraph {
 
   /** A unit's identity: nodes handed back for a declaration may be other objects than the module's own. */
   private keyOf(unit: Unit): string {
-    return `${unit.getSourceFile().fileName}:${unit.pos}`;
+    return `${unit.getSourceFile().fileName}:${unit.pos}:${unit.kind}`;
+  }
+
+  /** A function whose body starts with `'use server'`: an inline server action. */
+  private isServerFunction(node: Ast.Node): boolean {
+    const body = (node as { body?: Ast.Node }).body;
+    if (!body || body.kind !== this.kind.Block) return false;
+    for (const statement of (body as Ast.Block).statements) {
+      const expression = (statement as Ast.ExpressionStatement).expression;
+      if (statement.kind !== this.kind.ExpressionStatement || expression.kind !== this.kind.StringLiteral) return false;
+      if ((expression as Ast.StringLiteral).text === 'use server') return true;
+    }
+    return false;
+  }
+
+  /**
+   * What the server runs of the code around a node: the innermost function or top-level
+   * declaration it is in that the server runs, with what reached it. Undefined: none.
+   */
+  private runAround(node: Ast.Node): { unit: Ast.Node; how: ServerReach | RootKind } | undefined {
+    const run = this.serverRun();
+    for (let at = node.parent; at && at.kind !== this.kind.SourceFile; at = at.parent) {
+      if (!this.isFunction(at) && at.parent?.kind !== this.kind.SourceFile && at.kind !== this.kind.VariableDeclaration) continue;
+      const how = run.get(this.keyOf(at));
+      if (how !== undefined) return { unit: at, how };
+    }
+    return undefined;
+  }
+
+  /** What a function or declaration is called, for the messages. */
+  private unitName(unit: Ast.Node): string {
+    const k = this.kind;
+    if (unit.kind === k.ExportAssignment || this.isDefault(unit)) return 'the default export';
+    const own = this.nameOf(unit);
+    if (own) return own;
+    const parent = unit.parent;
+    if (parent && (parent.kind === k.VariableDeclaration || parent.kind === k.PropertyAssignment)) {
+      const name = (parent as { name?: Ast.Node }).name;
+      if (name && name.kind === k.Identifier) return (name as Ast.Identifier).text;
+    }
+    return 'a function';
   }
 
   /** The top-level statement a node is in. */
@@ -346,15 +423,6 @@ export class ServerGraph {
     if (statement.kind === k.FunctionDeclaration || statement.kind === k.ClassDeclaration || statement.kind === k.ExportAssignment) return [statement];
     if (statement.kind === k.VariableStatement) return [...(statement as Ast.VariableStatement).declarationList.declarations];
     return [];
-  }
-
-  /** The unit of a top-level statement that a node is in. */
-  private unitAt(node: Ast.Node): Unit | undefined {
-    const units = this.unitsOf(this.topOf(node));
-    if (units.length <= 1) return units[0];
-    let at: Ast.Node | undefined = node;
-    while (at && !units.includes(at)) at = at.parent;
-    return at;
   }
 
   private nameOf(unit: Unit): string | undefined {
@@ -418,8 +486,12 @@ export class ServerGraph {
 
   /** The hooks the server runs in a module, and a module-level `connect()` in it. */
   findings(sourceFile: Ast.SourceFile): ServerFinding[] {
+    // A hook at the top of a module runs when a server module loads it; one in a function when
+    // the server runs that function, which can be in a module only client modules import (an
+    // inline server action, a component the server reaches as a value).
     const reached = this.serverModules().get(sourceFile.fileName);
-    if (reached === undefined) return [];
+    const info = this.build().get(sourceFile.fileName);
+    if (!info || info.directive === 'use client') return [];
     const named = this.named(sourceFile);
     if (!named.length) return [];
     const symbols = this.host.checker.getSymbolAtLocation(named.map((candidate) => candidate.node));
@@ -432,19 +504,20 @@ export class ServerGraph {
       const start = candidate.call.getStart(sourceFile);
       if (HOOKS.has(symbol.name)) {
         if (!this.inFunction(candidate.call)) {
+          if (reached === undefined) return;
           // At the top of the module: it runs when the server loads it.
           const reach = reached && { how: 'imported' as const, file: reached.file, start: reached.node.getStart(), end: reached.node.end, node: reached.node };
           findings.push({ code: 'hook', start, end: candidate.call.end, name: symbol.name, reach: reach ?? undefined, root: reached ? undefined : this.rootsOf().get(sourceFile.fileName) });
           return;
         }
-        const unit = this.unitAt(candidate.call);
-        const how = unit && this.serverRun().get(this.keyOf(unit));
-        if (!unit || how === undefined) return;
+        const around = this.runAround(candidate.call);
+        if (!around) return;
+        const { how } = around;
         findings.push({
-          code: 'hook', start, end: candidate.call.end, name: symbol.name, unit: this.nameOf(unit) ?? 'the default export',
-          reach: how ?? undefined, root: how ? undefined : this.rootsOf().get(sourceFile.fileName),
+          code: 'hook', start, end: candidate.call.end, name: symbol.name, unit: this.unitName(around.unit),
+          reach: typeof how === 'string' ? undefined : how, root: typeof how === 'string' ? how : undefined,
         });
-      } else if (symbol.name === CONNECT && candidate.top) {
+      } else if (symbol.name === CONNECT && candidate.top && reached !== undefined) {
         findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name });
       }
     });
