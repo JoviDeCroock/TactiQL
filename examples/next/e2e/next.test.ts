@@ -415,7 +415,7 @@ export default function IslandPage() {
 }
 
 const UNCHECKED = 'src/app/unchecked';
-const UNCHECKED_WAYS = ['props', 'list', 'context'] as const;
+const UNCHECKED_WAYS = ['props', 'list', 'context', 'promise'] as const;
 function addUnchecked(): { remove(): void } {
   const dir = join(root, UNCHECKED);
   mkdirSync(dir, { recursive: true });
@@ -424,9 +424,14 @@ function addUnchecked(): { remove(): void } {
   writeFileSync(
     join(dir, 'Readers.tsx'),
     `'use client';
-import { createContext, useContext } from 'react';
+import { createContext, use, useContext } from 'react';
 import type { Todo } from '../../graphql';
 import { secret } from './secret.js';
+
+export function Promised({ todo }: { todo: Promise<Todo | null> }) {
+  const value = use(todo);
+  return <p>{value?.text}{value && secret(value)}</p>;
+}
 
 export function Props({ todo }: { todo: Todo }) {
   return <p>{todo.text}{secret(todo)}</p>;
@@ -450,20 +455,23 @@ export function Context({ todo }: { todo: Todo }) {
   );
   for (const way of UNCHECKED_WAYS) {
     mkdirSync(join(dir, way), { recursive: true });
-    const element = way === 'list' ? '<List todos={todos} />' : way === 'props' ? '<Props todo={todo} />' : '<Context todo={todo} />';
+    const element = { list: '<List todos={todos} />', props: '<Props todo={todo} />', context: '<Context todo={todo} />', promise: '<Suspense><Promised todo={promise} /></Suspense>' }[way];
     writeFileSync(
       join(dir, way, 'page.tsx'),
       `import { getApi } from '../../../api';
 import { allTodos, todoById } from '../../../queries';
-import { Context, List, Props } from '../Readers';
+import { Suspense } from 'react';
+import { Context, List, Promised, Props } from '../Readers';
 
 export const dynamic = 'force-dynamic';
 
 export default async function ${way[0]!.toUpperCase() + way.slice(1)}Page() {
   const api = getApi();
+  // Started, not awaited: a client component waits for it with use().
+  const promise = api.fetch(todoById, 't1');
   const [todo, todos] = await Promise.all([api.fetch(todoById, 't1'), api.fetch(allTodos)]);
   if (!todo) return null;
-  void Context; void List; void Props; void todos;
+  void Context; void List; void Promised; void Props; void Suspense; void promise; void todos;
   return ${element};
 }
 `,

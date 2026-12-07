@@ -129,6 +129,19 @@ describe('guardSnapshot', () => {
     expect(JSON.stringify(todo)).toBe('{"__typename":"Todo","id":"t1","text":"Hi","author":{"name":"Ada"}}');
     expect(guardSnapshot(null, 'Status_todo')).toBe(null);
   });
+
+  it('checks what a promise prop resolves to (read with use()), and hands back one promise for one promise', async () => {
+    const sent = Promise.resolve({ __typename: 'Todo', id: 't1', text: 'Hi' });
+    const promise = guardSnapshot(sent, 'Reader_todo');
+    // React's use() tracks a promise by its identity: every render must get the same one.
+    expect(guardSnapshot(sent, 'Reader_todo')).toBe(promise);
+    const todo = (await promise) as Record<string, any>;
+    expect(todo.text).toBe('Hi');
+    expect(() => todo.done).toThrow(/"done" was read from the data of Reader_todo \(props from a server component\)/);
+    // A promise of a list, or of null, comes through.
+    expect(await guardSnapshot(Promise.resolve(null), 'Reader_todo')).toBe(null);
+    expect(() => ((guardSnapshot([{ __typename: 'Todo', id: 't1' }], 'Reader_todo') as any)[0].done)).toThrow(/"done"/);
+  });
 });
 
 describe('the tab client (React)', () => {

@@ -1821,8 +1821,9 @@ fragment Author_todo on Todo { author { id name } id }
 
 - **Props from a server component are a snapshot.** The fields a client component reads
   of them (`Author` above) are in the server's operation, as a component's fragment is,
-  through `async` components, `await`ed promises (`params`, `Promise.all`), and server
-  components rendered inside `Suspense`. They do not change after the page is rendered:
+  through `async` components, `await`ed promises (`params`, `Promise.all`), server
+  components rendered inside `Suspense`, and a promise started and not awaited
+  (`api.fetch(definition, arg)` passed as a prop, read with `use()`, `await` or `.then()`). They do not change after the page is rendered:
   for data that should, run the definition in the client component.
 - **Live data is `startQuery(definition, arg)` in a client component** under `<Hydrate api={api}>`.
   `<Hydrate>` sends the results of the definitions the request's api fetched and
