@@ -6,11 +6,14 @@ import { boundaryRetried, createBindings } from './bindings.ts';
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
 export { connect, defineQuery } from './client.ts';
+export { temporaryId } from './index.ts';
 export { QueryError } from './errors.ts';
 export type {
   Api,
   Client,
+  EntityRef,
   FetchOptions,
+  Insert,
   MutationOptions,
   OperationArtifact,
   Pages,

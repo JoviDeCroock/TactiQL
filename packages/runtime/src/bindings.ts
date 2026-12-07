@@ -293,6 +293,8 @@ interface CallSite {
   /** The field and reducer of the latest render, used to fold the next event. */
   field: string;
   reducer: Reducer | undefined;
+  /** The object types whose queries refetch on each event (the latest render's option). */
+  refetch?: readonly string[] | undefined;
 }
 
 const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
@@ -549,6 +551,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const [site] = hooks.useState<CallSite>(() => ({ open: undefined, field, reducer }));
     site.field = field;
     site.reducer = reducer;
+    site.refetch = options?.refetch;
     const [state, setState] = hooks.useState<Received>(() => NOTHING_RECEIVED);
 
     hooks.useEffect(() => {
@@ -558,6 +561,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const subscription = client.executeSubscription(request, context).subscribe((result) => {
         // A stream that was closed can still deliver what was already on its way.
         if (site.open !== stream) return;
+        // Its objects patch what is on screen, as a mutation's result does.
+        if (!result.error && result.data != null) optimism.event(client, artifact, result.data, site.refetch);
         setState((current) => {
           if (site.open !== stream) return current;
           const base = current.stream === stream ? current : { stream, received: false };
@@ -654,6 +659,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useLayoutEffect(
       () =>
         optimism.watch(client, {
+          typenames: artifact.typenames,
           shown: () => (site.shown ? [[site.shown.key, site.shown.data] as const] : []),
           // A refetch of ours is on its way even when the binding did not render its stale result.
           loading: (key) => site.loading || !!running.get(client)?.has(key),
