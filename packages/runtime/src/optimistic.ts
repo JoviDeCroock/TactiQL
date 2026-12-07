@@ -1230,6 +1230,11 @@ export function outdated(client: Client, key: number, typenames: readonly string
   return !!store && stale(store, key, typenames);
 }
 
+/** How many patches the client's queries saw so far: a caller compares it before and after a request. */
+export function patches(client: Client): number {
+  return stores.get(client)?.tick ?? 0;
+}
+
 /** Whether a key's data is older than the latest patch of a type its query can contain. */
 function stale(store: Store, key: number, typenames: readonly string[] | undefined): boolean {
   const fresh = store.freshAt.get(key) ?? -1;

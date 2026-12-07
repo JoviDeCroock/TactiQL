@@ -731,11 +731,13 @@ export function connect(client: Client | ConnectOptions): Api {
     const sent = sentVariables(variables);
     const query = toDocument(artifact);
     const { key } = createRequest(query, variables);
+    const patchesBefore = optimism.patches(client);
     let result = carried(client, await firstResult(client.query(query, variables, context), signal));
     optimism.fetched(client, key, result);
-    // Requested before a mutation (or event) that changed one of its types settled: it may
-    // be older than that result, so the network is asked once more, as a view would.
-    if (!result.error && optimism.outdated(client, key, artifact.typenames)) {
+    // A mutation (or event) that changed one of its types settled while it was on its way:
+    // the answer may be older than that result, so the network is asked once more, as a view
+    // would. One that settled before the request went out is in its answer.
+    if (!result.error && optimism.patches(client) !== patchesBefore && optimism.outdated(client, key, artifact.typenames)) {
       result = carried(client, await firstResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), signal));
       optimism.fetched(client, key, result);
     }

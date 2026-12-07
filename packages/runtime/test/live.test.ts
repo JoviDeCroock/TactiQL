@@ -1228,6 +1228,17 @@ describe('a response requested before a mutation settled', () => {
     return { server, api, mutate };
   };
 
+  it.each(caches)('api.fetch after a mutation settled asks once: its request went out after it (%s)', async (_name, cache) => {
+    const { server, api } = setup(cache);
+    server.release();
+    expect(((await api.fetch(pending)) as Todo).done).toBe(false);
+    await api.mutation(toggle, 'toggleTodo', {}, { refetch: false });
+    expect(((await api.fetch(pending)) as Todo).done).toBe(true);
+    await api.mutation(toggle, 'toggleTodo', {}, { optimistic: { id: 't1', done: true }, refetch: false });
+    expect(((await api.fetch(pending)) as Todo).done).toBe(true);
+    expect(server.queries).toBe(3);
+  });
+
   it.each(caches)('a live query\'s first load never shows data older than the mutation\'s result (%s)', async (_name, cache) => {
     const { server, api, mutate } = setup(cache);
     const live = api.live(pending);
