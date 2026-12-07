@@ -130,7 +130,7 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
 `refetch: ['User']`: those). It selects what other queries read of them (`text`). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
-for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }`,
+for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
 `{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } }`
 (`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field its
 items select). Mistakes: `{ ...todo, status }`, options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding

@@ -59,6 +59,8 @@ function createServer() {
     held: [] as { operation: string; go: () => void }[],
     /** The next this many queries fail. */
     fail: 0,
+    /** Mutations fail, without running. */
+    failMutations: false,
     /** What `node(id:)` answers with: another issue makes the pages another issue's. */
     nodeOf: (id: string) => id,
     failNoteFor: undefined as string | undefined,
@@ -128,6 +130,7 @@ function createServer() {
     server.arrived(body.operationName);
     if (server.hold(body.operationName, variables)) await new Promise<void>((go) => server.held.push({ operation: body.operationName, go }));
     else await new Promise((resolve) => setTimeout(resolve, 3));
+    if (body.query.trimStart().startsWith('mutation') && server.failMutations) return Response.json({ errors: [{ message: 'The mutation failed' }] });
     if (!body.query.trimStart().startsWith('mutation') && server.fail > 0) {
       server.fail--;
       return Response.json({ errors: [{ message: 'The server is down' }] });
@@ -410,6 +413,65 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('[1c1,1c2,edited,1c4,1c5,1c6][1c1,1c2,edited,1c4]1c1,1c2,edited,1c4 +'));
       expect(rootRenders.filter((bodies) => bodies.includes('1c3'))).toEqual([]);
     });
+
+    // `remove: { from: feed, value }` hides the objects from that feed only, while the mutation
+    // runs: the other lists that show them (a query, another feed) keep them; a failure takes it back.
+    for (const target of ['nested', 'root'] as const) {
+      it(`remove from a ${target} feed hides the objects there only, pending, and a failure takes it back (${cacheName})`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        const list = query('AllComments', 'query AllComments($id: ID!) { allComments(id: $id) { __typename id body } }');
+        const rootPages = query('RootCommentsPages', `query RootCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`);
+        const next = (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
+        let rootFeed!: Pages<Connection>;
+        let mutate!: ReturnType<typeof startMutation>;
+        function Plain() {
+          const data = (startQuery(list, { id: '1' }) as unknown as { allComments: Comment[] });
+          return h('p', null, `[${data.allComments.map(({ body }) => body).join(',')}]`);
+        }
+        function Root() {
+          rootFeed = startPages(
+            rootPages, (after: string | null = null) => [{ after, id: '1' }, after],
+            (data: { rootComments: Connection }) => data.rootComments, next,
+          ) as Pages<Connection>;
+          return h('p', null, `[${rootFeed.pages.flatMap(({ edges }) => edges).map(({ node }) => node.body).join(',')}]`);
+        }
+        function Mutator() {
+          mutate = startMutation();
+          return null;
+        }
+        view.render(app(client, [h(Mutator, { key: 'mutator' }), h(Plain, { key: 'plain' }), h(Root, { key: 'root' }), h(Issue, { key: 'issue', id: '1' })]));
+        const all = '[1c1,1c2,1c3,1c4,1c5,1c6]';
+        await until(() => expect(view.text()).toBe(`${all}[1c1,1c2]1c1,1c2 +`));
+        await Promise.all([rootFeed.loadMore(), seen.feed!.loadMore()]);
+        await until(() => expect(view.text()).toBe(`${all}[1c1,1c2,1c3,1c4]1c1,1c2,1c3,1c4 +`));
+        // As the compiler writes `remove: { from: feed, value: [first, third] }`.
+        const from = { feed: target === 'nested' ? seen.feed : rootFeed, type: 'Comment', edge: 'CommentEdge' };
+        const value = [{ __typename: 'Comment', id: '1c1' }, { __typename: 'Comment', id: '1c3' }];
+        const removed = target === 'nested' ? `${all}[1c1,1c2,1c3,1c4]1c2,1c4 +` : `${all}[1c2,1c4]1c1,1c2,1c3,1c4 +`;
+        server.hold = (operation) => operation === 'DeleteMutation';
+        server.failMutations = true;
+        const failing = mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from, value } }).then(() => 'resolved', () => 'rejected');
+        await until(() => expect(view.text()).toBe(removed));
+        server.hold = () => false;
+        server.release();
+        expect(await failing).toBe('rejected');
+        await until(() => expect(view.text()).toBe(`${all}[1c1,1c2,1c3,1c4]1c1,1c2,1c3,1c4 +`));
+        await until(() => expect(overlayCount(client)).toBe(0));
+        // Again, and it succeeds: the feed asks for its pages again and shows it gone; the other lists show
+        // what they had (a scalar result names no type to refetch), until they are refreshed.
+        server.failMutations = false;
+        server.hold = (operation) => operation === 'DeleteMutation';
+        const succeeding = mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from, value: value.slice(0, 1) } });
+        const pending = target === 'nested' ? `${all}[1c1,1c2,1c3,1c4]1c2,1c3,1c4 +` : `${all}[1c2,1c3,1c4]1c1,1c2,1c3,1c4 +`;
+        await until(() => expect(view.text()).toBe(pending));
+        server.hold = () => false;
+        server.release();
+        await succeeding;
+        await until(() => expect(view.text()).toBe(target === 'nested' ? `${all}[1c1,1c2,1c3,1c4]1c2,1c3,1c4,1c5 +` : `${all}[1c2,1c3,1c4,1c5]1c1,1c2,1c3,1c4 +`));
+        await until(() => expect(overlayCount(client)).toBe(0));
+      });
+    }
 
     it(`a nested offset feed shows a row once when the server adds one between its pages (${cacheName})`, async () => {
       const server = createServer();

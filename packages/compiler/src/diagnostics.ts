@@ -1094,12 +1094,19 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1126: {
-    title: 'remove does not name an object',
+    title: 'remove does not name an object, or remove.from is not a feed',
     explanation:
       '`remove` hides objects from every list on screen until the mutation settles and the lists have their new data. It ' +
       'finds them by typename and key fields, so it takes schema data read from a query (an object with a `__typename` the ' +
-      'compiler knows), an object literal with a `__typename` string literal and the key fields, or an array of those.',
+      'compiler knows), an object literal with a `__typename` string literal and the key fields, or an array of those. ' +
+      '`remove: { from: feed, value }` hides them from one feed only: `from` is what `startPages()` returned, resolved at ' +
+      'compile time like `insert.into`.',
     recipes: [
+      {
+        title: 'Name the feed, or hide the object everywhere',
+        before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos, value: todo } })",
+        after: "mutation.deleteTodo({ id: todo.id }, { remove: { from: feed, value: todo } })",
+      },
       {
         title: 'Pass the object from the query',
         before: "mutation.deleteTodo({ id }, { remove: { id } })",

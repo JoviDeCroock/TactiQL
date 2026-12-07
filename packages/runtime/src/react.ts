@@ -18,6 +18,7 @@ export type {
   FetchOptions,
   PreloadOptions,
   Insert,
+  RemoveFrom,
   MutationOptions,
   OperationArtifact,
   Pages,

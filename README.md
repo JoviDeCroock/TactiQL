@@ -1208,6 +1208,12 @@ export function TodoLines({ limit }: { limit: number }) {
   of it change it. Once the insert's mutation returns, what they do to the inserted object
   they do to the object the server returned in its place, for as long as they apply: the
   row stays hidden, or patched, under its new id.
+- `remove: { from: feed, value }` (`value` an object or an array of them, as above) hides
+  them from that feed only, what `startPages()` returned, root or nested (page one in its
+  parent's object, where the parent's query shows it): another list that shows them (a
+  query, another feed) keeps them. Pending and taken back like `remove`; the feed is the
+  list it showed when the mutation was called, as for `insert: { into: feed }`. A `from`
+  that is not a feed is NOGQL1126.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
   (`at: 'start'`, the default) or end. `into` is the list where the code reads it: a
   field of the query root (`query.todos({ limit })`), of an object with key fields
@@ -1774,7 +1780,7 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   inside its list (not the parent's other errors). Page one with such errors throws to the
   `QueryBoundary`, like a feed's own first page, unless the feed has `partial: true`; then
   `errorsOf(feed)` lists them (the parent's query needs `partial: true` too, or it throws first).
-- Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds. Page one
+- Optimistic values, `remove`, `remove: { from: feed }` and `insert: { into: feed }` apply as in other feeds. Page one
   is the parent's: what is inserted at its start goes into the parent's list and shows until
   the parent's query has the server's data. A parent without key fields (a `refetchFrom`
   type) is found where the parent's query had it when the mutation was called: that
@@ -2652,7 +2658,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
 | NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Project', id, ...fields }` or an array of those |
-| NOGQL1126 | `remove` does not name an object | Pass the object from the query, or `{ __typename: 'Todo', id }` |
+| NOGQL1126 | `remove` does not name an object, or `remove.from` is not a feed | Pass the object from the query, or `{ __typename: 'Todo', id }`; `from` names what `startPages()` returned |
 | NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`list.todos`, `query.todos()`) or the feed, not an array made in code |
 | NOGQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
 | NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
