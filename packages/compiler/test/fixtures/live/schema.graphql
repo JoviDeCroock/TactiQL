@@ -1,0 +1,90 @@
+type Query {
+  todos(limit: Int, offset: Int, filter: TodoFilter, status: Status): [Todo!]!
+  todo(id: ID!): Todo
+  node(id: ID!): Node
+  search(text: String!): [SearchResult!]!
+  viewer: User
+  todoPages(first: Int!, after: String, status: Status): TodoConnection!
+}
+
+type TodoConnection {
+  edges: [TodoEdge!]!
+  pageInfo: PageInfo!
+}
+
+type TodoEdge {
+  cursor: String!
+  node: Todo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+interface Node {
+  id: ID!
+}
+
+"""A thing to do."""
+type Todo implements Node {
+  id: ID!
+  text: String!
+  done: Boolean!
+  author: User
+  comments(first: Int): [Comment!]!
+  tags: [String!]!
+  note(locale: String): String
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  avatar(size: Int!): String
+  todos: [Todo!]!
+}
+
+type Comment implements Node {
+  id: ID!
+  body: String!
+  author: User!
+}
+
+union SearchResult = Todo | User
+
+input TodoFilter {
+  done: Boolean
+  authorIds: [ID!]
+}
+
+enum Status {
+  OPEN
+  DONE
+}
+
+input TodoInput {
+  id: ID!
+  text: String
+}
+
+type Mutation {
+  """Adds a todo to the list."""
+  addTodo(text: String!, done: Boolean! = true): Todo!
+  updateTodo(input: TodoInput!): Todo
+  clearCompleted: Int!
+  pin(id: ID!): Node
+  addTodos(texts: [String!]!): [Todo!]!
+  saveTodo(input: TodoInput!): SaveTodoPayload!
+  deleteTodo(id: ID!): Boolean!
+}
+
+"""A payload wrapper: no key fields of its own."""
+type SaveTodoPayload {
+  todo: Todo
+  clientMutationId: String
+}
+
+type Subscription {
+  todoAdded(authorId: ID): Todo!
+  tick: Int!
+}

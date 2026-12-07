@@ -13,6 +13,7 @@ import {
   type Entry,
   type FnNode,
   type FieldWrites,
+  type LiveQuery,
   type Returned,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
@@ -493,7 +494,8 @@ export class Compiler implements AnalysisHost {
         node = node.parent;
       }
       // A definition's callback: found by the name of the definition (`issue` in `const issue = defineQuery(...)`).
-      if (node?.kind === k.CallExpression && same(this.analysisOf(fn.getSourceFile().fileName)?.definitionOf(node), fn)) {
+      // A module-level `computed(fn)`: by the name of the signal, which other modules read.
+      if (node?.kind === k.CallExpression && (same(this.analysisOf(fn.getSourceFile().fileName)?.definitionOf(node), fn) || this.isComputedOf(node, fn))) {
         node = node.parent;
         while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
       }
@@ -514,12 +516,16 @@ export class Compiler implements AnalysisHost {
     const cached = this.consumers.get(key);
     if (cached) return cached;
     const found = new Map<string, Consumer & { start: number }>();
-    for (const file of this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn))) {
+    const files = this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn));
+    for (const file of files) {
       // The caller's module decides whether it reads through the call, and names it.
       const analysis = this.analysisOf(file);
       if (!analysis) continue;
       for (const { base, start } of analysis.callersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
+      // Reads of a module-level `computed(fn)` in other modules.
+      for (const { base, start } of analysis.computedReadersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
     }
+    this.liveReaders(fn, files, found);
     const consumers = sortConsumers(found);
     this.consumers.set(key, consumers);
     return consumers;
@@ -544,6 +550,46 @@ export class Compiler implements AnalysisHost {
     const readers = sortConsumers(found);
     this.consumers.set(key, readers);
     return readers;
+  }
+
+  get signals(): boolean {
+    return this.config.signals;
+  }
+
+  liveOf(declaration: Ast.VariableDeclaration): LiveQuery | undefined {
+    return this.analysisOf(declaration.getSourceFile().fileName)?.liveOf(declaration);
+  }
+
+  computedOf(declaration: Ast.VariableDeclaration): FnNode | undefined {
+    return this.analysisOf(declaration.getSourceFile().fileName)?.computedOf(declaration);
+  }
+
+  /**
+   * What reads a definition's result through its live queries (`const todo = api.live(definition, arg)`),
+   * across the project: the references to each, named by their module.
+   */
+  private liveReaders(fn: FnNode, files: readonly string[], found: Map<string, Consumer & { start: number }>): void {
+    for (const file of files) {
+      const analysis = this.analysisOf(file);
+      if (!analysis) continue;
+      for (const live of analysis.livesOf(fn)) {
+        const name = (live.name as Ast.Identifier).text;
+        for (const reader of this.modulesNaming(live, name, false, (other) => same(other, live))) {
+          const readers = this.analysisOf(reader);
+          if (!readers) continue;
+          for (const { base, start } of readers.liveReadersOf(live)) found.set(`${readers.file}#${base}`, { file: readers.file, base, start });
+        }
+      }
+    }
+  }
+
+  /** Whether a call is the module-level `computed(fn)` a `const` holds. */
+  private isComputedOf(call: Ast.Node, fn: FnNode): boolean {
+    const k = this.backend.ast.SyntaxKind;
+    let node = call.parent;
+    while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+    if (node?.kind !== k.VariableDeclaration) return false;
+    return same(this.analysisOf(fn.getSourceFile().fileName)?.computedOf(node as Ast.VariableDeclaration), fn);
   }
 
   /** The modules that provide a context that carries schema data, whose queries its readers add to. */

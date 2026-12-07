@@ -1,0 +1,261 @@
+/**
+ * Queries as signals: `export const todo = api.live(todoQuery, selected)`. What every module
+ * reads from `todo` (its data signal, in components, hooks, effects, computed signals, props)
+ * is in the definition's operation, like what `startQuery(todoQuery, id)` readers read.
+ * The fixture has `signals: true`, so its generated module's api has `live`.
+ */
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSchema, executeSync, parse } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { guardData } from '../../runtime/src/guard.ts';
+import { Compiler, resolveConfig, SchemaModel, generateSchemaModule, why, type BackendName, type Diagnostic } from '../src/index.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, 'fixtures', 'live');
+const file = (name: string) => join(root, 'src', name);
+
+describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backend) => {
+  let compiler: Compiler;
+
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, signals: true }));
+  });
+  afterAll(() => compiler.close());
+
+  const operation = (name: string) => compiler.transform(file('queries.ts'))!.operations.find((candidate) => candidate.name === name)!;
+
+  it('merges what every reader of a live query reads into its definition\'s operation, across modules', () => {
+    const result = compiler.transform(file('queries.ts'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations.map((each) => each.document).join('\n')).toMatchInlineSnapshot(`
+      "query queries_todoQueryQuery($id: ID!) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          author {
+            __typename
+            avatar_683b5e30: avatar(size: 64)
+            ...Detail_Author_user
+          }
+          comments_d9e13e3d: comments(first: 10) {
+            __typename
+          }
+          comments_f42f3e5c: comments(first: 2) {
+            __typename
+            body
+          }
+          id
+          note
+          note_a6c47aec: note(locale: "en")
+          ...Detail_Comments_data
+          ...soundness_describeTodo_value
+        }
+      }
+
+      fragment Detail_Author_user on User {
+        __typename
+        name
+      }
+
+      fragment Detail_Comments_data on Todo {
+        __typename
+        comments_253c1bf9: comments(first: 3) {
+          __typename
+          body
+        }
+      }
+
+      fragment soundness_describeTodo_value on Todo {
+        __typename
+        done
+        tags
+        text
+      }
+
+      query queries_listQueryQuery($limit: Int) {
+        todos_10fafee0: todos(limit: $limit) {
+          __typename
+          text
+        }
+      }
+
+      query queries_viewerQueryQuery {
+        viewer {
+          __typename
+          name
+        }
+      }
+      "
+    `);
+    // Each reader, by function and name: a hook, a component (through destructuring and a
+    // const of the data), an effect, computed signals (useComputed's is named for its const), a re-export.
+    expect(operation('queries_todoQueryQuery').fragments.map((fragment) => fragment.name).sort()).toEqual([
+      'Detail_Author_user',
+      'Detail_Comments_data',
+      'Detail_todo',
+      'Detail_useDone_todo',
+      'Header_current',
+      'derived_shown_todo',
+      'flows_Flows_shown',
+      'flows_Flows_todo',
+      'flows_count_todo',
+      'liveErrors_todo',
+      'queries_author_todo',
+      'queries_title_todo',
+      'soundness_authorName_todo',
+      'soundness_bodies_todo',
+      'soundness_describeTodo_value',
+      'soundness_described_todo',
+      'soundness_text_todo',
+    ]);
+  });
+
+  it('compiles the readers, rewriting their reads like those of query data', () => {
+    for (const name of ['Detail.tsx', 'Header.tsx', 'flows.tsx', 'derived.ts', 'reexport.ts']) {
+      expect(compiler.transform(file(name))?.diagnostics ?? [], name).toEqual([]);
+    }
+    const detail = compiler.transform(file('Detail.tsx'))!.code!;
+    // A signal of the data as a prop, and an effect at module level.
+    expect(detail).toContain('data.value?.comments_253c1bf9.map((comment) => <li>{comment.body}</li>)');
+    expect(detail).toContain('console.log(todo.data.value?.note);');
+    // `peek()` reads the data too.
+    expect(detail).toContain('viewer.data.peek()?.name');
+    const flows = compiler.transform(file('flows.tsx'))!.code!;
+    // A const of the data signal, useComputed in a component, a computed of another module.
+    expect(flows).toContain('data.value?.author?.avatar_683b5e30');
+    expect(flows).toContain('useComputed(() => todo.data.value?.comments_d9e13e3d.length ?? 0)');
+    expect(flows).toContain('shown.value?.note_a6c47aec');
+  });
+
+  it('recompiles the module of a live query when a module reads it, through a computed of another module too', () => {
+    expect(compiler.transform(file('queries.ts'))!.dependencies).toEqual(
+      ['Detail.tsx', 'Header.tsx', 'derived.ts', 'flows.tsx', 'liveErrors.tsx', 'soundness.ts'].map(file),
+    );
+    expect(compiler.dependentsOf(file('Detail.tsx'))).toEqual([file('queries.ts')]);
+    expect(compiler.dependentsOf(file('flows.tsx'))).toEqual([file('derived.ts'), file('queries.ts')]);
+    const later = file('later.tsx');
+    const original = readFileSync(later, 'utf8');
+    expect(compiler.dependentsOf(later)).toEqual([]);
+    try {
+      compiler.update({
+        overlay: { [later]: "import { todo } from './queries';\nexport function Later() {\n  return todo.data.value?.author?.avatar({ size: 8 });\n}\n" },
+      });
+      expect(compiler.dependentsOf(later)).toEqual([file('queries.ts')]);
+      expect(operation('queries_todoQueryQuery').document).toContain('avatar(size: 8)');
+    } finally {
+      compiler.update({ overlay: { [later]: original } });
+    }
+    expect(operation('queries_todoQueryQuery').document).not.toContain('avatar(size: 8)');
+  });
+
+  it('reports live queries out of a module-level const, arguments that are not signals, and handoffs it cannot follow', () => {
+    const { diagnostics } = compiler.transform(file('liveErrors.tsx'))!;
+    const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
+    expect(diagnostics.map(at)).toEqual([
+      // Made in a component: its readers cannot be found by a name.
+      '13:17 NOGQL1145',
+      // The signal read once, and a function.
+      '16:42 NOGQL1146',
+      '17:44 NOGQL1146',
+      // Put in an object, given to a function out of sight, read under a key, kept in a let.
+      '20:25 NOGQL1148',
+      '21:10 NOGQL1148',
+      '22:24 NOGQL1148',
+      '23:12 NOGQL1148',
+    ]);
+    const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(message(13)).toContain('Bind api.live() to a module-level const');
+    expect(message(16)).toContain('"selected.value" reads the signal once, when the module loads');
+    expect(message(17)).toContain('"() => selected.value" is a function');
+    expect(message(20)).toContain('"todo" is put in an object or a list');
+    expect(message(21)).toContain('"todo.data" is passed to register(), which is not a function of the project');
+    expect(message(22)).toContain('"todo[key]" reads it under a key the compiler cannot tell');
+    expect(message(23)).toContain('"changing" is a variable that can be changed');
+    // Each suggests what to hand on instead.
+    expect(message(20)).toContain('computed(() => ({ text: todo.data.value?.text }))');
+  });
+
+  it('fetches every field its readers read: compiled readers run on what the document fetched, with the development guard on', () => {
+    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+    const author = { id: 'u1', name: 'Ada', avatar: ({ size }: { size: number }) => `avatar-${size}`, todos: [] };
+    const rootValue = {
+      todo: ({ id }: { id: string }) => ({
+        id,
+        text: `todo ${id}`,
+        done: true,
+        tags: ['a', 'b'],
+        note: ({ locale }: { locale?: string }) => `note ${locale ?? ''}`,
+        author,
+        comments: ({ first }: { first?: number }) => Array.from({ length: first ?? 1 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}`, author })),
+      }),
+    };
+    /** What the definition's operation fetches, as the runtime gives it to `todo.data`. */
+    const fetched = (document: string) => {
+      const result = executeSync({ schema, document: parse(document), rootValue, variableValues: { id: '1' } });
+      expect(result.errors).toBeUndefined();
+      const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', name: 'todo', id: 'todo', document }, { id: '1' }) as Record<string, unknown>;
+      return Object.values(data)[0];
+    };
+    /** Runs the compiled module with `todo` holding `data`, and computed() as a getter. */
+    const run = (data: unknown) => {
+      const { code, diagnostics } = compiler.transform(file('soundness.ts'))!;
+      expect(diagnostics).toEqual([]);
+      const source = stripTypeScriptTypes(code!.replace(/import[^;]*;/g, '').replace(/\bexport\s+(?=function|const)/g, ''));
+      const todo = { data: { value: data, peek: () => data } };
+      const computed = <T>(fn: () => T) => ({ get value() { return fn(); } });
+      return new Function('todo', 'computed', `${source}\nreturn { text, authorName, commentBodies, described };`)(todo, computed) as Record<string, () => unknown>;
+    };
+    const readers = run(fetched(operation('queries_todoQueryQuery').document));
+    expect(readers.text!()).toBe('todo 1');
+    expect(readers.authorName!()).toBe('Ada');
+    expect(readers.commentBodies!()).toEqual(['comment 0', 'comment 1']);
+    expect(readers.described!()).toBe('todo 1 (done, 2 tags)');
+    // A document that leaves out what the readers read: the guard throws at the read.
+    const without = run(fetched('query Without($id: ID!) { todo_ddac779b: todo(id: $id) { __typename id text } }'));
+    expect(without.text!()).toBe('todo 1');
+    expect(() => without.authorName!()).toThrow(/author/);
+  });
+
+  it('why: a read of a live query\'s data lands in the definition\'s operation', () => {
+    const source = readFileSync(file('Header.tsx'), 'utf8').split('\n');
+    const line = source.findIndex((text) => text.includes('current.data.value?.id')) + 1;
+    const result = why(compiler, file('Header.tsx'), line, source[line - 1]!.indexOf('?.id') + 3)!;
+    expect(result.read).toMatchObject({ field: 'id', text: 'current.data.value?.id' });
+    expect(result.operations.map((each) => each.operation.name)).toEqual(['queries_todoQueryQuery']);
+    expect(compiler.analyze(file('Header.tsx'))!.ownerOf(compiler.analyze(file('Header.tsx'))!.fragments.get('Header_current')!)).toMatchObject({
+      function: 'Header',
+      readsFrom: 'todoQuery',
+      definition: true,
+      live: 'todo',
+    });
+  });
+});
+
+describe('the generated module and api.live', () => {
+  const sdl = 'type Query { hello: String }';
+
+  it('has live only with signals: true, taking connect from @nogql/runtime/signals', () => {
+    const plain = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@nogql/runtime/react' });
+    expect(plain).not.toContain('signals');
+    expect(plain).not.toContain('live<');
+    const live = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@nogql/runtime/react', signals: true });
+    expect(live).toContain('import { connect as $connect } from "@nogql/runtime/signals";');
+    expect(live).toContain('live<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $LiveRest<P>): $Live<R>;');
+    // The definitions stay the framework-free core's.
+    expect(live).toContain('import { defineQuery as $defineQuery } from "@nogql/runtime";');
+  });
+
+  it.each<BackendName>(['typescript', 'tsrs'])('api.live() without signals: true is an error that names the option (%s)', async (backend) => {
+    const app = join(here, 'fixtures', 'app');
+    const compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }));
+    try {
+      const { diagnostics } = compiler.transform(join(app, 'src', 'definitions', 'liveOption.ts'))!;
+      expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1147']);
+      expect(diagnostics[0]!.message).toContain('api.live() needs signals: true in nogql.config.ts');
+    } finally {
+      compiler.close();
+    }
+  });
+});
