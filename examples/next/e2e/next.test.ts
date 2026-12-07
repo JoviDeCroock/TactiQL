@@ -15,6 +15,13 @@ import { Browser, type BrowserPage } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * The server's credentials in this test (the example's api sends them in `fetchOptions.headers`):
+ * a token searched for in every page the servers answer, which must never contain it.
+ */
+const MARKER = `nogql-marker-${process.pid}-${Date.now()}`;
+process.env.API_TOKEN = MARKER;
 const nextBin = join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
 const timings: string[] = [];
 // Next adds its build directory's types to tsconfig.json; the test's builds leave it as it was.
@@ -152,6 +159,164 @@ export default function ClientOnlyPage() {
       <QueryBoundary pending={<p>Loading</p>} fallback={<p>Failed</p>}><LiveTodo id="t2" name="live" /></QueryBoundary>
     </Hydrate>
   );
+}
+`,
+  // Data that depends on who asks: the api sends the request's user as its credentials.
+  'private/viewer.ts': `import { defineQuery } from '../../../graphql';
+
+export const me = defineQuery((query) => query.viewer);
+`,
+  'private/Me.tsx': `'use client';
+import { startQuery } from '../../../graphql';
+import { me } from './viewer';
+
+export function Me() {
+  return <p id="live">{startQuery(me).name}</p>;
+}
+`,
+  'private/page.tsx': `import { cache } from 'react';
+import { headers } from 'next/headers';
+import { Hydrate } from '@nogql/runtime/react';
+import { connect } from '../../../graphql';
+import { Me } from './Me';
+import { me } from './viewer';
+
+export const dynamic = 'force-dynamic';
+
+const apiFor = cache((user: string) =>
+  connect({
+    url: \`http://localhost:\${process.env.PORT ?? 3000}/graphql\`,
+    preferGetMethod: false,
+    fetchOptions: { headers: { authorization: \`Bearer user:\${user}\` } },
+  }),
+);
+
+export default async function PrivatePage() {
+  const api = apiFor((await headers()).get('x-user') ?? 'nobody');
+  const viewer = await api.fetch(me);
+  return <Hydrate api={api} url="/graphql"><p id="server">{viewer.name}</p><Me /></Hydrate>;
+}
+`,
+  // Rendered on its first request, then served from Next's cache to everyone, again after a second.
+  'static/[id]/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../../api';
+import { todoById } from '../../../../queries';
+import { LiveTodo } from '../../Live';
+
+export const revalidate = 1;
+export const generateStaticParams = () => [];
+
+export default async function StaticPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const api = getApi();
+  const todo = await api.fetch(todoById, id);
+  return <Hydrate api={api} url="/graphql"><p id="server">{todo?.status}</p><LiveTodo id={id} name="live" /></Hydrate>;
+}
+`,
+  // Preloaded and not awaited: <Hydrate> waits for it, the client component reads it.
+  'preload/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+import { LiveTodo } from '../Live';
+
+export const dynamic = 'force-dynamic';
+
+export default function PreloadPage() {
+  const api = getApi();
+  void api.preload(todoById, 't2');
+  return <Hydrate api={api} url="/graphql"><LiveTodo id="t2" name="live" /></Hydrate>;
+}
+`,
+  // A fetch that fails (the GraphQL server answers an error), under loading.tsx and error.tsx.
+  'failing/page.tsx': `import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+
+export const dynamic = 'force-dynamic';
+
+export default async function FailingPage() {
+  const todo = await getApi().fetch(todoById, 'boom');
+  return <p id="never">{todo?.text}</p>;
+}
+`,
+  'failing/loading.tsx': `export default function Loading() {
+  return <p id="loading">Loading</p>;
+}
+`,
+  'failing/error.tsx': `'use client';
+
+export default function Failed({ reset }: { error: Error; reset: () => void }) {
+  return <button id="failed" onClick={() => reset()}>Could not load</button>;
+}
+`,
+  // A todo that does not exist: notFound().
+  'missing/page.tsx': `import { notFound } from 'next/navigation';
+import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+
+export const dynamic = 'force-dynamic';
+
+export default async function MissingPage() {
+  const todo = await getApi().fetch(todoById, 'nope');
+  if (!todo) notFound();
+  return <p>{todo.text}</p>;
+}
+`,
+  // A route handler: a client per request, made where the request is handled.
+  'json/route.ts': `import { connect } from '../../../graphql';
+import { todoById } from '../../../queries';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: Request) {
+  const api = connect({ url: \`http://localhost:\${process.env.PORT ?? 3000}/graphql\`, preferGetMethod: false });
+  const todo = await api.fetch(todoById, new URL(request.url).searchParams.get('id') ?? 't1');
+  return Response.json({ text: todo?.text ?? null, author: todo?.author.name ?? null });
+}
+`,
+  // The edge runtime.
+  'edge/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+import { LiveTodo } from '../Live';
+
+export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
+
+export default async function EdgePage() {
+  const api = getApi();
+  const todo = await api.fetch(todoById, 't1');
+  return <Hydrate api={api} url="/graphql"><p id="server">{todo?.status}</p><LiveTodo id="t1" name="live" /></Hydrate>;
+}
+`,
+  // A server action that fails: the client component that called it carries on.
+  'action/actions.ts': `'use server';
+import { getApi } from '../../../api';
+
+export async function toggleMissing() {
+  await getApi().mutation.toggleTodo({ id: 'nope' });
+}
+`,
+  'action/Failing.tsx': `'use client';
+import { useState } from 'react';
+import { useAction } from '../../../graphql';
+import { toggleMissing } from './actions';
+
+export function Failing() {
+  const [failed, setFailed] = useState(false);
+  const [run, running] = useAction(async () => {
+    try {
+      await toggleMissing();
+    } catch {
+      setFailed(true);
+    }
+  });
+  return <button id="action" disabled={running} onClick={() => run()}>{failed ? 'failed' : 'ready'}</button>;
+}
+`,
+  'action/page.tsx': `import { Failing } from './Failing';
+
+export default function ActionPage() {
+  return <Failing />;
 }
 `,
   // A promise a server component starts and does not await; a client component waits with use().
@@ -542,6 +707,41 @@ export default async function ${way[0]!.toUpperCase() + way.slice(1)}Page() {
   return { remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+/** The pages of the example and of the test's routes, for what may never reach them. */
+const PAGES = ['/', '/todos/t1', '/search?q=a', '/e2e/policy', '/e2e/client-only', '/e2e/streamed', '/e2e/mixed', '/e2e/nested', '/e2e/refresh', '/e2e/private', '/e2e/static/t3'];
+
+/** A page's HTML and its Flight payload (what a client-side navigation fetches). */
+async function payloads(server: Server, path: string): Promise<{ html: string; flight: string }> {
+  const html = await (await fetch(server.url + path)).text();
+  const response = await fetch(`${server.url}${path}${path.includes('?') ? '&' : '?'}_rsc=e2e`, { headers: { RSC: '1' } });
+  return { html, flight: await response.text() };
+}
+
+/**
+ * Nothing of a server's connect() options beyond what the browser's client gets (url,
+ * preferGetMethod, requestPolicy) is in any page: not its credentials, not the client
+ * (React's development payload describes the props of server components, <Hydrate api> too).
+ */
+async function nothingOfTheServersOptions(server: Server): Promise<void> {
+  for (const path of PAGES) {
+    const { html, flight } = await payloads(server, path);
+    expect(flight, `${path}: a Flight payload`).toMatch(/^\d+:/m);
+    for (const [what, text] of [['HTML', html], ['Flight', flight]] as const) {
+      expect(text, `${path} (${what})`).not.toContain(MARKER);
+      expect(text, `${path} (${what})`).not.toMatch(/user:\w+|fetchOptions|authorization/i);
+    }
+  }
+}
+
+/** Two requests at once, as two users: each sees only its own data, on the server and in what <Hydrate> sends. */
+async function eachSeesItsOwn(server: Server): Promise<void> {
+  const [alice, bob] = await Promise.all(['alice', 'bob'].map(async (user) => (await fetch(`${server.url}/e2e/private`, { headers: { 'x-user': user } })).text()));
+  for (const [user, other, html] of [['alice', 'bob', alice!], ['bob', 'alice', bob!]] as const) {
+    expect([/id="server">(\w+)</.exec(html)?.[1], /id="live">(\w+)</.exec(html)?.[1]], user).toEqual([user, user]);
+    expect(html, user).not.toContain(other);
+  }
+}
+
 /** The document the server received for todoById on a request of a page, and what the page answered. */
 async function visit(server: Server, path: string): Promise<{ status: number; html: string; document: string | undefined }> {
   await clear(server);
@@ -574,14 +774,16 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(operations.sort()).toEqual([
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
+      // Routes of the test (see FIXTURES): actions_toggleMissing, page_Later, viewer_me.
+      'actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
-      // A route of the test (see FIXTURES).
       'page_Later_toggleTodoMutation',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
       'queries_searchForQuery',
       'queries_slowOpenTodosQuery',
       'queries_todoByIdQuery',
+      'viewer_meQuery',
     ]);
     // What the client component Author reads of the server's snapshot is in the server's query.
     expect(Object.values(manifest).find((document) => document.includes('queries_todoByIdQuery'))).toMatch(/avatar_\w+: avatar\(size: 32\)/);
@@ -594,6 +796,66 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(status).toBe(200);
     expect(html).toMatch(/<p id="streamed">[^<]+<!-- --> by <!-- -->[A-Z][a-z]+<\/p>/);
     expect(document).toMatch(/\w*StreamedReader_todo on Todo \{[^}]*author \{[^}]*name/);
+  });
+
+  it("puts nothing of the server's connect() options in any page, HTML or Flight", async () => {
+    await nothingOfTheServersOptions(server);
+  });
+
+  it('serves two users at once each their own data; a route rendered once and served from the cache holds no credentials', async () => {
+    await eachSeesItsOwn(server);
+    const first = await (await fetch(`${server.url}/e2e/static/t3`)).text();
+    const second = await (await fetch(`${server.url}/e2e/static/t3`)).text();
+    expect(/id="live">([A-Z]+)</.exec(second)?.[1]).toBe(/id="server">([A-Z]+)</.exec(first)?.[1]);
+    expect(second).not.toContain(MARKER);
+  });
+
+  it('<Hydrate> waits for a preload that was not awaited: the client component reads it without a request', async () => {
+    const { page, requests } = await load(server, browser, '/e2e/preload', (page) => isHydrated($(page, '#live')));
+    expect(text(page, '#live')).toMatch(/^(OPEN|DONE)$/);
+    expect(requests).toEqual({ server: ['queries_todoByIdQuery'], html: [], browser: [] });
+    await page.close();
+  });
+
+  it('a fetch that fails shows error.tsx after loading.tsx, and the browser does not ask again', async () => {
+    const { page, requests } = await load(server, browser, '/e2e/failing', (page) => $(page, '#failed') !== null);
+    expect($(page, '#never')).toBeNull();
+    expect(requests).toEqual({ server: ['queries_todoByIdQuery'], html: [], browser: [] });
+    await page.close();
+  });
+
+  it('notFound() after a fetch that found nothing answers 404', async () => {
+    const response = await fetch(`${server.url}/e2e/missing`);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toMatch(/could not be found|404/i);
+  });
+
+  it('a route handler fetches with a client of its own', async () => {
+    const response = await fetch(`${server.url}/e2e/json?id=t2`);
+    expect(await response.json()).toEqual({ text: 'Wire up urql', author: 'Grace' });
+  });
+
+  it('renders a page on the edge runtime, hydrated without a request', async () => {
+    const { page, requests } = await load(server, browser, '/e2e/edge', (page) => isHydrated($(page, '#live')));
+    expect(text(page, '#live')).toBe(text(page, '#server'));
+    expect(requests).toEqual({ server: ['queries_todoByIdQuery'], html: [], browser: [] });
+    await page.close();
+  });
+
+  it('revalidates a route served from the cache: a later request shows what changed', async () => {
+    const value = async () => /id="server">([A-Z]+)</.exec(await (await fetch(`${server.url}/e2e/static/t5`)).text())?.[1];
+    const before = await value();
+    await toggle(server, 't5');
+    // Stale while it revalidates: once a second has passed, a request renders it again for the next.
+    await until(async () => (await value()) !== before, 15_000);
+    await toggle(server, 't5');
+  });
+
+  it('a server action that throws: the client component that called it carries on', async () => {
+    const { page } = await load(server, browser, '/e2e/action', (page) => isHydrated($(page, '#action')));
+    click(page, '#action');
+    await until(() => text(page, '#action') === 'failed', 10_000, () => page.virtualConsolePrinter.readAsString());
+    await page.close();
   });
 
   it('serves a module whose helper the server calls and whose component only a client component renders', async () => {
@@ -760,6 +1022,16 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       expect([value('live'), value('bounded')]).toEqual([value('server'), value('server')]);
       expect(/id="live-count">(\d+)</.exec(html)?.[1]).toBe(/id="server-count">(\d+)</.exec(html)?.[1]);
       expect(names(await log(server)).sort()).toEqual(['queries_allTodosQuery', 'queries_todoByIdQuery']);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("puts nothing of the server's connect() options in any page, HTML or Flight (React's development payload included), and serves two users each their own data", async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await nothingOfTheServersOptions(server);
+      await eachSeesItsOwn(server);
     } finally {
       await server.stop();
     }

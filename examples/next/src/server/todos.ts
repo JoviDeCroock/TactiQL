@@ -43,8 +43,16 @@ const rootValue = {
     ...todos.filter((todo) => todo.text.toLowerCase().includes(text.toLowerCase())),
     ...users.filter((user) => user.name.toLowerCase().includes(text.toLowerCase())),
   ],
-  todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
-  viewer: () => users[0],
+  todo: ({ id }: { id: string }) => {
+    // A service that fails, for the error boundaries of the end-to-end test.
+    if (id === 'boom') throw new Error('The todo service is down');
+    return todos.find((todo) => todo.id === id) ?? null;
+  },
+  // A caller who says who they are (`Bearer user:<name>`) is that user: what one request may never show another.
+  viewer: (_: unknown, context: { authorization: string | null }) => {
+    const name = /^Bearer user:(\w+)$/.exec(context.authorization ?? '')?.[1];
+    return name ? { __typename: 'User', id: `user-${name}`, name, avatar: () => '' } : users[0];
+  },
   addTodo: ({ text }: { text: string }) => {
     const todo = createTodo(text, created++, users[0]);
     todo.status = 'OPEN';
@@ -108,7 +116,7 @@ export async function execute(body: Body, authorization: string | null = null): 
   if (body.documentId !== undefined) entry.documentId = body.documentId;
   state.log.push(entry);
   if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
-  return graphql({ schema, source, rootValue, variableValues: body.variables });
+  return graphql({ schema, source, rootValue, variableValues: body.variables, contextValue: { authorization } });
 }
 
 export function log(): Logged[] {
