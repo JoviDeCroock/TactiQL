@@ -72,10 +72,15 @@ function capture(state: State) {
   };
 }
 
-/** Applies each step and waits for a build with the document it expects. */
-async function watches(root: string, state: State): Promise<void> {
+/**
+ * Applies each step and waits for a build with the document it expects. `settle`: how
+ * long to wait after a build before the next edit, for a watcher that starts watching the
+ * files of a build some time after it ends and does not say when.
+ */
+async function watches(root: string, state: State, settle = 0): Promise<void> {
   expect(await eventually(() => state.idle || !!state.failure, 60_000)).toBe(true);
   for (const step of steps) {
+    await new Promise((resolve) => setTimeout(resolve, settle));
     step.apply(root);
     const ok = await eventually(() => !!state.failure || (state.idle && holds(step, documentsIn(state.code))));
     if (!state.failure) await eventually(() => state.idle);
@@ -99,7 +104,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }) as unknown as Watcher;
     listen(watcher, state);
     try {
-      await watches(root, state);
+      // Rollup's watcher (chokidar) adds the files of a build after the build ends: an
+      // edit right after it can go unseen (9 of 10 runs under CPU load, 0 of 6 with this).
+      await watches(root, state, 1500);
     } finally {
       await watcher.close();
     }
