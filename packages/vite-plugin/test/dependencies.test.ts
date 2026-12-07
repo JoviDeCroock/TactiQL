@@ -1,0 +1,193 @@
+/**
+ * A module's compiled output depends on every file the type checker consults for it
+ * and for the modules whose reads its operations hold, not only on the modules it
+ * spreads fragments of; and on the files the tsconfig says the project has. Each step
+ * of `deps.ts` changes one document by editing a file no read names, or by adding or
+ * removing a module nothing imports: the session, the Vite dev server, `vite build
+ * --watch` and Vitest (watch mode, and runs that share the module cache on disk) must
+ * each hand out the new document.
+ */
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { BuildSession, type BackendName } from '@nogql/compiler';
+import { build, createServer, type ViteDevServer } from 'vite';
+import { afterAll, describe, expect, it } from 'vitest';
+import nogql from '../src/index.ts';
+import { depsProject, describeFailure, documentsIn, documentsSent, eventually, holds, membershipSteps, scratch, typeSteps, type Operation, type Step } from './deps.ts';
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const steps = [...typeSteps, ...membershipSteps];
+/** The module each operation is in. */
+const owners: Record<Operation, string> = { viewer: 'queries.ts', provider: 'provider.tsx', todos: 'list.ts' };
+/** What a browser or a bundle loads: the operations and their readers. */
+const loaded = ['queries.ts', 'provider.tsx', 'list.ts', 'contact.ts', 'reader.tsx', 'badge.ts'];
+const entries = loaded.map((file) => `src/${file}`);
+const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
+
+describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depends on, on %s', (backend) => {
+  const config = { schema: 'schema.graphql', backend };
+
+  it('the session reports exactly the modules whose output a change alters', { timeout: 120_000 }, async () => {
+    const root = depsProject(`session-${backend}`);
+    const src = (file: string) => join(root, 'src', file);
+    const session = new BuildSession({ config });
+    await session.start(root, { serve: false, production: false });
+    try {
+      const outputs = new Map(loaded.map((file) => [file, session.transform(src(file), readFileSync(src(file), 'utf8'))?.code]));
+      for (const step of steps) {
+        step.apply(root);
+        const affected = session.rebuild().map((file) => file.slice(root.length + 5));
+        // What each module compiles to now: the ones that differ are the ones to report.
+        const differ: string[] = [];
+        for (const file of loaded) {
+          const code = session.transform(src(file), readFileSync(src(file), 'utf8'))?.code;
+          if (code !== outputs.get(file)) differ.push(file);
+          outputs.set(file, code);
+        }
+        expect(affected, step.name).toEqual(differ.sort());
+        const documents = documentsIn(outputs.get(owners[step.operation])!);
+        expect(holds(step, documents), describeFailure(step, documents)).toBe(true);
+      }
+    } finally {
+      session.close();
+    }
+  });
+
+  it('the dev server serves the new document, and keeps modules whose output did not change', { timeout: 180_000 }, async () => {
+    const root = depsProject(`dev-${backend}`);
+    /** How often each module was compiled. */
+    const transforms = new Map<string, number>();
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      appType: 'custom',
+      plugins: [nogql({ config }), { name: 'count', transform: (_, id) => void transforms.set(id, (transforms.get(id) ?? 0) + 1) }],
+      server: { middlewareMode: true, ws: false },
+      optimizeDeps: { noDiscovery: true, include: [] },
+    });
+    const documents = async (step: Step) => documentsIn((await server.transformRequest(`/src/${owners[step.operation]}`))!.code);
+    const compiled = (file: string) => transforms.get(join(root, 'src', file)) ?? 0;
+    try {
+      for (const file of loaded) await server.transformRequest(`/src/${file}`);
+      for (const step of steps) {
+        const badge = compiled('badge.ts');
+        step.apply(root);
+        let last = await documents(step);
+        const ok = await eventually(async () => holds(step, (last = await documents(step))));
+        expect(ok, describeFailure(step, last)).toBe(true);
+        // The interface only the declaration of the helper it calls imports: the reader's
+        // own output is what it was, and the dev server serves it without compiling it again.
+        if (step === typeSteps[2]) {
+          await server.transformRequest('/src/badge.ts');
+          expect(compiled('badge.ts')).toBe(badge);
+        }
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('vite build --watch builds the new document', { timeout: 180_000 }, async () => {
+    const root = depsProject(`build-watch-${backend}`);
+    let code = '';
+    let failure: unknown;
+    // The watcher watches the files of a build once it ends.
+    let idle = false;
+    const watcher = (await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      mode: 'development',
+      plugins: [nogql({ config }), {
+        name: 'capture',
+        generateBundle(_, bundle) {
+          code = Object.values(bundle).map((chunk) => (chunk.type === 'chunk' ? chunk.code : '')).join('\n');
+        },
+      }],
+      build: { watch: {}, write: false, minify: false, lib: { entry: entries, formats: ['es'] }, rollupOptions: { external } },
+    })) as unknown as { on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> } }) => void): void; close(): Promise<void> };
+    watcher.on('event', (event) => {
+      if (event.code === 'START') idle = false;
+      if (event.code === 'END') idle = true;
+      if (event.code === 'ERROR') failure = event.error;
+      void event.result?.close();
+    });
+    try {
+      expect(await eventually(() => idle || !!failure, 60_000)).toBe(true);
+      for (const step of steps) {
+        step.apply(root);
+        const ok = await eventually(() => !!failure || (idle && holds(step, documentsIn(code))));
+        if (!failure) await eventually(() => idle);
+        if (failure) throw failure;
+        expect(ok, describeFailure(step, documentsIn(code))).toBe(true);
+      }
+    } finally {
+      await watcher.close();
+    }
+  });
+
+  describe('Vitest, in child processes', () => {
+    const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
+    /** The environment of a Vitest of its own, not a worker of this one. */
+    const environment = () => {
+      const env: NodeJS.ProcessEnv = {};
+      for (const [key, value] of Object.entries(process.env)) if (!/^(VITEST|TEST|NODE_ENV$|FORCE_COLOR$)/.test(key)) env[key] = value;
+      return { ...env, NO_COLOR: '1', CI: '1' };
+    };
+    const project = (name: string) => {
+      const root = depsProject(name);
+      writeFileSync(join(root, 'nogql.config.ts'), `export default ${JSON.stringify(config)};\n`);
+      return root;
+    };
+    /** The runs the project's spec logged: the documents it sent, and what the reads returned. */
+    const runs = (root: string): { sent: string[]; contact: unknown; badge: unknown; list: unknown; rendered: unknown }[] => {
+      const file = join(root, 'documents.log');
+      return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+    };
+    const documentsOf = (run: { sent: string[] }) => documentsSent(run.sent);
+
+    it('reruns the tests in watch mode with the new documents', async () => {
+      const root = project(`vitest-watch-${backend}`);
+      let output = '';
+      const child: ChildProcess = spawn(process.execPath, [vitest, '--watch'], { cwd: root, env: environment(), stdio: ['ignore', 'pipe', 'pipe'] });
+      child.stdout!.on('data', (chunk) => void (output += chunk));
+      child.stderr!.on('data', (chunk) => void (output += chunk));
+      try {
+        expect(await eventually(() => runs(root).length > 0, 90_000), output).toBe(true);
+        for (const step of steps) {
+          const before = runs(root).length;
+          step.apply(root);
+          // No output changes: no test runs again, and the last run still holds.
+          const ok = step.same
+            ? holds(step, documentsOf(runs(root).at(-1)!))
+            : await eventually(() => runs(root).slice(before).some((run) => holds(step, documentsOf(run))), 30_000);
+          expect(ok, `${describeFailure(step, documentsOf(runs(root).at(-1)!))}\n${output}`).toBe(true);
+        }
+      } finally {
+        child.kill();
+      }
+    }, 240_000);
+
+    it('runs, sharing the module cache on disk, with the new documents', () => {
+      const root = project(`vitest-run-${backend}`);
+      const run = () => {
+        const result = spawnSync(process.execPath, [vitest, 'run'], { cwd: root, env: environment(), encoding: 'utf8' });
+        expect(result.status, result.stdout + result.stderr).toBe(0);
+        return runs(root).at(-1)!;
+      };
+      run();
+      expect(existsSync(join(root, '.vitest-cache'))).toBe(true);
+      for (const step of steps) {
+        step.apply(root);
+        const last = run();
+        expect(holds(step, documentsOf(last)), describeFailure(step, documentsOf(last))).toBe(true);
+        // Every read was in the document it was sent with.
+        expect(JSON.stringify(last), JSON.stringify(last)).not.toContain('"error"');
+      }
+    }, 240_000);
+  });
+});
