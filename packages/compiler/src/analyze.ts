@@ -466,9 +466,10 @@ export interface OpaqueRun {
 
 /**
  * Code that runs other code where it is written (see `ModuleAnalysis.windowCallsIn`): a call,
- * `new`, a tagged template, and a `for...of`, which runs what the iterable's iterator does.
+ * `new`, a tagged template, a `for...of` and a spread (`[...items]`), which run what the
+ * iterable's iterator does, and a property read or write a project getter or setter handles.
  */
-type WindowCall = Ast.CallExpression | Ast.NewExpression | Ast.TaggedTemplateExpression | Ast.ForOfStatement;
+type WindowCall = Ast.CallExpression | Ast.NewExpression | Ast.TaggedTemplateExpression | Ast.ForOfStatement | Ast.SpreadElement | Ast.PropertyAccessExpression;
 
 /** How deep `runsOpaque` follows callees: further, a call counts as one it cannot see into. */
 const OPAQUE_DEPTH = 12;
@@ -4408,6 +4409,7 @@ export class ModuleAnalysis {
     if (known) return known;
     const k = this.kind;
     const out: { call: WindowCall; site: Ast.Node }[] = [];
+    const accesses: { call: WindowCall; site: Ast.Node }[] = [];
     const visit = (node: Ast.Node, site: Ast.Node | undefined) => {
       if (!same(node, fn)) {
         if (this.isFunctionBoundary(node)) {
@@ -4418,12 +4420,23 @@ export class ModuleAnalysis {
         }
         if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
       }
-      if (node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression || node.kind === k.ForOfStatement) {
+      if (node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression || node.kind === k.ForOfStatement ||
+          node.kind === k.SpreadElement) {
         out.push({ call: node as WindowCall, site: site ?? node });
+      } else if (node.kind === k.PropertyAccessExpression) {
+        accesses.push({ call: node as Ast.PropertyAccessExpression, site: site ?? node });
       }
       node.forEachChild((child) => visit(child, site));
     };
     visit(fn, undefined);
+    // A getter or setter of the project runs where its property is read or written.
+    this.prefetchSymbols(accesses.map(({ call }) => (call as Ast.PropertyAccessExpression).name));
+    const { SymbolFlags } = this.host.backend.sync;
+    for (const access of accesses) {
+      const symbol = this.symbolAt((access.call as Ast.PropertyAccessExpression).name);
+      if (symbol && symbol.flags & SymbolFlags.Accessor && symbol.declarations.some((handle) => !isExternalPath(handle.path))) out.push(access);
+    }
+    out.sort((a, b) => a.call.pos - b.call.pos);
     this.windowCalls.set(key, out);
     return out;
   }
@@ -4444,7 +4457,9 @@ export class ModuleAnalysis {
     pending?: Set<string>,
   ): 'leaves' | 'touches' | 'opaque' {
     const k = this.kind;
-    if (call.kind === k.ForOfStatement) return this.iterationLeaves(call as Ast.ForOfStatement);
+    if (call.kind === k.ForOfStatement) return this.iterationLeaves((call as Ast.ForOfStatement).expression);
+    if (call.kind === k.SpreadElement) return this.iterationLeaves((call as Ast.SpreadElement).expression);
+    if (call.kind === k.PropertyAccessExpression) return this.accessorLeaves(call as Ast.PropertyAccessExpression, owner, depth, pending);
     if (call.kind === k.CallExpression && this.generatedEntry(call as Ast.CallExpression)) return 'leaves';
     // A tagged template calls its tag with the strings and the values.
     const tagged = call.kind === k.TaggedTemplateExpression ? call as Ast.TaggedTemplateExpression : undefined;
@@ -4486,20 +4501,38 @@ export class ModuleAnalysis {
   }
 
   /**
-   * What a `for...of` runs as it iterates: nothing out of sight over a list, a string, a
-   * `Map` or a `Set`, or what a call there returns (the call is judged itself, and a
-   * generator it makes runs its body there); else an iterator made elsewhere, which may
-   * run anything (a generator's body).
+   * What a `for...of` or a spread runs as it iterates: nothing out of sight over a list,
+   * a string, a `Map` or a `Set`, or what a call there returns (the call is judged itself,
+   * and a generator it makes runs its body there); else an iterator made elsewhere, which
+   * may run anything (a generator's body).
    */
-  private iterationLeaves(loop: Ast.ForOfStatement): 'leaves' | 'opaque' {
+  private iterationLeaves(expression: Ast.Node): 'leaves' | 'opaque' {
     const { TypeFlags } = this.host.backend.sync;
-    const iterated = this.skipOuter(loop.expression);
+    const iterated = this.skipOuter(expression);
     if (iterated.kind === this.kind.CallExpression || iterated.kind === this.kind.ArrayLiteralExpression) return 'leaves';
     const type = this.checker.getNonNullableType(this.typeAt(iterated));
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     const plain = (member: Sync.Type) => !!(member.flags & TypeFlags.StringLike) || this.facts.isList(member) ||
       ['Map', 'Set', 'ReadonlyMap', 'ReadonlySet'].includes(member.getSymbol()?.name ?? '');
     return members.every(plain) ? 'leaves' : 'opaque';
+  }
+
+  /**
+   * What reading or writing a property a project getter or setter handles runs: the
+   * getter, or the setter with the value assigned (see `followedOpaque`).
+   */
+  private accessorLeaves(access: Ast.PropertyAccessExpression, owner: FnNode | undefined, depth: number, pending: Set<string> | undefined): 'leaves' | 'opaque' {
+    const k = this.kind;
+    const parent = access.parent;
+    const assigned = parent && this.isAssignment(parent) && same(parent.left, access) ? parent : undefined;
+    const kinds = assigned ? (assigned.operatorToken.kind === k.EqualsToken ? [k.SetAccessor] : [k.GetAccessor, k.SetAccessor]) : [k.GetAccessor];
+    const bodies = (this.symbolAt(access.name)?.declarations ?? [])
+      .filter((handle) => kinds.includes(handle.kind) && !isExternalPath(handle.path))
+      .flatMap((handle) => {
+        const accessor = handle.resolve() as FnNode | undefined;
+        return accessor?.body ? [accessor] : [];
+      });
+    return this.followedOpaque(bodies, assigned ? [assigned.right] : [], owner, depth, pending) ? 'opaque' : 'leaves';
   }
 
   /**

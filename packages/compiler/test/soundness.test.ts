@@ -864,7 +864,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('guardCalls.ts', 'GuardHeld', { on: false, enable(this: { on: boolean }) { this.on = true; } })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => { o.on = true; })).value).toBe('user 0');
     // A callback out of sight run by a helper the compiler follows; an object on the way to the guard held elsewhere.
-    for (const name of ['GuardThroughHelper', 'GuardNestedAlias', 'GuardConstructor', 'GuardGetter', 'GuardIterated']) {
+    for (const name of ['GuardThroughHelper', 'GuardNestedAlias', 'GuardConstructor', 'GuardGetter', 'GuardIterated', 'GuardGetterRuns', 'GuardSpread']) {
       const p = { on: false };
       expect([name, (await run('guardCalls.ts', name, p, () => { p.on = true; })).value]).toEqual([name, 'user 0']);
     }

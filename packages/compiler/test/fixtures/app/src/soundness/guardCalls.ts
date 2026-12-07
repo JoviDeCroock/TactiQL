@@ -159,3 +159,29 @@ export function GuardClosure(callback: () => void) {
   enable();
   return o.on ? q.viewer?.name : null;
 }
+
+class Trigger {
+  callback: () => void;
+  constructor(callback: () => void) {
+    this.callback = callback;
+  }
+  get fired() {
+    this.callback();
+    return true;
+  }
+}
+
+export function GuardGetterRuns(p: { on: boolean }, callback: () => void) {
+  const trigger = new Trigger(() => {});
+  trigger.callback = callback;
+  const q = startQuery();
+  void trigger.fired;
+  return p.on ? q.viewer?.name : null;
+}
+
+export function GuardSpread(p: { on: boolean }, callback: () => void) {
+  const iterator = steps(callback);
+  const q = startQuery();
+  void [...iterator];
+  return p.on ? q.viewer?.name : null;
+}
