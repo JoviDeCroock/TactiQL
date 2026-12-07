@@ -23,6 +23,7 @@ import {
 } from './index.ts';
 import {
   addRenderCheck,
+  completes,
   consumePreload,
   guardUncompiled,
   isDefinition,
@@ -555,9 +556,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (pause) return () => {};
       const stream: Stream = { client, key: request.key, context };
       site.open = stream;
+      let previous: OperationResult | undefined;
       const subscription = client.executeSubscription(request, context).subscribe((result) => {
         // A stream that was closed can still deliver what was already on its way.
         if (site.open !== stream) return;
+        // The stream ended: urql hands out the last event again, which the reducer must not fold twice.
+        if (completes(result, previous)) return;
+        previous = result;
         setState((current) => {
           if (site.open !== stream) return current;
           const base = current.stream === stream ? current : { stream, received: false };

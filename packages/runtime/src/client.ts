@@ -266,6 +266,15 @@ function observe<T>(source: unknown, push: (value: T) => void, end: () => void):
 }
 
 /**
+ * Whether a subscription result only tells that the stream completed: urql's
+ * `subscriptionExchange` ends a stream by handing out the last event again, merged with
+ * `hasNext: false` (the same data object). It is not another event.
+ */
+export function completes(result: OperationResult, previous: OperationResult | undefined): boolean {
+  return result.hasNext === false && previous !== undefined && result.data === previous.data;
+}
+
+/**
  * A subscription as an async iterable: each event of the root field, in order. Every
  * `next()` settles, in the order it was called: with an event, with `done` once the
  * stream ended or was closed, or, for one read only, with the error that ended it.
@@ -300,10 +309,13 @@ function subscriptionStream(client: Client): Subscribe {
           for (const read of waiting.splice(0)) read.resolve(DONE);
         };
         const request = createRequest(toDocument(artifact), variables);
+        let previous: OperationResult | undefined;
         subscription = observe<OperationResult>(
           client.executeSubscription(request, options?.context),
           (result) => {
             if (done) return;
+            if (completes(result, previous)) return;
+            previous = result;
             if (result.error) return finish(result.error);
             if (result.data == null) return;
             const value = event(result);

@@ -127,6 +127,7 @@ describe('executors in the browser (Preact)', () => {
     query: string | undefined;
     variables: Record<string, unknown> | undefined;
     next(result: ExecutionResult): void;
+    complete(): void;
     closed: boolean;
   }
 
@@ -144,6 +145,7 @@ describe('executors in the browser (Preact)', () => {
                 query: request.query,
                 variables: request.variables as Record<string, unknown> | undefined,
                 next: (result) => sink.next(result),
+                complete: () => sink.complete(),
                 closed: false,
               };
               streams.push(stream);
@@ -253,6 +255,15 @@ describe('executors in the browser (Preact)', () => {
       expect(latest()).toEqual(expected(['3']));
     });
   }
+
+  it('folds each event once when the stream completes', async () => {
+    const { update, open, latest } = await subscribeTo(true);
+    const stream = open()[0]!;
+    await act(() => stream.next(event('7')));
+    await act(() => stream.complete());
+    await update({ authorId: 'a' });
+    expect(latest()).toEqual(['7']);
+  });
 
   it('throws subscription errors while rendering', async () => {
     const { client, open } = createTestClient();
