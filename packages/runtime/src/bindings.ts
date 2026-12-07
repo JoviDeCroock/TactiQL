@@ -470,6 +470,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   /** The data of the last results with errors a query rendered, by client and request key (see `parentErrors`). */
   const withErrors = new WeakMap<Client, Map<number, { data: object; error: CombinedError; artifact: OperationArtifact; query: DocumentInput }>>();
 
+  /** The data call sites show for their previous arguments (`keepPrevious`), as received and as handed out, by client. */
+  const staleShown = new WeakMap<Client, Map<QuerySite, readonly [object, unknown]>>();
+
   /** A result for exactly this request in urql's cache, read without sending anything. */
   const readCached = (client: Client, query: DocumentInput, variables: Record<string, unknown>, context: Partial<OperationContext>) => {
     const cached = readCache(client, query, variables, context);
@@ -627,6 +630,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     toDocument: (artifact) => toDocument(artifact),
     skipped: skippedBy,
     sameShape,
+    parentStale(client, object) {
+      for (const [data, patched] of staleShown.get(client)?.values() ?? []) {
+        if (optimism.pathIn(data, object) || optimism.pathIn(patched, object)) return true;
+      }
+      return false;
+    },
     parentErrors(client, object, list) {
       for (const failed of withErrors.get(client)?.values() ?? []) {
         const path = optimism.pathIn(failed.data, object);
@@ -1070,6 +1079,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }, [site, client, key, held]);
     const patched = optimism.patch(client, good.key, good.data, artifact.nullable);
     site.handed = patched;
+    let staleSites = staleShown.get(client);
+    if (stale) {
+      if (!staleSites) staleShown.set(client, (staleSites = new Map()));
+      staleSites.set(site, [good.data, patched]);
+    } else staleSites?.delete(site);
     // Stale data was fetched with the earlier variables: the guard compares reads with those, and
     // does not check the arguments of reads made on it (they are the new ones).
     const value = handOut(patched, artifact, good.variables);

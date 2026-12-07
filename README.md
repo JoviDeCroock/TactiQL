@@ -1748,7 +1748,9 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   list is shown until the parent hands over a newer page one. `refetch()` of the parent
   refreshes page one and, through it, the rest.
 - When the source is another entity (a new prop), the list starts over from that entity's
-  page one, which is already in the parent's data: nothing suspends.
+  page one, which is already in the parent's data: nothing suspends. While a parent's query
+  started with `keepPrevious` loads other arguments, the feed shows the previous parent's
+  pages, with `isStale(feed)` true, and then the new parent's from its page one.
 - A nested feed's errors are its own page requests' errors and the parent result's errors
   inside its list (not the parent's other errors). Page one with such errors throws to the
   `QueryBoundary`, like a feed's own first page, unless the feed has `partial: true`; then

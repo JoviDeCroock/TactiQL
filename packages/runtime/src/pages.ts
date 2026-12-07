@@ -52,6 +52,8 @@ export interface PagesHost {
    * inside the list `list` (a response key) of that object: page one's errors.
    */
   parentErrors(client: Client, object: object, list: string): { error: CombinedError; entries: readonly QueryErrorEntry[] } | undefined;
+  /** Whether the object is part of data a query shows for its previous arguments (`keepPrevious`). */
+  parentStale(client: Client, object: object): boolean;
 }
 
 interface Deferred<T = void> {
@@ -1288,7 +1290,9 @@ export function createPages(host: PagesHost) {
     rendered.shown = shown;
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);
     // Its pages overlapped and are being asked for again: what shows may change (see `checkOverlap`).
-    return handOutPages(site, shown, loading, feed.error, false, !!feed.refresh?.overlap);
+    // A nested feed's parent shown for its query's previous arguments (`keepPrevious`): so is the feed.
+    const parentStale = !!feed.nested && typeof source?.value === 'object' && source.value !== null && host.parentStale(client, unguarded(source.value) as object);
+    return handOutPages(site, shown, loading, feed.error, false, !!feed.refresh?.overlap || parentStale);
   };
 
   /**

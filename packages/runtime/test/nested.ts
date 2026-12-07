@@ -569,6 +569,82 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       });
     }
 
+    it(`keepPrevious: while another issue loads, the feed keeps the previous issue's pages, stale, never mixed with the new issue's (${cacheName})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      const { isStale } = bindings as Bindings & { isStale(target: unknown): boolean };
+      function Screen({ id }: { id: string }) {
+        const data = startQuery(issueQuery, { id }, { keepPrevious: true });
+        const feed = startPages(
+          pagesQuery,
+          (after: string | null = null) => [{ after, id: data.issue.id }, after],
+          data.issue,
+          (source: Record<string, unknown>) => source.comments_k,
+          (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+          { keepPrevious: true },
+        );
+        seen.feed = feed;
+        const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+        seen.renders.push(ids);
+        return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${isStale(feed) ? ' (stale)' : ''}`);
+      }
+      view.render(app(client, h(Screen, { id: '1' })));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
+      seen.renders = [];
+      server.hold = (operation, variables) => operation === 'IssueQuery' && variables.id === '2';
+      try {
+        view.render(app(client, h(Screen, { id: '2' })));
+        await until(() => expect(server.held).toHaveLength(1));
+        await sleep(30);
+        // The previous issue's pages stay while the new issue loads, and say so.
+        expect(view.text()).toMatch(/^1c1,1c2,1c3,1c4( \+)? \(stale\)$/);
+      } finally {
+        server.hold = () => false;
+        for (const entry of server.held.splice(0)) entry.go();
+      }
+      await until(() => expect(view.text()).toBe('2c1,2c2 +'));
+      for (const ids of seen.renders) expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
+    });
+
+    for (const partial of [true, false]) {
+      it(`a nested feed's later page with a failed field ${partial ? 'shows with partial, and errorsOf lists its errors' : 'is a page that failed'} (${cacheName})`, async () => {
+        const server = createServer();
+        server.failNoteFor = '1c3';
+        const client = server.client(exchange());
+        const connection = CONNECTION.replace('id body', 'id body note');
+        const parent = query('IssueNotesQuery', `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id comments_k: comments(after: null, first: 2) ${connection} } }`);
+        const pages = query('IssueNotes_feedPagesQuery',
+          `query IssueNotes_feedPagesQuery($id: ID!, $after: String) { node(id: $id) { __typename ... on Issue { id comments_k: comments(after: $after, first: 2) ${connection} } } }`,
+          { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } });
+        const { errorsOf } = bindings as Bindings & { errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[] };
+        let errors: ReturnType<typeof errorsOf> = [];
+        function Screen() {
+          const data = startQuery(parent, { id: '1' });
+          const feed = startPages(
+            pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
+            (source: Record<string, unknown>) => source.comments_k,
+            (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+            partial ? { partial: true } : undefined,
+          );
+          seen.feed = feed;
+          if (partial) errors = errorsOf(feed);
+          const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+          return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.error ? ' !' : ''}`);
+        }
+        view.render(app(client, h(Screen, null)));
+        await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+        await seen.feed!.loadMore();
+        if (partial) {
+          await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
+          expect(errors).toMatchObject([{ message: 'note resolver failed', path: ['node', 'comments', 'edges', 0, 'node', 'note'] }]);
+        } else {
+          await until(() => expect(view.text()).toBe('1c1,1c2 + !'));
+        }
+      });
+    }
+
     it(`${cacheName}: page one comes with the parent's request; loadMore asks for one page through node(id:)`, async () => {
       const server = createServer();
       const client = server.client(exchange());
