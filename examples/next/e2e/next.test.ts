@@ -317,6 +317,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'actions_toggleOnServer_toggleTodoMutation',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
+      'queries_searchForQuery',
       'queries_slowOpenTodosQuery',
       'queries_todoByIdQuery',
     ]);
@@ -340,6 +341,15 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       { operation: 'queries_commentsOfQuery', variables: { id: 't1' }, persisted: true },
       { operation: 'queries_slowOpenTodosQuery', variables: {}, persisted: true },
     ]);
+  });
+
+  it('passes a fetched list of union members to a client component, fetched with Promise.all', async () => {
+    const response = await fetch(`${server.url}/search?q=a`);
+    const html = await response.text();
+    expect(response.status, html).toBe(200);
+    expect(html).toContain('<p id="count">5<!-- --> of <!-- -->5</p>');
+    expect(html).toContain('<ul id="results"><li>Ship persisted operations<!-- --> (<!-- -->OPEN<!-- -->)</li>');
+    expect(html).toContain('<li>Ada</li><li>Grace</li></ul>');
   });
 
   it('hydrates in the browser without a request, and mutations update the live readers', async () => {
@@ -407,6 +417,19 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 });
 
 describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
+  it('passes a fetched list of union members to a client component: React reads its development probes of the data', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      const response = await fetch(`${server.url}/search?q=a`);
+      const html = await response.text();
+      expect(response.status, server.output()).toBe(200);
+      expect(html).toContain('<ul id="results"><li>Ship persisted operations<!-- --> (<!-- -->OPEN<!-- -->)</li>');
+      expect(html).toContain('<li>Ada</li><li>Grace</li></ul>');
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('compiles the server query again when a client component it renders reads more', async () => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     const page = () => fetch(`${server.url}/todos/t1`).then((response) => response.text());

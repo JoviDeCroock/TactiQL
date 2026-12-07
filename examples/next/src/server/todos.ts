@@ -39,7 +39,10 @@ const rootValue = {
     const page = todos.slice(start, start + first);
     return { edges: page.map((todo) => ({ cursor: todo.id, node: todo })), pageInfo: { hasNextPage: start + first < todos.length, endCursor: page.at(-1)?.id ?? null } };
   },
-  search: ({ text }: { text: string }) => todos.filter((todo) => todo.text.toLowerCase().includes(text.toLowerCase())),
+  search: ({ text }: { text: string }) => [
+    ...todos.filter((todo) => todo.text.toLowerCase().includes(text.toLowerCase())),
+    ...users.filter((user) => user.name.toLowerCase().includes(text.toLowerCase())),
+  ],
   todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
   viewer: () => users[0],
   addTodo: ({ text }: { text: string }) => {
