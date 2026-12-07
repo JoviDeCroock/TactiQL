@@ -7897,6 +7897,7 @@ export class ModuleAnalysis {
       return name === 'createContext';
     };
     const locals: Ast.Identifier[] = [];
+    const namespaces = new Set<string>();
     for (const statement of this.sourceFile.statements) {
       if (statement.kind === k.VariableStatement) {
         for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
@@ -7912,8 +7913,10 @@ export class ModuleAnalysis {
         if (clause.name) locals.push(clause.name);
         const bindings = clause.namedBindings;
         if (bindings?.kind === k.NamedImports) for (const element of (bindings as Ast.NamedImports).elements) if (!element.isTypeOnly) locals.push(element.name);
+        if (bindings?.kind === k.NamespaceImport) namespaces.add((bindings as Ast.NamespaceImport).name.text);
       }
     }
+    if (namespaces.size) this.checkContextsThroughNamespaces(namespaces, maybeContext);
     if (locals.length) {
       this.prefetchSymbols(locals);
       for (const local of locals) {
@@ -7938,6 +7941,42 @@ export class ModuleAnalysis {
       node.forEachChild(visit);
     };
     this.sourceFile.forEachChild(visit);
+  }
+
+  /**
+   * NOGQL1139 for a data context reached through a namespace import (`<Ctx.Viewer.Provider>`,
+   * `Ctx.Viewer` as a value): providers and readers are found by the context's name, so one
+   * written this way would give its readers data no query selected for them.
+   */
+  private checkContextsThroughNamespaces(namespaces: ReadonlySet<string>, maybeContext: (initializer: Ast.Node | undefined) => boolean): void {
+    const k = this.kind;
+    const members: Ast.PropertyAccessExpression[] = [];
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.PropertyAccessExpression) {
+        const access = node as Ast.PropertyAccessExpression;
+        if (access.expression.kind === k.Identifier && namespaces.has((access.expression as Ast.Identifier).text)) {
+          // An element is reported once, at its opening tag.
+          let tag: Ast.Node = access;
+          while (tag.parent.kind === k.PropertyAccessExpression) tag = tag.parent;
+          if (tag.parent.kind !== k.JsxClosingElement) members.push(access);
+        }
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    if (!members.length) return;
+    this.prefetchSymbols(members.map((access) => access.name));
+    for (const access of members) {
+      const declaration = this.declarationOf(access.name);
+      if (declaration?.kind !== k.VariableDeclaration || !maybeContext((declaration as Ast.VariableDeclaration).initializer)) continue;
+      const context = this.dataContextOf(declaration as Ast.VariableDeclaration);
+      if (!context) continue;
+      const name = access.name.text;
+      this.report('error', codes.contextData, access,
+        `"${this.text(access)}" reaches ${context.name} through a namespace import, where the compiler does not look for its providers and ` +
+        `readers: what is provided this way holds data no query selected for the readers. Import the context by its name ` +
+        `(import { ${name} } from ...) and write <${name}.Provider value={...}>, <${name} value={...}>, useContext(${name}).`);
+    }
   }
 
   /** Whether a reference to a data context reads or provides it where the compiler sees it. */

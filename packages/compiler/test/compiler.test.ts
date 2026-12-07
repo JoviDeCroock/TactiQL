@@ -2660,6 +2660,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('context/App.tsx'))!.operations[0]!.document).not.toContain('avatar(size: 8)');
   });
 
+  it('reports a context provided or passed on through a namespace import, which its readers would not be found for', () => {
+    const { diagnostics } = compiler.transform(file('context/namespace.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual([
+      '12 NOGQL1139', '15 NOGQL1139', '7 NOGQL1139',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"Contexts.ViewerContext" reaches ViewerContext through a namespace import');
+    expect(diagnostics[0]!.message).toContain('import { ViewerContext } from');
+  });
+
   it('reports contexts whose providers, defaults or readers the compiler cannot follow', () => {
     const { diagnostics } = compiler.transform(file('context/errors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toEqual([
