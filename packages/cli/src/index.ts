@@ -108,7 +108,8 @@ const COMMANDS: Record<string, Command> = {
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
       '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".\n' +
       "A module's output depends on other files: a query's document holds what the modules that read its data read\n" +
-      'and the fragments of the components it renders, and every compiled module the schema. A pipeline that keeps\n' +
+      'and the fragments of the components it renders, and the compiler follows the types those modules import (a\n' +
+      'constant used as a key, an interface, a Pick<> alias), the schema and the tsconfig. A pipeline that keeps\n' +
       'outputs between runs keys each module on its own text and its --json "dependencies", and when a file changes\n' +
       'transforms again: that file, the modules whose dependencies list it, and the modules in its "dependents" as the\n' +
       'run after the change reports them (a module that starts running a definition is not among its dependencies yet).',
