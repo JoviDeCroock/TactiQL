@@ -41,10 +41,9 @@ plugin has it, else `verify: true`). Inside a component that receives data (a fr
 arguments must be literals or the component's own props, with literal defaults.
 
 Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again where the query starts: keep
-them stable and free of effects (no changing getters, proxies, or argument that can throw unguarded).
-
-When an argument changes, the query starts again: the component suspends and a `startPages()` list starts over;
-the option `keepPrevious: true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
+them stable and free of effects (no changing getters, proxies, or argument that can throw unguarded). When an
+argument changes, the query starts again: the component suspends and a `startPages()` list starts over;
+`keepPrevious: true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 
 ## Patterns
 
@@ -134,18 +133,20 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 ```
 
 ```graphql
-mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
 ```
 
-Lists refresh because every type an operation can return goes into urql's `additionalTypenames`:
-after a mutation that returns a `Todo`, every query that can return a `Todo` refetches (one
-returning a scalar: `{ context: { additionalTypenames: ['Todo'] } }`). Graphcache does not:
-read the fields that change from the result so they are selected, and `refetch()` lists.
-`optimistic` shows `status` at once; the server's answer replaces it, an error undoes it. Write
-the id and the fields that change, in the call: not `{ ...todo, status }` nor options (a
-variable, a spread) that may hold one (NOGQL1070), not without `id` (NOGQL1071), not to add or
-remove items (NOGQL1074); no mirror in `useState`. The call resolves to the root field, rejects
-with urql's `CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
+The result patches every query showing its objects, and the queries of its types refetch (`refetch:
+false` for none, `refetch: ['User']` for those types); it selects what other queries read of them
+(`text`). `optimistic` has the result's shape: the object `{ id, status }`; through a payload wrapper,
+the path `{ todo: { id, text } }`; for a scalar result, typed objects `{ __typename: 'Todo', id,
+status }`. Lists: `{ remove: todo }`, `{ insert: { into: query.todos({ limit }), value: { id:
+temporaryId(), text, status: 'OPEN', author: query.viewer } } }` (`into`: a list read from a query or
+a feed, never a derived array; `value`: every field its items select). Mistakes: `{ ...todo, status }`
+or options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding to a list through
+`optimistic` (NOGQL1074); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing
+refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
+`CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
 
 **5. A Refresh button.**
 
@@ -159,17 +160,14 @@ export function Inbox() {
 }
 ```
 
-`refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
-prop), keeps the data on screen and resolves when fresh data is in, or rejects (the data
-stays); the next render shows it. Lists already refresh after a mutation (pattern 4).
+`refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh` prop), keeps the
+data on screen and resolves when fresh data is in, or rejects (the data stays). Lists refresh after a mutation (4).
 A first load with any error, partial data too, throws to the nearest `<QueryBoundary pending={…}
 fallback={(error, retry) => …}>` (generated module; `retry` asks again). `startQuery({ partial: true })`
 shows partial data, with `errorsOf(query)`. `pollInterval: ms` refetches while visible. With every
 root field under a false condition (`signedIn ? query.viewer : null`) nothing is sent; no `pause`.
 
-**6. Page numbers**: the page is an argument; one page at a time.
-
-```tsx
+**6. Page numbers**: the page is an argument; ```tsx
 // src/PagedTodos.tsx
 import { startTransition, useState } from 'react';
 import { startQuery } from './graphql';
@@ -184,8 +182,6 @@ export function PagedTodos() {
 ```graphql
 query PagedTodosQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $offset) { id text } }
 ```
-
-`startTransition` (or `keepPrevious`) keeps the page on screen while the next loads.
 
 **7. Pages as components**: each page starts its own query; the parent keeps the cursors.
 
@@ -254,7 +250,7 @@ query useInboxPagesQuery($offset: Int, $status: Status) {
   todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
 fragment InboxRow_todo on Todo { id status text }
-mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the
@@ -324,8 +320,8 @@ to the fields you mean); `await api.preload()` in a route loader (blocks navigat
 
 - Read schema data only from `startQuery()`, an executor result, or a parameter of the
   function you are in; casts, `any` and module variables cannot be traced (NOGQL1001).
-- Write field arguments as an object literal, at the call (NOGQL1002, NOGQL1003).
-- Pass a callback written inline or by name, and call it, not a copy kept for later (NOGQL1055).
+- Write field arguments as an object literal, at the call (NOGQL1002, NOGQL1003). Pass a callback
+  written inline or by name, and call it, not a copy kept for later (NOGQL1055).
 - Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010).
 
 ## Workflow
@@ -334,12 +330,12 @@ to the fields you mean); `await api.preload()` in a route loader (blocks navigat
    Exit code 0: done. 1: fix every diagnostic with `"severity": "error"` and run it again. 2: the
    command or config is wrong (`--config <file>`, `--cwd <dir>`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
-3. `nogql print <file>`: what a component fetches, which functions contribute, where
-   merged reads landed (`# merges X ... into Y`), and the `# typenames` that refetch it.
+3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
+   (`# merges X ... into Y`), the `# typenames` that refetch it, and `# for other queries` on mutations.
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
-5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not
-   see: find the cast or `any` around it and type the value with the generated types.
+5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find
+   the cast or `any` around it and type the value with the generated types.
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
 6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing`
    (`nogql print --fixture <Component>` prints one); a plain object reading fields with arguments is NOGQL1110.
