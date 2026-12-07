@@ -554,7 +554,7 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
 
     for (const mode of ['default', 'false', 'types'] as const) {
       for (const phase of ['mounted', 'unmounted', 'never mounted'] as const) {
-        it.skip(`one request for a ${phase} list after a mutation with ${mode} refetch (${label})`, async () => {
+        it(`one request for a ${phase} list after a mutation with ${mode} refetch (${label})`, async () => {
           run++;
           seen.mutate = undefined as unknown as Mutate;
           const server = createServer();

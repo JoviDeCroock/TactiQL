@@ -521,7 +521,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         .then((result: OperationResult | undefined) => {
           // Ended without a result: another reader of the request (urql's hook, unmounting or
           // suspending) tore it down, which ends every source of it. The next render asks again.
-          if (result) started.result = carried(client, result);
+          if (result) {
+            // As new as when it went to the network: the hook that shows it next gets it from
+            // the cache, which says nothing of that (see `watch` in optimistic.ts).
+            optimism.fetched(client, key, result);
+            started.result = carried(client, result);
+          }
           else if (requests!.get(key) === started) requests!.delete(key);
         });
       requests.set(key, (entry = started));
