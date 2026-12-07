@@ -3427,6 +3427,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('compiles insert: { into: feed } of a nested feed as of any feed', () => {
+      const { code, diagnostics } = compiler.transform(file('pages/nestedInsert.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      expect(code).toContain('insert: { into: { feed: feed, type: "Todo", edge: "TodoEdge" }');
+    });
+
     it("reads a type again through the config's refetch field", async () => {
       const configured = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, refetch: { Board: 'board' } }));
       try {
@@ -3959,6 +3965,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nestedErrors_NoPath_feedPagesQuery',
       'nestedErrors_Picked_feedPagesQuery',
       'nestedErrors_WrongType_feedPagesQuery',
+      'nestedInsert_UserTodosAdd_feedPagesQuery',
+      'nestedInsert_add_addTodoMutation',
       'nestedQuery',
       'nestedQuery2',
       'nested_AuthorsQuery',
@@ -4050,7 +4058,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([183, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([184, 11, 6]);
   });
 });
 

@@ -1585,7 +1585,9 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   refreshes page one and, through it, the rest.
 - When the source is another entity (a new prop), the list starts over from that entity's
   page one, which is already in the parent's data: nothing suspends.
-- Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds.
+- Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds. Page one
+  is the parent's: what is inserted at its start goes into the parent's list and shows until
+  the parent's query has the server's data.
 - In development, a later page whose entity is not the one page one came with (a
   `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
