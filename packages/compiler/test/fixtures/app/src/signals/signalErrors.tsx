@@ -1,4 +1,4 @@
-import { useSignal } from '@preact/signals';
+import { computed, signal, useComputed, useSignal } from '@preact/signals';
 import { startQuery } from '../graphql';
 
 declare function register(handler: () => void): void;
@@ -42,4 +42,40 @@ export function NotSignal({ box }: { box: { value: number } }) {
       {query.todos({ limit: box.value }).length}
     </div>
   );
+}
+
+// A computed signal is what the signals it reads hold: a write to one of them while
+// rendering, before the read, is stale too, through computeds of computeds as well.
+const base = signal(1);
+const step = signal(2);
+const total = computed(() => base.value + step.value);
+const doubled = computed(() => total.value * 2);
+
+export function ComputedWrite() {
+  const query = startQuery();
+  base.value = 6;
+  return query.todos({ limit: total.value }).length;
+}
+
+export function NestedComputed() {
+  const query = startQuery();
+  step.value = 3;
+  return query.todos({ limit: doubled.peek() }).length;
+}
+
+export function LocalComputed() {
+  const first = useSignal(1);
+  const more = useComputed(() => first.value + 1);
+  const query = startQuery();
+  first.value = 4;
+  return query.todos({ limit: more.value }).length;
+}
+
+// Not stale: a write before the query starts, in a handler, or to a signal the computed does not read.
+const other = signal(0);
+export function ComputedFine() {
+  base.value = 2;
+  const query = startQuery();
+  other.value = 5;
+  return <button onClick={() => (step.value += 1)}>{query.todos({ limit: total.value }).length}</button>;
 }

@@ -2550,9 +2550,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       '18:5 NOGQL1004',
       '29:5 NOGQL1004',
       '41:30 NOGQL1004',
+      '56:3 NOGQL1004',
+      '62:3 NOGQL1004',
+      '70:3 NOGQL1004',
     ]);
-    expect(diagnostics.map((diagnostic) => diagnostic.related?.map((related) => `${related.line}:${related.column}`))).toEqual([['11:34'], ['22:31'], ['33:58'], ['42:29']]);
+    expect(diagnostics.map((diagnostic) => diagnostic.related?.map((related) => `${related.line}:${related.column}`))).toEqual([
+      ['11:34'], ['22:31'], ['33:58'], ['42:29'], ['57:31'], ['63:31'], ['71:31'],
+    ]);
     expect(diagnostics[0]!.message).toContain('`first.value = 2` at line 10 changes "first.value"');
+    // A computed is what the signals it reads hold, through computeds of computeds too.
+    expect(diagnostics[4]!.message).toContain('`base.value = 6` at line 56 changes "base.value", which "total.value" is computed from, after that');
+    expect(diagnostics[5]!.message).toContain('changes "step.value", which "doubled.peek()" is computed from');
   });
 
   it('computes ambient values (module consts, signals, contexts) of fragments where each query starts', () => {
@@ -3287,6 +3295,62 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(compiler.transform(file('definitions/hook.tsx'))!.diagnostics).toEqual([]);
     });
 
+    it('compiles errorsOf, isStale and refetch of a definition result against the call, whatever it returns', () => {
+      const { code, diagnostics } = compiler.transform(file('definitions/scalar.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      const body = code!.slice(code!.indexOf('export function ViewerName'));
+      expect(body).toMatchInlineSnapshot(`
+        "export function ViewerName() {
+          const $nogqlQuery_name = {}, name = startQuery(viewerName, { partial: true, keepPrevious: true }, undefined, $nogqlQuery_name);
+          return <button onClick={() => refetch($nogqlQuery_name)}>{name} {errorsOf($nogqlQuery_name).length} {String(isStale($nogqlQuery_name))}</button>;
+        }
+
+        export function TodoText({ id }: { id: string }) {
+          const $nogqlQuery_text = {}, text = startQuery(todoText, id, undefined, $nogqlQuery_text);
+          return <button onClick={() => void refetch($nogqlQuery_text)}>{text}</button>;
+        }
+        "
+      `);
+      // What a definition returning an object returned keeps working by its identity, through a hook too.
+      expect(compiler.transform(file('definitions/hook.tsx'))!.code ?? '').not.toContain('$nogqlQuery');
+    });
+
+    it('reports a helper given a definition result that may not be an object, away from its call', () => {
+      const { diagnostics } = compiler.transform(file('definitions/scalarErrors.tsx'))!;
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 40)}`)).toEqual([
+        '11:36 NOGQL1066 refetch() takes what startQuery() or sta',
+        '18:36 NOGQL1161 refetch() finds what it asks about by th',
+        '18:66 NOGQL1161 isStale() finds what it asks about by th',
+      ]);
+      expect(diagnostics[1]!.message).toContain('or make the definition return an object');
+    });
+
+    it('reports schema data typed any (an annotation, a cast, a parameter that gets it), and leaves code out of sight to NOGQL1096', () => {
+      const { diagnostics } = compiler.transform(file('definitions/anyErrors.tsx'))!;
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toEqual([
+        '10:15 error NOGQL1160',
+        '16:27 error NOGQL1160',
+        '20:18 error NOGQL1160',
+        '24:25 error NOGQL1160',
+        '36:45 warning NOGQL1096',
+        '5:16 error NOGQL1160',
+      ]);
+      const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+      expect(message(5)).toBe(
+        '"todos" holds schema data (readonly Todo[]) typed any here, so the fields read from it cannot be followed back to the query ' +
+          'and are not fetched. Remove the annotation, or type it as readonly Todo[].',
+      );
+      expect(message(10)).toContain('"page" holds schema data (readonly Todo[]) typed any here');
+      expect(message(16)).toContain('"todo" gets schema data (Todo) and is typed any here');
+      expect(message(20)).toContain('"startQuery().viewer" is schema data (User | null) cast to any here');
+      expect(message(24)).toContain('"todo" is schema data (Todo) passed to "todo" of describe, which is typed any');
+      // Removing the annotation or the cast is the fix.
+      const fixed = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.fix!.edits[0]!;
+      expect(fixed(5)).toMatchObject({ text: '' });
+      expect(compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(5).start, fixed(5).end)).toBe(': any');
+      expect(compiler.analyze(file('definitions/anyErrors.tsx'))!.sourceText.slice(fixed(20).start, fixed(20).end)).toBe(' as any');
+    });
+
     it('reports a signal read in a definition, as an argument or a guard: signals are state, and a definition runs outside components', () => {
       const { diagnostics } = compiler.transform(file('definitions/signalReads.ts'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(1, diagnostic.message.indexOf('" must'))}`)).toEqual([
@@ -3481,6 +3545,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'aliasHooks_useListQuery',
       'aliasHooks_useMeQuery',
       'aliasHooks_useProfileQuery',
+      'anyErrors_AnnotatedListQuery',
+      'anyErrors_AnnotatedPage_pageQuery',
+      'anyErrors_CallbackParameterQuery',
+      'anyErrors_CastQuery',
+      'anyErrors_ParameterQuery',
+      'anyErrors_SerializedQuery',
       'argBindingErrors_ComputedKeyQuery',
       'argBindingErrors_MutatedQuery',
       'argBindingErrors_OverflowQuery',
@@ -3608,6 +3678,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'review_GuardedQuery',
       'review_ReassignedQuery',
       'review_WithChildrenQuery',
+      'scalar_todoTextQuery',
+      'scalar_viewerNameQuery',
       'script_main_addTodoMutation',
       'script_main_pageQuery',
       'script_main_todoAddedSubscription',
@@ -3646,7 +3718,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([168, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([176, 10, 6]);
   });
 });
 
@@ -3693,16 +3765,16 @@ describe('schema module', () => {
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
        * until the fresh data is in. Call it from an event handler or an effect.
        */
-      export const refetch: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+      export const refetch: (target: unknown, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
 
       /**
        * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field
        * names. Only for a query started with \`{ partial: true }\`: without it, a result with errors throws.
        */
-      export const errorsOf: (target: object) => readonly $QueryErrorEntry[] = $errorsOf as never;
+      export const errorsOf: (target: unknown) => readonly $QueryErrorEntry[] = $errorsOf as never;
 
       /** Whether a query started with \`{ keepPrevious: true }\` shows the data of earlier arguments while new data loads. */
-      export const isStale: (target: object) => boolean = $isStale as never;
+      export const isStale: (target: unknown) => boolean = $isStale as never;
 
       /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: \`connect(client)\`. */
       export interface $Api {
@@ -3734,6 +3806,26 @@ describe('schema module', () => {
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
     expect(clash).not.toMatch(/export type Pages/);
     expect(clash).toMatch(/=> \$Pages<ReturnType<F>>/);
+  });
+
+  it('exports a type for each custom scalar the config types', () => {
+    const code = generateSchemaModule(
+      SchemaModel.fromSDL(`
+        "A point on the map."
+        scalar GeoPoint
+        scalar DateTime
+        scalar Date
+        scalar Loose
+        type Query { at: GeoPoint! when: DateTime day: Date loose: Loose id: ID }
+      `),
+      { runtime: '@nogql/runtime/react', scalars: { GeoPoint: '{ readonly lat: number; readonly lng: number }', DateTime: 'string', Date: 'Date', ID: 'string' } },
+    );
+    expect(code).toContain('/** A point on the map. */\nexport type GeoPoint = { readonly lat: number; readonly lng: number };\n');
+    expect(code).toContain('export type DateTime = string;\n');
+    // Fields spell the type out, as before.
+    expect(code).toContain('readonly when: string | null;');
+    // An alias of itself would not compile; a scalar the config leaves out is typed unknown, without a name; built-in scalars keep none.
+    expect(code).not.toMatch(/export type (Date|Loose|ID) =/);
   });
 
   it('generates definitions and connect without hooks for @nogql/runtime', () => {

@@ -489,6 +489,8 @@ interface StaleWrite {
   readonly site: FieldSite;
   /** The name written that the read depends on (`*`: one the compiler cannot name). */
   readonly name: string;
+  /** What the write changes, when it is not `reference`: a signal a computed read there is computed from. */
+  readonly through?: Ast.Node | undefined;
 }
 
 /** What makes an object provably another than what a read reaches (see `differs`). */
@@ -998,6 +1000,10 @@ export class ModuleAnalysis {
   readonly fragments = new Map<string, FragmentIR>();
   /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
   readonly edits: Edit[] = [];
+  /** The handle of each `const` declared with `startQuery(definition, ...)` a helper is called on (see `definitionHelper`). */
+  private readonly definitionHandles = new Map<string, string>();
+  /** Helper arguments already compiled against a handle. */
+  private readonly handledHelpers = new Set<string>();
   readonly diagnostics: Diagnostic[] = [];
 
   private readonly host: AnalysisHost;
@@ -1073,6 +1079,12 @@ export class ModuleAnalysis {
   private untracedOrigins = new Map<Diagnostic, string>();
   /** The variable name of a guard (`!!(shown.value)` → `shown`), by its text. */
   private guardNames = new Map<string, string>();
+  /** Where each guard is written (see `guardPart`), by its text. */
+  private guardSites = new Map<string, { start: number; end: number }[]>();
+  /** The guards each `@include` variable of an operation or argument of a fragment tests, where they are written (see `guardSourcesOf`). */
+  private guardVariables = new Map<RootIR, Map<string, { start: number; end: number }[]>>();
+  /** Where each guard of a fragment is written, by its key (see `guardOf`). */
+  private fragmentGuardSites = new Map<FragmentIR, Map<string, { start: number; end: number }[]>>();
   /** Field write summaries of this module's functions, and those being computed (see `fieldWrites`). */
   private fieldSummaries = new Map<string, FieldWrites>();
   private fieldComputing = new Set<string>();
@@ -3516,7 +3528,41 @@ export class ModuleAnalysis {
     const part = nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`;
     const name = nullish ? undefined : this.nameOfValue(expression);
     if (name !== undefined && !this.guardNames.has(part)) this.guardNames.set(part, `${positive ? '' : 'not_'}${name}`);
+    const start = expression.getStart(this.sourceFile);
+    let sites = this.guardSites.get(part);
+    if (!sites) this.guardSites.set(part, (sites = []));
+    if (!sites.some((site) => site.start === start)) sites.push({ start, end: expression.end });
     return part;
+  }
+
+  /**
+   * Where the guards an `@include` variable of one of this module's operations, or a guard
+   * argument of one of its fragments, tests are written, for `nogql why`. None for a
+   * variable that is not a guard of the operation itself (one a fragment's guard becomes, linked).
+   */
+  guardSourcesOf(root: string, variable: string): readonly { start: number; end: number; text: string }[] {
+    const ir = this.operations.find((candidate) => candidate.name === root) ?? this.fragments.get(root);
+    const sites = ir && this.guardVariables.get(ir)?.get(variable);
+    return (sites ?? []).map((site) => ({ ...site, text: this.sourceText.slice(site.start, site.end) }));
+  }
+
+  /** Remembers where a guard of a fragment is written (see `guardSourcesOf`). */
+  private noteFragmentGuard(fragment: FragmentIR, key: string, node: Ast.Node): void {
+    let byKey = this.fragmentGuardSites.get(fragment);
+    if (!byKey) this.fragmentGuardSites.set(fragment, (byKey = new Map()));
+    let sites = byKey.get(key);
+    if (!sites) byKey.set(key, (sites = []));
+    const start = node.getStart(this.sourceFile);
+    if (!sites.some((site) => site.start === start)) sites.push({ start, end: node.end });
+  }
+
+  /** Records the guards a variable (an operation's) or argument (a fragment's) tests (see `guardSourcesOf`). */
+  private noteGuardVariable(root: RootIR, name: string, sites: readonly { start: number; end: number }[]): void {
+    let byName = this.guardVariables.get(root);
+    if (!byName) this.guardVariables.set(root, (byName = new Map()));
+    const known = byName.get(name) ?? [];
+    for (const site of sites) if (!known.some((other) => other.start === site.start)) known.push(site);
+    byName.set(name, known.sort((a, b) => a.start - b.start));
   }
 
   /**
@@ -4345,28 +4391,77 @@ export class ModuleAnalysis {
    * development check compares the value at the read with the one sent.
    */
   private argumentWrite(reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
+    return this.writeOf(reference, reference, meta) ?? this.computedWrite(reference, reference, meta, new Set());
+  }
+
+  /**
+   * A write in the window of `reference` that lands on what `target` reads: `reference`
+   * itself, or a signal a computed read there is computed from (see `computedWrite`).
+   */
+  private writeOf(target: Ast.Node, reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
     // A value with no property on the way or inside (a number) no field write changes.
-    const names = this.namesRead(reference);
+    const names = this.namesRead(target);
     if (!names.names.size && !names.index && !names.any) return undefined;
     // Most functions write nothing after the query starts: then where the value is does not matter.
-    const sites = this.windowSites(this.readRoots(reference), meta.boundary).filter((site) => !site.binding && !site.assumed);
+    const sites = this.windowSites(this.readRoots(target), meta.boundary).filter((site) => !site.binding && !site.assumed);
     if (!sites.length) return undefined;
-    const read = this.placeOf(reference);
+    const read = this.placeOf(target);
     if (!read) return undefined;
     const once = this.readOnce(reference, meta);
     let inside: PropertyNames | undefined;
     for (const site of sites) {
       const written = this.sitePlace(site);
       if (!written || written.root !== read.root) continue;
-      const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(reference)));
+      const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(target)));
       if (name === undefined || !this.inWindow(site, reference, meta, once, 'argument')) continue;
       // Some elements only (`rows[index]`, a write under a condition in a callback of
       // `map`): maybe not the one read, which the development check compares at the read.
       const shared = Math.min(written.path.length, read.path.length);
       if (written.path.slice(0, shared).some((step, index) => step === '*' || read.path[index] === '*') && this.partialWrite(site)) continue;
-      return { reference, site, name };
+      return { reference, site, name, ...(same(target, reference) ? {} : { through: target }) };
     }
     return undefined;
+  }
+
+  /**
+   * A write that lands on a signal a computed signal read by `target` is computed from:
+   * `const total = computed(() => a.value + b.value)`, then `a.value = 6` before the read
+   * of `total.value` changes what it reads (must-alias, through the computed's body, and
+   * through computeds it reads in turn). Only where the body is in sight: a computed made
+   * out of sight is the development check's, which compares the value at the read.
+   */
+  private computedWrite(reference: Ast.Node, target: Ast.Node, meta: OperationMeta, seen: Set<string>): StaleWrite | undefined {
+    const body = this.computedBody(target);
+    if (!body || seen.has(keyOf(body)) || seen.size > 16) return undefined;
+    seen.add(keyOf(body));
+    for (const dependency of this.referencesIn(body)) {
+      const found = this.writeOf(dependency, reference, meta) ?? this.computedWrite(reference, dependency, meta, seen);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /**
+   * The body of the computed signal a read is of (`total.value`, `total.peek()` with
+   * `const total = computed(() => ...)` or `useComputed(() => ...)`, in sight), or undefined.
+   */
+  private computedBody(read: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(read);
+    if (node.kind !== k.PropertyAccessExpression || !this.isSignalMember((node as Ast.PropertyAccessExpression).name)) return undefined;
+    const receiver = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    if (receiver.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(receiver);
+    if (!declaration || declaration.kind !== k.VariableDeclaration) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer) return undefined;
+    const call = this.skipOuter(variable.initializer);
+    if (call.kind !== k.CallExpression) return undefined;
+    const callee = this.nameNodeOf((call as Ast.CallExpression).expression);
+    if (!callee || (this.text(callee) !== 'computed' && this.text(callee) !== 'useComputed')) return undefined;
+    const fn = (call as Ast.CallExpression).arguments[0];
+    const literal = fn && this.skipOuter(fn);
+    return literal && this.isFunctionLiteral(literal) ? (literal as FnNode).body : undefined;
   }
 
   /**
@@ -4691,10 +4786,13 @@ export class ModuleAnalysis {
 
   /** What `writtenAfter` says about a write that makes an argument stale, for messages. */
   private describeStale(stale: StaleWrite): string {
-    const { reference, site, name } = stale;
+    const { reference, site, name, through } = stale;
     const runs = site.inner ? ` (it runs ${site.inner})` : '';
     const what = name === '*' ? 'a property it does not name' : `"${name}"`;
-    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} changes "${this.text(reference)}" after that ` +
+    const called = (node: Ast.Node) =>
+      node.parent?.kind === this.kind.CallExpression && same((node.parent as Ast.CallExpression).expression, node) ? node.parent : node;
+    const changes = through ? `"${this.text(through)}", which "${this.text(called(reference))}" is computed from,` : `"${this.text(reference)}"`;
+    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} changes ${changes} after that ` +
       `(it writes ${what}), so the value sent would be stale where it is read. ` +
       'Compute the final value first, pass it in as it should be sent, or change a copy ({ ...x }) instead.';
   }
@@ -6435,6 +6533,7 @@ export class ModuleAnalysis {
     const use: ArgUse = positive ? 'guard' : 'not';
     const slot: ArgSlot = { index: param.index, path: param.path };
     const key = `${use}:${slotKey(slot)}`;
+    this.noteFragmentGuard(fragment, key, expression);
     let guards = this.guards.get(fragment);
     if (!guards) this.guards.set(fragment, (guards = new Map()));
     const existing = guards.get(key);
@@ -6453,6 +6552,7 @@ export class ModuleAnalysis {
     if (!read || 'fail' in read) return undefined;
     if (read.contexts.length && this.definitionConsumers.has(fragment)) return undefined;
     const key = `ambient:${positive}:${ambientKey({ ...read, type: 'Boolean!' })}`;
+    this.noteFragmentGuard(fragment, key, node);
     let guards = this.guards.get(fragment);
     if (!guards) this.guards.set(fragment, (guards = new Map()));
     if (!guards.has(key)) {
@@ -6479,6 +6579,11 @@ export class ModuleAnalysis {
   private finalizeFragment(fragment: FragmentIR): void {
     const guards = this.guards.get(fragment);
     const argument = (cond: Condition): string | undefined => {
+      const name = guardArgument(cond);
+      if (name !== undefined) this.noteGuardVariable(fragment, name, this.fragmentGuardSites.get(fragment)?.get([...cond!][0]!) ?? []);
+      return name;
+    };
+    const guardArgument = (cond: Condition): string | undefined => {
       // A field carries one guard argument; reads behind different guards widen.
       if (!cond || cond.size !== 1 || !guards) return undefined;
       const guard = guards.get([...cond][0]!);
@@ -11926,7 +12031,10 @@ export class ModuleAnalysis {
     }
     // What `startQuery(definition, arg)` returned: the runtime knows the request it came from. (Whether it
     // was started with `partial: true` is in its options, which `errorsOf` does not check here.)
-    if (value.definition || (value.targets.length && value.targets.every((t) => this.wholeResults.has(t.root as FragmentIR) && t.set === t.root.set))) return;
+    if (value.definition || (value.targets.length && value.targets.every((t) => this.wholeResults.has(t.root as FragmentIR) && t.set === t.root.set))) {
+      this.definitionHelper(target, entry);
+      return;
+    }
     // A hook's feed, returned to its caller.
     if (!value.targets.length && value.lazy?.has('pages') && this.facts.carried(this.typeAt(target)).length) return;
     const does = entry === REFETCH ? 'which query to run again' : entry === ERRORS_OF ? 'which result\'s errors to return' : 'which query\'s data it asks about';
@@ -11937,6 +12045,73 @@ export class ModuleAnalysis {
         ? 'Pass the query itself; a child component that needs to refresh its parent\'s query takes an onRefresh prop: ' +
           '<TodoList todos={todos} onRefresh={() => refetch(query)} />.'
         : `Pass the query itself, where it starts; a child component that needs to know takes it as a prop computed there.`));
+  }
+
+  /**
+   * `errorsOf(name)`, `isStale(name)` or `refetch(name)` on what `startQuery(definition, arg)`
+   * returned. The runtime knows an object it handed out by its identity, which a string, a
+   * number or `null` does not have. So a helper given the name a `const` declares with the
+   * call is compiled against the call itself: the declaration declares a handle first
+   * (`const $nogqlQuery_name = {}, name = startQuery(definition, arg, options, $nogqlQuery_name)`),
+   * fresh each render like the data, which the runtime keeps the request and its state on,
+   * and the helper takes the handle. A value that travelled (a prop, a hook's return value)
+   * keeps its identity, which only works for an object: a result that may be anything else
+   * is an error there, rather than a helper that silently finds nothing.
+   */
+  private definitionHelper(target: Ast.Node, entry: string): void {
+    const handle = this.definitionHandle(target);
+    if (handle) {
+      if (!this.handledHelpers.has(keyOf(target))) this.edits.push({ start: target.getStart(this.sourceFile), end: target.end, text: handle });
+      this.handledHelpers.add(keyOf(target));
+      return;
+    }
+    if (!this.mayBePrimitive(this.typeAt(target))) return;
+    this.report('error', codes.helperOnScalar, target,
+      `${entry}() finds what it asks about by the object ${START_QUERY}() returned, and "${this.text(target)}" may be a string, ` +
+      `a number or null, which the runtime cannot tell apart from any other. Call ${entry}() on a const declared with the call, ` +
+      `where ${START_QUERY}(definition, arg) runs (const name = ${START_QUERY}(definition, arg); ${entry}(name)), or ` +
+      'make the definition return an object: (query) => ({ name: query.viewer.name }).');
+  }
+
+  /**
+   * The handle of a `const` declared with `startQuery(definition, ...)` in this module that
+   * `target` names, declared along with it on first use (see `definitionHelper`).
+   */
+  private definitionHandle(target: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(target);
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    const list = variable.parent;
+    if (!variable.initializer || variable.name.kind !== k.Identifier || !list || list.kind !== k.VariableDeclarationList) return undefined;
+    if (!(list.flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+    const start = this.skipOuter(variable.initializer);
+    if (start.kind !== k.CallExpression || this.definitionUse(start as Ast.CallExpression)?.kind !== 'start') return undefined;
+    const startCall = start as Ast.CallExpression;
+    if (startCall.arguments.some((argument) => argument.kind === k.SpreadElement) || startCall.arguments.length > 3) return undefined;
+    const id = keyOf(variable);
+    let handle = this.definitionHandles.get(id);
+    if (handle) return handle;
+    handle = this.binding(`$nogqlQuery_${(variable.name as Ast.Identifier).text}`);
+    this.definitionHandles.set(id, handle);
+    const at = variable.getStart(this.sourceFile);
+    this.edits.push({ start: at, end: at, text: `${handle} = {}, ` });
+    // The handle goes fourth, after the argument and the options, whichever of them the call leaves out.
+    const args = startCall.arguments;
+    const last = args[args.length - 1]!;
+    const padding = ', undefined'.repeat(3 - args.length);
+    this.edits.push({ start: last.end, end: startCall.end, text: `${padding}, ${handle})` });
+    return handle;
+  }
+
+  /** Whether a value of this type may be something other than an object: a primitive, `null` or `undefined`. */
+  private mayBePrimitive(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const objectLike = TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.mayBePrimitive(member));
+    return !(type.flags & objectLike);
   }
 
   /**
@@ -12803,6 +12978,7 @@ export class ModuleAnalysis {
       }
       return;
     }
+    if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
     this.sink(input.expression, expected, this.unseen(context));
   }
 
@@ -13289,6 +13465,97 @@ export class ModuleAnalysis {
     return why;
   }
 
+  /**
+   * Schema data given the type `any` (NOGQL1160): an annotation on the `const` it is
+   * declared with, a cast, or a parameter of a callback that gets it. Reads of an `any` are
+   * not reads of the schema type, so nothing after it is followed and only key fields are
+   * fetched. A cast on the way to another type (`x as any as Todo`) is not one.
+   */
+  private checkAnyTyped(casts: readonly Ast.Node[]): void {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const isAny = (type: Ast.Node | undefined): type is Ast.Node => !!type && type.kind === k.AnyKeyword;
+    const shown = (type: Sync.Type) => this.checker.typeToString(type);
+    for (const cast of casts) {
+      const type = (cast as Ast.AsExpression).type;
+      if (!isAny(type)) continue;
+      let parent = cast.parent;
+      while (parent && parent.kind === k.ParenthesizedExpression) parent = parent.parent;
+      if (parent && (parent.kind === k.AsExpression || parent.kind === k.TypeAssertionExpression || parent.kind === k.SatisfiesExpression)) continue;
+      const operand = (cast as Ast.AsExpression).expression;
+      if (!this.carriedAt(operand).length) continue;
+      this.report('error', codes.typedAny, cast,
+        `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to any here, so the fields read from it cannot be ` +
+          `followed back to the query and are not fetched. Remove the cast; to name its type, use ${shown(this.typeAt(operand))}.`,
+        { fix: { description: 'Remove the cast', edits: [{ file: this.file, start: operand.end, end: cast.end, text: '' }] } });
+    }
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.VariableDeclaration) {
+        const declaration = node as Ast.VariableDeclaration;
+        const initializer = declaration.initializer;
+        if (isAny(declaration.type) && initializer && this.carriedAt(initializer).length) {
+          const type = shown(this.typeAt(initializer));
+          this.report('error', codes.typedAny, declaration.type,
+            `"${this.text(declaration.name)}" holds schema data (${type}) typed any here, so the fields read from it cannot be followed ` +
+              `back to the query and are not fetched. Remove the annotation, or type it as ${type}.`,
+            { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type.end, text: '' }] } });
+        }
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    // A callback's parameter typed any where it is called with schema data: `todos.map((todo: any) => ...)`.
+    for (const fn of this.functions) {
+      if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) continue;
+      const annotated = fn.parameters.filter((parameter) => isAny(parameter.type));
+      if (!annotated.length) continue;
+      const contextual = this.checker.getContextualType(fn as Ast.Expression);
+      const signature = contextual && !(contextual.flags & TypeFlags.Any) ? this.callSignaturesOf(contextual)[0] : undefined;
+      if (!signature) continue;
+      for (const parameter of annotated) {
+        const index = fn.parameters.indexOf(parameter);
+        if (parameter.dotDotDotToken) continue;
+        const expected = this.checker.getParameterType(signature, index);
+        if (!this.facts.carried(expected).length) continue;
+        this.report('error', codes.typedAny, parameter.type!,
+          `"${this.text(parameter.name)}" gets schema data (${shown(expected)}) and is typed any here, so the fields read from it cannot be ` +
+            `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}.`,
+          { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
+      }
+    }
+  }
+
+  /**
+   * A parameter of a function of the project, with a body, typed `any` where schema data
+   * is passed to it (NOGQL1160): reported at the annotation in this module, else at what is passed.
+   */
+  private anyParameter(context: SinkContext, index: number, expression: Ast.Node): boolean {
+    const k = this.kind;
+    if (!this.isCallLike(context.node)) return false;
+    let declaration = context.fn;
+    let here = !!declaration && this.functions.includes(declaration);
+    if (!declaration) {
+      const signature = this.signatureOf(context.node);
+      if (this.checker.isUnknownSignature(signature) || !signature.declaration || isExternalPath(signature.declaration.path)) return false;
+      if (signature.declaration.path === this.host.generatedPath) return false;
+      declaration = signature.declaration.resolve() as FnNode | undefined;
+      here = signature.declaration.path === this.file;
+    }
+    if (!declaration || !declaration.body || !declaration.parameters) return false;
+    const parameter = declaration.parameters[index];
+    if (!parameter || parameter.dotDotDotToken || !parameter.type || parameter.type.kind !== k.AnyKeyword) return false;
+    const carried = this.carriedAt(expression);
+    if (!carried.length) return false;
+    const type = this.checker.typeToString(this.typeAt(expression));
+    const callee = this.shortText(context.node.kind === k.CallExpression ? (context.node as Ast.CallExpression).expression : context.node);
+    const name = this.text(parameter.name);
+    const message = `"${this.shortText(expression)}" is schema data (${type}) passed to "${name}" of ${callee}, which is typed any, so the fields ` +
+      `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
+    if (here) this.report('error', codes.typedAny, parameter.type, message);
+    else this.report('error', codes.typedAny, expression, message);
+    return true;
+  }
+
   /** Casts out of an erased type into a structural one: nothing reads them as schema data, so report them here. */
   private checkErasures(casts: readonly Ast.Node[]): void {
     for (const cast of casts) {
@@ -13313,7 +13580,9 @@ export class ModuleAnalysis {
       // `!!(props.showAuthor)` reads best as `$showAuthor`.
       const simple = /^(!!?)\(([\w$.]+)\)$/.exec(expr);
       const hint = this.guardNames.get(expr) ?? (simple ? `${simple[1] === '!' ? 'not_' : ''}${simple[2]!.split('.').pop()}` : 'include');
-      return this.addVariable(operation, hint, 'Boolean!', expr);
+      const name = this.addVariable(operation, hint, 'Boolean!', expr);
+      this.noteGuardVariable(operation, name, alternatives.flat().flatMap((part) => this.guardSites.get(part) ?? []));
+      return name;
     };
     const keyed = this.keyedFields(operation.set, undefined);
     walkSelectionSets(operation.set, (set) => {
@@ -13468,6 +13737,7 @@ export class ModuleAnalysis {
     for (const store of stores) this.storeInProperty(store);
     this.sinkFlows(flows);
     this.checkErasures(casts);
+    this.checkAnyTyped(casts);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);

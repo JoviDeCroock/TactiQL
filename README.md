@@ -93,7 +93,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `tsconfig` | `tsconfig.json` | |
 | `backend` | `typescript`, else `tsrs` | Type checker to run on |
 | `runtime` | `@nogql/runtime/react` | `@nogql/runtime/preact`, or a module of your own that exports the same functions and types |
-| `scalars` | `{}` | TypeScript types for custom scalars |
+| `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. The generated module exports each as a type of that name (`import type { DateTime } from './graphql'`) |
 | `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
@@ -990,7 +990,8 @@ export function SaveTodo({ text }: { text: string }) {
 
 `useAction(fn)` returns `[run, pending, error]`: `run` calls `fn` and never rejects. It
 resolves to what `fn` returns, or to `undefined` when it throws, and then `error` holds what
-it threw (cleared by the next call). `pending` is `true` while a call runs. `run` is the
+it threw (cleared by the next call): an `Error`, or one made of anything else thrown, with the
+value as its `cause`. `pending` is `true` while a call runs. `run` is the
 same function on every render, and calls the `fn` of the last render. The compiler follows
 it: what `fn` reads of a mutation's result, and what the caller reads of `await run(...)`,
 is selected, as when the mutation is called directly.
@@ -1261,9 +1262,16 @@ export function InboxScreen() {
   render that asks sends the request again, by a `QueryBoundary` retry; by input from the
   user anywhere in the page (a click, key or pointer press, a form submit, a back or
   forward navigation), which is what resets a hand-written error boundary or mounts the
-  component again; with Preact, by any commit after it; and otherwise a second after it
-  first showed (a reset or remount done by code alone, in React, which tells a library
-  nothing when it commits).
+  component again; with Preact, by any commit after it; and otherwise a second after the
+  render pass that first threw it has finished (a reset or remount done by code alone, in
+  React, which tells a library nothing when it commits). That second starts once the pass
+  is over, so a render slower than a second does not send the request again before the
+  boundary shows the error.
+- An error is never dropped because a cache answered: Graphcache keeps the data of a
+  result with errors (the `null` a failed field bubbled up to) and not its errors, so the
+  runtime gives them back to what Graphcache answers later, on every mount, until an answer
+  from the network without errors replaces them. A strict query throws them, and
+  `errorsOf` returns them, whatever the cache.
 - It handles every error thrown below it, not only query errors: a boundary that let some
   through would surprise. Nest one around a part of the page to keep its failures there.
   It is the same for React and Preact.
@@ -1318,7 +1326,12 @@ query never shows data that came with errors, so there are none to read.
 
 There is no `pause`: write the condition around the reads ([Not running a query](#not-running-a-query)).
 A definition rendered with `startQuery(definition, arg, options)` takes the same options and
-behaves the same; `errorsOf`, `isStale` and `refetch` take what it returned.
+behaves the same; `errorsOf`, `isStale` and `refetch` take what it returned, whatever that
+is: called on the `const` declared with the call (`const name = startQuery(viewerName);
+isStale(name)`), they are compiled against the call itself, so a string, a number, an array
+or `null` works too. Where the result travelled (a prop, a hook's return value), they find it
+by its identity, which only an object has: a result that may be anything else is an error
+there (NOGQL1161).
 
 ### Not running a query
 
@@ -1386,10 +1399,24 @@ development check of arguments does not check reads on stale data.
 `requestPolicy` is passed to urql as written. With `'network-only'` and
 `'cache-and-network'` a component's first mount sends the query twice: the request it
 suspends on and urql's hook subscribing when the component mounts both go to the network.
-The first render on a client (hydrating what the server rendered) reads
-`'cache-and-network'` as `'cache-first'`: data urql's `ssrExchange` restored is not
-fetched again, and without server rendering the cache is empty then, so the query is sent
-once.
+
+- **Hydration**: the first client render of server-rendered data uses it as it is; the
+  policy applies from the next render on. Until a query on a client has committed, a call
+  site reads `'cache-and-network'` and `'network-only'` as `'cache-first'`, whether the
+  call or the client's default (`new Client({ requestPolicy })`) says so: data urql's
+  `ssrExchange` restored is not fetched again. Its next request (new variables, a remount,
+  a `refetch`) follows the policy. Without server rendering the cache is empty at that
+  point, so the query is sent once.
+- **Without a cache exchange** (`exchanges: [fetchExchange]`, or `[ssrExchange, fetchExchange]`),
+  urql sends a request each time something subscribes to one. A `'cache-first'` call site
+  then holds what its own request brought instead of letting urql's hook subscribe again:
+  a mount sends one request, readers of that request mounted meanwhile share it, and
+  `refetch`, polling and later answers reach every one of them. Once none shows it, the
+  next mount asks again, as a client without a cache does. Server-rendered data is read
+  once, by the render that hydrates. nogql knows a client has a cache exchange from the
+  first answer from the network (urql's document cache and Graphcache mark what they pass
+  on) or by asking it for a request it cannot have (`cache-only`, which a cache answers at
+  once and which otherwise ends before anything is sent).
 
 ## Pagination
 
@@ -1584,7 +1611,7 @@ query queries_todoQuery($id: ID!) {
   nothing, as in [Not running a query](#not-running-a-query): its callback reads the empty
   root, so `startQuery(definition, arg)` and `await api.fetch(definition, arg)` give what
   it returns then (`null` here), `api.preload` resolves at once and `api.watch` calls the
-  listener with that, not loading.
+  listener with that alone: no loading state before it.
 - Call the methods on the object: `api.fetch(todo, id)`. A method taken off it
   (`const { fetch } = api`, `const fetch = api['fetch']`, `api.watch` passed as a value) is
   an error (NOGQL1120): the compiler finds a definition's readers by those calls.
@@ -1592,7 +1619,7 @@ query queries_todoQuery($id: ID!) {
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)). When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
+| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
 | `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), and with the error of a default that throws |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
 | `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`) are copied at the call, so calls in flight at once each get their own (an object it uses whole is the object itself) |
@@ -2055,7 +2082,8 @@ nogql print [files|names...]     the documents: variables, their source expressi
                                  each fragment as its operations send it; --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
 nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
-                                 --brief: one row per read and operation (line, column, text, kind, operation, path)
+                                 with the conditions each operation fetches it under; --brief: one row per read and
+                                 operation (line, column, text, kind, operation, path, when)
 nogql persist [file]             write the persisted operations manifest
 nogql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 nogql explain [code]             explain a diagnostic and how to fix it
@@ -2141,7 +2169,20 @@ name; a line without reads lists its `calls` (array methods, functions) and what
 does with schema data. A position anywhere in a read (or in its arguments: inside
 `avatar({ size: 24 })` means `avatar`) explains that read. `--brief` gives one row per
 read and operation that includes it: `{ line, column, text, kind, operation, path }`,
-with `lost` for an untraced read; agents should start there.
+with `lost` for an untraced read and `when` for a conditional one; agents should start there.
+A read behind a guard is fetched only when its `@include` variables hold: each operation
+lists them (`conditions` in `--json`: one list per place the field is selected, any of which
+fetches it), what each is computed as where the query starts, and where the guard is written,
+in the component that starts the query or in the fragment that tests it:
+
+```
+$ nogql why src/TodoItem.tsx:18:38
+src/TodoItem.tsx:18:38: todo.author
+  selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
+  in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
+    fetched only when $detailed
+      $detailed = !!(detailed), from "showAuthor" (src/TodoItem.tsx:18:8)
+```
 
 ```
 $ nogql why src/TodoItem.tsx:5
@@ -2246,6 +2287,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1146 | The argument of a live query is neither a value nor a signal | Pass the signal itself, or `computed(() => ...)` |
 | NOGQL1147 | `api.live()` needs `signals: true` | Set `signals: true` in `nogql.config.ts` |
 | NOGQL1148 | A live query is handed somewhere the compiler cannot follow | Read `todo.data.value` where it is used; hand on a `computed()` projection of what is needed |
+| NOGQL1160 | Schema data is typed `any` (an annotation, a cast, a parameter that gets it): the fields read from it are not fetched | Leave the annotation or cast out, or type it with the generated type |
+| NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
 | NOGQL1186 | A client made once for every request of a server (warning) | Make it per request: `const getApi = cache(() => connect({ url }))` |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |

@@ -8101,6 +8101,8 @@ export interface experience_variance_order_by {
   readonly level?: order_by | null;
 }
 
+export type float8 = number;
+
 export interface float8_comparison_exp {
   readonly _eq?: number | null;
   readonly _gt?: number | null;
@@ -12492,6 +12494,8 @@ export interface itemsprites_variance_order_by {
   readonly id?: order_by | null;
   readonly item_id?: order_by | null;
 }
+
+export type jsonb = unknown;
 
 export interface jsonb_cast_exp {
   readonly String?: String_comparison_exp | null;
@@ -32825,6 +32829,8 @@ export interface regionname_variance_order_by {
   readonly region_id?: order_by | null;
 }
 
+export type smallint = number;
+
 export interface smallint_comparison_exp {
   readonly _eq?: number | null;
   readonly _gt?: number | null;
@@ -36286,16 +36292,16 @@ export const startPages: <F extends (query: query_root) => unknown>(page: F, nex
  * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen
  * until the fresh data is in. Call it from an event handler or an effect.
  */
-export const refetch: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+export const refetch: (target: unknown, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
 
 /**
  * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field
  * names. Only for a query started with `{ partial: true }`: without it, a result with errors throws.
  */
-export const errorsOf: (target: object) => readonly $QueryErrorEntry[] = $errorsOf as never;
+export const errorsOf: (target: unknown) => readonly $QueryErrorEntry[] = $errorsOf as never;
 
 /** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */
-export const isStale: (target: object) => boolean = $isStale as never;
+export const isStale: (target: unknown) => boolean = $isStale as never;
 
 /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */
 export interface $Api {

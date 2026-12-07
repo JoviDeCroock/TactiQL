@@ -12,6 +12,7 @@ import type { ArgumentSite, LineCall, ModuleAnalysis, ReadProvenance, Structural
 import type { CheckResult, Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { FragmentIR, RootIR, SelectionSet } from './ir.ts';
+import { Kind, parse, type DirectiveNode, type DocumentNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
  * - `read`: a read of schema data the compiler selected.
@@ -64,6 +65,103 @@ export interface WhyInclusion {
   via: string[];
   /** Response path from the operation's data to the field. */
   path: string[];
+  /**
+   * When the operation fetches the field: it does when every condition of one of these
+   * lists holds (the field is selected in more than one place, each under its own
+   * conditions). Empty: always.
+   */
+  conditions: WhyCondition[][];
+}
+
+/** An `@include` (or `@skip`) variable on the way to a field, and the code it is computed from. */
+export interface WhyCondition {
+  /** The operation variable, without `$`. */
+  variable: string;
+  /** `@include` (true) or `@skip` (false). */
+  include: boolean;
+  /** What the variable is computed as where the query starts. */
+  expr: string;
+  /** The guards in the code it is computed from, in the module that starts the query (none for a fragment's guard, linked). */
+  sources: { file: string; text: string; start: number; end: number; line: number; column: number }[];
+}
+
+/**
+ * The `@include` and `@skip` variables on each way to a field in a printed document, by
+ * response path: one list per place the field is selected. Undefined when it is not there.
+ */
+/** Where a condition is in a printed document: in a fragment, by the response keys from its root to the field, or the spread it is on. */
+interface ConditionAt {
+  variable: string;
+  include: boolean;
+  fragment?: string;
+  keys: readonly string[];
+  spread?: string;
+}
+
+function conditionsAlong(document: string, path: readonly string[], cache: Map<string, DocumentNode | null>): ConditionAt[][] | undefined {
+  let parsed = cache.get(document);
+  if (parsed === undefined) {
+    try {
+      parsed = parse(document, { noLocation: true });
+    } catch {
+      parsed = null;
+    }
+    cache.set(document, parsed);
+  }
+  if (!parsed) return undefined;
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  let root: SelectionSetNode | undefined;
+  for (const definition of parsed.definitions) {
+    if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
+    else if (definition.kind === Kind.OPERATION_DEFINITION) root ??= definition.selectionSet;
+  }
+  if (!root) return undefined;
+  type Condition = ConditionAt;
+  /** Where the walk is: the printed fragment it is in (none: the operation), and the response keys from its root. */
+  type Place = { fragment?: string; keys: readonly string[] };
+  const of = (directives: readonly DirectiveNode[] | undefined, place: Place, spread?: string): Condition[] =>
+    (directives ?? []).flatMap((directive) => {
+      const name = directive.name.value;
+      const value = directive.arguments?.find((argument) => argument.name.value === 'if')?.value;
+      if ((name !== 'include' && name !== 'skip') || value?.kind !== Kind.VARIABLE) return [];
+      return [{ variable: value.name.value, include: name === 'include', ...place, ...(spread ? { spread } : {}) }];
+    });
+  let frontier: { set: SelectionSetNode; conditions: Condition[]; place: Place }[] = [{ set: root, conditions: [], place: { keys: [] } }];
+  const found: Condition[][] = [];
+  for (let index = 0; index < path.length; index++) {
+    const next: typeof frontier = [];
+    const visit = (set: SelectionSetNode, conditions: Condition[], place: Place, seen: ReadonlySet<string>) => {
+      for (const selection of set.selections) {
+        if (selection.kind === Kind.FIELD) {
+          const key = (selection.alias ?? selection.name).value;
+          if (key !== path[index]) continue;
+          const at = { ...place, keys: [...place.keys, key] };
+          const here = [...conditions, ...of(selection.directives, at)];
+          if (index === path.length - 1) found.push(here);
+          else if (selection.selectionSet) next.push({ set: selection.selectionSet, conditions: here, place: at });
+        } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+          visit(selection.selectionSet, [...conditions, ...of(selection.directives, place)], place, seen);
+        } else {
+          const name = selection.name.value;
+          const fragment = fragments.get(name);
+          if (fragment && !seen.has(name)) {
+            visit(fragment.selectionSet, [...conditions, ...of(selection.directives, place, name)], { fragment: name, keys: [] }, new Set([...seen, name]));
+          }
+        }
+      }
+    };
+    for (const entry of frontier) visit(entry.set, entry.conditions, entry.place, new Set());
+    frontier = next;
+  }
+  if (!found.length) return undefined;
+  // Selected without a condition somewhere: always fetched.
+  if (found.some((conditions) => !conditions.length)) return [];
+  const unique = new Map<string, Condition[]>();
+  for (const conditions of found) {
+    const distinct = [...new Map(conditions.map((condition) => [`${condition.include}:${condition.variable}`, condition])).values()];
+    unique.set(JSON.stringify(distinct), distinct);
+  }
+  return [...unique.values()];
 }
 
 /** A call site where schema data is passed to a structural type, and the field it selects there. */
@@ -116,6 +214,26 @@ function pathTo(from: SelectionSet, to: SelectionSet): string[] | undefined {
   return undefined;
 }
 
+/** The `@include` argument of the field at response keys under a set, or of a spread there. */
+function includeAt(set: SelectionSet, keys: readonly string[], spread: string | undefined): string | undefined {
+  const sets = (from: SelectionSet): SelectionSet[] => [from, ...[...from.inline.values()].flatMap(sets)];
+  let current = [set];
+  for (const [index, key] of keys.entries()) {
+    const fields = current.flatMap(sets).flatMap((candidate) => {
+      const field = candidate.fields.get(key);
+      return field ? [field] : [];
+    });
+    if (index === keys.length - 1 && spread === undefined) return fields.find((field) => field.include)?.include;
+    current = fields.flatMap((field) => (field.set ? [field.set] : []));
+  }
+  if (spread === undefined) return undefined;
+  // A spread's printed name may be specialized: `Name_<hash>`.
+  for (const candidate of current.flatMap(sets)) {
+    for (const node of candidate.spreads.values()) if ((spread === node.name || spread.startsWith(`${node.name}_`)) && node.include) return node.include;
+  }
+  return undefined;
+}
+
 /** Every way an operation reaches a fragment through spreads, with the response path to each spread. */
 function inclusions(
   compiler: Compiler,
@@ -156,6 +274,8 @@ class Why {
   private readonly diagnostics: Diagnostic[];
   private structural: StructuralSelection[] | undefined;
   private files = new Map<StructuralSelection, ModuleAnalysis>();
+  /** Printed documents, parsed (see `conditionsAlong`). */
+  private documents = new Map<string, DocumentNode | null>();
 
   constructor(compiler: Compiler, analysis: ModuleAnalysis) {
     this.compiler = compiler;
@@ -337,12 +457,51 @@ class Why {
     return result;
   }
 
+  /** When an operation fetches the field at a response path (see `WhyInclusion.conditions`). */
+  private conditions(operation: LinkedOperation, path: readonly string[]): WhyCondition[][] {
+    const found = conditionsAlong(operation.document, path, this.documents) ?? [];
+    return found.map((conditions) =>
+      conditions.map((condition) => ({
+        variable: condition.variable,
+        include: condition.include,
+        expr: operation.variables.find((candidate) => candidate.name === condition.variable)?.expr ?? '',
+        sources: this.guardSources(operation, condition),
+      })),
+    );
+  }
+
+  /**
+   * Where the guards of a condition are written: an operation's own, by its variable; one
+   * in a fragment, by the guard argument of the field or spread it is on, which linking
+   * replaced with the operation's variable.
+   */
+  private guardSources(operation: LinkedOperation, condition: ConditionAt): WhyCondition['sources'] {
+    let file = operation.file;
+    let root = operation.name;
+    let variable: string | undefined = condition.variable;
+    if (condition.fragment !== undefined) {
+      // Printed fragments are specialized for their arguments: `Name` or `Name_<hash>`.
+      const printed = condition.fragment;
+      const source = operation.fragments
+        .filter((fragment) => printed === fragment.name || printed.startsWith(`${fragment.name}_`))
+        .sort((a, b) => b.name.length - a.name.length)[0];
+      const fragment = source && this.compiler.analyze(source.file)?.fragments.get(source.name);
+      variable = fragment ? includeAt(fragment.set, condition.keys, condition.spread) : undefined;
+      if (!source || variable === undefined) return [];
+      file = source.file;
+      root = source.name;
+    }
+    const analysis = this.compiler.analyze(file);
+    if (!analysis) return [];
+    return analysis.guardSourcesOf(root, variable).map((source) => ({ file, ...source, ...this.position(source.start, analysis) }));
+  }
+
   /** The operations whose document contains a field of a root at a path. */
   private includedIn(root: RootIR, path: string[]): WhyInclusion[] {
     const { operations } = this.checked;
     if (root.kind === 'operation') {
       const operation = operations.find((candidate) => candidate.name === root.name && candidate.file === root.file);
-      return operation ? [{ operation: describeOperation(operation), via: [], path }] : [];
+      return operation ? [{ operation: describeOperation(operation), via: [], path, conditions: this.conditions(operation, path) }] : [];
     }
     const out: WhyInclusion[] = [];
     for (const operation of operations) {
@@ -351,7 +510,8 @@ class Why {
       const found: { via: string[]; path: string[] }[] = [];
       inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found);
       for (const inclusion of found) {
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: [...inclusion.path, ...path] });
+        const full = [...inclusion.path, ...path];
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full) });
       }
     }
     return out;

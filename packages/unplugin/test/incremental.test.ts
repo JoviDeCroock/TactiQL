@@ -106,24 +106,46 @@ function capture() {
   return capture;
 }
 
-/** A function that waits for the watcher's next build and returns its output. */
+/**
+ * A function that waits for a build of the project as it is now and returns its output:
+ * the first build that started after the call (after the edit made before it), once the
+ * watcher is idle. One write can start two builds (the watcher sees two changes), and
+ * the next edit must not land in the middle of the second: that build may have read the
+ * file before it, and no build after it would have the edit. Counting builds that end,
+ * the second build of one edit would pass for the build of the next one.
+ */
 function builds(watcher: Watcher, output: () => string): () => Promise<string> {
-  let done = 0;
+  let started = 0;
+  let ended = 0;
+  let running = false;
+  let endedAt = 0;
   let failure: unknown;
   watcher.on('event', (event) => {
-    if (event.code === 'END') done++;
+    if (event.code === 'START') {
+      started++;
+      running = true;
+    }
+    if (event.code === 'END' || event.code === 'ERROR') {
+      ended = started;
+      running = false;
+      endedAt = Date.now();
+    }
     if (event.code === 'ERROR') failure = event.error;
     void event.result?.close();
   });
-  let seen = 0;
+  let first = true;
   return async () => {
-    // The first build starts by itself; later ones once the watcher sees the edit.
-    for (const started = Date.now(); done <= seen;) {
+    // The first build starts by itself, perhaps before this call; later ones once the watcher sees the edit.
+    const after = first ? 0 : started;
+    first = false;
+    // Idle: no build running, and none started in the moment after the last one ended (a
+    // change seen while a build runs starts the next one right after it).
+    const idle = () => !running && Date.now() - endedAt > 150;
+    for (const since = Date.now(); ended <= after || !idle();) {
       if (failure) throw failure;
-      if (Date.now() - started > 60_000) throw new Error(`no build after ${seen}`);
+      if (Date.now() - since > 60_000) throw new Error(`no build after ${after}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    seen = done;
     return output();
   };
 }

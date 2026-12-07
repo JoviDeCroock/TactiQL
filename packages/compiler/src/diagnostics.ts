@@ -112,6 +112,8 @@ export const codes = {
   liveHandoff: 'NOGQL1148',
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
+  helperOnScalar: 'NOGQL1161',
+  typedAny: 'NOGQL1160',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1310,6 +1312,47 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: "Wrap it in React's cache()",
         before: 'export const api = connect({ url: process.env.API_URL! });',
         after: "import { cache } from 'react';\nexport const getApi = cache(() => connect({ url: process.env.API_URL! }));",
+      },
+    ],
+  },
+  NOGQL1160: {
+    title: 'Schema data typed any',
+    explanation:
+      'The compiler fetches the fields code reads from schema data, which it knows by its type. Typed any (an annotation on ' +
+      'the const that holds it, a cast, a parameter typed any that gets it), a value is no longer schema data to the type ' +
+      'checker: the fields read from it after that cannot be followed back to the query, and only its key fields are ' +
+      'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. Data ' +
+      'handed to code out of sight that takes any or unknown (JSON.stringify, a library) is another matter: NOGQL1096.',
+    recipes: [
+      {
+        title: 'Leave out the annotation',
+        before: 'const todos: any = startQuery().todos({ limit: 10 });',
+        after: 'const todos = startQuery().todos({ limit: 10 });',
+      },
+      {
+        title: 'Type a parameter with the generated type',
+        before: 'function describe(todo: any) {\n  return todo.text;\n}',
+        after: "import type { Todo } from './graphql';\n\nfunction describe(todo: Todo) {\n  return todo.text;\n}",
+      },
+    ],
+  },
+  NOGQL1161: {
+    title: 'A helper is given a result of a definition that may not be an object, away from where it starts',
+    explanation:
+      'errorsOf(), isStale() and refetch() find what they ask about by the value startQuery() returned. Called on the name a ' +
+      'const declares with startQuery(definition, arg), they are compiled against that call, whatever the definition returns. ' +
+      'Anywhere else (a prop, what a hook returned, another variable) they get only the value, and a string, a number or null ' +
+      'cannot tell which query it came from: the helper would find nothing.',
+    recipes: [
+      {
+        title: 'Call the helper on the name declared with startQuery()',
+        before: 'const name = useViewerName();\nconst failed = errorsOf(name);',
+        after: 'const name = startQuery(viewerName, { partial: true });\nconst failed = errorsOf(name);',
+      },
+      {
+        title: 'Return an object from the definition',
+        before: 'export const viewerName = defineQuery((query) => query.viewer.name);',
+        after: 'export const viewerName = defineQuery((query) => ({ name: query.viewer.name }));',
       },
     ],
   },

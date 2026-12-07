@@ -341,7 +341,17 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     .sort((a, b) => a.name.localeCompare(b.name));
 
   for (const type of types) {
-    if (isScalarType(type)) continue;
+    if (isScalarType(type)) {
+      // A custom scalar the config gives a type has a name of its own, for values passed
+      // around on their own (`const at: DateTime = order.placedAt`); fields spell the type out.
+      // Not when that type names the scalar (`Date: 'Date'` would be an alias of itself).
+      const mapped = options.scalars && Object.hasOwn(options.scalars, type.name) && !(type.name in BUILTIN_SCALARS) ? options.scalars[type.name]! : undefined;
+      if (mapped !== undefined && !new RegExp(`(^|[^\\w$.])${type.name}($|[^\\w$])`).test(mapped)) {
+        out += doc(type.description, undefined, '');
+        out += `export type ${type.name} = ${mapped};\n\n`;
+      }
+      continue;
+    }
     out += doc(type.description, undefined, '');
     if (isObjectType(type)) {
       out += `export interface ${type.name} {\n  readonly __typename: '${type.name}';\n`;
@@ -425,14 +435,14 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';
       out += ' * until the fresh data is in. Call it from an event handler or an effect.\n';
       out += ' */\n';
-      out += `export const ${REFETCH}: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $${REFETCH} as never;\n`;
+      out += `export const ${REFETCH}: (target: unknown, options?: $RefetchOptions) => globalThis.Promise<void> = $${REFETCH} as never;\n`;
       out += '\n/**\n';
       out += ' * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field\n';
       out += ' * names. Only for a query started with `{ partial: true }`: without it, a result with errors throws.\n';
       out += ' */\n';
-      out += `export const ${ERRORS_OF}: (target: object) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
+      out += `export const ${ERRORS_OF}: (target: unknown) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
       out += '\n/** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */\n';
-      out += `export const ${IS_STALE}: (target: object) => boolean = $${IS_STALE} as never;\n`;
+      out += `export const ${IS_STALE}: (target: unknown) => boolean = $${IS_STALE} as never;\n`;
     }
     if (signals && !hooks) {
       out += '\n/** Asks the network again for what `api.live()` returned (or its data). Call it from an event handler or an effect. */\n';

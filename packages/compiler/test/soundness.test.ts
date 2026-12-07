@@ -808,6 +808,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 22);
   });
 
+  it('catches at the read a write to what a computed signal out of sight is computed from', async () => {
+    // In sight, the write is NOGQL1004 (signals/signalErrors.tsx); out of sight it compiles.
+    expect(failures(compile('computedSignals.ts').diagnostics)).toEqual([]);
+    const base = signal(1);
+    const total = { get value() { return base.value + 2; }, peek() { return base.value + 2; } };
+    await expect(run('computedSignals.ts', 'HiddenComputed', base, total)).rejects.toThrow(/the value changed after that/);
+    const fine = await run('computedSignals.ts', 'HiddenComputedFine', signal(1), { get value() { return 2; }, peek: () => 2 });
+    expect(fine.value).toBe(2);
+    expect(fine.sent).toEqual([{ operation: 'computedSignals_HiddenComputedFineQuery', variables: { total: 2 } }]);
+  });
+
   it('rejects a write of a list\'s length or elements when the other is read', async () => {
     const source = readFileSync(file('lengthWriteErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => {

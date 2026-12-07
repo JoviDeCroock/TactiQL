@@ -1,4 +1,4 @@
-import { Client, createRequest, fetchExchange, type Operation } from '@urql/core';
+import { Client, cacheExchange, createRequest, fetchExchange, type Operation } from '@urql/core';
 import { describe, expect, it } from 'vitest';
 import { createBindings, type UrqlHooks } from '../src/bindings.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
@@ -10,11 +10,14 @@ const artifact: OperationArtifact = {
   document: 'query TodoQuery($detailed: Boolean!) { todo { text author @include(if: $detailed) { name } } }',
 };
 
-/** A client that answers every query after a tick, like a network would. */
+/**
+ * A client that answers every query after a tick, like a network would. With a cache: a
+ * client without one has the call site hold its results instead of urql's hook.
+ */
 function client(): Client {
   return new Client({
     url: 'http://localhost/graphql',
-    exchanges: [fetchExchange],
+    exchanges: [cacheExchange, fetchExchange],
     fetch: async () => new Response(JSON.stringify({ data: { todo: { text: 'x' } } }), { headers: { 'content-type': 'application/json' } }),
   });
 }

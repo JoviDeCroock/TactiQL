@@ -151,16 +151,16 @@ export const startPages: <F extends (query: Query) => unknown>(page: F, next: (p
  * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen
  * until the fresh data is in. Call it from an event handler or an effect.
  */
-export const refetch: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+export const refetch: (target: unknown, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
 
 /**
  * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field
  * names. Only for a query started with `{ partial: true }`: without it, a result with errors throws.
  */
-export const errorsOf: (target: object) => readonly $QueryErrorEntry[] = $errorsOf as never;
+export const errorsOf: (target: unknown) => readonly $QueryErrorEntry[] = $errorsOf as never;
 
 /** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */
-export const isStale: (target: object) => boolean = $isStale as never;
+export const isStale: (target: unknown) => boolean = $isStale as never;
 
 /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */
 export interface $Api {

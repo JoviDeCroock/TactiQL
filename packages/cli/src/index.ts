@@ -19,6 +19,7 @@ import {
   why,
   whyLine,
   type WhyCall,
+  type WhyCondition,
   writeSchemaModule,
   type Diagnostic,
   type LinkedOperation,
@@ -87,13 +88,14 @@ const COMMANDS: Record<string, Command> = {
     summary: 'Explain where the reads at a position or on a line end up, or why they cannot be traced',
     details:
       'Prints the field a read selects, the fragment or operation it lands in, the response path, and every\n' +
-      'operation that includes it through which fragments. Lines and columns start at 1; a column anywhere in\n' +
+      'operation that includes it through which fragments, and when that operation fetches it: the @include\n' +
+      'variables on the way, what each is computed as, and where its guards are written. Lines and columns start at 1; a column anywhere in\n' +
       '"todo.author.avatar({ size: 48 })" past "author" means avatar. Without a column, explains every read on the line.\n' +
       'Each answer has a kind: read (selected), untraced (an error: which hop was lost), structural (a value typed\n' +
       'like { name: string }: selected where callers pass schema data in, listed with their positions), or none\n' +
       '(no read there: the nearest read on the line is named). A line without reads lists its calls (array methods,\n' +
       'functions) and what each does with schema data. --brief: one row per read and operation that includes it:\n' +
-      'line, column, text, kind, operation, path (and lost, the expression the compiler could not follow).',
+      'line, column, text, kind, operation, path, when (its conditions), and lost (the expression the compiler could not follow).',
     example: 'nogql why src/TodoItem.tsx:5 --brief --json',
   },
   transform: {
@@ -764,7 +766,7 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
           ? row.variable ? `${row.operation} $${row.variable.name} = ${row.variable.expr}${row.ambient ? ' (ambient)' : ''}` : `${row.operation} ${row.literal}`
           : row.operation ? `${row.operation} data.${row.path}` : row.path ? `(no operation) ${row.path}` : '';
         const lost = row.lost ? `lost at ${row.lost.file ? `${row.lost.file}:` : ''}${row.lost.line}:${row.lost.column} ${row.lost.text}` : '';
-        console.log([`${row.line}:${row.column}`, row.text, row.kind, at, lost].filter(Boolean).join('  '));
+        console.log([`${row.line}:${row.column}`, row.text, row.kind, at, row.when ? `when ${row.when}` : '', lost].filter(Boolean).join('  '));
       }
       context.report(diagnostics);
     }
@@ -815,6 +817,8 @@ interface BriefRow {
   literal?: string;
   /** For an ambient value: computed by every operation including the fragment, where it starts. */
   ambient?: true;
+  /** When the operation fetches the read (see `formatConditions`); absent when always. */
+  when?: string;
 }
 
 /** `why --brief` rows of argument expressions: `operation` is the one whose variable (`path`: `$n`) it becomes. */
@@ -850,7 +854,8 @@ function readRows(result: WhyResult, display: (file: string) => string): BriefRo
   const rows = new Map<string, BriefRow>();
   for (const inclusion of result.operations) {
     const path = inclusion.path.join('.');
-    rows.set(`${inclusion.operation.name} ${path}`, { ...base, operation: inclusion.operation.name, path });
+    const when = formatConditions(inclusion.conditions);
+    rows.set(`${inclusion.operation.name} ${path}`, { ...base, operation: inclusion.operation.name, path, ...(when ? { when } : {}) });
   }
   if (!rows.size) {
     for (const landing of [...result.landings, ...result.selectedAt]) {
@@ -874,6 +879,12 @@ function whyJson(context: Context, result: WhyResult) {
     operations: result.operations.map((inclusion) => ({
       ...inclusion,
       operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
+      conditions: inclusion.conditions.map((conditions) =>
+        conditions.map((condition) => ({
+          ...condition,
+          sources: condition.sources.map(({ file, text, start, end }) => ({ file: context.display(file), text, range: context.positions.range(file, start, end) })),
+        })),
+      ),
     })),
     untraced: result.untraced && {
       ...result.untraced,
@@ -883,6 +894,13 @@ function whyJson(context: Context, result: WhyResult) {
     nearest: result.nearest,
     ...(result.arguments.length ? { arguments: result.arguments } : {}),
   };
+}
+
+/** `$detailed and not $compact`, `($a) or ($b)`: when an operation fetches a field (see `WhyInclusion.conditions`); empty when always. */
+function formatConditions(alternatives: readonly (readonly WhyCondition[])[]): string {
+  const all = (conditions: readonly WhyCondition[]) => conditions.map((condition) => `${condition.include ? '' : 'not '}$${condition.variable}`).join(' and ');
+  if (alternatives.length === 1) return all(alternatives[0]!);
+  return alternatives.map((conditions) => `(${all(conditions)})`).join(' or ');
 }
 
 /** What each argument expression becomes: `limit: p.n` is `$n` of the query, computed as `p.n` where it starts. */
@@ -912,6 +930,12 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
     for (const inclusion of result.operations) {
       const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+      if (!inclusion.conditions.length) continue;
+      lines.push(`    fetched only when ${formatConditions(inclusion.conditions)}`);
+      for (const condition of new Map(inclusion.conditions.flat().map((condition) => [condition.variable, condition])).values()) {
+        const sources = condition.sources.map((source) => `"${source.text}" (${context.display(source.file)}:${source.line}:${source.column})`);
+        lines.push(`      $${condition.variable} = ${condition.expr}${sources.length ? `, from ${sources.join(', ')}` : ''}`);
+      }
     }
   };
   switch (result.kind) {
