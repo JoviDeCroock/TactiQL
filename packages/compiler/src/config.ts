@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BackendName } from './backend.ts';
+import { isNextProject, loadNextOptions, nextRoutes, type NextOptions, type NextRoutes } from './next.ts';
 
 export interface PersistedConfig {
   /** Where to write the `{ id: document }` manifest. Defaults to `persisted-operations.json`. */
@@ -66,8 +67,13 @@ export interface NogqlConfig {
    * module is an error (NOGQL1185), a module-level `connect()` there a warning (NOGQL1186),
    * and development builds check what client components read of props a server component
    * passed. Off by default; `@nogql/next` does not turn it on for you.
+   *
+   * What the server runs starts at the files the framework runs: in a Next.js project, its
+   * route files by their place (`app/.../page.tsx`, `route.ts`, `proxy.ts`, ...), with the
+   * `distDir` and `pageExtensions` of `next.config.*`; elsewhere, the modules nothing in the
+   * project imports. `entries` adds files the framework runs (globs, relative to the root).
    */
-  serverComponents?: boolean;
+  serverComponents?: boolean | { entries?: string[] };
   /**
    * How later pages of a list that belongs to an object of a type read that object again,
    * for a type without `node(id:)`: a `Query` field returning the type whose arguments
@@ -90,6 +96,10 @@ export interface ResolvedConfig {
   mutationResults: 'shared' | 'own';
   signals: boolean;
   serverComponents: boolean;
+  /** Globs (relative to the root) of more files the framework runs on the server. */
+  serverEntries: readonly string[];
+  /** With `serverComponents` in a Next.js project: where its routes are. */
+  next: NextRoutes | undefined;
   refetch: Readonly<Record<string, string>>;
 }
 
@@ -113,7 +123,11 @@ export function defineConfig(config: NogqlConfig): NogqlConfig {
   return config;
 }
 
-export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()): ResolvedConfig {
+/**
+ * `next`: the options of the Next.js config, from `withNogql()` or `next.config.*` (see
+ * `loadConfig`); Next.js's defaults in a Next.js project without them.
+ */
+export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), next?: NextOptions): ResolvedConfig {
   const root = resolve(cwd, config.root ?? '.');
   const abs = (path: string) => (isAbsolute(path) ? path : resolve(root, path));
   const persisted = config.persisted === true ? {} : config.persisted || undefined;
@@ -145,14 +159,21 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     mutationResults: config.mutationResults ?? 'shared',
     signals: config.signals ?? false,
-    serverComponents: config.serverComponents ?? false,
+    serverComponents: !!config.serverComponents,
+    serverEntries: typeof config.serverComponents === 'object' ? config.serverComponents.entries ?? [] : [],
+    next: config.serverComponents && (next || isNextProject(root)) ? nextRoutes(root, next) : undefined,
     refetch: config.refetch ?? {},
   };
 }
 
 const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
 
-export async function loadConfig(cwd: string = process.cwd(), file?: string): Promise<ResolvedConfig> {
+/**
+ * The config of the project in `cwd`. With `serverComponents` in a Next.js project, and no
+ * `next` options handed over (as `withNogql()` does), its `next.config.*` is loaded for them:
+ * `nogql check` sees the routes where the build does.
+ */
+export async function loadConfig(cwd: string = process.cwd(), file?: string, next?: NextOptions): Promise<ResolvedConfig> {
   const path = file
     ? resolve(cwd, file)
     : CONFIG_FILES.map((name) => resolve(cwd, name)).find((candidate) => existsSync(candidate));
@@ -166,5 +187,14 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string): Pr
     const module = await import(pathToFileURL(path).href);
     config = module.default ?? module;
   }
-  return resolveConfig(config, dirname(path));
+  const root = resolve(dirname(path), config.root ?? '.');
+  if (config.serverComponents && !next && isNextProject(root)) {
+    try {
+      next = await loadNextOptions(root);
+    } catch (error) {
+      // Next.js's defaults are right for most projects: say what was not read, and go on.
+      console.warn(`nogql: could not load the Next.js config of ${root} (${(error as Error).message}); routes are looked for with Next.js's defaults (distDir ".next", pageExtensions tsx, ts, jsx, js).`);
+    }
+  }
+  return resolveConfig(config, dirname(path), next);
 }

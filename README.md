@@ -101,7 +101,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](#queries-as-signals) |
-| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components) |
+| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 
@@ -2172,7 +2172,16 @@ fragment Author_todo on Todo { author { id name } id }
   component calls or renders (through the project's functions and components), with no
   `'use client'` module on the way; the error names where it is called or rendered. A
   module may export both a helper the server calls and a component only client components
-  render. Put `'use client'` at the top of the module that calls the hook.
+  render. Put `'use client'` at the top of the module that calls the hook. In a Next.js
+  project the routes are its route files by their place (`page`, `layout`, `template`,
+  `default`, `loading`, `error`, `not-found`, `route`, metadata files such as
+  `opengraph-image.tsx` under `app/` or `src/app/`, route groups, parallel and intercepting
+  routes included, private `_folders` not; `proxy`/`middleware` and `instrumentation` beside
+  it), with the `pageExtensions` and `distDir` of `next.config.*`, whoever else imports them
+  (a test, a story, another route). `withNogql()` hands those to the compiler and `nogql
+  check` reads `next.config.*`. Elsewhere (another framework), a route is a module nothing
+  in the project imports but tests; `serverComponents: { entries: ['src/routes/*.tsx'] }`
+  names more.
 - **One client per request**: `connect({ url })` at the top of a module a server imports
   serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
   `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or

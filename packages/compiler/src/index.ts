@@ -4,6 +4,8 @@ export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
 export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
+export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
+export type { NextOptions, NextRoutes } from './next.ts';
 export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codegen.ts';
 export { skipCondition } from './skip.ts';
 export type { SkipInfo } from './skip.ts';

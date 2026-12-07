@@ -3,21 +3,24 @@
  * what may not run there, and what development builds check where data crosses to the
  * client. React's rule: a module is a server module unless it starts with `'use client'`
  * or every import path to it from a server module passes through one that does. The roots
- * are the modules nothing in the project imports (a Next.js page or layout is imported by
- * the framework), except test files.
+ * are the files the framework runs: in a Next.js project, its route files by their place
+ * (see `next.ts`), whoever else imports them; elsewhere, the modules nothing in the project
+ * imports (a route, which the framework imports), except test files. `entries` in the
+ * config adds more either way.
  */
-import { relative } from 'node:path';
+import { matchesGlob, relative } from 'node:path';
 import type { Entry, Edit, FnNode } from './analyze.ts';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import type { TypeFacts } from './facts.ts';
+import { inBuildDirectory, routeKindOf, type NextRoutes, type RouteKind } from './next.ts';
 
 export interface ServerHost {
   readonly backend: Backend;
   readonly checker: Sync.Checker;
   readonly facts: TypeFacts;
   readonly generatedPath: string;
-  readonly config: { readonly root: string };
+  readonly config: { readonly root: string; readonly next: NextRoutes | undefined; readonly serverEntries: readonly string[] };
   sourceFiles(): string[];
   sourceFileOf(file: string): Ast.SourceFile | undefined;
   entryFor(fn: FnNode): Entry | undefined;
@@ -26,19 +29,14 @@ export interface ServerHost {
 /** The hooks of the generated module: none of them can run in a server component. */
 const HOOKS = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION, USE_ACTION]);
 
-/**
- * A file in a directory of the project whose name starts with a dot: build output and
- * tooling (`.next/types/app/page.ts`, which Next.js writes for each route, imports the
- * page to check its exports, and is in the tsconfig's `include`). No module of the app:
- * it runs nowhere, and what it imports is not imported by the app.
- */
-function isOutput(root: string, file: string): boolean {
-  const path = relative(root, file);
-  return !path.startsWith('..') && path.split(/[\\/]/).slice(0, -1).some((part) => part.startsWith('.'));
-}
-
-/** Files that only tests import or run: never a server component's root. */
+/** Files that only tests import or run: never a server component's root, and their imports make nothing imported. */
 const TEST_FILE = /(^|\/)(__tests__|__mocks__)\/|\.(test|spec|stories)\.[cm]?[jt]sx?$/;
+
+/**
+ * Why the framework runs a root on the server: a Next.js route file of a kind, a file the
+ * config's `entries` name, or (outside Next.js) a module nothing in the project imports.
+ */
+export type RootKind = RouteKind | 'entry' | 'unimported';
 
 /** Where the server reaches code: an import of its module, or a call or a render of its function. */
 export interface ServerReach {
@@ -59,6 +57,8 @@ export interface ServerFinding {
   unit?: string | undefined;
   /** For a hook: what makes the server run it (none: the module is a route, or the function is exported by one). */
   reach?: ServerReach | undefined;
+  /** For a hook the server runs because a root exports it, or is in a root's top-level code: the root's kind. */
+  root?: RootKind | undefined;
 }
 
 /** A top-level declaration: a function, a variable, a class, or `export default ...`. */
@@ -75,6 +75,8 @@ export class ServerGraph {
   private modules: Map<string, ModuleInfo> | undefined;
   /** Server modules, each with the import that reached it first (none for a root). */
   private server: Map<string, { file: string; node: Ast.Node } | null> | undefined;
+  /** The roots of the server modules, with what makes each one a root. */
+  private roots: Map<string, RootKind> | undefined;
   /** The top-level declarations the server runs, each with what reached it first (none: a route exports it). */
   private run: Map<string, ServerReach | null> | undefined;
 
@@ -101,7 +103,9 @@ export class ServerGraph {
   private build(): Map<string, ModuleInfo> {
     if (this.modules) return this.modules;
     const k = this.kind;
-    const files = this.host.sourceFiles().filter((file) => !isOutput(this.host.config.root, file));
+    // The build directory holds what the framework writes (Next.js's type file per route imports the page): no module of the app.
+    const next = this.host.config.next;
+    const files = this.host.sourceFiles().filter((file) => !next || !inBuildDirectory(next, file));
     const specifiers: { file: string; node: Ast.Node }[] = [];
     const modules = new Map<string, ModuleInfo>();
     for (const file of files) {
@@ -147,16 +151,41 @@ export class ServerGraph {
       (bindings as Ast.NamedImports).elements.length > 0 && (bindings as Ast.NamedImports).elements.every((element) => element.isTypeOnly);
   }
 
+  /** The files the framework runs on the server, with why (see `RootKind`). */
+  private rootsOf(): Map<string, RootKind> {
+    if (this.roots) return this.roots;
+    const modules = this.build();
+    const { config } = this.host;
+    const roots = new Map<string, RootKind>();
+    if (config.next) {
+      for (const file of modules.keys()) {
+        const kind = routeKindOf(config.next, file);
+        if (kind) roots.set(file, kind);
+      }
+    } else {
+      // Imports from tests do not count: a test importing a route does not make it anything else.
+      const imported = new Set<string>();
+      for (const [file, info] of modules) if (!TEST_FILE.test(file)) for (const target of info.imports) imported.add(target.file);
+      for (const file of modules.keys()) if (!imported.has(file) && !TEST_FILE.test(file)) roots.set(file, 'unimported');
+    }
+    if (config.serverEntries.length) {
+      for (const file of modules.keys()) {
+        const path = relative(config.root, file).split('\\').join('/');
+        if (config.serverEntries.some((glob) => matchesGlob(path, glob))) roots.set(file, roots.get(file) ?? 'entry');
+      }
+    }
+    for (const [file, info] of modules) if (info.directive === 'use client') roots.delete(file);
+    this.roots = roots;
+    return roots;
+  }
+
   /** The server modules, each with the import that reached it first. */
   private serverModules(): Map<string, { file: string; node: Ast.Node } | null> {
     if (this.server) return this.server;
     const modules = this.build();
-    const imported = new Set<string>();
-    for (const info of modules.values()) for (const { file } of info.imports) imported.add(file);
     const server = new Map<string, { file: string; node: Ast.Node } | null>();
     const queue: string[] = [];
-    for (const [file, info] of modules) {
-      if (imported.has(file) || info.directive === 'use client' || TEST_FILE.test(file)) continue;
+    for (const file of this.rootsOf().keys()) {
       server.set(file, null);
       queue.push(file);
     }
@@ -389,13 +418,16 @@ export class ServerGraph {
         if (!this.inFunction(candidate.call)) {
           // At the top of the module: it runs when the server loads it.
           const reach = reached && { how: 'imported' as const, file: reached.file, start: reached.node.getStart(), end: reached.node.end, node: reached.node };
-          findings.push({ code: 'hook', start, end: candidate.call.end, name: symbol.name, reach: reach ?? undefined });
+          findings.push({ code: 'hook', start, end: candidate.call.end, name: symbol.name, reach: reach ?? undefined, root: reached ? undefined : this.rootsOf().get(sourceFile.fileName) });
           return;
         }
         const unit = this.unitAt(candidate.call);
         const how = unit && this.serverRun().get(this.keyOf(unit));
         if (!unit || how === undefined) return;
-        findings.push({ code: 'hook', start, end: candidate.call.end, name: symbol.name, unit: this.nameOf(unit) ?? 'the default export', reach: how ?? undefined });
+        findings.push({
+          code: 'hook', start, end: candidate.call.end, name: symbol.name, unit: this.nameOf(unit) ?? 'the default export',
+          reach: how ?? undefined, root: how ? undefined : this.rootsOf().get(sourceFile.fileName),
+        });
       } else if (symbol.name === CONNECT && candidate.top) {
         findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name });
       }

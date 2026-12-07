@@ -1358,7 +1358,10 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
       'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. The check is by ' +
       'function: one a route exports, or one a server component calls or renders through the project\'s functions and ' +
-      'components. A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
+      'components. In a Next.js project the routes are the route files by their place (page, layout, route, proxy, ' +
+      'instrumentation, ..., under app/ with the pageExtensions and distDir of next.config.*), whoever else imports them; ' +
+      'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
+      'A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
     recipes: [
       {
         title: 'Await the definition in the server component, pass the data as props',

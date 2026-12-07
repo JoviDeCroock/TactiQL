@@ -1497,10 +1497,15 @@ export class Compiler implements AnalysisHost {
       }
       const reach = finding.reach;
       const subject = finding.unit ? `${finding.unit} runs as a server component` : 'this module is a server component';
+      // What makes the module a root (see ServerGraph.rootsOf): of the module itself, or of the module exporting the function.
+      const subjectOf = finding.unit ? 'its module' : 'it';
+      const root = finding.root === 'entry'
+        ? `${subjectOf} is one of the files serverComponents.entries names, which the framework runs on the server`
+        : finding.root && finding.root !== 'unimported'
+          ? `${subjectOf} is a Next.js route file (${finding.root}), which runs on the server`
+          : `nothing in the project imports ${finding.unit ? 'its module' : 'it'}, so it is a route of its own (a page or a layout)`;
       const via = !reach
-        ? finding.unit
-          ? 'nothing in the project imports its module, so it is a route of its own (a page or a layout) that exports it'
-          : 'nothing in the project imports it, so it is a route of its own (a page or a layout)'
+        ? finding.unit ? `${root}, and exports it` : root
         : reach.how === 'imported'
           ? `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`
           : `it is ${reach.how} at ${this.where(reach)}, in a server component, with no 'use client' module on the way`;
