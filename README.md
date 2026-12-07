@@ -97,6 +97,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
+| `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](#queries-as-signals) |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -775,6 +776,7 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
 - **Render props and callbacks:** a function passed to a project component that calls it with schema data is followed to its reads. With `Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void })` calling `onSelect(todo)`, `<Row todo={todo} onSelect={(t) => track(t.status)} />` selects `status` in `Row`'s fragment, merged there rather than sent as a fragment of its own, so a caller that reads fields already selected leaves the document and its id unchanged (`nogql print` shows `# merges List_onSelect_t`, `nogql why` names the caller). Calls as `props.renderItem(item, index)`, `items.map(renderItem)` and `onSelect?.(todo)` work the same way. The function may be written inline, named, wrapped in `useCallback`, or picked by a condition (`a ? f : g`); components that pass the callback on (`<Row onSelect={onSelect} />`, `{...rest}`) are followed, up to 8 of them. When several callers pass a function for the same prop, the fragment selects what any of them reads. What the callee reads from the result (`pick(todos).text`) is selected on what the functions passed return. An exported component that nothing in the project passes a callback to compiles: a caller outside the project gets what its fragment selects, and the development guard throws on a read of anything else. A generic callee (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or a library function passes on only what it is given alongside, and a callback typed with some fields (`(todo: Pick<Todo, 'id' | 'status'>) => void`) selects those where it is called. Errors, each with its fix: a callee whose code is out of sight and that is not generic (NOGQL1018), a callee that keeps the callback and calls it later (NOGQL1007, NOGQL1018), a function picked at runtime (`props.handlers[kind]`, NOGQL1055), and a callback that returns data it does not get through its parameters (NOGQL1056). Higher-order components are seen through when they render what they wrap with the props they are given: `memo`, `forwardRef`, a library's wrapper typed with the component's props (`withErrorBoundary(Item)`), and a project wrapper whose returned component renders `<Inner {...props} />` and uses `props` for nothing else. Any other wrapper is an error that says so (NOGQL1007): render the component where the data is passed to it.
 - **Context:** a module-level context made with `createContext()` whose value holds schema data: what its readers read is added to the query of every provider (see [Data through context](#data-through-context)). A value every query can compute for itself (a module-level const or signal, a context read) may be a field argument in a fragment (see [Values every query can compute](#values-every-query-can-compute)).
+- **Live queries:** what any module reads from `export const todo = api.live(definition, arg)` (its `data` signal, in components, effects, `computed()`, through props of the data or its signal) is added to the definition's operation (see [Queries as signals](#queries-as-signals)).
 - **Built-ins that box data again:** `Object.entries`, `Object.values`, `Object.fromEntries`, `structuredClone`, `new Map(...)` and `.get()`, a `new Set(...)` (iterated, spread, `.values()`, `Array.from`), `Object.groupBy` and `Map.groupBy` hand on the data they are given, also inside an object the code makes (`Object.entries({ todo })`, `structuredClone({ todo })`), so reads of what they return select on it. So do callbacks that make boxes: `Array.from(todos, (todo) => ({ todo }))`, `todos.flatMap((todo) => [{ todo }])`, and a `reduce` that starts from `[]` or from an object holding data (`todos.reduce((list, todo) => [...list, todo], [] as Todo[])`). A list field with optional arguments read as a plain property (`query.todos`) is data wherever it is handed, not a function.
 - **Lists and collections the code fills:** a `[]`, `new Map()` or `new Set()` in a binding, filled with `push`, `unshift`, `splice`, `set` or `add` (`byId.set(todo.id, todo)`), selects on what is put in when it is read. Handed to a function of the project or kept somewhere else (another binding, an object, a prop), which could put more in, it cannot be traced: NOGQL1001 says where it went. `list[0] = todo` is an error (NOGQL1007); use `push`.
 - **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list from out of sight whose items hold such callbacks is an error (NOGQL1055).
@@ -1575,6 +1577,7 @@ query queries_todoQuery($id: ID!) {
 | `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`) are copied at the call, so calls in flight at once each get their own (an object it uses whole is the object itself) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
 | `subscription.field(args)` | an async iterable of the events, read with `for await`; leaving the loop unsubscribes |
+| `live(definition, arg, options?)` | with `signals: true`: the result as signals `{ data, loading, error }`, see [Queries as signals](#queries-as-signals) |
 
 ```ts
 // src/report.ts
@@ -1612,6 +1615,85 @@ export async function firstAdded(client: Client): Promise<string> {
   from the same constants (`size` declared in two modules is two values), and readers
   that pass one fragment the same arguments. A component's own `startQuery()` that
   repeats a definition is not detected, so run the definition there instead.
+
+## Queries as signals
+
+With `signals: true` in the config (`nogql init` sets it when `@preact/signals`,
+`@preact/signals-react` or `@preact/signals-core` is installed), `connect(client)` also has
+`live(definition, arg?, options?)`: a definition's result as read-only signals of
+`@preact/signals-core` that any module can read. Nothing is sent until something reads them.
+
+```tsx
+// src/client.ts
+import { Client, cacheExchange, fetchExchange } from 'urql';
+export const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });
+
+// src/queries.ts
+import { signal } from '@preact/signals-core';
+import { client } from './client';
+import { connect, defineQuery } from './graphql';
+
+export const todo = defineQuery((query, id: string) => query.todo({ id }));
+export const selectedId = signal('1');
+/** The selected todo: every module that reads it adds what it reads to `todo`'s operation. */
+export const current = connect(client).live(todo, selectedId);
+
+// src/TodoTitle.tsx
+import { current } from './queries';
+
+export function TodoTitle() {
+  if (current.loading.value) return <p>Loading</p>;
+  if (current.error.value) return <p>Could not load: {current.error.value.message}</p>;
+  return <h1>{current.data.value?.text} by {current.data.value?.author.name}</h1>;
+}
+```
+
+```graphql
+query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id name } id text } }
+```
+
+- `data`, `loading` and `error` are signals, changed together in one `batch`, and
+  `dispose()` stops the live query for good. They follow the rules of
+  [Errors](#errors): on the first load `data` is `undefined` and `loading` is `true`; a first
+  load that fails, or answers with GraphQL errors, sets `error` and leaves `data`
+  `undefined`, unless `{ partial: true }` (then `errorsOf(current.data.value)` lists them); a
+  refresh that fails keeps `data` and sets `error`. Mutation results, subscription events
+  and optimistic values show in `data` as they do on screen.
+- The argument is a value or a signal (`signal()`, `computed()`): when the signal changes the
+  definition runs with the new value, `data` is `undefined` and `loading` `true` until it is
+  in, or with `{ keepPrevious: true }` the previous data stays, with `isStale(data)` true. An
+  answer for an earlier value is dropped. Pass the signal itself, not `selectedId.value`
+  (read once, when the module loads: NOGQL1146); derive one with `computed(() => ...)`. A
+  definition whose reads are all excluded for an argument sends nothing and is not loading:
+  `data` is what its callback returns on the empty root.
+- Lazy and shared: the request starts when the first effect, component or `computed` that
+  is watched reads a signal, and the live query stops a microtask after the last one goes
+  (so StrictMode's second mount, or a component replacing another, keeps it). `.peek()`
+  and a `computed` nobody watches read without starting anything. However many read it,
+  there is one request. With the data in the cache, the first value is there at once, not
+  loading; `api.preload(definition, arg)` (finished or in flight) is used by the first live
+  read as by the first render. `refetch(current)` asks the network again: it resolves when the
+  answer is in and rejects when it fails. `refetch`, `errorsOf` and `isStale` also take
+  `current.data.value`.
+- Options: `requestPolicy`, `partial`, `keepPrevious` and `context`, as for `startQuery()`.
+- The compiler follows the live query wherever it is read: `current.data.value?.text` and
+  `.peek()`, destructured (`const { data } = current`), in components, hooks, effects,
+  functions, `computed()` and `useComputed()` of any module that imports it (also through a
+  re-export, or a module-level `computed()` of another module), and handed to a component as
+  the data (`current.data.value`) or its signal (`current.data`, typed
+  `ReadonlySignal<Todo | undefined>`). It must be a module-level `const` (NOGQL1145): with a
+  client per request (a server), run the definition there instead (`api.fetch()`,
+  `startQuery()`). Where it goes out of sight (an object, a `let`, a package's function, a
+  computed key) it is an error that names the hop (NOGQL1148): hand on only what is needed,
+  `computed(() => ({ name: current.data.value?.author.name }))`.
+- React components need `@preact/signals-react` to re-render on a signal they read: its
+  Babel transform, or `useSignals()` at the top of the component. A server render does not
+  subscribe: `await api.preload(todo, id)` before rendering, and the first read has the
+  data. Preact's `@preact/signals` needs nothing.
+- Costs: as for any definition, every run fetches what every reader reads. A live query
+  lives as long as its module; what it has fetched stays in urql's cache.
+
+Feeds (`startPages()`) as signals come next.
 
 ## Fragment arguments
 
@@ -1712,6 +1794,13 @@ export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Wr
 
 A plain object passed to a component that reads a field with arguments cannot answer that
 read, and is an error (NOGQL1110); one that reads none may be a plain object.
+
+A component that reads a [live query](#queries-as-signals) is tested through a component
+that takes the signal of its data as a prop (`<TodoView data={todo.data} />`, typed
+`ReadonlySignal<Todo | undefined>`), rendered with a fixture in a signal:
+`<TodoView data={signal(mock<Todo>({ text: 'Write tests' }))} />`. A component that reads
+the module's live query itself can be rendered with the module replaced
+(`vi.mock('./queries', ...)`) by `{ data, loading, error }` signals holding a fixture.
 
 ### With Vitest
 
