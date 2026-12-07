@@ -1,0 +1,102 @@
+scalar DateTime
+scalar JSON
+scalar Money
+scalar BigInt
+scalar URL
+
+type Query {
+  todos(limit: Int, offset: Int, status: Status): [Todo!]!
+  todo(id: ID!): Todo
+  node(id: ID!): Node
+  search(text: String!): [SearchResult!]!
+  viewer: User!
+  maybeViewer: User
+  products(first: Int): [Product!]!
+  todoPages(first: Int!, after: String): TodoConnection!
+  feed: [FeedItem!]!
+}
+
+interface Node {
+  id: ID!
+}
+
+type Todo implements Node {
+  id: ID!
+  text: String!
+  status: Status!
+  done: Boolean!
+  author: User!
+  assignee: User
+  comments(first: Int): [Comment!]!
+  tags: [String!]!
+  note(locale: String): String
+  createdAt: DateTime!
+  meta: JSON
+}
+
+type TodoConnection {
+  edges: [TodoEdge!]!
+  pageInfo: PageInfo!
+}
+
+type TodoEdge {
+  cursor: String!
+  node: Todo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  email: String
+  avatar(size: Int!): String!
+  homepage: URL
+  joined: DateTime!
+  todos: [Todo!]!
+  friends(first: Int): [User!]!
+}
+
+type Comment implements Node {
+  id: ID!
+  body: String!
+  author: User!
+  postedAt: DateTime
+}
+
+type Product implements Node {
+  id: ID!
+  title: String!
+  price(currency: String!): Money!
+  stock: BigInt!
+  attributes: JSON
+  description(locale: String, length: Int): String
+  seller: User
+  related(first: Int): [Product!]!
+}
+
+type Photo {
+  url: URL!
+  caption: String
+  takenBy: User
+}
+
+union SearchResult = Todo | User | Product
+union FeedItem = Todo | Comment | Photo
+
+enum Status {
+  OPEN
+  DONE
+}
+
+type Mutation {
+  addTodo(text: String!): Todo!
+  toggleTodo(id: ID!): Todo!
+}
+
+type Subscription {
+  todoAdded: Todo!
+}

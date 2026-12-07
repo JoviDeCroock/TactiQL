@@ -353,6 +353,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('boxErrors.ts').diagnostics).toHaveLength(1);
   });
 
+  it('follows data one step deeper: nested boxes, generic helpers, concatenation, and containers filled through aliases, fields, indexes and hooks', async () => {
+    const table: [string, unknown][] = [
+      ['EntriesNested', ['atodo 1']], ['ValuesNested', ['todo 1']], ['FromEntriesNested', 'todo 1'], ['CloneNested', 'todo 1'], ['CloneOfHelper', ['user 1', 'todo 1']],
+      ['MapOfBoxes', [['todo 1', 'todo 2', 'todo 3', 'false', 'true', 'false', '1', '2', '3'], ['user 1', 'user 2', 'user 3']]],
+      ['GroupByBoxes', [[false, ['todo 1', 'todo 3']], [true, ['todo 2']]]],
+      ['IndexHelper', 'todo 1'], ['UniqHelper', ['user 1', 'user 2', 'user 3']], ['GroupHelper', ['todo 2']],
+      ['ReduceConcat', ['user 1', 'user 2', 'user 3']], ['ConcatAssigned', ['todo 1', 'todo 2', 'todo 3', 'todo 2']],
+      ['FilledBoxes', ['todo 1', 'todo 2', 'todo 3']], ['FilledMapOfLists', ['todo 1', 'todo 3', 'todo 2']], ['FilledRest', ['todo 1', [true, false]]],
+      ['FilledFields', ['todo 1', 'todo 3']], ['FilledByHook', [['todo 1', 'todo 3'], '2', 2]], ['FilledByIndex', ['todo 1', 'todo 2', 'todo 3']],
+      ['FilledAlias', ['todo 1']], ['KeyedBySchemaData', ['user 1todo 1', 'user 2todo 2', 'user 3todo 3']],
+      ['FilledRecord', [['todo 1', 'todo 2', 'todo 3'], true]], ['FilledWeakMap', 'user 1'],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('deeperFlows.ts').sort());
+    for (const [fn, value] of table) expect([fn, (await run('deeperFlows.ts', fn)).value]).toEqual([fn, value]);
+    // Handed to a project function, before or after it is filled, each container may hold other data: every read says where it went.
+    const handed = failures(compile('deeperFlowErrors.ts').diagnostics);
+    expect(handed.map((diagnostic) => diagnostic.code)).toEqual(Array(handed.length).fill('NOGQL1001'));
+    const source = readFileSync(file('deeperFlowErrors.ts'), 'utf8').split('\n');
+    const caught = new Set(handed.map((diagnostic) => source.slice(0, diagnostic.line).reverse().find((line) => line.startsWith('export function'))));
+    expect(caught.size).toBe(exported('deeperFlowErrors.ts').length);
+    for (const diagnostic of handed) expect(diagnostic.message).toMatch(/is filled at line \d+, and handed on at line \d+ \("(fill|fillMap|fillRecord)\(/);
+  });
+
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
     const { optionalArgs_PlainQuery: plain } = documents('optionalArgs.ts');
     expect(plain).toContain('    comments {\n      __typename\n      body\n    }');

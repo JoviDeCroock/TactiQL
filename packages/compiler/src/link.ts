@@ -1203,6 +1203,9 @@ class OperationLink {
           throws: `${what}, but "${passed.text}" may throw where the query starts, and the guards around this call cannot keep it from running there. Compute the value with property reads only, guard the call with values known when the query starts (if, ?:, &&, ||, ??), or compute the value in the component that starts the query.`,
           written: `${what}, but "${passed.text}" is assigned to after it is declared, so the value the query starts with may not be the one passed here. Pass a value that is never reassigned or changed.`,
           local: `${what}, but "${passed.text}" is not. Pass a literal or one of this component's own props, or compute the value in the component that starts the query.`,
+          definition: `${what}, but "${passed.text}" is not: this data comes from the definition "${passed.definition}", whose query starts with its argument ` +
+            `and nothing else, not with this component's props or state. Make "${prop}" part of the argument ((query, { ..., ${prop} }) => ...), read the ` +
+            `field with it in the definition, and pass it where the definition runs: startQuery(${passed.definition}, { ..., ${prop}: ${passed.text} }).`,
           spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,
           computed: `${what}, but the computed key in "${passed.text}" after it may override it. Use a plain property name, or pass "${prop}" after it.`,
           opaque: `${what}, but the compiler cannot see what is passed as "${prop}" here. Call it directly with "${prop}" as a literal or a prop.`,

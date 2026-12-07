@@ -93,7 +93,7 @@ describe('vite plugin', () => {
     // Rolldown-based Vite reports the errors of a build together.
     const failure = await build(config).then(() => undefined, (error: Failure) => error);
     const error = failure?.errors?.[0] ?? failure;
-    expect(error?.message).toContain('NOGQL1003: Arguments of "todos" must be written as an object literal');
+    expect(error?.message).toContain('NOGQL1003: Arguments of "todos" must be an object literal');
     expect(error?.frame).toContain('5 |   return query.todos(args).map((todo) => todo.text);\n  |                      ^^^^\nhelp: Write the arguments');
     expect(error?.loc).toEqual({ file: join(root, 'src', 'broken.ts'), line: 5, column: 21 });
   });

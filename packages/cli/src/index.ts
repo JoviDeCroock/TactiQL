@@ -81,7 +81,10 @@ const COMMANDS: Record<string, Command> = {
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
       '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test. A value of\n' +
       'an interface or union is printed as one of its object types (the first one the component narrows to), with\n' +
-      'that type\'s fields; a comment names the others, and --type <Name> prints that one instead.',
+      'that type\'s fields; a comment names the others, and --type <Name> prints that one instead. A list prop is\n' +
+      'printed as a list ([mock<Todo>(...)]); a custom scalar as a value of its configured type, listed in\n' +
+      '{ scalars } so mock() hands it out as it is. --json adds parameter ({ index, property }), list (how many\n' +
+      'lists) and needs (fields given `undefined as never`: a type the compiler cannot make a value of).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -604,7 +607,17 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     context.emit({ ok: true, diagnostics: [], fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })) });
     return 0;
   }
-  console.log(fixtures.map((fixture) => `// ${fixture.fragment} in ${context.display(fixture.file)}\n${fixture.code}`).join('\n\n'));
+  console.log(
+    fixtures
+      .map((fixture) => {
+        const prop = fixture.parameter?.property ?? `parameter ${(fixture.parameter?.index ?? 0) + 1}`;
+        // A list prop takes a list: the code is one, and the header says so.
+        const list = fixture.list ? `, ${prop} is a list${fixture.list > 1 ? ` of ${fixture.list} levels` : ''}` : '';
+        const needs = (fixture.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
+        return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}\n${fixture.code}${needs}`;
+      })
+      .join('\n\n'),
+  );
   return 0;
 }
 

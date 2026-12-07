@@ -178,6 +178,47 @@ export function preloaded(client: Client, key: number): 'ready' | 'failed' | und
 /** A render that used a preload committed: the next one requests as its policy says. */
 export function consumePreload(client: Client, key: number): void {
   preloads.get(client)?.delete(key);
+  const byName = unusedPreloads.get(client);
+  for (const [name, preload] of byName ?? []) if (preload.key === key) byName!.delete(name);
+}
+
+/** How soon after a preload a render of the same definition with other variables is taken for one that meant to use it. */
+const MISMATCH_WINDOW = 5_000;
+
+/**
+ * In development, the latest preload of each operation on each client that no render has
+ * used yet, by operation name: a render of the same definition with other variables soon
+ * after is told it sends a second request (see `warnPreloadMismatch`).
+ */
+const unusedPreloads = new WeakMap<Client, Map<string, { key: number; variables: Record<string, unknown>; at: number }>>();
+const warnedMismatches = new Set<string>();
+
+function rememberPreload(client: Client, artifact: OperationArtifact, key: number, variables: Record<string, unknown>): void {
+  if (process.env.NODE_ENV === 'production') return;
+  let byName = unusedPreloads.get(client);
+  if (!byName) unusedPreloads.set(client, (byName = new Map()));
+  byName.set(artifact.name, { key, variables: sentVariables(variables), at: Date.now() });
+}
+
+/**
+ * Warns, in development and once per pair of requests, when a render asks for an
+ * operation with other variables than a preload of it made moments before and not used
+ * since: the argument given to `api.preload()` and to `startQuery()` differ, and the
+ * render sends a second request. (Key order and `undefined` members do not count: the
+ * request key ignores them.)
+ */
+export function warnPreloadMismatch(client: Client, artifact: OperationArtifact, key: number, variables: Record<string, unknown>): void {
+  if (process.env.NODE_ENV === 'production') return;
+  const preload = unusedPreloads.get(client)?.get(artifact.name);
+  if (!preload || preload.key === key || Date.now() - preload.at > MISMATCH_WINDOW) return;
+  const pair = `${artifact.name}:${preload.key}:${key}`;
+  if (warnedMismatches.has(pair)) return;
+  warnedMismatches.add(pair);
+  console.warn(
+    `nogql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${Date.now() - preload.at} ms after a preload ` +
+      `of it with ${JSON.stringify(preload.variables)} that nothing has used: this render sends a second request. Give api.preload() and ` +
+      'startQuery() the same argument (in a router, compute it once, from the route, for both).',
+  );
 }
 
 function recordPreload(client: Client, key: number, outcome: number | 'failed'): void {
@@ -596,6 +637,7 @@ export function connect(client: Client | ConnectOptions): Api {
       const query = toDocument(compiled.artifact);
       const context = withTypenames(compiled.artifact, undefined);
       const { key } = createRequest(query, variables);
+      rememberPreload(client, compiled.artifact, key, variables);
       // After a failure the cache is not read (see `readCache`): it may hold an older result.
       const failedBefore = !!networkErrors.get(client)?.has(key);
       const cached = readCache(client, query, variables, context);

@@ -12,6 +12,8 @@
  *
  * Reading a field the fixture does not have throws, naming it, like the development
  * guard does for query data: a test never passes because a field was silently undefined.
+ * A custom scalar's value is not schema data: the fields named in `scalars` (as
+ * `nogql print --fixture` lists them) are returned as they are given.
  */
 import { isProbe, mockReads } from './guard.ts';
 
@@ -32,8 +34,23 @@ export type Fixture<T> = T extends (args: infer A) => infer R
 /** A response key of a field with arguments: the field name and a hash of how they print. */
 const ALIAS = /^(.+)_[0-9a-f]{8}$/;
 
+/** What a fixture says about itself besides its data. */
+export interface MockOptions {
+  /**
+   * The fields whose values are custom scalars, as paths of field names from the
+   * fixture (lists left out): `['price', 'comments.postedAt']`. Their values are returned
+   * as they are, so reading a member a scalar object lacks is `undefined`, as it is in
+   * query data, and not an error. `nogql print --fixture` lists the ones it prints.
+   */
+  scalars?: readonly string[];
+}
+
 interface State {
+  /** Where the object is, for messages: `comments(…).author`. */
   path: readonly string[];
+  /** The field names on the way to it, lists left out: what `scalars` names. */
+  fields: readonly string[];
+  scalars: ReadonlySet<string>;
   /** The arguments of the read about to be made, from the compiled code (see `mockReads`). */
   pending: { key: string; args: unknown } | undefined;
 }
@@ -46,18 +63,18 @@ const proxies = new WeakMap<object, object>();
  * Reading a field the fixture lacks throws; `nogql print --fixture <Component>` prints
  * every field a component reads, as a `mock()` call to start from.
  */
-export function mock<T>(data: Fixture<T>): T {
-  return wrap(data, []) as T;
+export function mock<T>(data: Fixture<T>, options: MockOptions = {}): T {
+  return wrap(data, [], [], new Set(options.scalars ?? [])) as T;
 }
 
-function wrap(value: unknown, path: readonly string[]): unknown {
+function wrap(value: unknown, path: readonly string[], fields: readonly string[], scalars: ReadonlySet<string>): unknown {
   if (typeof value !== 'object' || value === null) return value;
   // Plain objects and lists are schema data; anything else (a `Date` for a custom scalar) is a value as it is.
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null && !Array.isArray(value)) return value;
   const known = proxies.get(value);
   if (known) return known;
-  const state: State = { path, pending: undefined };
+  const state: State = { path, fields, scalars, pending: undefined };
   const proxy = new Proxy(value, {
     get(target, key, receiver) {
       if (typeof key !== 'string') return Reflect.get(target, key, receiver);
@@ -87,5 +104,9 @@ function answer(target: object, field: string, key: string, args: unknown, state
   const own = !Array.isArray(target) && Object.hasOwn(target, field);
   const result = own && typeof value === 'function' ? (value as (args: unknown) => unknown)(args ?? {}) : value;
   if (typeof value === 'function' && !own) return value; // an array method, say
-  return wrap(result, [...state.path, key === field ? field : `${field}(…)`]);
+  // An item of a list is at the list's field; a custom scalar's value is not wrapped.
+  const item = Array.isArray(target);
+  const fields = item ? state.fields : [...state.fields, field];
+  if (!item && state.scalars.has(fields.join('.'))) return result;
+  return wrap(result, [...state.path, key === field ? field : `${field}(…)`], fields, state.scalars);
 }

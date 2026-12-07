@@ -191,12 +191,13 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL1003: {
     title: 'Arguments are not an object literal',
     explanation:
-      'The compiler writes each argument into the document, so it has to see them one by one. A variable holding the ' +
-      'whole arguments object hides which arguments are passed.',
+      'The compiler writes each argument into the document, so it has to see them one by one. A value whose type has only ' +
+      'the field\'s arguments as properties, the required ones not optional, is read member by member (`query.todo(args)` ' +
+      'with `args: { id: string }`); any other value hides which arguments are passed.',
     recipes: [
       {
-        title: 'Write the arguments as an object literal',
-        before: 'const args = { limit: 10 };\nquery.todos(args);',
+        title: 'Write the arguments as an object literal, or type the value with only the field\'s arguments',
+        before: 'const args: Record<string, unknown> = { limit: 10 };\nquery.todos(args);',
         after: 'query.todos({ limit: 10 });',
       },
     ],
@@ -357,7 +358,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'A prop used in a child\'s field argument becomes a fragment argument, bound where the child is rendered. Its value ' +
       'must be known when the query starts: a literal, a value the query can hoist (props or state of the component that ' +
       'starts the query), or a prop of the parent passed straight through. Query data, values computed in loops and ' +
-      'spread attributes are not.',
+      'spread attributes are not. Data read from a definition (`startQuery(todoQuery, id)`) comes from a query that starts ' +
+      'with the definition\'s argument alone: a value the reader has is not known there.',
     recipes: [
       {
         title: 'Pass a literal or a prop, not query data',
@@ -368,6 +370,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Pass the prop after a spread attribute, so the spread cannot override it',
         before: '<Item todo={todo} first={1} {...rest} />',
         after: '<Item todo={todo} {...rest} first={1} />',
+      },
+      {
+        title: 'Under a definition, make the value part of its argument and read the field in the definition',
+        before: 'const todoQuery = defineQuery((query, id: string) => query.todo({ id }));\n<Comments todo={startQuery(todoQuery, id)} first={first} />',
+        after: 'const todoQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n<Comments comments={startQuery(todoQuery, { id, first })} />',
       },
     ],
   },
@@ -555,7 +562,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'callback is called, through every call of the component and every component that passes the callback on. A ' +
       'function picked at runtime (`props.handlers[kind]`), handed over in a spread the compiler cannot follow, passed to a ' +
       'component called through a variable or a wrapper written in the project, or passed on through too many components ' +
-      'cannot be found that way, so what it reads would not be fetched.',
+      'cannot be found that way, so what it reads would not be fetched. Nor can a function in the items of a list the code ' +
+      'calls with schema data (`columns.map((column) => column.cell(todo))`) when the list is not a `const` holding a list ' +
+      'written out that nothing adds to, or a list of another module handed to a table that calls its functions.',
     recipes: [
       {
         title: 'Pass a function written here, or declared in the project',
@@ -895,7 +904,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'component, loader and script that needs that data. A second definition that asks for the same root fields with ' +
       'the same arguments, computed the same way from its argument, is a second request and a second cache entry: a ' +
       'preload of one does not help a render of the other. Definitions whose arguments or conditions differ are different ' +
-      'queries and are not reported. Running the one that is kept and computing from its result what the other returned ' +
+      'queries and are not reported, nor are two whose readers each read something the other\'s do not (a page and a ' +
+      'hovercard on `node(id)`): separate definitions keep each from fetching the other\'s fields. Running the one that is kept and computing from its result what the other returned ' +
       'changes no result. (The compiler cannot tell when a component\'s own startQuery() repeats a definition: never ' +
       'write the query twice.)',
     recipes: [

@@ -1,35 +1,64 @@
 /**
- * Printed fixtures render the components they are printed for, in every example: for
- * each component that receives schema data, `nogql print --fixture` (`fixturesOf`) is
- * pasted into `mock()` and the component is rendered on it, built through the Vite
- * plugin with the argument check on and run with NODE_ENV=development, so the runtime
- * guard is on and reading a field the fixture lacks throws.
+ * Printed fixtures render the components they are printed for, in every example and in
+ * `test/printed` (custom scalars configured as object types and classes, list props, a
+ * callback written inline, a union handed to children): for each component that
+ * receives schema data, what `nogql print --fixture` prints (`fixtureOf`) is pasted as
+ * it is into a module that
+ * - type-checks, the fixture given as the prop it is printed for (one `tsc` for all), and
+ * - renders the component on it, built through the Vite plugin with the argument check
+ *   on and run with NODE_ENV=development, so the runtime guard is on and reading a field
+ *   the fixture lacks throws (one process for all).
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Compiler, fixtureCode, loadConfig } from '@nogql/compiler';
+import { Compiler, fixtureOf, loadConfig, writeSchemaModule } from '@nogql/compiler';
 import nogql from '@nogql/vite-plugin';
 import { build, type PluginOption } from 'vite';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 
-const examples = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const outDirs: string[] = [];
-afterAll(() => {
-  for (const dir of outDirs) rmSync(dir, { recursive: true, force: true });
-});
+const here = dirname(fileURLToPath(import.meta.url));
+const examples = join(here, '..', '..');
+const printed = join(here, 'printed');
 
 interface Case {
   component: string;
   module: string;
+  exported: boolean;
   props: Record<string, string>;
 }
 
-/** Each component of an example that receives schema data, with the fixture printed for each of its props. */
-async function casesOf(root: string): Promise<{ cases: Case[]; preact: boolean }> {
-  const config = await loadConfig(root);
+interface Project {
+  name: string;
+  root: string;
+  /** Where the framework's packages resolve from. */
+  packages: string;
+  preact: boolean;
+  generated: string;
+  cases: Case[];
+  dir: string;
+}
+
+const projects: Project[] = [
+  ...readdirSync(examples)
+    .filter((name) => readdirSync(join(examples, name)).includes('vite.config.ts'))
+    .map((name) => ({ name, root: join(examples, name), packages: join(examples, name) })),
+  { name: 'printed', root: printed, packages: join(examples, 'todos') },
+].map((project) => ({ ...project, preact: false, generated: '', cases: [], dir: join(project.root, 'node_modules', '.nogql-fixtures') }));
+
+/** Whether a module exports a binding of this name. */
+const exports = (source: string, name: string) =>
+  new RegExp(`export\\s+(?:default\\s+)?(?:async\\s+)?(?:function|const|let|class)\\s+${name}\\b`).test(source) ||
+  [...source.matchAll(/export\s*\{([^}]*)\}/g)].some((match) => match[1]!.split(',').some((item) => item.trim().split(/\s+as\s+/).at(-1) === name));
+
+/** Each component of a project that receives schema data, with the fixture printed for each of its props. */
+async function load(project: Project): Promise<void> {
+  const config = await loadConfig(project.root);
+  if (project.root === printed) writeSchemaModule(config);
+  project.preact = config.runtime.includes('preact');
+  project.generated = config.output;
   const compiler = await Compiler.create(config);
   const cases = new Map<string, Case>();
   try {
@@ -38,108 +67,174 @@ async function casesOf(root: string): Promise<{ cases: Case[]; preact: boolean }
       if (!analysis) continue;
       for (const fragment of analysis.fragments.values()) {
         const owner = analysis.ownerOf(fragment);
-        // A callback's fragment is printed for the function it is written in, which gets it from its caller.
+        // A callback's reads are part of the fixture of what it is called with.
         if (fragment.consumer || !owner.function || owner.calledBy) continue;
-        const module = basename(file).replace(/\.tsx?$/, '');
-        const prop = fragment.name.slice(module.length + 1).replace(new RegExp(`^${owner.function}_`), '');
+        const fixture = fixtureOf(compiler, fragment);
+        const prop = fixture.parameter?.property;
+        if (prop === undefined || fixture.parameter?.index !== 0) continue;
         const key = `${file}#${owner.function}`;
-        const entry = cases.get(key) ?? { component: owner.function, module: file, props: {} };
-        entry.props[prop] = fixtureCode(compiler, fragment);
+        const entry = cases.get(key) ?? { component: owner.function, module: file, exported: exports(readFileSync(file, 'utf8'), owner.function), props: {} };
+        entry.props[prop] = fixture.code;
         cases.set(key, entry);
       }
     }
   } finally {
     compiler.close();
   }
-  return { cases: [...cases.values()], preact: config.runtime.includes('preact') };
+  project.cases = [...cases.values()];
 }
 
-/** The module the test builds: imports each component and renders it on its fixtures, one at a time. */
-function entryOf(dir: string, cases: readonly Case[], preact: boolean): string {
-  const imports = cases.map((entry, index) => `import * as m${index} from ${JSON.stringify(relative(dir, entry.module).replaceAll('\\', '/'))};`);
-  const list = cases.map((entry, index) =>
-    `  [${JSON.stringify(entry.component)}, () => m${index}[${JSON.stringify(entry.component)}], () => ({ ${
-      Object.entries(entry.props).map(([prop, code]) => `${JSON.stringify(prop)}: ${code}`).join(', ')
-    } })],`);
+/**
+ * The module of a project the test type-checks and builds: imports each component and
+ * renders it on its fixtures as printed, one at a time. An exported component's
+ * fixtures must be props it takes.
+ */
+function entryOf(project: Project): string {
+  const { dir, cases, preact } = project;
+  const path = (file: string) => JSON.stringify(relative(dir, file).replaceAll('\\', '/').replace(/\.tsx?$/, ''));
+  const types = new Set(cases.flatMap((entry) => Object.values(entry.props).flatMap((code) => [...code.matchAll(/mock<(\w+)>/g)].map((match) => match[1]!))));
+  const imports = cases.map((entry, index) => `import * as m${index} from ${path(entry.module)};`);
+  const list = cases.map((entry, index) => {
+    const props = `{ ${Object.entries(entry.props).map(([prop, code]) => `${JSON.stringify(prop)}: ${code}`).join(', ')} }`;
+    const component = entry.exported ? `m${index}[${JSON.stringify(entry.component)}]` : `(m${index} as Record<string, any>)[${JSON.stringify(entry.component)}]`;
+    const typed = entry.exported ? `${props} satisfies Partial<PropsOf<typeof ${component}>>` : props;
+    return `  [${JSON.stringify(entry.component)}, () => ${component}, () => (${typed})],`;
+  });
   const framework = preact
     ? [
         "import { h, render as mount } from 'preact';",
         "import { Provider } from '@nogql/runtime/preact';",
-        'const draw = (component, props) => { const root = document.createElement("div"); mount(h(Provider, { value: client }, h(component, props)), root); return root.innerHTML; };',
+        'const draw = (component: any, props: object) => { const root = document.createElement("div"); mount(h(Provider, { value: client }, h(component, props)), root); return root.innerHTML; };',
       ]
     : [
         "import { createElement } from 'react';",
         "import { renderToString } from 'react-dom/server';",
         "import { Provider } from '@nogql/runtime/react';",
-        'const draw = (component, props) => renderToString(createElement(Provider, { value: client }, createElement(component, props)));',
+        'const draw = (component: any, props: object) => renderToString(createElement(Provider, { value: client }, createElement(component, props)));',
       ];
   // A component that takes the signal of its data is printed a fixture in a signal.
   const signals = cases.some((entry) => Object.values(entry.props).some((code) => code.startsWith('signal(')));
   return [
+    '// Generated by fixtures.test.ts.',
     "import { Client } from '@urql/core';",
     "import { mock } from '@nogql/runtime/testing';",
     ...(signals ? [`import { signal } from '${preact ? '@preact/signals' : '@preact/signals-react'}';`] : []),
+    ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from ${path(project.generated)};`] : []),
     ...imports,
+    'type PropsOf<C> = C extends (props: infer P, ...rest: any[]) => any ? P : never;',
     // A client that sends nothing: a component given its data starts no query.
     "const client = new Client({ url: 'http://localhost/fixtures', exchanges: [] });",
     ...framework,
-    `const cases = [\n${list.join('\n')}\n];`,
+    `const cases: [string, () => any, () => object][] = [\n${list.join('\n')}\n];`,
     'export function render() {',
     '  return cases.map(([name, component, props]) => {',
     // A component the module does not export is rendered by the one that does, on its fixture.
     '    if (!component()) return { name, unexported: true };',
     '    try { return { name, html: draw(component(), props()) }; }',
-    '    catch (error) { return { name, error: String(error?.message ?? error) }; }',
+    '    catch (error: any) { return { name, error: String(error?.message ?? error) }; }',
     '  });',
     '}',
     '',
   ].join('\n');
 }
 
-const withComponents = readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('vite.config.ts'));
+/** What type-checking each project's entry reported, and what rendering it gave. */
+const checked = new Map<string, string[]>();
+const rendered = new Map<string, { name: string; html?: string; error?: string; unexported?: true }[]>();
 
-it.each(withComponents)('renders each component of the %s example on the fixture printed for it', async (example) => {
-  const root = join(examples, example);
-  const { cases, preact } = await casesOf(root);
-  if (!cases.length) return;
-  const dir = join(root, 'node_modules', '.nogql-fixtures');
-  const outDir = join(dir, 'out');
-  outDirs.push(dir);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'entry.tsx'), entryOf(dir, cases, preact));
-  const require = createRequire(join(root, 'package.json'));
-  const framework = (await import(pathToFileURL(require.resolve(preact ? '@preact/preset-vite' : '@vitejs/plugin-react')).href)).default as () => PluginOption;
+beforeAll(async () => {
+  for (const project of projects) {
+    await load(project);
+    rmSync(project.dir, { recursive: true, force: true });
+    mkdirSync(project.dir, { recursive: true });
+    writeFileSync(join(project.dir, 'entry.tsx'), entryOf(project));
+    writeFileSync(
+      join(project.dir, 'tsconfig.json'),
+      JSON.stringify({ extends: '../../tsconfig.json', compilerOptions: { noEmit: true, noUnusedLocals: false }, include: ['entry.tsx'] }),
+    );
+  }
+
+  // One type-checker for every project: each entry must type-check as printed.
+  const tsc = join(dirname(createRequire(join(examples, 'todos', 'package.json')).resolve('typescript/package.json')), 'bin', 'tsc');
+  let output = '';
+  try {
+    output = execFileSync(process.execPath, [tsc, '-b', ...projects.map((project) => join(project.dir, 'tsconfig.json'))], { cwd: examples, encoding: 'utf8' });
+  } catch (error) {
+    output = String((error as { stdout?: string }).stdout ?? error);
+  }
+  const lines = output.split('\n').filter((line) => / error TS\d+/.test(line));
+  for (const project of projects) checked.set(project.name, lines.filter((line) => line.startsWith(relative(examples, project.dir))));
+  // An error of no project's entry (a broken config, say) fails them all.
+  const elsewhere = lines.filter((line) => !projects.some((project) => line.startsWith(relative(examples, project.dir))));
+  if (elsewhere.length) for (const project of projects) checked.get(project.name)!.push(...elsewhere);
 
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
-  await build({
-    root,
-    mode: 'development',
-    configFile: false,
-    logLevel: 'silent',
-    plugins: [nogql({ verify: true }), framework()],
-    build: { ssr: true, outDir, emptyOutDir: true, rollupOptions: { input: { entry: join(dir, 'entry.tsx') } } },
-  }).finally(() => {
+  try {
+    for (const project of projects) {
+      if (!project.cases.length) continue;
+      const require = createRequire(join(project.packages, 'package.json'));
+      const framework = (await import(pathToFileURL(require.resolve(project.preact ? '@preact/preset-vite' : '@vitejs/plugin-react')).href)).default as () => PluginOption;
+      await build({
+        root: project.root,
+        mode: 'development',
+        configFile: false,
+        logLevel: 'silent',
+        plugins: [nogql({ verify: true }), framework()],
+        build: { ssr: true, outDir: join(project.dir, 'out'), emptyOutDir: true, rollupOptions: { input: { entry: join(project.dir, 'entry.tsx') } } },
+      });
+    }
+  } finally {
     process.env.NODE_ENV = previous;
-  });
+  }
 
+  // One process renders every project, with a DOM for Preact.
+  const happyDom = createRequire(join(examples, 'preact', 'package.json')).resolve('happy-dom');
   const script = `
-    ${preact ? `
-    const { Window } = await import(${JSON.stringify(pathToFileURL(require.resolve('happy-dom')).href)});
+    const { Window } = await import(${JSON.stringify(pathToFileURL(happyDom).href)});
     const window = new Window({ url: 'http://localhost/' });
     for (const key of ['window', 'document', 'navigator', 'Event', 'HTMLElement', 'Node']) {
       Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
-    }` : ''}
-    const entry = await import(${JSON.stringify(pathToFileURL(join(outDir, 'entry.js')).href)});
-    console.log(JSON.stringify(entry.render()));
+    }
+    const out = {};
+    for (const [name, file] of ${JSON.stringify(projects.filter((project) => project.cases.length).map((project) => [project.name, pathToFileURL(join(project.dir, 'out', 'entry.js')).href]))}) {
+      out[name] = (await import(file)).render();
+    }
+    console.log(JSON.stringify(out));
     process.exit(0);
   `;
-  const results: { name: string; html?: string; error?: string; unexported?: true }[] = JSON.parse(
-    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, env: { ...process.env, NODE_ENV: 'development' }, encoding: 'utf8' }),
-  );
+  const results = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: examples, env: { ...process.env, NODE_ENV: 'development' }, encoding: 'utf8' }));
+  for (const [name, list] of Object.entries(results)) rendered.set(name, list as never);
+}, 300_000);
+
+afterAll(() => {
+  for (const project of projects) rmSync(project.dir, { recursive: true, force: true });
+});
+
+it.each(projects.map((project) => project.name))('renders each component of %s on the fixture printed for it, which type-checks as printed', (name) => {
+  const project = projects.find((candidate) => candidate.name === name)!;
+  expect(checked.get(name)).toEqual([]);
+  if (!project.cases.length) return;
+  const results = rendered.get(name)!;
   expect(results.filter((result) => result.error !== undefined)).toEqual([]);
-  expect(results.map((result) => result.name).sort()).toEqual(cases.map((entry) => entry.component).sort());
-  const rendered = results.filter((result) => !result.unexported);
-  expect(rendered.length).toBeGreaterThan(0);
-  for (const result of rendered) expect(result.html).not.toBe('');
+  expect(results.map((result) => result.name).sort()).toEqual(project.cases.map((entry) => entry.component).sort());
+  const shown = results.filter((result) => !result.unexported);
+  expect(shown.length).toBeGreaterThan(0);
+  for (const result of shown) expect(result.html).not.toBe('');
+});
+
+it('prints list props as lists, custom scalars as values of their configured type, and inline callbacks as part of the data', () => {
+  const project = projects.find((candidate) => candidate.name === 'printed')!;
+  const props = (component: string) => project.cases.find((entry) => entry.component === component)?.props;
+  expect(props('TodoList')).toEqual({ todos: "[mock<Todo>({ id: '1', text: 'text', author: { name: 'name' }, comments: [{ id: '1', body: 'body' }] })]" });
+  expect(props('Grid')).toEqual({ rows: "[[mock<Todo>({ id: '1', text: 'text' })]]" });
+  expect(props('SelectList')).toEqual({ todos: "[mock<Todo>({ id: '1', text: 'text', author: { joined: new Date() } })]" });
+  expect(props('Price')!.product).toContain("price: { amount: 0, currency: 'currency' }");
+  expect(props('Price')!.product).toContain("{ scalars: ['price', 'prices', 'attributes'] }");
+  expect(props('Links')!.item).toContain("url: new URL('https://example.com/')");
+  // The first type Feed narrows to is the one a child reads, also through FeedList.
+  expect(props('Feed')!.item).toContain("__typename: 'Todo'");
+  expect(props('FeedList')!.items).toContain("__typename: 'Todo'");
+  // An inline callback is not a component of its own.
+  expect(project.cases.map((entry) => entry.component)).not.toContain('onSelect');
 });

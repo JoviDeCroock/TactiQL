@@ -4,7 +4,7 @@
  * (`react-connect.test.ts`, `preact-connect.test.ts`).
  */
 import { Client, cacheExchange, fetchExchange, mapExchange, type RequestPolicy } from '@urql/core';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { createServer, until, type Bindings, type View } from './scenarios.ts';
@@ -73,6 +73,44 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     expect(new Set(keys).size).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.requests.length).toBe(1);
+  });
+
+  it('uses a preload whose argument is built in another order or with undefined members: one request, no warning', async () => {
+    const server = createServer();
+    const client = server.client();
+    const arg = ++limit;
+    // The argument object is the variables, as for `defineQuery((query, vars: { limit: number }) => query.todos(vars))`.
+    const loose: CompiledDefinition = { ...todos, variables: (vars) => [{ ...(vars as object) }, vars] };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await connect(client).preload(loose, { more: undefined, limit: arg });
+      function Loose() {
+        const list = startQuery(loose, { limit: arg }) as Todo[];
+        return h('p', null, list.map((todo) => todo.text).join(' '));
+      }
+      view.render(app(client, h(Loose, null)));
+      await until(() => expect(view.text()).toBe('t1 t2 t3 t4 t5 t6 t7'));
+      expect(server.requests.length).toBe(1);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('warns in development when a render asks for other variables than a preload made moments before', async () => {
+    const server = createServer();
+    const client = server.client();
+    const arg = ++limit;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await connect(client).preload(todos, arg);
+      view.render(app(client, h(List, { limit: arg + 1000 })));
+      await until(() => expect(server.requests.length).toBe(2));
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toMatch(new RegExp(`^nogql: queries_todosQuery renders with the variables \\{"limit":${arg + 1000}\\}, \\d+ ms after a preload of it with \\{"limit":${arg}\\} that nothing has used: this render sends a second request\\.`));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('uses a preload once: the next mount with network-only requests again', async () => {

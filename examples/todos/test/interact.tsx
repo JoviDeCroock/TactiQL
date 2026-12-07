@@ -4,6 +4,7 @@ import { Provider } from '@nogql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/App';
 import { createClient } from '../src/client';
+import { allTexts } from '../src/report';
 import { heldResponses, holdResponses, renameTodo, requests, subscriptionCount } from '../src/server';
 
 export { requests, setPersistedOperations } from '../src/server';
@@ -141,5 +142,7 @@ export async function interact(): Promise<Record<string, string>> {
   snapshots.deletedItems = list().querySelector('ul')!.innerHTML;
 
   root.unmount();
+  // Outside React: every page of todos, one api.query after the cursor of the page before.
+  snapshots.report = (await allTexts(createClient())).join(' | ');
   return snapshots;
 }

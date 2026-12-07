@@ -39,6 +39,7 @@ import {
   sameShape,
   skippedBy,
   targetOf,
+  warnPreloadMismatch,
   type CompiledDefinition,
 } from './client.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -771,6 +772,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     let preload: 'ready' | 'failed' | undefined;
     if (!override && !skipped) {
       preload = preloaded(client, key);
+      if (!preload) warnPreloadMismatch(client, artifact, key, variables);
       if (preload === 'failed') override = 'network-only';
       else if (preload === 'ready') {
         const policy = requestPolicyOf(client, requested, options?.requestPolicy);

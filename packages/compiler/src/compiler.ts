@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative } from 'node:path';
-import { Kind, parse, type SelectionNode } from 'graphql';
+import { Kind, parse, print, type SelectionNode } from 'graphql';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -150,6 +150,36 @@ export function rootFieldsOf(document: string): { key: string; field: string }[]
   };
   if (operation?.kind === Kind.OPERATION_DEFINITION) visit(operation.selectionSet.selections);
   return fields;
+}
+
+/**
+ * Each field an operation document selects, as its path from the root with the type
+ * conditions on the way and the fragments it spreads inlined: `todo_1(id:$id)/...on Todo/text`.
+ */
+function selectedPaths(document: string): Set<string> {
+  const parsed = parse(document);
+  const fragments = new Map(parsed.definitions.flatMap((definition) => (definition.kind === Kind.FRAGMENT_DEFINITION ? [[definition.name.value, definition] as const] : [])));
+  const operation = parsed.definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
+  const paths = new Set<string>();
+  const visit = (selections: readonly SelectionNode[], prefix: string, depth: number) => {
+    if (depth > 64) return;
+    for (const selection of selections) {
+      const directives = selection.directives?.map((directive) => print(directive)).join('') ?? '';
+      if (selection.kind === Kind.FIELD) {
+        const path = `${prefix}/${selection.alias ? `${selection.alias.value}:` : ''}${selection.name.value}` +
+          `${selection.arguments?.length ? `(${selection.arguments.map((argument) => print(argument)).sort().join(',')})` : ''}${directives}`;
+        paths.add(path);
+        if (selection.selectionSet) visit(selection.selectionSet.selections, path, depth + 1);
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        visit(selection.selectionSet.selections, `${prefix}/...${selection.typeCondition ? `on ${selection.typeCondition.name.value}` : ''}${directives}`, depth + 1);
+      } else {
+        const fragment = fragments.get(selection.name.value);
+        if (fragment) visit(fragment.selectionSet.selections, `${prefix}/...on ${fragment.typeCondition.name.value}${directives}`, depth + 1);
+      }
+    }
+  };
+  if (operation?.kind === Kind.OPERATION_DEFINITION) visit(operation.selectionSet.selections, '', 0);
+  return paths;
 }
 
 /** Methods of arrays whose callbacks the analysis follows where they are passed. */
@@ -854,6 +884,10 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
+  listMutated(variable: Ast.VariableDeclaration): boolean {
+    return this.analysisOf(variable.getSourceFile().fileName)?.mutatesList(variable) ?? true;
+  }
+
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${index}:${path.join('.')}`;
     const cached = this.binders.get(key);
@@ -1293,7 +1327,7 @@ export class Compiler implements AnalysisHost {
    */
   private duplicateDefinitions(operations: readonly LinkedOperation[]): Diagnostic[] {
     const diagnostics: Diagnostic[] = [];
-    const seen = new Map<string, OperationIR>();
+    const seen = new Map<string, OperationIR[]>();
     const elsewhere = (root: OperationIR) => ({ related: [this.locate(root.file, root.start, root.end, `the definition "${root.definition}"`)] });
     const shape = (set: SelectionSet): string =>
       [...[...set.fields.values()].map((field) => `${field.key}${field.include ? `@${field.include}` : ''}${field.set ? `{${shape(field.set)}}` : ''}`),
@@ -1322,6 +1356,18 @@ export class Compiler implements AnalysisHost {
       return true;
     };
     const linkedOf = new Map<OperationIR, LinkedOperation>();
+    // What the readers of one select that the readers of the other do not (a hovercard's `bio`, an
+    // issue page's `body`): not one query written twice, two kept apart on purpose.
+    const selected = new Map<LinkedOperation, Set<string>>();
+    const within = (a: LinkedOperation, b: LinkedOperation) => {
+      const paths = (linked: LinkedOperation) => {
+        let known = selected.get(linked);
+        if (!known) selected.set(linked, (known = selectedPaths(linked.document)));
+        return known;
+      };
+      const big = paths(b);
+      return [...paths(a)].every((path) => big.has(path));
+    };
     for (const linked of operations) {
       const operation = this.analyze(linked.file)?.operations.find((candidate) => candidate.name === linked.name);
       if (!operation?.definition || !operation.set.fields.size) continue;
@@ -1330,13 +1376,14 @@ export class Compiler implements AnalysisHost {
       if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= operation.start && diagnostic.end <= operation.end)) continue;
       linkedOf.set(operation, linked);
       const key = `${shape(operation.set)}|${computed(operation, analysis)}`;
-      const other = seen.get(key);
+      const earlier = seen.get(key) ?? [];
+      // Combining them would change what is fetched, or not compile: not the same query.
+      const other = earlier.find((candidate) => compatible(linkedOf.get(candidate)!, linked) &&
+        (within(linked, linkedOf.get(candidate)!) || within(linkedOf.get(candidate)!, linked)));
       if (!other) {
-        seen.set(key, operation);
+        seen.set(key, [...earlier, operation]);
         continue;
       }
-      // Combining them would change what is fetched, or not compile: not the same query.
-      if (!compatible(linkedOf.get(other)!, linked)) continue;
       // Two definitions of one name in different modules are told apart by their module.
       const same = operation.definition === other.definition;
       const self = `"${operation.definition}"${same ? ` of ${basename(operation.file)}` : ''}`;

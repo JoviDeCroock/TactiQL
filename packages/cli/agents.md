@@ -324,9 +324,9 @@ data: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; actions: `ap
 
 - Read schema data only from `startQuery()`, an executor result, a parameter of the function you are in, or a
   context (pattern 9); casts, `any` and module variables cannot be traced (NOGQL1001, NOGQL1160).
-- Write field arguments as an object literal, at the call (NOGQL1002, NOGQL1003). Call mutation and subscription
-  fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback written inline or by name, and
-  call it, not a copy kept for later (NOGQL1055).
+- Write field arguments as an object literal, or a value typed with only those arguments (NOGQL1002, NOGQL1003).
+  Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback
+  written inline or by name, and call it, not a copy kept for later (NOGQL1055).
 
 ## Workflow
 
@@ -342,7 +342,7 @@ data: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; actions: `ap
    `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
 6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing` (`nogql print --fixture <Component>`
-   prints one; a plain object reading fields with arguments: NOGQL1110). Vitest: `@nogql/vite-plugin` in its plugins.
+   prints one, a list for a list prop; a plain object reading fields with arguments: NOGQL1110). Vitest: `@nogql/vite-plugin`.
 
 ## Commands
 

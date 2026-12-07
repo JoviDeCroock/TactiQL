@@ -94,7 +94,7 @@ describe('esbuild', () => {
     const failure = await result.then(() => undefined, (error: esbuild.BuildFailure) => error);
     expect(failure?.errors).toHaveLength(1);
     const [error] = failure!.errors;
-    expect(error!.text).toContain('NOGQL1003: Arguments of "todos" must be written as an object literal');
+    expect(error!.text).toContain('NOGQL1003: Arguments of "todos" must be an object literal');
     expect(error!.text).toContain('5 |   return query.todos(args).map((todo) => todo.text);');
     expect(error!.location).toMatchObject({ file: 'src/broken.ts', line: 5, column: 21 });
     // One mistake, one error: the reads of what it returns are not reported again.
@@ -161,7 +161,7 @@ describe('rolldown', () => {
         await broken.generate({ format: 'esm' });
       })
       .then(() => undefined, (error: Error) => error);
-    expect(failure?.message).toContain('NOGQL1003: Arguments of "todos" must be written as an object literal');
+    expect(failure?.message).toContain('NOGQL1003: Arguments of "todos" must be an object literal');
   });
 });
 
