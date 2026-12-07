@@ -419,11 +419,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     ];
     expect(table.map(([fn]) => fn).sort()).toEqual(exported('boxes.ts').sort());
     for (const [fn, value] of table) expect([fn, (await run('boxes.ts', fn)).value]).toEqual([fn, value]);
-    // Handed to a project function after it is filled, a list may hold anything: the read says where it went.
+    // Handed to a project function that puts in what it is not given, a list may hold anything: the read says what and where.
     const [handed] = compile('boxErrors.ts').diagnostics;
     expect([`${handed!.line}:${handed!.column} ${handed!.code}`, handed!.message]).toEqual([
       '13:10 NOGQL1001',
-      expect.stringContaining('"list" is filled at line 11, and handed on at line 12 ("fill(list)"), where code may put other data into it.'),
+      expect.stringContaining('"list" is filled by "fill" at line 4 with "{ text: \'made up\' }", which "fill" is not given as an argument, so the compiler cannot tell what it is. ' +
+        'Give "fill" what it puts in (fill(list, todo), putting in todo as it is), or fill "list" where it is read.'),
     ]);
     expect(compile('boxErrors.ts').diagnostics).toHaveLength(1);
   });
@@ -448,7 +449,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const source = readFileSync(file('deeperFlowErrors.ts'), 'utf8').split('\n');
     const caught = new Set(handed.map((diagnostic) => source.slice(0, diagnostic.line).reverse().find((line) => line.startsWith('export function'))));
     expect(caught.size).toBe(exported('deeperFlowErrors.ts').length);
-    for (const diagnostic of handed) expect(diagnostic.message).toMatch(/is filled at line \d+, and handed on at line \d+ \("(fill|fillMap|fillRecord)\(/);
+    for (const diagnostic of handed) {
+      expect(diagnostic.message).toMatch(/is filled at line \d+, and handed on at line \d+ \("(fill|fillMap|fillRecord)\(|is filled by "(fill|fillMap|fillRecord)" at line \d+ with/);
+    }
   });
 
   it('follows the grouping idioms: a Map or record of lists filled in a loop, the lists of an object a hook fills, a reduce into a record', async () => {
@@ -466,15 +469,41 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const results: [string, unknown][] = [];
     for (const [fn] of table) results.push([fn, (await run('grouping.ts', fn, 'u2')).value]);
     expect(results).toEqual(table);
-    // A list taken out of the container otherwise (by iteration, in a callback): the error names it and the forms above.
+  });
+
+  it('follows lists taken out of a Map or record and filled: by iteration, values(), forEach, Object.values, entries, a helper of the module, a Map of Maps', async () => {
+    const both = [['todo 1', 'todo 3'], ['todo 2', 'todo 3']];
+    const one = [['todo 1', 'todo 3'], ['todo 2']];
+    const table: [string, unknown][] = [
+      ['ValuesForOf', both], ['MapForEach', both], ['GetThenTest', one], ['RecordValuesForEach', both], ['EntriesForOf', both],
+      ['RecordEntriesForOf', both], ['FilledByHelper', one], ['MapOfMaps', [['todo 1', 'todo 3', 'todo 3'], ['todo 2']]], ['MapOfMapsByGet', [['todo 3']]],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('takenOut.ts').sort());
+    expect(compile('takenOut.ts').diagnostics).toEqual([]);
+    const results: [string, unknown][] = [];
+    for (const [fn] of table) results.push([fn, (await run('takenOut.ts', fn)).value]);
+    expect(results).toEqual(table);
+    // What is not followed (a function named where the lists are handed out, a helper that puts in what it is not given, a
+    // helper of another module): the error names it and what to write, and each advice taken compiles and runs (groupingFine.ts).
     expect(compile('groupingErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
-      ['10:47 NOGQL1001', expect.stringContaining('"m" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "m" itself, ' +
-        'or on a list read from it by key (m.get(key)!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
-        'Fill it with m.set(key, [...(m.get(key) ?? []), todo]), or group with Map.groupBy(todos, (todo) => key).')],
-      ['18:50 NOGQL1001', expect.stringContaining('"rec" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "rec" itself, ' +
-        'or on a list read from it by key (rec[key]!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
-        'Fill it with (rec[key] ??= []).push(todo), or group with Object.groupBy(todos, (todo) => key).')],
+      ['14:47 NOGQL1001', expect.stringContaining('"m" is handed on at line 13 ("m.forEach(fill);"), where code may put schema data into it that the compiler does not follow. ' +
+        '"fill" is given its lists, and what it puts into them is not followed: write the function there, m.forEach((list) => list.push(todo)), ' +
+        'or call it with each list and what to put in, fill(list, todo), when it is a function of this module that puts in only what it is given.')],
+      ['25:50 NOGQL1001', expect.stringContaining('"rec" is filled by "addOwn" at line 18 with "startQuery().todo({ id: \'3\' })!", which "addOwn" is not given as an argument, ' +
+        'so the compiler cannot tell what it is. Give "addOwn" what it puts in (addOwn(rec, todo), putting in todo as it is), or fill "rec" where it is read.')],
+      ['32:47 NOGQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)"), where code may put other data into it. ' +
+        'Fill it where it is read (m.set(key, [...(m.get(key) ?? []), todo])), and pass on what is read of it, or fill it in a function of this module given what it puts in (fill(m, todo)).')],
+      ['31:11 NOGQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)")')],
     ]);
+    const fine: [string, unknown][] = [
+      ['CallbackWrittenThere', ['todo 3']], ['CallbackCallsFill', ['todo 3']], ['HelperGiven', [['todo 1'], ['todo 2'], ['todo 3']]],
+      ['FilledWhereRead', one], ['FilledInThisModule', both],
+    ];
+    expect(fine.map(([fn]) => fn).sort()).toEqual(exported('groupingFine.ts').sort());
+    expect(compile('groupingFine.ts').diagnostics).toEqual([]);
+    const ran: [string, unknown][] = [];
+    for (const [fn] of fine) ran.push([fn, (await run('groupingFine.ts', fn)).value]);
+    expect(ran).toEqual(fine);
   });
 
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {

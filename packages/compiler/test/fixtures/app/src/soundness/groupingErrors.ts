@@ -1,19 +1,33 @@
 import { startQuery, type Todo } from '../graphql';
+import { fillAll } from './groupingHelpers';
 
-// Lists in a container filled where the compiler does not follow them (review F8): the
-// error names the container and the forms it follows.
+// Lists of a container filled where the compiler does not follow them (review F8, AP-f 1):
+// the error names the container and where it goes.
 
-export function FilledByIteration() {
+function fill(list: Todo[]) {
+  list.push(startQuery().todo({ id: '3' })!);
+}
+
+export function FilledByNamedCallback() {
   const m = new Map<string, Todo[]>([['a', []]]);
-  const todos = startQuery().todos({ limit: 3 });
-  for (const list of m.values()) list.push(todos[0]!);
+  m.forEach(fill);
   return [...m.values()].flat().map((todo) => todo.text);
 }
 
-export function FilledInCallback() {
+function addOwn(rec: Record<string, Todo[]>) {
+  (rec.own ??= []).push(startQuery().todo({ id: '3' })!);
+}
+
+export function FilledByHelperOwnData() {
   const rec: Record<string, Todo[]> = {};
-  const todos = startQuery().todos({ limit: 3 });
-  for (const todo of todos) rec[todo.id] = [];
-  Object.values(rec).forEach((list) => list.push(todos[0]!));
+  for (const todo of startQuery().todos({ limit: 3 })) rec[todo.id] = [todo];
+  addOwn(rec);
   return Object.values(rec).flat().map((todo) => todo.text);
+}
+
+export function FilledInAnotherModule() {
+  const m = new Map<string, Todo[]>();
+  for (const todo of startQuery().todos({ limit: 3 })) m.set(todo.id, [todo]);
+  fillAll(m);
+  return [...m.values()].flat().map((todo) => todo.text);
 }
