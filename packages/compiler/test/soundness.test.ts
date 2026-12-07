@@ -506,6 +506,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(ran).toEqual(fine);
   });
 
+  it('compiles and runs the code the data-flow errors suggest, written as they say', async () => {
+    const two = ['todo 1', 'todo 2'];
+    const grouped = [['todo 1', 'todo 3'], ['todo 2']];
+    const table: [string, unknown[], unknown][] = [
+      ['LocalList', [], two], ['FilledMap', [], two], ['FilledSet', [], two], ['FilledRecord', [], two], ['FilledRecordOfLists', [], grouped],
+      ['GroupedMap', [], grouped], ['GroupedRecord', [], grouped], ['ArgsInConst', [{ limit: 1 }], two], ['ArgsInConstGuarded', [{ limit: 1 }], two],
+      ['ValueInConst', [{ limit: 1 }], two], ['InlineFunction', [], 'todo 1'],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('adviceFine.ts').sort());
+    expect(compile('adviceFine.ts').diagnostics).toEqual([]);
+    const results: [string, unknown][] = [];
+    for (const [fn, args] of table) results.push([fn, (await run('adviceFine.ts', fn, ...args)).value]);
+    expect(results).toEqual(table.map(([fn, , value]) => [fn, value]));
+    expect(compile('adviceErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
+      ['10:18 NOGQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
+        'Keep the result in a const before startQuery() (const args = make(paging);) and pass it: q.todos(args)'],
+      ['15:27 NOGQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
+        'Keep the result in a const before startQuery() (const args = paging ? make(paging) : undefined;) and pass it where it is there: args ? q.todos(args) : ...'],
+    ]);
+  });
+
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
     const { optionalArgs_PlainQuery: plain } = documents('optionalArgs.ts');
     expect(plain).toContain('    comments {\n      __typename\n      body\n    }');

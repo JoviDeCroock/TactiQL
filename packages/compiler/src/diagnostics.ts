@@ -203,6 +203,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         before: 'const args: Record<string, unknown> = { limit: 10 };\nquery.todos(args);',
         after: 'query.todos({ limit: 10 });',
       },
+      {
+        title: 'Keep what a call returns in a const before the query starts, and pass that',
+        before: 'const q = startQuery();\nq.todos(make(paging));',
+        after: 'const args = make(paging);\nconst q = startQuery();\nq.todos(args);',
+      },
     ],
   },
   NOGQL1004: {

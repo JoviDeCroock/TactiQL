@@ -11370,6 +11370,19 @@ export class ModuleAnalysis {
     return pairs.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
   }
 
+  /** The condition a field call runs under, written next to it (`paging ? q.todos(...) : ...`, `paging && ...`, `if (paging)`): its text. */
+  private argumentGuard(call: Ast.Node): string | undefined {
+    const k = this.kind;
+    for (let node = call, parent = call.parent; parent && !this.isFunctionBoundary(parent); node = parent, parent = parent.parent) {
+      if (parent.kind === k.ConditionalExpression && same((parent as Ast.ConditionalExpression).whenTrue, node)) return this.text((parent as Ast.ConditionalExpression).condition);
+      if (parent.kind === k.BinaryExpression && (parent as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken && same((parent as Ast.BinaryExpression).right, node)) {
+        return this.text((parent as Ast.BinaryExpression).left);
+      }
+      if (parent.kind === k.IfStatement && same((parent as Ast.IfStatement).thenStatement, node)) return this.text((parent as Ast.IfStatement).expression);
+    }
+    return undefined;
+  }
+
   /**
    * The arguments of a field called with an object that is not a literal
    * (`query.repository(repo)`): when its type has only the field's arguments as
@@ -11389,6 +11402,17 @@ export class ModuleAnalysis {
     const fits = plain && (value.kind === k.Identifier || value.kind === k.PropertyAccessExpression) &&
       properties.every((property) => names.has(property.name)) &&
       required.every((arg) => properties.some((property) => property.name === arg.name && !(property.flags & SymbolFlags.Optional)));
+    if (!fits && this.skipOuter(value).kind === k.CallExpression) {
+      // `q.todos(make(paging))`: calls are not moved to where the query starts; a const holding the result is.
+      const text = this.text(value);
+      const condition = this.argumentGuard(call);
+      this.report('error', codes.argsNotLiteral, value,
+        `Arguments of "${field.name}" are what "${text}" returns, and calls are not moved to where the query starts, where they are needed. ` +
+        (condition
+          ? `Keep the result in a const before ${START_QUERY}() (const args = ${condition} ? ${text} : undefined;) and pass it where it is there: args ? ${this.text(call.expression)}(args) : ...`
+          : `Keep the result in a const before ${START_QUERY}() (const args = ${text};) and pass it: ${this.text(call.expression)}(args)`));
+      return undefined;
+    }
     if (!fits) {
       const text = this.text(value);
       const member = /^[\w$.]+$/.test(text) ? text : `(${text})`;
