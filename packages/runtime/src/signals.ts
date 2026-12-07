@@ -38,6 +38,7 @@ import * as optimism from './optimistic.ts';
 import { sameParam } from './pages.ts';
 
 export { defineQuery, isDefinition } from './client.ts';
+export type { ReadonlySignal } from '@preact/signals-core';
 export type { CompiledDefinition, FetchOptions, StreamOptions, WatchState, Watching } from './client.ts';
 
 /** The options of `api.live()`. */
