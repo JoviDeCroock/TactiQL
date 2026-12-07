@@ -756,6 +756,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('guardWrites.ts', 'GuardThroughOther', p, p)).value).toBe('todo 1');
   });
 
+  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, another element, a handler not run', async () => {
+    const rows = () => ({ rows: [{ limit: 1 }, { limit: 2 }, { limit: 3 }] });
+    expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: false })).value).toBe(2);
+    expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: true })).value).toBe(0);
+    expect((await run('pathWrites.ts', 'ConditionalBranches', { limit: 2, hidden: false })).value).toBe(2);
+    expect((await run('pathWrites.ts', 'ConditionalExpression', { limit: 2, hidden: false })).value).toBe(2);
+    expect((await run('pathWrites.ts', 'OtherNumericIndex', rows(), 1)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'OtherProvenIndex', rows(), 2)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'OtherMappedEntry', rows(), 1)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'EventTiming', { limit: 2 }, {})).value).toBe(2);
+    // An unknown index that is the one read after all: the development check says so at the read.
+    await expect(run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).resolves.toBeDefined();
+    await expect(run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).resolves.toBeDefined();
+    // Where a path does lead from the write to the read, it is still an error.
+    expect(staleReads('pathWriteErrors.ts')).toEqual(['14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004']);
+  });
+
   it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {
     const operations = documents('guardCalls.ts');
     for (const name of ['GuardBound', 'GuardHeld', 'GuardMade']) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');

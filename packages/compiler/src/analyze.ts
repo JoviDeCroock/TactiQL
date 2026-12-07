@@ -4147,7 +4147,12 @@ export class ModuleAnalysis {
       const written = this.sitePlace(site);
       if (!written || written.root !== read.root) continue;
       const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(reference)));
-      if (name !== undefined && this.inWindow(site, reference, meta, once)) return { reference, site, name };
+      if (name === undefined || !this.inWindow(site, reference, meta, once, 'argument')) continue;
+      // Some elements only (`rows[index]`, a write under a condition in a callback of
+      // `map`): maybe not the one read, which the development check compares at the read.
+      const shared = Math.min(written.path.length, read.path.length);
+      if (written.path.slice(0, shared).some((step, index) => step === '*' || read.path[index] === '*') && this.partialWrite(site)) continue;
+      return { reference, site, name };
     }
     return undefined;
   }
@@ -4165,7 +4170,7 @@ export class ModuleAnalysis {
     for (const site of this.windowSites(roots, meta.boundary)) {
       if (site.binding) continue;
       const name = this.overlap(site.names, read);
-      if (name === undefined || !this.inWindow(site, reference, meta, once)) continue;
+      if (name === undefined || !this.inWindow(site, reference, meta, once, 'guard')) continue;
       if (site.receiver && this.differs(site.receiver, site.path ?? [], { roots, at: site.site, boundary: meta.boundary, start: meta.callStart })) continue;
       return { reference, site, name };
     }
@@ -4189,7 +4194,7 @@ export class ModuleAnalysis {
     for (const { call, site } of calls) {
       if (call.pos < meta.callStart || within(call, meta.call)) continue;
       const pseudo: FieldSite = { names: ANY_NAMES, at: call, site };
-      if (!this.inWindow(pseudo, reference, meta, once)) continue;
+      if (!this.inWindow(pseudo, reference, meta, once, 'guard')) continue;
       const verdict = this.callLeaves(call, roots);
       if (verdict === 'leaves') continue;
       if (verdict === 'opaque') {
@@ -4302,19 +4307,84 @@ export class ModuleAnalysis {
    * the start, nor, for a reference read once, after it or on a way out of the function
    * before it; a function made there runs before the read only if it is used before it.
    */
-  private inWindow(site: FieldSite, reference: Ast.Node, meta: OperationMeta, once: boolean): boolean {
+  private inWindow(site: FieldSite, reference: Ast.Node, meta: OperationMeta, once: boolean, rule: WriteRule): boolean {
     const boundary = meta.boundary;
     if (site.resumes && this.resumesAfter(site.resumes, reference)) return false;
     const owner = this.functionOf(site.site);
     const inside = owner ? same(owner, boundary) : !boundary;
     if (inside && !site.later) {
       if (site.site.pos < meta.callStart) return false;
-      if (once && (site.site.pos >= reference.end || this.leavesBefore(site.site, reference, boundary!))) return false;
+      if (once && (site.site.pos >= reference.end || this.leavesBefore(site.site, reference, boundary!) || this.exclusive(site.site, reference, boundary!))) return false;
     }
     // A signal written in an event handler or an effect: that runs after rendering, and
     // renders the component again, which starts the query again with the new value.
     if (!inside && boundary && this.isSignalWrite(site) && this.inRender(reference, boundary) && this.runsAfterRender(site.site, boundary)) return false;
-    return inside || !once || !this.unusedBefore(site.site, boundary!, reference);
+    return inside || !once || !this.unusedBefore(site.site, boundary!, reference, rule);
+  }
+
+  /**
+   * Whether a write reaches only some of the elements or properties its place names with
+   * `*`: through a key the compiler cannot name that is not the key of a `for...in` or
+   * `for...of` loop (`rows[index]`), or under a condition in the callback or loop that
+   * runs it for each element (`map((row, j) => { if (j > 0) row.n++; })`).
+   */
+  private partialWrite(site: FieldSite): boolean {
+    const k = this.kind;
+    const at = site.at;
+    const written = this.isAssignment(at) ? at.left
+      : at.kind === k.PrefixUnaryExpression || at.kind === k.PostfixUnaryExpression ? (at as Ast.PrefixUnaryExpression).operand
+      : at.kind === k.DeleteExpression ? (at as Ast.DeleteExpression).expression
+      : undefined;
+    if (!written) return false;
+    for (let node = this.skipOuter(written); ; ) {
+      if (node.kind === k.ElementAccessExpression) {
+        const key = this.skipOuter((node as Ast.ElementAccessExpression).argumentExpression);
+        if (this.literalKey(key) === undefined) {
+          const declaration = key.kind === k.Identifier ? this.declarationOf(key) : undefined;
+          const loop = declaration?.parent?.parent;
+          const each = declaration?.kind === k.VariableDeclaration && (loop?.kind === k.ForInStatement || loop?.kind === k.ForOfStatement);
+          if (!each) return true;
+        }
+        node = this.skipOuter((node as Ast.ElementAccessExpression).expression);
+      } else if (node.kind === k.PropertyAccessExpression || node.kind === k.NonNullExpression) {
+        node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+      } else break;
+    }
+    // A condition between the write and the function or loop that runs it per element.
+    let child: Ast.Node = at;
+    for (let node = at.parent; node && !same(node, site.site); child = node, node = node.parent) {
+      if (this.isFunctionBoundary(node) || node.kind === k.ForOfStatement || node.kind === k.ForInStatement) return false;
+      if (node.kind === k.IfStatement && !same((node as Ast.IfStatement).expression, child)) return true;
+      if (node.kind === k.ConditionalExpression && !same((node as Ast.ConditionalExpression).condition, child)) return true;
+      if (node.kind === k.CaseClause || node.kind === k.DefaultClause || node.kind === k.CatchClause) return true;
+      if (node.kind === k.BinaryExpression && same((node as Ast.BinaryExpression).right, child)) {
+        const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+        if (operator === k.AmpersandAmpersandToken || operator === k.BarBarToken || operator === k.QuestionQuestionToken) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether `site` and `reference` are on two branches of one choice, so that one run of
+   * the function never runs both: the two sides of an `if` or of a conditional (`c ? a : b`).
+   */
+  private exclusive(site: Ast.Node, reference: Ast.Node, boundary: Ast.Node): boolean {
+    const k = this.kind;
+    for (let node = site.parent; node && !same(node, boundary); node = node.parent) {
+      if (!within(reference, node)) continue;
+      if (node.kind === k.IfStatement) {
+        const { thenStatement, elseStatement } = node as Ast.IfStatement;
+        if (!elseStatement) return false;
+        return (within(site, thenStatement) && within(reference, elseStatement)) || (within(site, elseStatement) && within(reference, thenStatement));
+      }
+      if (node.kind === k.ConditionalExpression) {
+        const { whenTrue, whenFalse } = node as Ast.ConditionalExpression;
+        return (within(site, whenTrue) && within(reference, whenFalse)) || (within(site, whenFalse) && within(reference, whenTrue));
+      }
+      return false;
+    }
+    return false;
   }
 
   /**
@@ -4324,7 +4394,18 @@ export class ModuleAnalysis {
    */
   private leavesBefore(site: Ast.Node, reference: Ast.Node, boundary: Ast.Node): boolean {
     const k = this.kind;
-    for (let node = site.parent; node && !same(node, boundary); node = node.parent) if (node.kind === k.TryStatement) return false;
+    for (let node = site.parent; node && !same(node, boundary); node = node.parent) {
+      if (node.kind !== k.TryStatement) continue;
+      // A write in `finally` runs as the `try` is left: when every way out of its block
+      // and its `catch` leaves the function, it is followed by nothing but that; else it
+      // goes on after the `try` statement.
+      const statement = node as Ast.TryStatement;
+      if (!statement.finallyBlock || !within(site, statement.finallyBlock) || within(reference, node)) return false;
+      const leaves = (block: Ast.Block | undefined) =>
+        !!block && block.statements.some((child) => child.kind === k.ReturnStatement || child.kind === k.ThrowStatement);
+      if (leaves(statement.tryBlock) && (!statement.catchClause || leaves(statement.catchClause.block))) return true;
+      return this.leavesBefore(node, reference, boundary);
+    }
     let child = site;
     for (let parent = site.parent; parent && !same(parent, boundary); child = parent, parent = parent.parent) {
       if (within(reference, parent)) return false;
@@ -4669,7 +4750,7 @@ export class ModuleAnalysis {
    * time of `read`: it is not used before it (`const onClick = () => ...` handed out in
    * what is returned), so nothing can call it in between.
    */
-  private unusedBefore(site: Ast.Node, boundary: Ast.Node, read: Ast.Node): boolean {
+  private unusedBefore(site: Ast.Node, boundary: Ast.Node, read: Ast.Node, rule: WriteRule): boolean {
     const k = this.kind;
     let top: Ast.Node | undefined;
     for (let node = site.parent; node && !same(node, boundary); node = node.parent) {
@@ -4680,6 +4761,11 @@ export class ModuleAnalysis {
     if (!top) return false;
     let holder: Ast.Node = top;
     while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+    // `el.onclick = () => ...`: assigning a function does not run it. For an argument, what
+    // may run it later is out of sight, for the development check; a guard stays wary.
+    const assigned = holder.parent && this.isAssignment(holder.parent) && same(holder.parent.right, holder) &&
+      holder.parent.operatorToken.kind === k.EqualsToken && this.skipOuter(holder.parent.left).kind !== k.Identifier;
+    if (assigned && rule === 'argument') return true;
     const variable = holder.parent?.kind === k.VariableDeclaration && same((holder.parent as Ast.VariableDeclaration).initializer, holder)
       ? holder.parent as Ast.VariableDeclaration
       : undefined;
