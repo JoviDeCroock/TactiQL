@@ -526,10 +526,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reads off the structure of a generic type of the project whether it holds data of its type argument', () => {
     // `Formatter<Todo>` takes a todo in `format` and holds none; `Getter<Todo>` returns one from `get()`.
     const generics = compiler.transform(file('registry/generics.ts'))!;
-    expect(generics.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['36 NOGQL1001', '42 NOGQL1007']);
-    // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
-    expect(generics.diagnostics[0]!.message).toContain('the code of "getter.get" is out of sight');
+    // `holderText({ value: todo })`: the holder's fragment is spread on what it holds (was NOGQL1007 "only named functions do").
+    expect(generics.diagnostics).toEqual([]);
     expect(generics.operations.find((operation) => operation.name === 'generics_FormattedQuery')!.document).toContain('text');
+    expect(generics.operations.find((operation) => operation.name === 'generics_HeldQuery')!.document).toContain('...generics_holderText_holder');
+    // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
+    const got = compiler.transform(file('registry/genericsErrors.ts'))!;
+    expect(got.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['10 NOGQL1001']);
+    expect(got.diagnostics[0]!.message).toContain('"getter.get" is a method of a type of the project (get(): Row;), and the compiler does not follow which object\'s method runs to what it returns. Pass the data itself');
     const formatters = compiler.transform(file('registry/formatters.tsx'))!;
     // A formatter a call makes is no data (was NOGQL1001); one kept in state holds a function the compiler cannot see (was: nothing fetched, no error).
     expect(formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['30:39 NOGQL1055']);
@@ -2530,7 +2534,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" may run "useTodos" (or any function of its type), which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
           "8:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
         ]
       `);
@@ -3092,6 +3096,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(defaulted).toContain('with "n", a prop holding an object or with a default that is not a literal');
     expect(twice).toContain('with n * 2: $size, and here with n * 2: $size_2');
     expect(stale).toContain('but "count" is assigned to after it is declared');
+  });
+
+  it('reports one child spread twice on one object with different arguments, computed or not, and compiles the same values or other objects', () => {
+    // The child reads its field under one key (`user.avatar_8958ccf1`), which holds one value per object.
+    const { diagnostics, operations } = compiler.transform(file('computed/twice.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '15:64 NOGQL2005', '19:64 NOGQL2005', '23:68 NOGQL2005', '27:68 NOGQL2005',
+    ]);
+    expect(diagnostics.map((diagnostic) => diagnostic.message.match(/with (.*?), and here with (.*?)\./)!.slice(1).join(' / '))).toEqual([
+      'n: 2 / n: 3', 'n: $a / n: $b', 'n * 2: 4 / n * 2: 6', 'n * 2: $size / n * 2: 6',
+    ]);
+    const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document.replace(/\s+/g, ' ');
+    expect(document('DifferentObjects')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
+    expect(document('DifferentObjects')).toContain('avatar(size: 4)');
+    expect(document('DifferentObjects')).toContain('avatar(size: 6)');
   });
 
   it('names the prop and the module-level value an operator in a fragment\'s argument mixes, and takes a module const indexed by one', () => {
