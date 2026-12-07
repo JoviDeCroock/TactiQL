@@ -47,6 +47,11 @@ export interface PagesHost {
   skipped(artifact: OperationArtifact, variables: Record<string, unknown>): boolean;
   /** Whether data fetched with `before` has the shape of data fetched with `after`. */
   sameShape(artifact: OperationArtifact, before: Record<string, unknown>, after: Record<string, unknown>): boolean;
+  /**
+   * The errors of the query result a nested feed's parent object is part of, whose path is
+   * inside the list `list` (a response key) of that object: page one's errors.
+   */
+  parentErrors(client: Client, object: object, list: string): { error: CombinedError; entries: readonly QueryErrorEntry[] } | undefined;
 }
 
 interface Deferred<T = void> {
@@ -894,7 +899,7 @@ export function createPages(host: PagesHost) {
    * the pages operation (`{ node: issue }`), so that it is read, patched by optimistic
    * values and inserted into like the pages that operation brings. One per object.
    */
-  const resultFor = (nested: Nested, source: unknown): OperationResult => {
+  const resultFor = (feed: Feed, nested: Nested, source: unknown): OperationResult => {
     // The parent hands over its data with its overlays applied (and, in development,
     // guarded): the result is the response data under them, and what the parent shows is
     // kept next to it. The overlays of page one are the parent's query's.
@@ -902,11 +907,25 @@ export function createPages(host: PagesHost) {
     const original = optimism.unpatched(shown);
     let result = typeof original === 'object' && original !== null ? nested.results.get(original) : undefined;
     if (!result) {
-      result = { data: wrap(nested, original), error: undefined, stale: false, hasNext: false } as unknown as OperationResult;
+      // The errors of the parent's result inside the list are page one's.
+      const failed = givenFailure(feed, original);
+      result = { data: wrap(nested, original), error: failed?.error, stale: false, hasNext: false } as unknown as OperationResult;
+      if (failed) givenErrors.set(result, failed.entries);
       if (typeof original === 'object' && original !== null) nested.results.set(original, result);
     }
     nested.shown.set(result, wrap(nested, shown));
     return result;
+  };
+
+  /** Page one's errors as the parent's query reports them (by its field names), by result. */
+  const givenErrors = new WeakMap<OperationResult, readonly QueryErrorEntry[]>();
+
+  /** The errors of the parent's result inside the list page one is, of the object page one comes with. */
+  const givenFailure = (feed: Feed, entity: unknown) => {
+    if (typeof entity !== 'object' || entity === null) return undefined;
+    const value = unguarded(feed.callbacks.page(entity, feed.callbacks.variables(undefined)[1]));
+    const list = Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === value);
+    return list === undefined ? undefined : host.parentErrors(feed.client, entity, list);
   };
 
   /** The parent's object under the path of the pages operation, the same object for the same one. */
@@ -940,7 +959,7 @@ export function createPages(host: PagesHost) {
     if (!nested || nested.source === source) return;
     nested.source = source;
     const page = feed.pages[0]!;
-    const fresh = resultFor(nested, source);
+    const fresh = resultFor(feed, nested, source);
     // The same response data with the parent's overlays as they are now: the render showed it.
     if (page.given && page.good === fresh) return;
     const view = viewOf(feed, page, fresh);
@@ -1003,7 +1022,7 @@ export function createPages(host: PagesHost) {
     if (feed.nested) {
       // Page one is the parent's: in, with nothing sent for it.
       first.given = true;
-      first.good = resultFor(feed.nested, source!.value);
+      first.good = resultFor(feed, feed.nested, source!.value);
       return feed;
     }
     feed.skipped = host.skipped(artifact, first.variables);
@@ -1262,6 +1281,10 @@ export function createPages(host: PagesHost) {
       valueOf(feed, first, callbacks);
       shown = listOf(feed, callbacks, [sourceOf(first)], next(chainOf(feed, first, callbacks), first.param) != null);
     }
+    // Page one handed over with errors inside its list (the parent shows it with `partial`): a
+    // first page with errors, which only a feed with `partial` shows, like a feed's own.
+    const head = shown.sources[0];
+    if (!partial && head?.page.given && head.good.error) throw head.good.error;
     rendered.shown = shown;
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);
     // Its pages overlapped and are being asked for again: what shows may change (see `checkOverlap`).
@@ -1275,7 +1298,7 @@ export function createPages(host: PagesHost) {
    */
   const handedOver = (feed: Feed, nested: Nested, value: unknown, callbacks: Callbacks, before: Shown | undefined): Shown => {
     const first = feed.pages[0]!;
-    const view = viewOf(feed, first, resultFor(nested, value));
+    const view = viewOf(feed, first, resultFor(feed, nested, value));
     valueOf(feed, view, callbacks);
     const hasMore = callbacks.next(chainOf(feed, view, callbacks), view.param) != null;
     if (!before || feed.pages.length === 1 || !hasMore) return listOf(feed, callbacks, [sourceOf(view)], hasMore);
@@ -1296,7 +1319,10 @@ export function createPages(host: PagesHost) {
     }
     const pages: Pages<unknown> = { pages: shown.values, hasMore: !previous && shown.hasMore, loading, error, loadMore: site.loadMore };
     const feed = site.feed ?? site.draft;
-    const errors = feed?.partial ? shown.sources.flatMap((source) => errorEntries(feed.query, source.good.error)) : [];
+    // Page one handed over by the parent: its errors as the parent's query has them.
+    const errors = feed?.partial
+      ? shown.sources.flatMap((source) => givenErrors.get(source.good) ?? errorEntries(feed.query, source.good.error))
+      : [];
     handed.set(pages, { errors: errors.length ? Object.freeze(errors) : NO_ERRORS, stale });
     sites.set(pages, site);
     site.last = pages;

@@ -527,36 +527,47 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       }
     });
 
-    it.skip(`a partial nested feed reports the errors of the page its parent brought (${cacheName})`, async () => {
-      const server = createServer();
-      server.failNoteFor = '1c1';
-      const client = server.client(exchange());
-      const connection = CONNECTION.replace('id body', 'id body note');
-      const parent = query('IssueNotesQuery', `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id comments_k: comments(after: null, first: 2) ${connection} } }`);
-      const pages = query('IssueNotes_feedPagesQuery',
-        `query IssueNotes_feedPagesQuery($id: ID!, $after: String) { node(id: $id) { __typename ... on Issue { id comments_k: comments(after: $after, first: 2) ${connection} } } }`,
-        { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } });
-      const { errorsOf } = bindings as Bindings & { errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[] };
-      let firstPageErrors: ReturnType<typeof errorsOf> = [];
-      let queryErrors: ReturnType<typeof errorsOf> = [];
-      function Screen() {
-        const data = startQuery(parent, { id: '1' }, { partial: true });
-        queryErrors = errorsOf(data);
-        const feed = startPages(
-          pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
-          (source: Record<string, unknown>) => source.comments_k,
-          (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
-          { partial: true },
-        );
-        firstPageErrors = errorsOf(feed);
-        return h('p', null, (feed.pages as Connection[])[0]!.edges.map(({ node }) => node.body).join(','));
-      }
-      view.render(strictApp(client, h(Screen, null)));
-      await until(() => expect(view.text()).toBe('1c1,1c2'));
-      expect(queryErrors).toMatchObject([{ message: 'note resolver failed', path: ['issue', 'comments', 'edges', 0, 'node', 'note'] }]);
-      expect(server.requests.every(({ operation }) => operation === 'IssueNotesQuery')).toBe(true);
-      expect(firstPageErrors.map(({ message }) => message)).toEqual(['note resolver failed']);
-    });
+    for (const partial of [true, false]) {
+      it(`a nested feed${partial ? ' with partial' : ''} ${partial ? 'reports' : 'throws'} the errors inside its list of the page its parent brought (${cacheName})`, async () => {
+        const server = createServer();
+        server.failNoteFor = '1c1';
+        const client = server.client(exchange());
+        const connection = CONNECTION.replace('id body', 'id body note');
+        // The parent reads another list with the same comment: its error there is not the feed's.
+        const parent = query('IssueNotesQuery', `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id list_k: list(limit: 1, offset: 0) { __typename id note } comments_k: comments(after: null, first: 2) ${connection} } }`);
+        const pages = query('IssueNotes_feedPagesQuery',
+          `query IssueNotes_feedPagesQuery($id: ID!, $after: String) { node(id: $id) { __typename ... on Issue { id comments_k: comments(after: $after, first: 2) ${connection} } } }`,
+          { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } });
+        const { errorsOf } = bindings as Bindings & { errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[] };
+        let firstPageErrors: ReturnType<typeof errorsOf> = [];
+        let queryErrors: ReturnType<typeof errorsOf> = [];
+        function Screen() {
+          const data = startQuery(parent, { id: '1' }, { partial: true });
+          queryErrors = errorsOf(data);
+          const feed = startPages(
+            pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
+            (source: Record<string, unknown>) => source.comments_k,
+            (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+            partial ? { partial: true } : undefined,
+          );
+          if (partial) firstPageErrors = errorsOf(feed);
+          return h('p', null, (feed.pages as Connection[])[0]!.edges.map(({ node }) => node.body).join(','));
+        }
+        view.render(strictApp(client, h(Screen, null)));
+        if (partial) {
+          await until(() => expect(view.text()).toBe('1c1,1c2'));
+          expect(queryErrors).toMatchObject([
+            { message: 'note resolver failed', path: ['issue', 'list', 0, 'note'] },
+            { message: 'note resolver failed', path: ['issue', 'comments', 'edges', 0, 'node', 'note'] },
+          ]);
+          expect(firstPageErrors).toMatchObject([{ message: 'note resolver failed', path: ['issue', 'comments', 'edges', 0, 'node', 'note'] }]);
+        } else {
+          // As a feed's own first page with errors: to the error boundary.
+          await until(() => expect(view.text()).toBe('error: IssueNotesQuery failed at issue.comments.edges.0.node.note: note resolver failed'));
+        }
+        expect(server.requests.every(({ operation }) => operation === 'IssueNotesQuery')).toBe(true);
+      });
+    }
 
     it(`${cacheName}: page one comes with the parent's request; loadMore asks for one page through node(id:)`, async () => {
       const server = createServer();

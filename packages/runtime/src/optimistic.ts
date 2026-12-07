@@ -1609,6 +1609,11 @@ export function placeOf(client: Client, object: unknown): Place | undefined {
   return undefined;
 }
 
+/** The response keys and list indexes from data to an object in it, found by identity. */
+export function pathIn(data: unknown, object: unknown): (string | number)[] | undefined {
+  return typeof object === 'object' && object !== null ? pathTo(data, object, []) : undefined;
+}
+
 function pathTo(value: unknown, target: object, at: (string | number)[]): (string | number)[] | undefined {
   if (value === target) return at;
   if (typeof value !== 'object' || value === null) return undefined;

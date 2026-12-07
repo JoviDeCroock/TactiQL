@@ -1,8 +1,8 @@
 import {
+  CombinedError,
   createRequest,
   type AnyVariables,
   type Client,
-  type CombinedError,
   type DocumentInput,
   type Operation,
   type OperationContext,
@@ -275,6 +275,8 @@ interface Snapshot {
   /** The variables it was fetched with, which the development guard compares reads with. */
   variables: Record<string, unknown>;
   errors: readonly QueryErrorEntry[];
+  /** The error the result came with (a query with `partial: true` shows such data). */
+  error?: CombinedError | undefined;
 }
 
 /** Data `startQuery()` handed out: the call sites that showed it, and the request it came from (none when it was skipped). */
@@ -464,6 +466,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   /** Held call sites mounted, by client and request key (see `held` in `query`). */
   const holders = new WeakMap<Client, Map<number, number>>();
   const handed = new WeakMap<object, Handed>();
+  /** The data of the last results with errors a query rendered, by client and request key (see `parentErrors`). */
+  const withErrors = new WeakMap<Client, Map<number, { data: object; error: CombinedError; artifact: OperationArtifact; query: DocumentInput }>>();
 
   /** A result for exactly this request in urql's cache, read without sending anything. */
   const readCached = (client: Client, query: DocumentInput, variables: Record<string, unknown>, context: Partial<OperationContext>) => {
@@ -609,6 +613,18 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     toDocument: (artifact) => toDocument(artifact),
     skipped: skippedBy,
     sameShape,
+    parentErrors(client, object, list) {
+      for (const failed of withErrors.get(client)?.values() ?? []) {
+        const path = optimism.pathIn(failed.data, object);
+        if (!path) continue;
+        const inside = failed.error.graphQLErrors.filter((entry) =>
+          entry.path && entry.path.length > path.length && path.every((step, index) => entry.path![index] === step) && entry.path[path.length] === list);
+        if (!inside.length) return undefined;
+        const error = new CombinedError({ graphQLErrors: inside, response: failed.error.response });
+        return { error: queryError(failed.artifact, failed.query, error), entries: errorEntries(failed.query, error) };
+      }
+      return undefined;
+    },
   });
 
   /** Refetches running, by client and request key. */
@@ -940,6 +956,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       data: from.data,
       variables,
       errors: partial ? errorEntries(query, from.error) : NO_ERRORS,
+      error: from.error,
     });
     const failing = !had && result.operation?.key === key && fails(result);
     const last = failing ? thrownFor.get(client)?.get(key) : undefined;
@@ -991,6 +1008,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       thrownFor.get(client)?.delete(key);
     }
     site.good = good;
+    // Data that came with errors: a nested feed whose page one is part of it reports those in its list.
+    let failures = withErrors.get(client);
+    if (good.error && typeof good.data === 'object' && good.data !== null) {
+      if (!failures) withErrors.set(client, (failures = new Map()));
+      failures.set(key, { data: good.data, error: good.error, artifact, query });
+    } else failures?.delete(key);
     useLayoutEffect(() => {
       const before = site.shown?.key;
       site.shown = good;
