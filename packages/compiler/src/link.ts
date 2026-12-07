@@ -61,6 +61,8 @@ import {
   type SpreadNode,
   type VariableDef,
   type AmbientValue,
+  type AmbientPlace,
+  type AmbientWrite,
   ambientKey,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
@@ -465,6 +467,22 @@ function usedVariables(set: SelectionSet, used = new Set<string>()): Set<string>
  * Linking state that outlives a single operation: the complete argument list of each
  * fragment, including the arguments it only passes on to the fragments it spreads.
  */
+
+/** Whether a write changes what is read at a place below the same binding (see `checkWrites`). */
+function writeReaches(write: AmbientWrite, place: AmbientPlace): boolean {
+  if (write.binding !== place.binding) return false;
+  const shared = Math.min(write.path.length, place.path.length);
+  for (let index = 0; index < shared; index++) {
+    const step = write.path[index]!;
+    const other = place.path[index]!;
+    if (step !== other && step !== '*' && other !== '*') return false;
+  }
+  // At or inside the value read; on the way there, only the next step's name.
+  if (write.path.length >= place.path.length) return true;
+  const next = place.path[write.path.length]!;
+  return write.names === '*' || next === '*' || write.names.includes(next);
+}
+
 export class Linker {
   readonly host: LinkHost;
   private complete = new Map<FragmentIR, readonly FragmentArgument[]>();
@@ -598,6 +616,7 @@ class OperationLink {
   run(): LinkResult {
     const operation = this.operation;
     this.checkProviders(operation.set, operation, [], []);
+    this.checkWrites(operation.set, operation, [], []);
     const inlineSet = this.inline(operation.set, operation, undefined, []);
     this.nameSpecializations();
     this.checkMerged(inlineSet);
@@ -934,7 +953,8 @@ class OperationLink {
     }
     const fragment = this.host.fragmentOf(spread);
     if (!fragment) {
-      this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
+      // What a caller reads through a function it gets back: none, when it never reads through it.
+      if (!spread.optional) this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
       return undefined;
     }
     const existing = this.fragments.get(spread.name);
@@ -1009,10 +1029,9 @@ class OperationLink {
       if (stack.includes(spread.name)) continue;
       const child = this.host.fragmentOf(spread);
       if (!child) continue;
-      const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: root.file }))];
-      if (!around.length) continue;
+      const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: provider.file ?? root.file }))];
       const reported = new Set<number>();
-      for (const value of child.ambient ?? []) {
+      for (const value of around.length ? child.ambient ?? [] : []) {
         const provider = around.find((each) => value.contextKeys.includes(each.context));
         if (!provider || reported.has(provider.start)) continue;
         reported.add(provider.start);
@@ -1024,6 +1043,34 @@ class OperationLink {
           [{ file: provider.file, start: provider.start, end: provider.end, message: `the provider of ${provider.name}` }]);
       }
       this.checkProviders(child.set, child, around, [...stack, spread.name]);
+    }
+  }
+
+  /**
+   * NOGQL1004: a fragment reads a module-level value in an ambient value (computed where
+   * the query starts), and a function on the way there writes it while it renders, after
+   * the start (`const query = startQuery(); CFG.size = 64; <Avatar user={query.viewer} />`):
+   * the query would send the value from before the write.
+   */
+  private checkWrites(set: SelectionSet, root: RootIR, writes: readonly (AmbientWrite & { file: string })[], stack: readonly string[]): void {
+    const spreads: SpreadNode[] = [];
+    walkSelectionSets(set, (inner) => spreads.push(...bySite(inner)));
+    for (const spread of spreads) {
+      if (stack.includes(spread.name)) continue;
+      const child = this.host.fragmentOf(spread);
+      if (!child) continue;
+      const around = [...writes, ...(spread.writes ?? []).map((write) => ({ ...write, file: root.file }))];
+      for (const value of around.length ? child.ambient ?? [] : []) {
+        const write = around.find((each) => value.places?.some((place) => writeReaches(each, place)));
+        if (!write) continue;
+        this.problem(codes.notHoistable,
+          `"${value.text}" is computed where ${this.operation.name} starts its query (${this.host.position(this.operation.file, this.operation.start)}), ` +
+          `but \`${write.text}\` changes it after that, before the component reading it renders, so the value sent would be stale where it is read. ` +
+          'Compute the final value before the query starts, pass it in as a prop, or change a copy ({ ...x }) instead.',
+          { file: write.file, start: write.start, end: write.end },
+          [{ file: value.file, start: value.start, end: value.end, message: `the read of "${value.text}" it makes stale` }]);
+      }
+      this.checkWrites(child.set, child, around, [...stack, spread.name]);
     }
   }
 
@@ -1246,7 +1293,7 @@ class OperationLink {
         this.mergedRoots.set(child.name, roots.add(root.name));
         const ambient = this.ambientEnv(child);
         if (ambient.size && !this.envs.has(child.name)) this.envs.set(child.name, { signature: '', env: ambient });
-        this.inline(child.set, child, ambient, [...stack, child.name], out, seen, true);
+        this.inline(child.set, child, ambient, [...stack, child.name], this.mergeTarget(out, child), seen, true);
         continue;
       }
       this.printedNames.add(child.name);
@@ -1443,6 +1490,25 @@ class OperationLink {
   }
 
   /**
+   * Where a merged consumer fragment's fields go: into the set itself, or, when the
+   * fragment is on a narrower type than the set (a context of `User` provided a search
+   * result narrowed to one, `result.__typename === 'User' && <Person value={result}>`),
+   * under `... on User`, as a fragment spread there would apply.
+   */
+  private mergeTarget(out: SelectionSet, child: FragmentIR): SelectionSet {
+    if (child.on === out.type || !this.mayBe(out.type, child.on)) return out;
+    const possible = (name: string) => {
+      const type = this.host.schema.getType(name);
+      return isAbstractType(type) ? this.host.schema.getPossibleTypes(type).map((object) => object.name) : [name];
+    };
+    const covered = new Set(possible(child.on));
+    if (possible(out.type).every((name) => covered.has(name))) return out;
+    let inline = out.inline.get(child.on);
+    if (!inline) out.inline.set(child.on, (inline = createSelectionSet(child.on)));
+    return inline;
+  }
+
+  /**
    * Whether an object of type `a` may be of type `b`. A consumer fragment merged into the
    * selection of one root holds what readers read under every type its definition returns
    * (`[query.todo(...), query.viewer]`, `mine ? query.todo(...) : query.viewer`): the
@@ -1494,7 +1560,7 @@ class OperationLink {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, undefined, set.type)) {
-        this.native(child.set, child, [...stack, child.name], out, true);
+        this.native(child.set, child, [...stack, child.name], this.mergeTarget(out, child), true);
         continue;
       }
       const bindings = this.bindingsOf(spread, child, root);

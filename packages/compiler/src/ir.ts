@@ -72,11 +72,42 @@ export interface SpreadNode {
    */
   merge?: true | undefined;
   /**
+   * What a caller reads through a function the callee returns (`later()()`): the caller's
+   * module makes the fragment only when it reads through it, so a missing one selects nothing.
+   */
+  optional?: true | undefined;
+  /**
    * Context providers (`<Ctx.Provider value>`, `<Ctx value>`) the site is rendered inside
    * in the root's function: an ambient value of the fragment that reads one of those
    * contexts would differ from what the operation computes.
    */
   providers?: readonly ProviderSite[] | undefined;
+  /**
+   * Writes to module-level values the root's function does while it renders, after its
+   * query starts and before the site renders: an ambient value of the fragment that reads
+   * one was computed before it (see `checkWrites` in link.ts).
+   */
+  writes?: readonly AmbientWrite[] | undefined;
+}
+
+/** A write to a module-level value (see `SpreadNode.writes`). */
+export interface AmbientWrite {
+  /** The binding written below, by `ambientBindingKey`. */
+  readonly binding: string;
+  /** The property path below it to the object written (`*`: a name the compiler cannot tell). */
+  readonly path: readonly string[];
+  /** The names written in that object; `*`: any. */
+  readonly names: readonly string[] | '*';
+  /** The write as written, for messages. */
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** A module-level value an ambient value reads, and the property path below it. */
+export interface AmbientPlace {
+  readonly binding: string;
+  readonly path: readonly string[];
 }
 
 export interface ProviderSite {
@@ -84,6 +115,8 @@ export interface ProviderSite {
   readonly context: string;
   /** Its name, for messages. */
   readonly name: string;
+  /** Its module, when not the root's: a function the spread is handed to renders it (see `providersAround`). */
+  readonly file?: string | undefined;
   readonly start: number;
   readonly end: number;
 }
@@ -262,6 +295,8 @@ export interface AmbientValue extends AmbientSource {
   readonly expr: string;
   /** The name of the operation variable it becomes, before uniquing. */
   readonly hint: string;
+  /** The module-level values it reads, where the compiler can tell (see `SpreadNode.writes`). */
+  readonly places?: readonly AmbientPlace[] | undefined;
 }
 
 /** Identifies an ambient value: the same expression of the same bindings, of the same type. */
@@ -363,3 +398,24 @@ export function walkSelectionSets(set: SelectionSet, visit: (set: SelectionSet) 
   for (const field of set.fields.values()) if (field.set) walkSelectionSets(field.set, visit);
   for (const inline of set.inline.values()) walkSelectionSets(inline, visit);
 }
+
+/**
+ * An ambient value as the module starting the query computes it, with each binding by the
+ * name its module exports it under (`useContext(Locale).locale`, whatever the reader
+ * imports them as): for `nogql print`.
+ */
+export const ambientText = (source: Pick<AmbientSource, 'template' | 'bindings'>): string => {
+  const text = source.template.map((part) => {
+    if (typeof part === 'string') return part;
+    const binding = source.bindings[part]!;
+    return binding.export !== undefined && binding.export !== 'default' ? binding.export : binding.local;
+  }).join('');
+  // A `const` the reader reads it through is put in parentheses: none are needed around the whole.
+  if (!text.startsWith('(') || !text.endsWith(')')) return text;
+  let depth = 0;
+  for (let index = 0; index < text.length - 1; index++) {
+    if (text[index] === '(') depth++;
+    else if (text[index] === ')' && --depth === 0) return text;
+  }
+  return text.slice(1, -1);
+};

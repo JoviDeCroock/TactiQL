@@ -192,6 +192,9 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
     expect(stdout).toContain('# merges Menu_Badge_ViewerContext_viewer from src/context/Menu.tsx (Badge, read through ViewerContext) into AppQuery\n');
     // A reader's ambient argument, computed where the provider's query starts.
     expect(stdout).toContain("# $size: Int! = locale.value === 'en' ? 32 : 48 (ambient, read in src/context/Header.tsx)\n");
+    // As the query computes it, by the names the modules export; the reader's own text too, when it differs.
+    expect(nogql('print', 'src/context/renamed/renamed.tsx').stdout)
+      .toContain('# $locale: String = useContext(Locale) (ambient, read as `locale` in src/context/renamed/renamed.tsx)\n');
     const reader = nogql('print', 'src/context/Header.tsx');
     expect(reader.stdout).toContain('(read through ViewerContext, merged into the query of every provider: its fields are in AppQuery; not sent as a fragment)');
     expect(nogql('print', 'src/context/Header.tsx', '--json').json.fragments[0]).toMatchObject({ context: 'ViewerContext', into: ['AppQuery'] });

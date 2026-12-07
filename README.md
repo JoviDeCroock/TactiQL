@@ -455,18 +455,39 @@ export function CommentList({ id }: { id: string }) {
 
 Such a value becomes a variable of every operation that includes the fragment, and the
 query computes the same expression where it starts, importing what it reads (an import the
-transform adds; a binding of another module must be exported, NOGQL1135). `nogql print`
-says where it comes from (`# $size: Int! = ... (ambient, read in src/CommentAuthor.tsx)`), and
+transform adds; a binding of another module must be exported, NOGQL1135). A condition on one
+(`CFG.detailed && user.email`, `if (!detailed) return null;` before the read) becomes
+`@include(if: $detailed)` wherever the read is: in a component that receives data, a hook's
+caller, a context's reader, a definition's reader. The rule for every condition: one the query
+can compute where it starts is an `@include`, anything else (a reader's own prop or state, a
+call) selects the field regardless. A fragment's `.peek()` is computed as `.value` where the
+query starts: the component that starts it subscribes, so a change starts it again, with the
+value the reader then peeks. In the component that starts the query, a `useContext(Ctx)` it
+reads after `startQuery()` (`const settings = useContext(Settings)`) is such a value too. `nogql print`
+prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
+src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
 `nogql why` on the argument names it. Nothing passes it on the way down: a render callback
-need not forward it, and props and these values mix freely.
+need not forward it. A field argument is a prop as the parent passes it, or such a value;
+operators combine these values and literals, not a prop: an expression over a prop (`n * 2`,
+`n + CFG.size`, `big ? 64 : 32`) is computed in the parent and passed as a prop (NOGQL1005
+names the prop).
 
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
 which starts it again with the new value, once (`keepPrevious: true` keeps the page on
-screen meanwhile). A context is read again where the query starts, which gives the reader
+screen meanwhile). The value is computed before the reader renders, so a write to it the
+compiler can see while a component on the way renders is an error at the write (NOGQL1004,
+the read related): in the reader before the read (`CFG.size = 64`, `currency.value = 'USD'`,
+through an alias, `++`, `Object.assign`, `delete`, a project function that does one), in the
+component that starts the query after `startQuery()`, and in a component between them. A
+write in an event handler or an effect runs after rendering and is fine; set a signal
+there. A context is read again where the query starts, which gives the reader
 the same value unless a provider of that context sits between the two: where the compiler
-sees one, that is an error (NOGQL1137); otherwise the development argument check throws at
-the read, naming the context. A context made in a component, or read through anything but a
+sees one, that is an error (NOGQL1137): in the component that starts the query, a component
+between, a hook's caller, a project function the element is handed to (`wrap(element)`), a
+component it is the children of (`<Layout>{element}</Layout>`). Otherwise the development
+check throws at the read, naming the context: the argument check, or, for a condition, the
+read of the field it left out. A context made in a component, or read through anything but a
 module-level `const`, is NOGQL1136. `defineQuery()` runs outside components, where no context
 can be read: a fragment reading a context cannot be spread from a definition's data
 (NOGQL1138; pass the value as the definition's argument and as a prop), while signals and
@@ -477,7 +498,8 @@ these only for what is truly global.
 
 A context whose value holds schema data (directly, `createContext<User | null>(null)`, or as
 members of an object, `{ viewer, signOut }`) is followed: what every `useContext(Ctx)`,
-`use(Ctx)` and `<Ctx.Consumer>` in the project reads from its schema parts is merged into the
+`use(Ctx)` (React's or Preact's, under any name: `React.useContext`, `import { useContext as
+uc }`) and `<Ctx.Consumer>` in the project reads from its schema parts is merged into the
 selection of every provider of it, the way what a hook's callers read is merged into the
 hook's query (`nogql print` shows `# merges … (Greeting, read through Viewer)`, `nogql why`
 names the provider's operation). Unlike state and refs, a provider gives its value again on
@@ -508,17 +530,27 @@ query ViewerProviderQuery { viewer { id name } }
 ```
 
 - **The context** is a module-level `const` made with `createContext()` (React or Preact).
-  Its default must hold no schema data (`null` or `undefined` there): a reader outside every
-  provider reads the default, and nothing is selected for it (NOGQL1139).
+  Its default must hold no schema data (`null` or `undefined` there, or `[]`, `new Map()`,
+  judged by what is written, not by the type): a reader outside every provider reads the
+  default, and nothing is selected for it (NOGQL1139). Its value holds schema data as the
+  query returns it, directly or in members of objects; in a `Map`, a `Set` or a record keyed
+  by strings it is not followed, and a read of it is NOGQL1001 saying so: provide the list
+  and look the item up in the reader.
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
   fragment (compound components: `<Tabs product={product}>` providing it to its panels).
-  A value the compiler cannot follow, or the context used as a value anywhere else (where it
-  could be provided out of sight), is NOGQL1139.
+  A value narrowed to one type of a union or interface (`result.__typename === 'User' &&
+  <Person value={result}>`) gets the readers' fields under `... on User`. A reader may provide
+  the context again (`<Ctx value={{ ...ctx, extra }}>`): the same data on the way down. A value
+  the compiler cannot follow, or the context used as a value anywhere else (where it could be
+  provided out of sight), is NOGQL1139.
 - **Readers add their fields to every provider's query**, whichever provider is above them at
   runtime; a reader with no provider in the project compiles and selects nothing. Their field
   arguments must be constants or values every query can compute (NOGQL1005): there is no way
-  to compute a reader's own value where a provider's query starts.
+  to compute a reader's own value where a provider's query starts. `<Ctx.Consumer>` takes a
+  function written in place or named (a declaration, a `const`, `useCallback`, `useMemo`, an
+  import, `a ? f : g`); a function the compiler cannot find the code of (a prop, what a call
+  returns) is NOGQL1139: write it in place, or read with `useContext(Ctx)`.
 - Editing a reader recompiles the modules of the providers' queries (hot reload included).
 
 ```tsx error NOGQL1139
@@ -826,7 +858,7 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
 
 - **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. So does a call the compiler cannot see into (a bound function, one held in a prop or made by another call, `f.call()` of one, `new` of a class held in a variable or only declared, a tagged template, a `for...of` or a spread of an iterator made elsewhere, such as a generator, a getter or setter that makes one), and a project function or constructor that makes one, however deep (a helper that runs the callback it is given, unless the callback is one the compiler sees), unless the condition reads only locals that never left the function: an object literal never handed on, with every object on the way to what is read made in it too (`local.settings.on` with `local = { settings }` counts as `settings`) and no getter; and a library function handed what the condition reads. Calling a hook, a built-in of the language or a project function that calls nothing out of sight does not widen, nor rendering JSX: a component runs after the render that made the element. That costs a little over-fetching and is never an error.
 - **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
-- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way (NOGQL1137); the argument check catches the rest at the read.
+- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way, also in a function or component the element is handed to (NOGQL1137); the development check catches the rest at the read, naming the context.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
@@ -1701,8 +1733,9 @@ query queries_todoQuery($id: ID!) {
   returns it, `await api.fetch(todo, id)`, an `api.watch()` listener. `nogql print` lists
   them (`merges TodoPage_todo ... what it reads from the definition todo`), and a fragment
   spread on the data is included as usual.
-- The callback may read only the query root, its argument, module constants and `const`
-  locals computed from them: state, signals and stores become the argument. Several
+- The callback may read only the query root, its argument, module constants (and members
+  of one its module never writes, `page.limit`) and `const` locals computed from them:
+  state, signals and stores (an object its module writes) become the argument. Several
   values are one object, defaults included: `(query, { status = null, page = 0 }: Filter = {}) => ...`.
   It compiles to plain data: the operation and a function computing the variables from
   the argument, defaults evaluated once per run. So every way of running it sends the
@@ -2437,6 +2470,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1169 | The source of a nested feed is not schema data the function received | Pass a parameter or prop typed with a schema type, data from `startQuery()`, or the query root |
 | NOGQL1170 | A nested page function reads data other than its first parameter | Read it outside the page function and pass the value in as a prop |
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
+| NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

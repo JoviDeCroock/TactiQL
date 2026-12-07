@@ -104,6 +104,17 @@ function message(key: string, origin: Origin): string {
     // The compiler selected the field under @include/@skip: it saw the read, but the
     // condition the operation was started with said it would not happen.
     const values = conditions.map((name) => `$${name} = ${show(variables?.[name])}`).join(', ');
+    const contexts = [...new Set(conditions.flatMap((name) => artifact.verify?.contexts?.[name] ?? []))];
+    if (contexts.length) {
+      // A condition every query computes for itself from a context: the reader is under another provider.
+      const names = contexts.join(', ');
+      return (
+        `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
+        `the operation selects it only under a condition read from ${names} where the query starts, and ${started(artifact)} with ${values}. ` +
+        `A provider of ${names} between that component and this one gives this read another value. ` +
+        `Provide ${names} above the component that starts the query, or pass the value as a prop.`
+      );
+    }
     return (
       `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
       `the operation selects it only under a condition, and ${started(artifact)} with ${values}. ` +

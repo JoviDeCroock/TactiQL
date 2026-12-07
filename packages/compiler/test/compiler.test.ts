@@ -447,7 +447,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       '13:24 NOGQL1004',
       '17:33 NOGQL1005',
     ]);
-    expect(diagnostics[2]!.message).toContain('Pass it in as a prop (a parameter of dynamicFragment)');
+    expect(diagnostics[2]!.message).toContain('Compute the value in the parent and pass the result as a prop of dynamicFragment.');
   });
 
   it('turns parameters of fragment functions into fragment arguments', () => {
@@ -2594,7 +2594,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // A hook's caller: merged into the hook's query, computed where it starts.
     const hooks = compiler.transform(file('ambient/hooks.tsx'))!;
     const useTodos = hooks.operations.find((operation) => operation.name === 'hooks_useTodosQuery')!;
-    expect(useTodos.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$locale = locale.value']);
+    // Its condition on a context member too: an `@include` the hook's query computes where it starts.
+    expect(useTodos.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$locale = locale.value', '$detailed = !!(detailed)']);
+    expect(useTodos.document).toContain('tags @include(if: $detailed)');
     // A definition's reader: a signal is evaluated when the definition runs, a context cannot be.
     const page = hooks.operations.find((operation) => operation.name === 'hooks_pageQuery')!;
     expect(page.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$after = $nogql_param', '$locale = locale.value']);
@@ -2649,6 +2651,65 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('state.tsx'))!.diagnostics.map((diagnostic) => diagnostic.column)).not.toContain(47);
   });
 
+  it('follows the function a consumer is given to its code, or says it cannot', () => {
+    const named = compiler.transform(file('context/consumers/Named.tsx'))!;
+    expect(named.diagnostics).toEqual([]);
+    const [app] = named.operations;
+    // A declaration, a const, a local function, useCallback, useMemo, an import, both branches, the children attribute.
+    expect(app!.fragments.map((fragment) => fragment.name).sort()).toEqual(expect.arrayContaining([
+      'Named_large_user', 'Named_renderId_user', 'Named_renderName_user', 'Named_sessionName_viewer', 'Named_small_user', 'render_renderAuthor_user',
+    ]));
+    for (const size of [1, 2, 3, 4, 5, 6]) expect(app!.document).toContain(`avatar(size: ${size})`);
+    expect(app!.document).toMatch(/todos \{/);
+    // Preact's context and hooks, the same way.
+    const preact = compiler.transform(file('context/consumers/preact.tsx'))!;
+    expect(preact.diagnostics).toEqual([]);
+    expect(preact.operations[0]!.document).toContain('avatar(size: 7)');
+    expect(preact.operations[0]!.document).toMatch(/\bname\b[\s\S]*\.\.\.preact_named_viewer/);
+    // A prop, a function picked at runtime, what a call returns: NOGQL1139 at the child, with the fix.
+    const { diagnostics } = compiler.transform(file('context/consumers/errors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:28 NOGQL1139', '16:25 NOGQL1139', '17:25 NOGQL1139']);
+    expect(diagnostics[0]!.message).toContain('The child of <Author.Consumer> is "render", which the compiler cannot follow to the code of a function');
+    expect(diagnostics[0]!.message).toContain('Write the function in place (<Author.Consumer>{(value) => ...}</Author.Consumer>)');
+    expect(diagnostics[0]!.message).toContain('useContext(Author)');
+  });
+
+  it('follows a named function wherever one written in place is followed, or says to write it in place', () => {
+    const result = compiler.transform(file('named/elsewhere.tsx'))!;
+    // startPages(), api.watch(), defineQuery(), api.query(): the function has to be written there.
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['10 NOGQL1060', '19 NOGQL1098', '26 NOGQL1090', '53 NOGQL1097']);
+    const document = (name: string) => result.operations.find((operation) => operation.name === name)!.document;
+    // useAction(), an array method's callback, a render prop of a project component: followed.
+    expect(document('elsewhere_add_addTodoMutation')).toContain('done');
+    expect(document('elsewhere_ListQuery')).toContain('note(locale: "en")');
+    expect(document('elsewhere_ListQuery')).toContain('fragment elsewhere_renderTodo_t on Todo {\n  __typename\n  tags\n}');
+    expect(document('elsewhere_RowsQuery')).toContain('author {\n    __typename\n    name');
+  });
+
+  it('merges what readers of a context read under the type its provider\'s value was narrowed to', () => {
+    const result = compiler.transform(file('context/narrowed/narrowed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const document = (name: string) => result.operations.find((operation) => operation.name === `narrowed_${name}Query`)!.document;
+    // By __typename, a switch, a type predicate, in a map callback, a filtered list, a value picked under a guard.
+    for (const name of ['Mapped', 'Interface', 'Switched', 'Predicate', 'Guarded']) {
+      expect([name, document(name)]).toEqual([name, expect.stringContaining('... on User {\n      __typename\n      name\n    }')]);
+    }
+    expect(document('Filtered')).toContain('... on User {\n      __typename\n      avatar_3f014b5a: avatar(size: 9)\n    }');
+    expect(document('Abstract')).toContain('... on User {\n      __typename\n      name\n    }');
+  });
+
+  it('judges a context\'s default by what it holds: an empty list or an object of empty members holds no schema data', () => {
+    const result = compiler.transform(file('context/defaults/defaults.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toContain('done\n    text');
+  });
+
+  it('compiles a reader that provides its context again with something added', () => {
+    const result = compiler.transform(file('context/again/again.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toContain('viewer {\n    __typename\n    id\n    name\n  }');
+  });
+
   it('recompiles the providers of a context when a module starts reading it', () => {
     const later = file('context/later.tsx');
     const original = readFileSync(later, 'utf8');
@@ -2698,6 +2759,127 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message(17, 'NOGQL1139')).toContain('The default value of Defaulted holds schema data at "todo"');
     expect(message(21, 'NOGQL1005')).toContain('the fields read from Session are added to the query of every provider of it');
     expect(message(28, 'NOGQL1001')).toContain('"Made" is not a module-level const made with createContext()');
+  });
+
+  it('computes a context the component reads after starting its query where it starts, and a fragment\'s peek() as the signal\'s value', () => {
+    const own = compiler.transform(file('ambient/own/own.tsx'))!;
+    expect(own.diagnostics).toEqual([]);
+    const variables = (name: string) => own.operations.find((operation) => operation.name === name)!.variables.map((variable) => `$${variable.name} = ${variable.expr}`);
+    expect(variables('own_OwnerQuery')).toEqual(['$locale = settings.locale', '$limit = detailed ? 1 : 2', '$locale_2 = useContext(LocaleContext).locale', '$shown = !!(useContext(Detailed))']);
+    expect(own.code).toContain('startQuery($nogql_own_OwnerQuery, { locale: (useContext($nogql_LocaleContext)).locale, limit: (useContext($nogql_Detailed)) ? 1 : 2,');
+    expect(own.code).toContain('startQuery($nogql_own_InlineQuery, { locale: useContext(LocaleContext).locale, include: !!(useContext(Detailed)) })');
+    expect(own.code).toContain('startQuery($nogql_own_PeekOwnerQuery, { first: $nogql_show.value ? 1 : 2, show: !!($nogql_show.value) })');
+    // A write after the start is still stale.
+    const { diagnostics } = compiler.transform(file('ambient/own/ownErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:3 NOGQL1004']);
+  });
+
+  it('makes a condition every query can compute an @include wherever it is read, and selects regardless under anything else', () => {
+    const result = compiler.transform(file('ambient/guards/guards.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const operation = (name: string) => result.operations.find((each) => each.name === name)!;
+    const app = operation('guards_AppQuery');
+    expect(app.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual([
+      '$detailed = !!(CFG.detailed)', '$on = !!(CFG.deep.on)', '$show = !!(show.value)', '$shown = !!(useContext(Detailed))', '$detailed_2 = !!(detailed)', '$on_2 = !!(on)',
+    ]);
+    // An exit before the read (`if (!CFG.detailed) return`), on an ambient value or a prop, is a condition too.
+    expect(app.document).toContain('comments_cfae54d3: comments(first: 1) @include(if: $detailed)');
+    expect(app.document).toMatch(/author @include\(if: \$on_2\) \{\n\s+__typename\n\s+id/);
+    // A hook's caller, a context's reader, a definition's reader.
+    for (const name of ['guards_useTodoQuery', 'guards_ProviderQuery', 'guards_thirdQuery']) {
+      expect([name, operation(name).document.match(/@include\(if: \$\w+\)/g)?.length]).toEqual([name, name === 'guards_thirdQuery' ? 2 : 3]);
+    }
+  });
+
+  it('rejects a write to an ambient value while a component on the way renders, after the query starts, and before the read', () => {
+    const { diagnostics } = compiler.transform(file('ambient/writes/writes.tsx'))!;
+    const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
+    // In the fragment's function (a signal, a member, an alias, a helper and peek(), ++,
+    // Object.assign, delete, guards), and in the functions on the way: the owner after
+    // startQuery(), an intermediate component.
+    expect(diagnostics.map(at).sort()).toEqual([
+      '7:3', '15:3', '28:3', '34:3', '43:3', '51:3', '60:3', '69:3', '78:3', '88:3', '96:3',
+    ].map((line) => `${line} NOGQL1004`).sort());
+    const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(message(43).message).toContain('"currency.peek()" is computed where each query including Helped starts, before Helped renders, but `bump()` at line 43 (it runs `currency.value = \'JPY\'`');
+    expect(message(43).related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['44:34 the read of "currency.peek()" it makes stale']);
+    expect(message(78).message).toContain('"CFG.size" is computed where writes_PathWriteQuery starts its query');
+    expect(message(78).related?.map((related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`))
+      .toEqual(['ambient/writes/writes.tsx:24:34 the read of "CFG.size" it makes stale']);
+    // Writes in event handlers and effects, or after the read, run after what the query sent.
+    expect(compiler.transform(file('ambient/writes/fine.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('says that a context holding schema data in a Map, a Set or a record is not followed, and what to provide', () => {
+    const { diagnostics } = compiler.transform(file('context/collections/collections.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/holds schema data in ([^,]+)/)?.[1]}`)).toEqual([
+      '10 NOGQL1001 a Map', '13 NOGQL1001 a Set', '16 NOGQL1001 a record keyed by strings',
+    ]);
+    for (const diagnostic of diagnostics) {
+      expect(diagnostic.message).not.toContain('is not a module-level const');
+      expect(diagnostic.message).toContain('Provide the data as the query returns it');
+    }
+  });
+
+  it('follows a context hook by what it is: a renamed import, a namespace call, Preact\'s under another name', () => {
+    const result = compiler.transform(file('context/renamed/renamed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const [operation] = result.operations;
+    // uc(Viewer)?.name, React.useContext(Viewer)?.avatar, read(Viewer)?.id, React.use(Viewer)?.todos, usePreact(Current)?.text.
+    expect(operation!.document).toMatch(/todo\(id: "t1"\) \{\n\s+__typename\n\s+text\n/);
+    expect(operation!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n\s+id\n\s+name\n\s+todos \{/);
+    // The ambient value is computed with the hook by its own name where the query starts.
+    expect(operation!.variables.map((variable) => variable.expr)).toEqual(['locale']);
+    expect(result.code).toContain('useContext(Locale)');
+  });
+
+  it('names the prop an operator in a fragment\'s argument is over, and takes a module const indexed by one', () => {
+    const result = compiler.transform(file('ambient/operators/operators.tsx'))!;
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/(from the prop "\w+"|"\w+" in )/)?.[1]}`)).toEqual([
+      '8 NOGQL1005 from the prop "n"', '11 NOGQL1005 from the prop "n"', '14 NOGQL1005 from the prop "big"', '17 NOGQL1005 from the prop "big"',
+      '23 NOGQL1005 "size" in ',
+    ]);
+    expect(result.diagnostics[0]!.message).toContain('Compute the value in the parent and pass the result as a prop of Doubled.');
+    expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$size = CFG[KEY]', '$size_2 = n * 2']);
+  });
+
+  it('evaluates a member of a module const when a definition runs, and compiles a function returning a function that fetches', () => {
+    const listed = compiler.transform(file('definitions/also/also.ts'))!;
+    expect(listed.diagnostics).toEqual([]);
+    expect(listed.operations.find((operation) => operation.name === 'also_listedQuery')!.variables.map((variable) => `$${variable.name} = ${variable.expr}`))
+      .toEqual(['$limit = page.limit']);
+    // What a caller reads through later()() is a fragment its module makes only when it reads through it: none here.
+    expect(compiler.transform(file('definitions/also/nested.ts'))!.diagnostics).toEqual([]);
+    const project = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2004' || diagnostic.file.includes('/also/'));
+    expect(project).toEqual([]);
+  });
+
+  it('warns when nothing is read from a query a component starts, unless it is handed to something followed', () => {
+    const result = compiler.transform(file('nothing/nothing.tsx'))!;
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.severity} ${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
+      .toEqual(['warning 5:3 NOGQL1175', 'warning 9:17 NOGQL1175']);
+    expect(result.diagnostics[0]!.message).toContain('so nothing_EmptyQuery would ask the server for nothing on every render');
+  });
+
+  it('takes no check of a context holding schema data for a condition of its providers\' queries', () => {
+    const result = compiler.transform(file('context/checked/checked.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.variables).toEqual([]);
+    expect(result.operations[0]!.document).not.toContain('@include');
+  });
+
+  it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
+    const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
+    // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.
+    expect(diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
+      ['NOGQL1137', 'providers_OwnerQuery', 'providers.tsx:13:10'],
+      ['NOGQL1137', 'providers_BetweenQuery', 'providers.tsx:18:10'],
+      ['NOGQL1137', 'providers_useTodoQuery', 'providers.tsx:31:10'],
+      ['NOGQL1137', 'providers_HelperQuery', 'providers.tsx:36:10'],
+      ['NOGQL1137', 'providers_ChildrenQuery', 'providers.tsx:46:10'],
+    ]);
+    // Above the query, or around something else: fine.
+    expect(compiler.transform(file('ambient/providers/fine.tsx'))!.diagnostics).toEqual([]);
   });
 
   it('reports ambient values that a query cannot compute where it starts', () => {
@@ -3925,8 +4107,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/ and src/context/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/ and src/named/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

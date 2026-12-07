@@ -246,8 +246,8 @@ export function Avatar({ user }: { user: User }) {
 }
 ```
 
-A query with `Avatar` in it computes `useContext(AvatarSize)` where it starts (`$size`, pattern 9); also a module
-const or signal's `.value`. A prop is still the default: reach for these only for what is truly global (currency).
+A query with `Avatar` in it computes `useContext(AvatarSize)` where it starts (`$size`, pattern 9); also a module const
+or signal's `.value`, and operators over these (`n * 2` of a prop: compute it in the parent). A prop is still the default.
 
 **9. Schema data through context**: a provider, and readers anywhere below it.
 
@@ -271,9 +271,9 @@ query SessionProviderQuery($size: Int!) { viewer { id ...Avatar_user } }
 fragment Avatar_user on User { avatar_659d836a: avatar(size: $size) id name }
 ```
 
-What any `useContext(Session)`, `use()` or `<Session.Consumer>` reads goes into every provider's query. The
-context: module-level, `null` default; the value: query data, an object or `useMemo()` holding it, a fragment
-prop (NOGQL1139); readers' arguments: constants or values every query computes (NOGQL1005).
+What any `useContext(Session)`, `use()` or `<Session.Consumer>` (its function in place or named) reads goes
+into every provider's query. The context: module-level, `null`/`[]` default; the value: query data, an object or
+`useMemo()` holding it, a fragment prop (NOGQL1139); readers' arguments: constants or values every query computes (NOGQL1005).
 
 ## Queries outside components
 

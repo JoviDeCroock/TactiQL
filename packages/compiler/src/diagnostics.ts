@@ -121,6 +121,7 @@ export const codes = {
   pagesSource: 'NOGQL1169',
   pagesForeignData: 'NOGQL1170',
   refetchConfig: 'NOGQL1171',
+  nothingRead: 'NOGQL1175',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -206,7 +207,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
       'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
       'functions or reading query data (which does not exist yet). Nothing may change what they read before the read: ' +
-      'a write the compiler sees land on that value is reported at the write.',
+      'a write the compiler sees land on that value is reported at the write. So is a write, while a component on the way ' +
+      'renders, to a module-level const or signal a fragment reads in an argument or condition, which every query computes ' +
+      'where it starts; a write in an event handler or an effect runs after rendering.',
     recipes: [
       {
         title: 'Compute the final value before the query starts, or change a copy',
@@ -860,9 +863,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'A definition reads something other than its argument and module constants',
     explanation:
       'A definition runs outside components: in a loader, a hover handler, a Worker. The values its query is sent with are ' +
-      'computed from its argument alone (and module constants), so that preloading and rendering with the same argument send ' +
-      'the same request. State, signals, stores and properties of other objects are not known there, and could change ' +
-      'without the definition knowing.',
+      'computed from its argument alone (and module constants and their members, `page.limit`), so that preloading and ' +
+      'rendering with the same argument send the same request. State, signals, stores and properties of other objects are ' +
+      'not known there, and could change without the definition knowing.',
     recipes: [
       {
         title: 'Make it the argument, and pass it where the definition runs',
@@ -1184,8 +1187,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'A context read in a fragment\'s field argument or guard is computed where the query starts, from the context there. ' +
       'A provider of the same context between that component and the reader gives the reader another value, so the ' +
-      'response would hold the field for the wrong one. The compiler reports the providers it sees on the way; the ' +
-      'development argument check catches the others at the read.',
+      'response would hold the field for the wrong one. The compiler reports the providers it sees on the way (components ' +
+      'between, a hook\'s caller, a function or component the element is handed to); the development check catches the ' +
+      'others at the read, naming the context.',
     recipes: [
       {
         title: 'Provide the context above the component that starts the query',
@@ -1476,6 +1480,25 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Name a field that takes the key fields as arguments',
         before: "refetch: { Issue: 'search' }",
         after: "refetch: { Issue: 'issue' }",
+      },
+    ],
+  },
+  NOGQL1175: {
+    title: 'Nothing is read from a query (warning)',
+    explanation:
+      'The component calls startQuery() but reads no field of what it returns and hands it to nothing the compiler ' +
+      'follows, so the query asks the server for nothing ({ __typename }) on every render. A read the compiler cannot ' +
+      'trace is an error of its own; this warning is for a query with no reads at all.',
+    recipes: [
+      {
+        title: 'Read the fields the component shows, or hand the data to a component that does',
+        before: 'const query = startQuery();\nreturn <Header />;',
+        after: 'const viewer = startQuery().viewer;\nreturn <Header viewer={viewer} />;',
+      },
+      {
+        title: 'Or remove the call',
+        before: 'startQuery();\nreturn <p>Hello</p>;',
+        after: 'return <p>Hello</p>;',
       },
     ],
   },
