@@ -33,3 +33,31 @@ export function GuardLocal(p: { on: boolean }, tick: () => void) {
   tick();
   return o.on ? q.viewer?.name : null;
 }
+
+// A project function the compiler follows, which calls what it is given: a callback it
+// cannot see runs as if it were called here.
+function call(callback: () => void) {
+  callback();
+}
+
+export function GuardThroughHelper(p: { on: boolean }, callback: () => void) {
+  const q = startQuery();
+  call(callback);
+  return p.on ? q.viewer?.name : null;
+}
+
+const shown = { on: false };
+
+export function GuardModuleThroughHelper(callback: () => void) {
+  const q = startQuery();
+  call(callback);
+  return shown.on ? q.viewer?.name : null;
+}
+
+// Every object on the way to what the guard reads must be one nothing else holds.
+export function GuardNestedAlias(p: { on: boolean }, callback: () => void) {
+  const local = { p };
+  const q = startQuery();
+  callback();
+  return local.p.on ? q.viewer?.name : null;
+}

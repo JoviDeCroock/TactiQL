@@ -846,10 +846,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
 
   it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {
     const operations = documents('guardCalls.ts');
-    for (const name of ['GuardBound', 'GuardHeld', 'GuardMade']) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
+    for (const name of ['GuardBound', 'GuardHeld', 'GuardMade', 'GuardThroughHelper', 'GuardModuleThroughHelper', 'GuardNestedAlias']) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
     expect((await run('guardCalls.ts', 'GuardBound', { on: false })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardHeld', { on: false, enable(this: { on: boolean }) { this.on = true; } })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => { o.on = true; })).value).toBe('user 0');
+    // A callback out of sight run by a helper the compiler follows; an object on the way to the guard held elsewhere.
+    for (const name of ['GuardThroughHelper', 'GuardNestedAlias']) {
+      const p = { on: false };
+      expect([name, (await run('guardCalls.ts', name, p, () => { p.on = true; })).value]).toEqual([name, 'user 0']);
+    }
     // Nothing but the function that starts the query holds `o`: the guard stays, and is sent.
     expect(operations.guardCalls_GuardLocalQuery).toContain('@include');
     const local = await run('guardCalls.ts', 'GuardLocal', { on: false }, () => {});
