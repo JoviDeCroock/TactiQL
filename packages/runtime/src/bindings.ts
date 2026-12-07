@@ -340,6 +340,33 @@ const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: 
 /** The policies that ask the network whatever the cache has. */
 const NETWORK_POLICIES: ReadonlySet<string> = new Set(['network-only', 'cache-and-network']);
 
+/**
+ * Requests a render waited for (it suspended until the result was in), by client and key,
+ * and when it came in: the render that mounts with it reads it from the cache instead of
+ * asking again, whatever the policy (`network-only` would send the request a second time
+ * as urql's hook subscribes on mount). Like a preload: once that render commits, the next
+ * request follows the policy.
+ */
+const waited = new WeakMap<Client, Map<number, number>>();
+
+/** A render waited for this request, which came in without an error. */
+export function waitedFor(client: Client, key: number): void {
+  let byKey = waited.get(client);
+  if (!byKey) waited.set(client, (byKey = new Map()));
+  byKey.set(key, Date.now());
+}
+
+/** Whether a render waited for this request moments ago and none has mounted with it since. */
+function justWaited(client: Client, key: number): boolean {
+  const at = waited.get(client)?.get(key);
+  return at !== undefined && Date.now() - at < 30_000;
+}
+
+/** A render that mounted with what was waited for committed: the next request follows its policy. */
+export function mountedWith(client: Client, key: number): void {
+  waited.get(client)?.delete(key);
+}
+
 /** What urql's hook hands out while paused. */
 const PAUSED = Object.freeze({ fetching: false, stale: false }) as { operation?: undefined; fetching: boolean; stale: boolean };
 
@@ -547,6 +574,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             // the cache, which says nothing of that (see `watch` in optimistic.ts).
             optimism.fetched(client, key, result);
             started.result = carried(client, answerOf(result));
+            if (!started.result.error) waitedFor(client, key);
           }
           else if (requests!.get(key) === started) requests!.delete(key);
         });
@@ -855,8 +883,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }));
     let override: 'network-only' | 'cache-first' | undefined = skipped ? undefined : shot.client === client && shot.key === key ? shot.policy : undefined;
     let preload: 'ready' | 'failed' | undefined;
+    // The render this one follows waited for the request: it reads what came in (see `waited`).
+    const fresh = !override && !skipped && justWaited(client, key);
     if (!override && !skipped) {
-      preload = preloaded(client, key);
+      preload = preloaded(client, key) ?? (fresh ? 'ready' : undefined);
       if (!preload) warnPreloadMismatch(client, artifact, key, variables);
       if (preload === 'failed') override = 'network-only';
       else if (preload === 'ready') {
@@ -879,11 +909,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const context = queryContext(client, artifact, policy, keep ? false : (hooks.suspense ?? true));
     useLayoutEffect(() => {
       if (preload) consumePreload(client, key);
+      if (fresh) mountedWith(client, key);
       shot.client = override ? client : undefined;
       shot.key = override ? key : undefined;
       shot.policy = override;
       return () => {};
-    }, [client, key, override, preload]);
+    }, [client, key, override, preload, fresh]);
     // A failed first load held (see `moment`) is thrown again without asking: urql's hook lets
     // go of a failure it handed out a microtask later, and a render that starts over (React
     // restarts one another update interrupts, keeping nothing of a component that never
@@ -892,7 +923,14 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const holding = skipped ? undefined : thrownFor.get(client)?.get(key);
     const holds = !!holding && !released(holding) && !(partial && holding.data);
     // A skipped query keeps its hook, paused: hooks are called in the same order every render.
-    const [hooked] = hooks.useQuery({ query, variables, context, pause: skipped || held || holds });
+    let hooked: ReturnType<typeof hooks.useQuery>[0];
+    try {
+      [hooked] = hooks.useQuery({ query, variables, context, pause: skipped || held || holds });
+    } catch (thrown) {
+      // urql's hook suspends on the request (React): the render that mounts once it is in reads it (see `waited`).
+      if (thrown instanceof Promise) void thrown.then((result?: OperationResult) => result?.operation?.key === key && !result.error && result.data != null && waitedFor(client, key), () => {});
+      throw thrown;
+    }
     if (holds) throw queryError(artifact, query, holding.error);
     // urql's hook carries what it held over to a new client, the result of the previous one
     // merged in (its data, its operation) until the new client answers: not this client's.

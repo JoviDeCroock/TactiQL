@@ -1511,9 +1511,10 @@ development check of arguments does not check reads on stale data.
 
 ### Request policies
 
-`requestPolicy` is passed to urql as written. With `'network-only'` and
-`'cache-and-network'` a component's first mount sends the query twice: the request it
-suspends on and urql's hook subscribing when the component mounts both go to the network.
+`requestPolicy` is passed to urql as written. A mount sends the request once, whatever the
+policy: the component mounts with the result its render waited for (with `'network-only'`
+or `'cache-and-network'` too), and its next request (new variables, a remount, a
+`refetch`) follows the policy.
 
 - **Hydration**: the first client render of server-rendered data uses it as it is; the
   policy applies from the next render on. Until a query on a client has committed, a call

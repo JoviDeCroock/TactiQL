@@ -247,6 +247,18 @@ export function scenarios(view: View, bindings: Bindings): void {
     return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`);
   }
 
+  function PolicyFeed(props: { policy: string }) {
+    const feed = startPages<Connection>(
+      feedQuery,
+      (after = null) => [{ first: 2, after }, after],
+      (query) => (query as { todoPages: Connection }).todoPages,
+      (page) => (page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined,
+      { requestPolicy: props.policy },
+    );
+    const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);
+    return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}`);
+  }
+
   function List() {
     const feed = startPages<Todo[]>(
       listQuery,
@@ -1453,6 +1465,36 @@ export function scenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('t1t1,t2error: TodosQuery failed: The server is down'));
       expect(route()).toHaveLength(2);
     });
+  }
+
+  // A mount with a network policy (after another query committed on the client: before, the
+  // first render reads the cache, see Hydration) sends its request once: the mount uses the
+  // result the suspended render waited for.
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) {
+    for (const policy of ['network-only', 'cache-and-network'] as const) {
+      for (const strict of view.StrictMode ? [false, true] : [false]) {
+        it(`${cacheName}: a ${policy} query and feed mount with one request each${strict ? ', in StrictMode' : ''}`, async () => {
+          const server = createServer();
+          const client = makeClient(server);
+          const wrap = (tree: unknown) => (strict ? h(view.StrictMode, null, tree) : tree);
+          view.render(wrap(app(client, h(Todos, { limit: 1 }))));
+          await until(() => expect(view.text()).toBe('t1'));
+          view.render(wrap(app(client, h('div', null, h(Todos, { limit: 3, policy }), h(PolicyFeed, { policy })))));
+          await until(() => expect(view.text()).toBe('t1,t2,t3t1,t2 +'));
+          await sleep(60);
+          expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(1);
+          expect(server.requests.filter(({ operation }) => operation === 'Feed_feedPagesQuery')).toHaveLength(1);
+          expect(view.text()).toBe('t1,t2,t3t1,t2 +');
+          // A remount follows the policy: it asks again.
+          view.render(wrap(app(client, h(Todos, { limit: 1 }))));
+          await until(() => expect(view.text()).toBe('t1'));
+          view.render(wrap(app(client, h(Todos, { limit: 3, policy }))));
+          await until(() => expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(2));
+          await sleep(30);
+          expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(2);
+        });
+      }
+    }
   }
 
   it('a loadMore queued behind a replacement page that fails settles, and the next loadMore asks again', async () => {
