@@ -299,6 +299,9 @@ importers:
       '@nogql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
+      '@nogql/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7
