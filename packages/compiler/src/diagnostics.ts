@@ -122,6 +122,7 @@ export const codes = {
   pagesForeignData: 'NOGQL1170',
   refetchConfig: 'NOGQL1171',
   nothingRead: 'NOGQL1175',
+  castBack: 'NOGQL1215',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1371,6 +1372,21 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Type a parameter with the generated type',
         before: 'function describe(todo: any) {\n  return todo.text;\n}',
         after: "import type { Todo } from './graphql';\n\nfunction describe(todo: Todo) {\n  return todo.text;\n}",
+      },
+    ],
+  },
+  NOGQL1215: {
+    title: 'Schema data typed unknown is cast or narrowed back',
+    explanation:
+      'A parameter or variable typed unknown (or object) says nothing about the fields it holds, so the caller passing schema ' +
+      'data selects none of them for it. Casting it back (value as Todo) or narrowing it with a type predicate tells the type ' +
+      'checker what it is, but fetches nothing: no query knows which fields are read after the cast, and they are not in the ' +
+      'response. Type it with the generated type, or with the fields it reads, so the caller selects them.',
+    recipes: [
+      {
+        title: 'Type the parameter with what it reads',
+        before: 'function describe(todo: unknown) {\n  return (todo as Todo).text;\n}',
+        after: "function describe(todo: Pick<Todo, 'text'>) {\n  return todo.text;\n}",
       },
     ],
   },

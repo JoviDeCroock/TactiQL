@@ -11089,9 +11089,39 @@ export class ModuleAnalysis {
     if (read && field !== undefined) this.recordUntraced(read, field, node, at);
     if (why === REPORTED) return;
     const count = this.diagnostics.length;
-    this.reportUntraceable(node, why, at);
+    if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
     if (this.diagnostics.length > count) this.untracedOrigins.set(this.diagnostics[count]!, this.originOf(node));
+  }
+
+  /**
+   * Schema data typed `unknown` (or `object`) cast back (`(todo as Todo).text`) or
+   * narrowed back by a type predicate (NOGQL1215): the cast tells the type checker what it
+   * is, but no query selects what is read after it. Reported instead of the bare NOGQL1001.
+   */
+  private castBack(node: Ast.Node): boolean {
+    const k = this.kind;
+    const root = this.rootOf(this.skipOuter(node));
+    if (root.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(root);
+    if (!declaration || (declaration.kind !== k.Parameter && declaration.kind !== k.VariableDeclaration)) return false;
+    const annotation = (declaration as Ast.ParameterDeclaration).type;
+    if (!annotation || (annotation.kind !== k.UnknownKeyword && annotation.kind !== k.ObjectKeyword)) return false;
+    // The type after the cast or the narrowing, which is what to declare.
+    const type = this.withoutNullish(this.typeAt(node));
+    const shown = this.checker.typeToString(type);
+    const name = this.text(root);
+    let cast: Ast.Node | undefined;
+    for (let inner: Ast.Node = node; inner !== root; inner = (inner as Ast.ParenthesizedExpression).expression) {
+      if (inner.kind === k.AsExpression || inner.kind === k.TypeAssertionExpression) cast = inner;
+      if (!(inner as Ast.ParenthesizedExpression).expression) break;
+    }
+    const how = cast ? `cast to ${this.text((cast as Ast.AsExpression).type)} here` : 'narrowed back to its type here';
+    this.report('error', codes.castBack, node,
+      `"${name}" is typed ${this.text(annotation)} where it is declared, and ${how}: that tells the type checker what it is, but fetches ` +
+      `nothing, since no query knows what is read from it after that. Type "${name}" as ${shown} (or with the fields read here, ` +
+      `Pick<${shown}, ...>) where it is declared, so the code passing it selects them.`);
+    return true;
   }
 
   /**
@@ -15849,11 +15879,20 @@ export class ModuleAnalysis {
     if (!carried.length) return false;
     const type = this.checker.typeToString(this.typeAt(expression));
     const callee = this.shortText(context.node.kind === k.CallExpression ? (context.node as Ast.CallExpression).expression : context.node);
-    const name = this.text(parameter.name);
+    // The parameter may be another module's: its own text.
+    const name = this.foreignText(parameter.name);
     const message = `"${this.shortText(expression)}" is schema data (${type}) passed to "${name}" of ${callee}, which is typed any, so the fields ` +
       `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
-    if (here) this.report('error', codes.typedAny, parameter.type, message);
-    else this.report('error', codes.typedAny, expression, message);
+    if (here) {
+      this.report('error', codes.typedAny, parameter.type, message);
+    } else {
+      // Reported where the data is passed, with the annotation to change as the related location.
+      const annotation = parameter.type;
+      const source = annotation.getSourceFile();
+      this.report('error', codes.typedAny, expression, message, {
+        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${name}" typed any, which to type as ${type}`)],
+      });
+    }
     return true;
   }
 

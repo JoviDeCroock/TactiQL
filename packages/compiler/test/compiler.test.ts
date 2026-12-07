@@ -3970,6 +3970,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(compiler.transform(file('definitions/hook.tsx'))!.code ?? '').not.toContain('$nogqlQuery');
     });
 
+    it('reports a parameter of another module typed any where the data is passed, with the annotation related, and a cast back from unknown as such', () => {
+      const caller = compiler.transform(file('definitions/anyOtherModule.tsx'))!.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+      expect(caller.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:23 NOGQL1160']);
+      expect(caller[0]!.message).toContain('passed to "todo" of describeAny, which is typed any');
+      expect(caller[0]!.related?.map((related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`))
+        .toEqual(['definitions/anyHelpers.ts:4:35 "todo" typed any, which to type as Todo']);
+      const helpers = compiler.transform(file('definitions/anyHelpers.ts'))!.diagnostics;
+      expect(helpers.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:10 NOGQL1215', '19:25 NOGQL1215']);
+      expect(helpers[0]!.message).toContain('"todo" is typed unknown where it is declared, and cast to Todo here: that tells the type checker what it is, but fetches nothing');
+      expect(helpers[1]!.message).toContain('narrowed back to its type here');
+      expect(helpers[1]!.message).toContain('Type "todo" as Todo (or with the fields read here, Pick<Todo, ...>)');
+    });
+
     it('reports a helper given a definition result that may not be an object, away from its call', () => {
       const { diagnostics } = compiler.transform(file('definitions/scalarErrors.tsx'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 40)}`)).toEqual([
