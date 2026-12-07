@@ -1151,7 +1151,7 @@ class OperationLink {
         this.mergedRoots.set(child.name, roots.add(root.name));
         const ambient = this.ambientEnv(child);
         if (ambient.size && !this.envs.has(child.name)) this.envs.set(child.name, { signature: '', env: ambient });
-        this.inline(child.set, child, ambient, [...stack, child.name], out, seen, true);
+        this.inline(child.set, child, ambient, [...stack, child.name], this.mergeTarget(out, child), seen, true);
         continue;
       }
       this.printedNames.add(child.name);
@@ -1347,6 +1347,25 @@ class OperationLink {
   }
 
   /**
+   * Where a merged consumer fragment's fields go: into the set itself, or, when the
+   * fragment is on a narrower type than the set (a context of `User` provided a search
+   * result narrowed to one, `result.__typename === 'User' && <Person value={result}>`),
+   * under `... on User`, as a fragment spread there would apply.
+   */
+  private mergeTarget(out: SelectionSet, child: FragmentIR): SelectionSet {
+    if (child.on === out.type || !this.mayBe(out.type, child.on)) return out;
+    const possible = (name: string) => {
+      const type = this.host.schema.getType(name);
+      return isAbstractType(type) ? this.host.schema.getPossibleTypes(type).map((object) => object.name) : [name];
+    };
+    const covered = new Set(possible(child.on));
+    if (possible(out.type).every((name) => covered.has(name))) return out;
+    let inline = out.inline.get(child.on);
+    if (!inline) out.inline.set(child.on, (inline = createSelectionSet(child.on)));
+    return inline;
+  }
+
+  /**
    * Whether an object of type `a` may be of type `b`. A consumer fragment merged into the
    * selection of one root holds what readers read under every type its definition returns
    * (`[query.todo(...), query.viewer]`, `mine ? query.todo(...) : query.viewer`): the
@@ -1398,7 +1417,7 @@ class OperationLink {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, undefined, set.type)) {
-        this.native(child.set, child, [...stack, child.name], out, true);
+        this.native(child.set, child, [...stack, child.name], this.mergeTarget(out, child), true);
         continue;
       }
       const bindings = this.bindingsOf(spread, child, root);

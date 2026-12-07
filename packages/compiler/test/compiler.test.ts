@@ -2676,6 +2676,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(document('elsewhere_RowsQuery')).toContain('author {\n    __typename\n    name');
   });
 
+  it('merges what readers of a context read under the type its provider\'s value was narrowed to', () => {
+    const result = compiler.transform(file('context/narrowed/App.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const document = (name: string) => result.operations.find((operation) => operation.name === `App_${name}Query`)!.document;
+    // By __typename, a switch, a type predicate, in a map callback, a filtered list, a value picked under a guard.
+    for (const name of ['Mapped', 'Interface', 'Switched', 'Predicate', 'Guarded']) {
+      expect([name, document(name)]).toEqual([name, expect.stringContaining('... on User {\n      __typename\n      name\n    }')]);
+    }
+    expect(document('Filtered')).toContain('... on User {\n      __typename\n      avatar_3f014b5a: avatar(size: 9)\n    }');
+    expect(document('Abstract')).toContain('... on User {\n      __typename\n      name\n    }');
+  });
+
   it('recompiles the providers of a context when a module starts reading it', () => {
     const later = file('context/later.tsx');
     const original = readFileSync(later, 'utf8');

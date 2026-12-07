@@ -51,4 +51,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     expect(sent.map((each) => each.operation)).toEqual(['Named_AppQuery']);
     for (const text of ['user 0', 'u0', 'avatar-1', 'avatar-2', 'avatar-3', 'avatar-4', 'avatar-5', 'avatar-6']) expect(html).toContain(text);
   });
+
+  it('fetches what readers read under the type a provider\'s value was narrowed to', async () => {
+    const { out, errors } = await compileFixtures(backend, 'context/narrowed');
+    expect(errors).toEqual([]);
+    const expected: Record<string, string> = {
+      Mapped: '<i>user 2</i>',
+      Interface: '<i>user 2</i>',
+      Switched: '<i>user 3</i>',
+      Predicate: '<i>user 2</i>',
+      Filtered: '<i>avatar-9</i>',
+      Guarded: '<i>user 4</i>',
+      Abstract: '<i>user 5</i>',
+    };
+    for (const [name, html] of Object.entries(expected)) {
+      const result = await render(join(out, 'App.tsx'), name);
+      expect([name, result.errors]).toEqual([name, []]);
+      expect(result.html).toContain(html);
+    }
+  });
 });
