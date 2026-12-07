@@ -95,9 +95,16 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       const affected = changed(file, type);
       if (!affected.length) return;
       // A fragment change alters the query text embedded in the modules that spread it.
-      const modules = new Set<EnvironmentModuleNode>(this.environment.moduleGraph.getModulesByFile(file));
+      const graph = this.environment.moduleGraph;
+      const modules = new Set<EnvironmentModuleNode>(graph.getModulesByFile(file));
       for (const dependent of affected) {
-        for (const module of this.environment.moduleGraph.getModulesByFile(dependent) ?? []) modules.add(module);
+        for (const module of graph.getModulesByFile(dependent) ?? []) {
+          // Vite keeps the result of a transform that started before an HMR update and ends
+          // after it (it compares with the time of the last other invalidation): that result
+          // was compiled before the change. Vite invalidates the changed file itself this way.
+          graph.invalidateModule(module);
+          modules.add(module);
+        }
       }
       return [...modules];
     },

@@ -95,6 +95,55 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
+  it('the dev server does not keep a transform that started before a change it was told of', { timeout: 180_000 }, async () => {
+    const root = depsProject(`dev-race-${backend}`);
+    const list = join(root, 'src', 'list.ts');
+    const row = join(root, 'src', 'row.ts');
+    let told = false;
+    /** Holds the transform of the module after nogql compiled it, until released. */
+    let gate: { reached: boolean; release(): void; released: Promise<void> } | undefined;
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      appType: 'custom',
+      plugins: [nogql({ config }), {
+        name: 'gate',
+        async transform(_, id) {
+          if (id !== list || !gate) return;
+          gate.reached = true;
+          await gate.released;
+        },
+        hotUpdate({ file, modules }) {
+          if (file === row && modules.some((module) => module.file === list)) told = true;
+        },
+      }],
+      server: { middlewareMode: true, ws: false },
+      optimizeDeps: { noDiscovery: true, include: [] },
+    });
+    const graph = server.environments.client.moduleGraph;
+    try {
+      for (const file of loaded) await server.transformRequest(`/src/${file}`);
+      // A request of the module compiles it, and is still on its way when the change comes.
+      graph.invalidateModule(graph.getModuleById(list)!);
+      let release = () => {};
+      const released = new Promise<void>((resolve) => (release = resolve));
+      gate = { reached: false, release, released };
+      const request = server.transformRequest('/src/list.ts');
+      expect(await eventually(() => gate!.reached)).toBe(true);
+      steps.find((step) => step.name.startsWith('a Pick<>'))!.apply(root);
+      expect(await eventually(() => told)).toBe(true);
+      gate.release();
+      gate = undefined;
+      await request;
+      // What that request compiled is from before the change: the next one gets the new document.
+      expect(documentsIn((await server.transformRequest('/src/list.ts'))!.code).todos).toMatch(/\bdone\b/);
+    } finally {
+      gate?.release();
+      await server.close();
+    }
+  });
+
   it('vite build --watch builds the new document', { timeout: 180_000 }, async () => {
     const root = depsProject(`build-watch-${backend}`);
     let code = '';
