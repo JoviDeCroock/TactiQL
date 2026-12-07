@@ -31,10 +31,14 @@ function project(name: string): string {
 const entries = ['name', 'contact', 'card', 'settings'];
 const config = { schema: 'schema.graphql' };
 
+/** When the last edit was made: a build that started before it does not show it. */
+let edited = 0;
+
 function edit(root: string, file: string, from: string, to: string): void {
   const path = join(root, file);
   const text = readFileSync(path, 'utf8');
   expect(text).toContain(from);
+  edited = Date.now();
   writeFileSync(path, text.replace(from, to));
 }
 
@@ -106,25 +110,29 @@ function capture() {
   return capture;
 }
 
-/** A function that waits for the watcher's next build and returns its output. */
+/**
+ * A function that waits for a build that started after the last edit, and for the watcher
+ * to go quiet, and returns the output: one edit can start more than one build (a schema
+ * change rewrites the generated module, which the bundle imports).
+ */
 function builds(watcher: Watcher, output: () => string): () => Promise<string> {
-  let done = 0;
+  const history: { started: number; ended?: number }[] = [];
   let failure: unknown;
   watcher.on('event', (event) => {
-    if (event.code === 'END') done++;
+    if (event.code === 'START') history.push({ started: Date.now() });
+    if (event.code === 'END') (history.at(-1) ?? { ended: 0 }).ended = Date.now();
     if (event.code === 'ERROR') failure = event.error;
     void event.result?.close();
   });
-  let seen = 0;
   return async () => {
     // The first build starts by itself; later ones once the watcher sees the edit.
-    for (const started = Date.now(); done <= seen;) {
+    for (const started = Date.now(); ;) {
       if (failure) throw failure;
-      if (Date.now() - started > 60_000) throw new Error(`no build after ${seen}`);
+      const last = history.at(-1);
+      if (last?.ended && Date.now() - last.ended > 1000 && history.some((build) => build.started >= edited)) return output();
+      if (Date.now() - started > 60_000) throw new Error(`no build after ${edited}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    seen = done;
-    return output();
   };
 }
 

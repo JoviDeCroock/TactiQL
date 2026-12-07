@@ -21,10 +21,14 @@ function project(name: string): string {
   return root;
 }
 
+/** When the last edit was made: a build that started before it does not show it. */
+let edited = 0;
+
 function edit(root: string, file: string, from: string, to: string): void {
   const path = join(root, file);
   const text = readFileSync(path, 'utf8');
   expect(text).toContain(from);
+  edited = Date.now();
   writeFileSync(path, text.replace(from, to));
 }
 
@@ -37,7 +41,8 @@ interface Watcher {
 describe('vite build --watch', { timeout: 180_000 }, () => {
   it('transforms a definition and a parent again when a reader, a child or the schema changes, or a module starts reading', async () => {
     const root = project('build-watch');
-    const ends: string[] = [];
+    /** When each build started and ended. */
+    const builds: { started: number; ended?: number }[] = [];
     let failure: Error | undefined;
     const watcher = (await build({
       root,
@@ -54,32 +59,38 @@ describe('vite build --watch', { timeout: 180_000 }, () => {
       },
     })) as unknown as Watcher;
     watcher.on('event', (event) => {
-      if (event.code === 'BUNDLE_END') ends.push(event.code);
+      if (event.code === 'START') builds.push({ started: Date.now() });
+      if (event.code === 'END') (builds.at(-1) ?? { ended: 0 }).ended = Date.now();
       if (event.code === 'ERROR') failure = event.error;
       void event.result?.close();
     });
     // Every chunk: the definition is in one of its own, shared by its readers.
     const output = () => readdirSync(join(root, 'dist')).map((file) => readFileSync(join(root, 'dist', file), 'utf8')).join('\n');
-    const rebuilt = async (count: number) => {
-      for (const started = Date.now(); ends.length < count;) {
+    // Waits for a build that started after the last edit, and then for the watcher to go
+    // quiet: one edit can start more than one build (a schema change rewrites the generated
+    // module, which the bundle imports), and each empties the output directory first.
+    const rebuilt = async () => {
+      for (const started = Date.now(); ;) {
         if (failure) throw failure;
-        if (Date.now() - started > 60_000) throw new Error(`no rebuild ${count}`);
+        const last = builds.at(-1);
+        if (last?.ended && Date.now() - last.ended > 1000 && builds.some((build) => build.started >= edited)) return;
+        if (Date.now() - started > 60_000) throw new Error(`no rebuild after ${edited}`);
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     };
     const viewerQuery = () => /query queries_viewerQuery \{[^"]*/.exec(output())![0];
     const cardQuery = () => /query card_\w+ \{[^"]*/.exec(output())![0];
     try {
-      await rebuilt(1);
+      await rebuilt();
       expect(viewerQuery()).not.toContain('email');
       expect(cardQuery()).not.toContain('email');
 
       edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
-      await rebuilt(2);
+      await rebuilt();
       expect(viewerQuery()).toContain('email');
 
       edit(root, 'src/badge.ts', '${user.name}', '${user.email}');
-      await rebuilt(3);
+      await rebuilt();
       expect(cardQuery()).toContain('email');
 
       edit(root, 'src/badge.ts', 'export function badge', [
@@ -91,12 +102,12 @@ describe('vite build --watch', { timeout: 180_000 }, () => {
         '}',
         'export function badge',
       ].join('\n'));
-      await rebuilt(4);
+      await rebuilt();
       expect(viewerQuery()).toContain('handle');
 
       expect(/settings \{[^}]*/.exec(viewerQuery())![0]).not.toContain(' id\\n');
       edit(root, 'schema.graphql', 'type Settings {', 'type Settings {\n  id: ID!');
-      await rebuilt(5);
+      await rebuilt();
       expect(/settings \{[^}]*/.exec(viewerQuery())![0]).toContain(' id\\n');
     } finally {
       await watcher.close();
