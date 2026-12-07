@@ -498,8 +498,10 @@ way like the child's own read, with the child's literal default where it is `und
 every level: `{ size = 32 }`, `{ options: { size = 32 } = {} }` given `options={{ size:
 AVATAR.size }}` or `options={AVATAR}`, `show = true`). Operators combine props and literals (see [Fragment
 arguments](#fragment-arguments)), or such values and literals, not both: `n + CFG.size`
-mixes a prop with a module-level value, and is NOGQL1005, which names both (pass `CFG.size` in
-as a prop too, or compute the value in the parent).
+mixes a prop with a module-level value, and is NOGQL1005, which names both; such a value passed
+beside a prop into one computation of the child (`<Sum a={extra} b={CFG.size} />`) is NOGQL1012
+with the same advice: pass `CFG.size` in as a prop too, from the component that starts the
+query as `n` is, or compute the value there and pass the result.
 
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
