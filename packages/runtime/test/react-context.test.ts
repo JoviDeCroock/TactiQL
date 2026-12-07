@@ -93,5 +93,63 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     expect(swapped.errors).toEqual([]);
     expect(swapped.html).toBe('<i>user 1/u0</i>');
   });
-});
 
+  it('decides a condition on a value every query can compute with @include where the query starts, wherever it is read', async () => {
+    const { out, errors } = await compileFixtures(backend, 'ambient/guards');
+    expect(errors).toEqual([]);
+    const settings = (await import(/* @vite-ignore */ join(out, 'settings.ts'))) as { CFG: { detailed: boolean; deep: { on: boolean } }; show: { value: boolean } };
+    const module = join(out, 'guards.tsx');
+    const run = async (name: string, props: Record<string, unknown> = {}) => {
+      const result = await render(module, name, props);
+      expect([name, result.errors]).toEqual([name, []]);
+      return result;
+    };
+    try {
+      const on = await run('App', { on: true });
+      expect(on.html).toBe('<div><i>todo 1</i><i>false</i><i>1</i><i>user 1</i><i>note 1 x</i><i>1</i><i>u1</i></div>');
+      expect(on.sent[0]!.variables).toEqual({ detailed: true, on: true, show: true, shown: true, detailed_2: true, on_2: true });
+      expect((await run('HookCaller')).html).toBe('<b>todo 2/true/1</b>');
+      expect((await run('Provider')).html).toBe('<b>user 0/u0/1</b>');
+      expect((await run('DefinitionReader')).html).toBe('<b>todo 3/false</b>');
+      // Off: nothing behind the conditions is fetched, nor read.
+      settings.CFG.detailed = false;
+      settings.CFG.deep.on = false;
+      settings.show.value = false;
+      const off = await run('Wrapped');
+      expect(off.html).toBe('<div><i></i><i>no</i><i></i><i></i><i></i><i>none</i><i>off</i></div>');
+      expect(off.sent[0]!.variables).toEqual({ detailed: false, on: false, show: false, shown: false, detailed_2: false, on_2: false });
+      expect((await run('HookCaller')).html).toBe('<b>//1</b>');
+      expect((await run('Provider')).html).toBe('<b>//1</b>');
+      expect((await run('DefinitionReader')).html).toBe('<b>/</b>');
+    } finally {
+      Object.assign(settings.CFG, { detailed: true, deep: { on: true } });
+      settings.show.value = true;
+    }
+  });
+
+  it('reads a context of the component that starts the query again where it starts, and a fragment\'s peeked signal as its value', async () => {
+    const { out, errors } = await compileFixtures(backend, 'ambient/own', 'ambient/session.ts', 'ambient/guards/settings.ts');
+    expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual(['ambient/own/ownErrors.tsx:8 NOGQL1004']);
+    const module = join(out, 'own.tsx');
+    const owner = await render(module, 'Owner');
+    expect(owner.errors).toEqual([]);
+    expect(owner.html).toBe('<div><b>note 1 en</b><i>note 1 entodo 1</i></div>');
+    expect(owner.sent[0]!.variables).toEqual({ locale: 'en', limit: 1, locale_2: 'en', shown: true });
+    const inline = await render(module, 'Inline');
+    expect(inline.errors).toEqual([]);
+    expect(inline.html).toBe('<b>note 2 en/user 0</b>');
+    const settings = (await import(/* @vite-ignore */ join(out, '../guards/settings.ts'))) as { show: { value: boolean } };
+    try {
+      const peeked = await render(module, 'PeekOwner');
+      expect(peeked.errors).toEqual([]);
+      expect(peeked.html).toBe('<i>1/false</i>');
+      settings.show.value = false;
+      const changed = await render(module, 'PeekOwner');
+      expect(changed.errors).toEqual([]);
+      expect(changed.html).toBe('<i>2/</i>');
+      expect(changed.sent[0]!.variables).toEqual({ first: 2, show: false });
+    } finally {
+      settings.show.value = true;
+    }
+  });
+});

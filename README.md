@@ -432,7 +432,15 @@ export function CommentList({ id }: { id: string }) {
 
 Such a value becomes a variable of every operation that includes the fragment, and the
 query computes the same expression where it starts, importing what it reads (an import the
-transform adds; a binding of another module must be exported, NOGQL1135). `nogql print`
+transform adds; a binding of another module must be exported, NOGQL1135). A condition on one
+(`CFG.detailed && user.email`, `if (!detailed) return null;` before the read) becomes
+`@include(if: $detailed)` wherever the read is: in a component that receives data, a hook's
+caller, a context's reader, a definition's reader. The rule for every condition: one the query
+can compute where it starts is an `@include`, anything else (a reader's own prop or state, a
+call) selects the field regardless. A fragment's `.peek()` is computed as `.value` where the
+query starts: the component that starts it subscribes, so a change starts it again, with the
+value the reader then peeks. In the component that starts the query, a `useContext(Ctx)` it
+reads after `startQuery()` (`const settings = useContext(Settings)`) is such a value too. `nogql print`
 says where it comes from (`# $size: Int! = ... (ambient, read in src/CommentAuthor.tsx)`), and
 `nogql why` on the argument names it. Nothing passes it on the way down: a render callback
 need not forward it, and props and these values mix freely.
@@ -485,17 +493,24 @@ query ViewerProviderQuery { viewer { id name } }
 ```
 
 - **The context** is a module-level `const` made with `createContext()` (React or Preact).
-  Its default must hold no schema data (`null` or `undefined` there): a reader outside every
-  provider reads the default, and nothing is selected for it (NOGQL1139).
+  Its default must hold no schema data (`null` or `undefined` there, or `[]`, `new Map()`,
+  judged by what is written, not by the type): a reader outside every provider reads the
+  default, and nothing is selected for it (NOGQL1139).
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
   fragment (compound components: `<Tabs product={product}>` providing it to its panels).
-  A value the compiler cannot follow, or the context used as a value anywhere else (where it
-  could be provided out of sight), is NOGQL1139.
+  A value narrowed to one type of a union or interface (`result.__typename === 'User' &&
+  <Person value={result}>`) gets the readers' fields under `... on User`. A reader may provide
+  the context again (`<Ctx value={{ ...ctx, extra }}>`): the same data on the way down. A value
+  the compiler cannot follow, or the context used as a value anywhere else (where it could be
+  provided out of sight), is NOGQL1139.
 - **Readers add their fields to every provider's query**, whichever provider is above them at
   runtime; a reader with no provider in the project compiles and selects nothing. Their field
   arguments must be constants or values every query can compute (NOGQL1005): there is no way
-  to compute a reader's own value where a provider's query starts.
+  to compute a reader's own value where a provider's query starts. `<Ctx.Consumer>` takes a
+  function written in place or named (a declaration, a `const`, `useCallback`, `useMemo`, an
+  import, `a ? f : g`); a function the compiler cannot find the code of (a prop, what a call
+  returns) is NOGQL1139: write it in place, or read with `useContext(Ctx)`.
 - Editing a reader recompiles the modules of the providers' queries (hot reload included).
 
 ```tsx error NOGQL1139

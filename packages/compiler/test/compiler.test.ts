@@ -2586,7 +2586,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // A hook's caller: merged into the hook's query, computed where it starts.
     const hooks = compiler.transform(file('ambient/hooks.tsx'))!;
     const useTodos = hooks.operations.find((operation) => operation.name === 'hooks_useTodosQuery')!;
-    expect(useTodos.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$locale = locale.value']);
+    // Its condition on a context member too: an `@include` the hook's query computes where it starts.
+    expect(useTodos.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$locale = locale.value', '$detailed = !!(detailed)']);
+    expect(useTodos.document).toContain('tags @include(if: $detailed)');
     // A definition's reader: a signal is evaluated when the definition runs, a context cannot be.
     const page = hooks.operations.find((operation) => operation.name === 'hooks_pageQuery')!;
     expect(page.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$after = $nogql_param', '$locale = locale.value']);
@@ -2749,6 +2751,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message(17, 'NOGQL1139')).toContain('The default value of Defaulted holds schema data at "todo"');
     expect(message(21, 'NOGQL1005')).toContain('the fields read from Session are added to the query of every provider of it');
     expect(message(28, 'NOGQL1001')).toContain('"Made" is not a module-level const made with createContext()');
+  });
+
+  it('computes a context the component reads after starting its query where it starts, and a fragment\'s peek() as the signal\'s value', () => {
+    const own = compiler.transform(file('ambient/own/own.tsx'))!;
+    expect(own.diagnostics).toEqual([]);
+    const variables = (name: string) => own.operations.find((operation) => operation.name === name)!.variables.map((variable) => `$${variable.name} = ${variable.expr}`);
+    expect(variables('own_OwnerQuery')).toEqual(['$locale = settings.locale', '$limit = detailed ? 1 : 2', '$locale_2 = useContext(LocaleContext).locale', '$shown = !!(useContext(Detailed))']);
+    expect(own.code).toContain('startQuery($nogql_own_OwnerQuery, { locale: (useContext($nogql_LocaleContext)).locale, limit: (useContext($nogql_Detailed)) ? 1 : 2,');
+    expect(own.code).toContain('startQuery($nogql_own_InlineQuery, { locale: useContext(LocaleContext).locale, include: !!(useContext(Detailed)) })');
+    expect(own.code).toContain('startQuery($nogql_own_PeekOwnerQuery, { first: $nogql_show.value ? 1 : 2, show: !!($nogql_show.value) })');
+    // A write after the start is still stale.
+    const { diagnostics } = compiler.transform(file('ambient/own/ownErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:3 NOGQL1004']);
+  });
+
+  it('makes a condition every query can compute an @include wherever it is read, and selects regardless under anything else', () => {
+    const result = compiler.transform(file('ambient/guards/guards.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const operation = (name: string) => result.operations.find((each) => each.name === name)!;
+    const app = operation('guards_AppQuery');
+    expect(app.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual([
+      '$detailed = !!(CFG.detailed)', '$on = !!(CFG.deep.on)', '$show = !!(show.value)', '$shown = !!(useContext(Detailed))', '$detailed_2 = !!(detailed)', '$on_2 = !!(on)',
+    ]);
+    // An exit before the read (`if (!CFG.detailed) return`), on an ambient value or a prop, is a condition too.
+    expect(app.document).toContain('comments_cfae54d3: comments(first: 1) @include(if: $detailed)');
+    expect(app.document).toMatch(/author @include\(if: \$on_2\) \{\n\s+__typename\n\s+id/);
+    // A hook's caller, a context's reader, a definition's reader.
+    for (const name of ['guards_useTodoQuery', 'guards_ProviderQuery', 'guards_thirdQuery']) {
+      expect([name, operation(name).document.match(/@include\(if: \$\w+\)/g)?.length]).toEqual([name, name === 'guards_thirdQuery' ? 2 : 3]);
+    }
   });
 
   it('reports ambient values that a query cannot compute where it starts', () => {

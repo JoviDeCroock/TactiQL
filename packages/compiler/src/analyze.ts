@@ -3245,7 +3245,9 @@ export class ModuleAnalysis {
         // A definition is computed from its argument: a signal elsewhere is state it does not see.
         const signal = this.signalRead(node);
         if (signal && meta.pages?.kind === 'definition' && !this.readsArgument(signal, meta.pages)) return false;
-        return !!signal && this.checkHoist(signal, meta);
+        // `useContext(Ctx)` of a module-level context reads the same where the query starts, in the same render.
+        if (!signal) return !meta.pages && this.isModuleContextRead(node as Ast.CallExpression);
+        return this.checkHoist(signal, meta);
       }
       case k.ElementAccessExpression: {
         const access = node as Ast.ElementAccessExpression;
@@ -3291,6 +3293,11 @@ export class ModuleAnalysis {
         return this.checkHoist((node as Ast.ShorthandPropertyAssignment).name, meta);
     }
     return false;
+  }
+
+  /** `useContext(Ctx)` or `use(Ctx)` of a library, with `Ctx` a module-level context. */
+  private isModuleContextRead(call: Ast.CallExpression): boolean {
+    return call.arguments.length === 1 && !!this.contextHook(call) && !!this.contextBinding(call.arguments[0]!);
   }
 
   /** The first name in an expression that a definition cannot compute its variables from, for the message. */
@@ -6334,11 +6341,13 @@ export class ModuleAnalysis {
    * Guards on anything else (query data, local state) are dropped, which widens.
    */
   private fragmentCondition(access: Ast.Node, fragment: FragmentIR): Condition {
+    // What a hook's caller, a context's reader or a definition's reader reads: a fragment of
+    // no function, where only a condition every query can compute for itself is a guard.
     const fn = this.fragmentFns.get(fragment);
-    if (!fn) return null;
+    if (!fn && !this.consumers.has(fragment)) return null;
     const k = this.kind;
     let child = access;
-    for (let node = access.parent; node && !same(node, fn); child = node, node = node.parent) {
+    for (let node = access.parent; node && !(fn && same(node, fn)); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return null;
       let guard: string | undefined;
       if (node.kind === k.IfStatement) {
@@ -6355,14 +6364,30 @@ export class ModuleAnalysis {
           if (binary.operatorToken.kind === k.AmpersandAmpersandToken) guard = this.guardOf(fragment, fn, binary.left, true);
           else if (binary.operatorToken.kind === k.BarBarToken) guard = this.guardOf(fragment, fn, binary.left, false);
         }
+      } else if (node.kind === k.Block) {
+        // An exit before it: `if (!detailed) return null;` holds the rest of the block behind `detailed`.
+        for (const statement of (node as Ast.Block).statements) {
+          if (same(statement, child)) break;
+          const exit = this.exitTest(statement);
+          if (exit) guard = this.guardOf(fragment, fn, exit, false) ?? guard;
+        }
       }
       if (guard) return new Set([guard]);
     }
     return null;
   }
 
+  /** `if (test) return ...;` or `throw`, with no `else`: the test of an exit, after which the rest of the block runs only when it is false. */
+  private exitTest(statement: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (statement.kind !== k.IfStatement || (statement as Ast.IfStatement).elseStatement) return undefined;
+    let then: Ast.Node = (statement as Ast.IfStatement).thenStatement;
+    if (then.kind === k.Block && (then as Ast.Block).statements.length === 1) then = (then as Ast.Block).statements[0]!;
+    return then.kind === k.ReturnStatement || then.kind === k.ThrowStatement ? (statement as Ast.IfStatement).expression : undefined;
+  }
+
   /** Registers the guard argument an expression stands for, if it is one. */
-  private guardOf(fragment: FragmentIR, fn: FnNode, expression: Ast.Node, positive: boolean): string | undefined {
+  private guardOf(fragment: FragmentIR, fn: FnNode | undefined, expression: Ast.Node, positive: boolean): string | undefined {
     const k = this.kind;
     let node = this.skipOuter(expression);
     while (node.kind === k.PrefixUnaryExpression && (node as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) {
@@ -6378,7 +6403,7 @@ export class ModuleAnalysis {
       }
       return undefined;
     }
-    const param = this.slotOf(node, fn);
+    const param = fn && this.slotOf(node, fn);
     if (!param) return this.ambientGuard(fragment, node, positive);
     const defaults = this.defaultsOf(node, param);
     if (defaults.at(-1)!.kind === 'dynamic') return undefined;
@@ -7035,6 +7060,13 @@ export class ModuleAnalysis {
         'module-level context, and operators over them, without other calls.');
       return undefined;
     }
+    // A context read of the component's own, after the query starts (`const settings = useContext(Ctx)`): read again where it starts.
+    const ownContext = !this.canHoist(expression, root) ? this.ownContextValue(expression, root) : undefined;
+    if (ownContext) {
+      const name = this.addAmbientVariable(root, ownContext, expression, String(type), this.variableHint(expression, path));
+      this.recordArgument(expression, root, path, { variable: name });
+      return { kind: 'variable', name };
+    }
     if (!this.canHoist(expression, root)) {
       const written = this.writtenAfter(expression, this.operationMeta.get(root)!, 'argument');
       const imported = this.importedLet(expression);
@@ -7168,6 +7200,39 @@ export class ModuleAnalysis {
    * An ambient value used in a fragment's field arguments or guards: a variable of the
    * fragment that each operation including it binds to one of its own (see `link.ts`).
    */
+  /**
+   * An argument of the query a component starts that reads a context of its own after
+   * the start (through a `const`, say): a value every query computes for itself, so it is
+   * computed again where the query starts, like a fragment's. Not for pages, whose later
+   * pages are requested outside rendering, nor when something writes it after the start.
+   */
+  private ownContextValue(expression: Ast.Node, root: OperationIR): AmbientValueRead | undefined {
+    const meta = this.operationMeta.get(root)!;
+    if (root.operation !== 'query' || meta.pages) return undefined;
+    const read = this.ambientOf(expression);
+    if (!read || 'fail' in read || !read.contexts.length) return undefined;
+    return this.writtenAfter(expression, meta, 'argument') ? undefined : read;
+  }
+
+  /** An operation variable computed from an ambient value (see `ambientVariables`). */
+  private addAmbientVariable(operation: OperationIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string): string {
+    const key = ambientKey({ template: read.template, bindings: read.bindings, type });
+    const existing = operation.variables.find((variable) => variable.ambient && ambientKey({ ...variable.ambient, type: variable.type }) === key);
+    if (existing) return existing.name;
+    const base = graphqlName(hint);
+    let name = base;
+    for (let suffix = 2; operation.variables.some((variable) => variable.name === name); suffix++) name = `${base}_${suffix}`;
+    const node = this.skipOuter(expression);
+    const { template, bindings, contexts, contextKeys } = read;
+    const variable: VariableDef = {
+      name, type, expr: this.text(expression),
+      ambient: { template, bindings, contexts, contextKeys, file: this.file, start: node.getStart(this.sourceFile), end: node.end },
+    };
+    operation.variables.push(variable);
+    this.variableNodes.set(variable, expression);
+    return name;
+  }
+
   private ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr = this.text(expression)): string {
     const ambient = (root.ambient ??= []);
     const key = ambientKey({ template: read.template, bindings: read.bindings, type });
@@ -7316,9 +7381,11 @@ export class ModuleAnalysis {
       case k.CallExpression: {
         const call = node as Ast.CallExpression;
         if (this.signalRead(call)) {
+          // Read as `.value` where the query starts: the component starting it subscribes, so a change starts
+          // it again with the value this read then peeks (the argument check compares the two).
           const callee = this.skipOuter(call.expression) as Ast.PropertyAccessExpression;
           const base = sub(callee.expression);
-          return base && [...base, '.peek()'];
+          return base && [...base, '.value'];
         }
         const hook = this.contextHook(call);
         if (!hook) return undefined;
