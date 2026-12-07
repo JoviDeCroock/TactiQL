@@ -3,13 +3,15 @@
  * GraphQL executor behind urql's document cache.
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
-import { cacheExchange, fetchExchange, mapExchange, type Exchange } from '@urql/core';
+import { cacheExchange, fetchExchange, mapExchange, subscriptionExchange, type Exchange, type ExecutionResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
 import { unguarded, type OperationArtifact } from '../src/index.ts';
 import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
 import { mock, mockLive, restoreLive } from '../src/testing.ts';
+import { overlayCount } from '../src/optimistic.ts';
+import { createServer as createOptimisticServer, gate, query as optimisticQuery, show as showTodos } from './optimistic.ts';
 import { createServer, until } from './scenarios.ts';
 
 interface Todo {
@@ -747,5 +749,156 @@ describe('api.live(): errors a cache kept the data of', () => {
       stop();
     }
     expect(server.requests).toBe(1);
+  });
+});
+
+describe('api.live(): kept data shows the overlays pending now', () => {
+  type Row = { id: string; done: boolean };
+  const rows: CompiledDefinition = {
+    arity: 1,
+    artifact: optimisticQuery('KeptLiveQuery', 'query KeptLiveQuery($limit: Int) { todos(limit: $limit) { __typename id done } }'),
+    variables: (limit) => [{ limit }, limit],
+    read: (data) => (data as { todos: Row[] }).todos,
+  };
+  /** The limit is read by the variables only: a change of it keeps the data, stale, without `keepPrevious`. */
+  const width = signal(1);
+  const widthRows: CompiledDefinition = {
+    arity: 0,
+    artifact: optimisticQuery('KeptWidthQuery', 'query KeptWidthQuery($limit: Int) { todos(limit: $limit) { __typename id done } }'),
+    variables: () => [{ limit: width.value }, undefined],
+    read: (data) => (data as { todos: Row[] }).todos,
+  };
+  const toggle: OperationArtifact = {
+    kind: 'mutation',
+    name: 'KeptToggleMutation',
+    id: 'kept-toggle',
+    document: 'mutation KeptToggleMutation($id: ID!) { toggleTodo(id: $id) { __typename id done } }',
+    typenames: ['Todo'],
+    optimistic: { keys: { Todo: ['id'] } },
+  };
+  const changed: OperationArtifact = {
+    kind: 'subscription',
+    name: 'KeptChangedSubscription',
+    id: 'kept-changed',
+    document: 'subscription KeptChangedSubscription { todoChanged { __typename id done } }',
+    typenames: ['Todo'],
+    entities: { Todo: { keys: ['id'], fields: ['done'] } },
+  };
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  /**
+   * A live query of `t1` shown, a pending optimistic toggle of it, then something that keeps
+   * the data on screen while a held request loads: `how` says what.
+   */
+  const scenario = async (cache: () => Exchange, how: 'keepPrevious' | 'variables' | 'failed refresh', outcome: 'fails' | 'succeeds') => {
+    const server = createOptimisticServer();
+    const answer = gate();
+    const mutation = gate();
+    let holding = false;
+    server.hold = ({ operation }) => (operation === toggle.name ? mutation.promise : holding && operation !== toggle.name ? answer.promise : undefined);
+    server.fail = ({ operation }) => (operation === toggle.name && outcome === 'fails') || (how === 'failed refresh' && holding && operation !== toggle.name);
+    const api = connect(server.client(cache()));
+    width.value = 1;
+    const limit = signal(1);
+    const live = how === 'variables' ? api.live(widthRows) : api.live(rows, limit, { keepPrevious: true });
+    const text = () => showTodos((live.data.value as Row[] | undefined) ?? []);
+    const stop = effect(() => void text());
+    try {
+      await until(() => expect(text()).toBe('t1:o'));
+      const done = api.mutation(toggle, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } }).then(() => 'confirmed', () => 'failed');
+      await until(() => expect(text()).toBe('t1:x'));
+      holding = true;
+      let refreshing: Promise<unknown> | undefined;
+      if (how === 'keepPrevious') limit.value = 2;
+      else if (how === 'variables') width.value = 2;
+      else refreshing = refetch(live).catch(() => 'refresh failed');
+      if (how !== 'failed refresh') expect(isStale(live)).toBe(true);
+      expect(text()).toBe('t1:x');
+      if (refreshing) {
+        answer.release();
+        expect(await refreshing).toBe('refresh failed');
+        expect(text()).toBe('t1:x');
+        holding = false;
+      }
+      mutation.release();
+      expect(await done).toBe(outcome === 'fails' ? 'failed' : 'confirmed');
+      // The data kept on screen is the server's with the overlays pending now.
+      await until(() => expect(text()).toBe(outcome === 'fails' ? 't1:o' : 't1:x'));
+      if (outcome === 'fails') expect(overlayCount(api.client)).toBe(0);
+      if (how !== 'failed refresh') {
+        expect(live.loading.value).toBe(true);
+        expect(isStale(live)).toBe(true);
+        answer.release();
+        await until(() => expect(text()).toBe(outcome === 'fails' ? 't1:o t2:o' : 't1:x t2:o'));
+      }
+      await until(() => expect(overlayCount(api.client)).toBe(0));
+    } finally {
+      answer.release();
+      mutation.release();
+      stop();
+      live.dispose();
+    }
+  };
+
+  for (const how of ['keepPrevious', 'variables', 'failed refresh'] as const) {
+    for (const outcome of ['fails', 'succeeds'] as const) {
+      it.each(caches)(`${how}: a mutation that ${outcome} while the data is kept (%s)`, async (_name, cache) => {
+        await scenario(cache, how, outcome);
+      });
+    }
+  }
+
+  it.each(caches)('keepPrevious: a subscription event patches the data kept while the new argument loads (%s)', async (_name, cache) => {
+    const server = createOptimisticServer();
+    const answer = gate();
+    server.hold = ({ variables }) => (variables.limit === 2 ? answer.promise : undefined);
+    let sink: { next(result: ExecutionResult): void } | undefined;
+    const api = connect(server.client(cache(), subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }) })));
+    const limit = signal(1);
+    const live = api.live(rows, limit, { keepPrevious: true });
+    const text = () => showTodos((live.data.value as Row[] | undefined) ?? []);
+    const stop = effect(() => void text());
+    const events = (api.subscription(changed, 'todoChanged') as AsyncIterable<Row>)[Symbol.asyncIterator]();
+    try {
+      await until(() => expect(text()).toBe('t1:o'));
+      const event = events.next();
+      limit.value = 2;
+      expect(isStale(live)).toBe(true);
+      await until(() => expect(sink).toBeDefined());
+      sink!.next({ data: { todoChanged: { __typename: 'Todo', id: 't1', done: true } } });
+      expect((await event).value).toEqual({ __typename: 'Todo', id: 't1', done: true });
+      await until(() => expect(text()).toBe('t1:x'));
+      expect(isStale(live)).toBe(true);
+    } finally {
+      answer.release();
+      void events.return?.();
+      stop();
+      live.dispose();
+    }
+  });
+
+  it.each(caches)('unwatched: the data kept for a new argument takes back a failed optimistic value (%s)', async (_name, cache) => {
+    const server = createOptimisticServer();
+    const mutation = gate();
+    server.hold = ({ operation }) => (operation === toggle.name ? mutation.promise : undefined);
+    server.fail = ({ operation }) => operation === toggle.name;
+    const api = connect(server.client(cache()));
+    const limit = signal(1);
+    const live = api.live(rows, limit, { keepPrevious: true });
+    const text = () => showTodos((live.data.value as Row[] | undefined) ?? []);
+    const stop = effect(() => void text());
+    await until(() => expect(text()).toBe('t1:o'));
+    const done = api.mutation(toggle, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } }).catch(() => 'failed');
+    await until(() => expect(text()).toBe('t1:x'));
+    stop();
+    await tick();
+    // Nothing observes it: a read shows the argument's data, kept, for an argument nothing is cached for.
+    limit.value = 3;
+    expect(text()).toBe('t1:x');
+    expect(isStale(live)).toBe(true);
+    mutation.release();
+    expect(await done).toBe('failed');
+    expect(text()).toBe('t1:o');
+    live.dispose();
   });
 });

@@ -160,11 +160,14 @@ interface Watched {
   /** Whether `raw` came with errors (`partial`). */
   errors: readonly QueryErrorEntry[];
   loading: boolean;
+  /** The data kept on screen, stale, until `raw` is in (`keepPrevious`, or variables changed with the argument). */
+  kept: Shown | undefined;
   stop(): void;
 }
 
 /** A shown value, kept so the same data is the same object (signals compare with `===`). */
 interface Shown {
+  key: number;
   raw: unknown;
   patched: unknown;
   param: unknown;
@@ -215,9 +218,17 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const patched = optimism.patch(client, key, raw, artifact.nullable);
     if (shown && shown.raw === raw && shown.patched === patched && shown.variables === variables && sameParam(shown.param, param)) return shown.value;
     const value = compiled.read(guardData(patched, artifact, variables, true), param);
-    shown = { raw, patched, param, variables, value };
+    shown = { key, raw, patched, param, variables, value };
     return value;
   };
+
+  /**
+   * The data a state shows, with the overlays pending now: what is kept on screen while
+   * something else loads (`keepPrevious`, the argument's data while new variables load, a
+   * failed refresh) is the server's data with them, never with one that has let go since.
+   */
+  const reshown = (from: State): unknown =>
+    shown && shown.value === from.data ? show(shown.key, shown.raw, shown.param, shown.variables) : from.data;
 
   const target: Target = {
     refetch: (requestPolicy) => refetch(requestPolicy),
@@ -280,8 +291,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
       return { data: show(key, cached.data, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors, param };
     }
-    if (state.key === key) return state;
-    if (holds(state, param, variables)) return { ...state, loading: true, stale: true };
+    if (state.key === key) return { ...state, data: reshown(state) };
+    if (holds(state, param, variables)) return { ...state, data: reshown(state), loading: true, stale: true };
     return { data: undefined, loading: true, error: undefined, key, variables: undefined, stale: false, errors: NO_ERRORS };
   };
 
@@ -318,7 +329,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     current?.stop();
     // The variables the snapshot showed this request's data with: the same data is the same object.
     const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
-    const watched: Watched = { key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, stop: () => {} };
+    const watched: Watched = { key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, kept: undefined, stop: () => {} };
     run.current = watched;
     if (skippedBy(artifact, variables)) {
       // Nothing is sent for this argument: the definition reads the empty root.
@@ -338,15 +349,21 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const context = policy ? { ...base, requestPolicy: policy } : base;
     const previous = state;
     const stays = holds(previous, param, variables);
+    // What stays on screen meanwhile: the optimistic layer patches it, and takes back what it lets go of.
+    if (stays && shown && shown.value === previous.data) watched.kept = shown;
 
     const current_ = () => active === run && run.current === watched && !disposed;
     const unwatch = optimism.watch(client, {
       typenames: artifact.typenames,
-      shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : []),
-      loading: () => watched.loading,
+      shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
+      loading: (shownKey) => shownKey === key && watched.loading,
+      // The request whose answer replaces the kept data: it may predate a mutation that settles meanwhile.
+      replacing: () => (watched.raw === undefined && watched.kept ? [key] : []),
       changed: () => {
-        if (!current_() || watched.raw === undefined) return;
-        const value = show(key, watched.raw, watched.param, sent);
+        if (!current_()) return;
+        const kept = watched.raw === undefined && state.stale ? watched.kept : undefined;
+        if (watched.raw === undefined && !kept) return;
+        const value = kept ? show(kept.key, kept.raw, kept.param, kept.variables) : show(key, watched.raw, watched.param, sent);
         if (value !== state.data) publish({ ...state, data: value });
       },
       reexecute: () => {
@@ -356,6 +373,12 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       },
     });
     let answered = false;
+    /** The kept data left the screen: the overlays held over it alone may go (as when a component shows another request). */
+    const letGoOfKept = () => {
+      if (!watched.kept) return;
+      watched.kept = undefined;
+      optimism.moved(client);
+    };
     const received = (answer: OperationResult) => {
       if (!current_()) return;
       // The errors a cache kept the data of come back with it, and an answer with neither
@@ -372,12 +395,14 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
           watched.raw = result.data;
           watched.errors = errorEntries(query, result.error);
           publish({ data: show(key, result.data, watched.param, sent), loading: loadingNow, error: failure, key, variables: sent, stale: false, errors: watched.errors, param: watched.param });
+          letGoOfKept();
         } else if (watched.raw !== undefined) {
           // A refresh that failed keeps the data on screen.
           publish({ ...state, loading: loadingNow, error: failure });
         } else {
           // A first load that failed shows no data (strict, as everywhere).
           publish({ data: undefined, loading: loadingNow, error: failure, key, variables: undefined, stale: false, errors: NO_ERRORS });
+          letGoOfKept();
         }
         return;
       }
@@ -385,6 +410,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       watched.raw = result.data;
       watched.errors = NO_ERRORS;
       publish({ data: show(key, result.data, watched.param, sent), loading: loadingNow, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param: watched.param });
+      letGoOfKept();
     };
     const subscription = client.query(query, variables, context).subscribe(received);
     watched.stop = () => {

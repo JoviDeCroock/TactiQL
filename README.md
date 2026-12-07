@@ -1186,6 +1186,10 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   mutation, or data that agrees with it and no older request still on its way: a
   refetch that answers with data from before the mutation does not flash the old value
   back, and a query that has nothing newer coming is asked for once more.
+- Data kept on screen while something else loads (`keepPrevious`, a live query's data
+  while new variables load, the data a failed refresh kept) is the server's data with the
+  values pending now, in components and `api.live()` alike: a value taken back leaves it
+  at once, and a confirmed value or a subscription event's shows in it.
 - Mutations that overlap stack: the later one wins a field, and each is taken back or
   confirmed on its own. A later one that succeeded keeps covering an earlier one still
   running; when that one settles, what stays is the server's value from a request
