@@ -70,4 +70,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
       expect(result.html).toContain(html);
     }
   });
+
+  it('reads a default that holds no schema data outside every provider, and the provider\'s data inside', async () => {
+    const { out, errors } = await compileFixtures(backend, 'context/defaults');
+    expect(errors).toEqual([]);
+    const inside = await render(join(out, 'App.tsx'));
+    expect(inside.errors).toEqual([]);
+    expect(inside.html).toBe('<i>todo 1,todo 2</i><i>false,true<!-- -->todo 1</i>'.replace(/<!--.*?-->/g, ''));
+    const outside = await render(join(out, 'App.tsx'), 'Outside');
+    expect(outside.errors).toEqual([]);
+    expect(outside.html).toBe('<i></i><i></i>');
+    expect(outside.sent).toEqual([]);
+  });
 });
+

@@ -2688,6 +2688,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(document('Abstract')).toContain('... on User {\n      __typename\n      name\n    }');
   });
 
+  it('judges a context\'s default by what it holds: an empty list or an object of empty members holds no schema data', () => {
+    const result = compiler.transform(file('context/defaults/App.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toContain('done\n    text');
+  });
+
   it('recompiles the providers of a context when a module starts reading it', () => {
     const later = file('context/later.tsx');
     const original = readFileSync(later, 'utf8');

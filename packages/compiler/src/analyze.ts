@@ -8160,7 +8160,8 @@ export class ModuleAnalysis {
     const value = call.arguments[0];
     if (!value) return;
     const offending = (items: readonly Returned[], node: Ast.Node, path: readonly string[]): { node: Ast.Node; path: readonly string[] } | undefined => {
-      if (this.isNullish(node)) return undefined;
+      // Judged by what is written: `[]`, `{}`, `new Map()` hold nothing, whatever their type says.
+      if (this.isNullish(node) || this.isEmptyLiteral(node) || this.isEmptyCollection(node)) return undefined;
       for (const item of items) {
         if (item.kind === 'query') return { node, path };
         if (item.kind !== 'object') continue;
@@ -8499,6 +8500,20 @@ export class ModuleAnalysis {
     const inner = this.skipOuter(node);
     if (inner.kind === this.kind.ArrayLiteralExpression) return !(inner as Ast.ArrayLiteralExpression).elements.length;
     return inner.kind === this.kind.ObjectLiteralExpression && !(inner as Ast.ObjectLiteralExpression).properties.length;
+  }
+
+  /** `new Map()` or `new Set()` of the standard library, given nothing or an empty list. */
+  private isEmptyCollection(node: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(node);
+    if (inner.kind !== k.NewExpression) return false;
+    const created = inner as Ast.NewExpression;
+    const callee = this.skipOuter(created.expression);
+    if (callee.kind !== k.Identifier || !['Map', 'Set', 'WeakMap', 'WeakSet'].includes((callee as Ast.Identifier).text)) return false;
+    const declarations = this.symbolAt(callee)?.declarations ?? [];
+    if (!declarations.length || !declarations.every((declaration) => isExternalPath(declaration.path))) return false;
+    const args = created.arguments ?? [];
+    return !args.length || (args.length === 1 && (this.isEmptyLiteral(args[0]!) || this.isNullish(args[0]!)));
   }
 
   /** A value that may be any of several, none of which is untraceable schema data. */
