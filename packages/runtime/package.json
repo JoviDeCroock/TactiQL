@@ -26,11 +26,18 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
+    },
+    "./insert-html": {
+      "types": "./dist/insert-html.d.ts",
+      "default": "./dist/insert-html.js"
     }
   },
   "files": [
     "dist"
   ],
+  "dependencies": {
+    "wonka": "^6.3.2"
+  },
   "peerDependencies": {
     "@preact/signals-core": "^1.9.0",
     "@urql/core": "^6.0.0",

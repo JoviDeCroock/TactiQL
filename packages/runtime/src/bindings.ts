@@ -41,6 +41,7 @@ import {
   targetOf,
   type CompiledDefinition,
 } from './client.ts';
+import { isRestored } from './hydration.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import * as optimism from './optimistic.ts';
@@ -748,7 +749,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       empty: undefined,
       last: undefined,
       loading: false,
-      hydrating: committed.has(client) ? undefined : key,
+      // Hydrating: no query committed on the client yet, or a <Hydrate> restored this one's result.
+      hydrating: committed.has(client) && !isRestored(client, key) ? undefined : key,
       hydratingOn: client,
       handed: undefined,
       update: () => setVersion((version) => version + 1),

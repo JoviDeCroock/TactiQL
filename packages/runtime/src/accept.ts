@@ -6,6 +6,7 @@ import type { Client } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { unguarded } from './guard.ts';
+import { changedHere } from './hydration.ts';
 
 /** The options of `api.accept()`. */
 export interface AcceptOptions<Typename extends string = string> {
@@ -47,5 +48,7 @@ export function accept(client: Client, value: unknown, options: AcceptOptions = 
   const data = unguarded(value);
   const entities = entitiesOf(data, options.keyFields ?? ['id']);
   const artifact: OperationArtifact = { kind: 'mutation', name: 'accept', id: 'accept', entities };
+  // What a server sent before this is older: a <Hydrate> rendered later does not put it back.
+  changedHere(client);
   optimism.event(client, artifact, { accepted: data }, options.refetch);
 }
