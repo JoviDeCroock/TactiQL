@@ -779,12 +779,49 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Context:** a module-level context made with `createContext()` whose value holds schema data: what its readers read is added to the query of every provider (see [Data through context](#data-through-context)). A value every query can compute for itself (a module-level const or signal, a context read) may be a field argument in a fragment (see [Values every query can compute](#values-every-query-can-compute)).
 - **Built-ins that box data again:** `Object.entries`, `Object.values`, `Object.fromEntries`, `structuredClone`, `new Map(...)` and `.get()`, a `new Set(...)` (iterated, spread, `.values()`, `Array.from`), `Object.groupBy` and `Map.groupBy` hand on the data they are given, also inside objects the code makes, at any depth (`Object.entries({ a: { todo } })`, `structuredClone({ list: todos })`, `new Map(todos.map((todo) => [todo.id, { todo }]))`, `Map.groupBy(todos.map((todo) => ({ todo })), (box) => box.todo.author)`), so reads of what they return select on it. So do callbacks that make boxes: `Array.from(todos, (todo) => ({ todo }))`, `todos.flatMap((todo) => [{ todo }])`, and a `reduce` that starts from `[]` or from an object holding data (`todos.reduce((list, todo) => [...list, todo], [] as Todo[])`, `list.concat(todo.author)`), and `let list = []; list = list.concat(todos)`. A generic function of the project that only hands its parameter to one of them (`function uniq<T>(items: T[]) { return new Set(items); }`) is followed per call, like any other. A list field with optional arguments read as a plain property (`query.todos`) is data wherever it is handed, not a function.
 - **Lists and collections the code fills:** a `[]`, `{}`, `new Map()`, `new Set()`, `new WeakMap()` or `m.get(key) ?? []` in a binding, filled with `push`, `unshift`, `splice`, `set` (keys and values) or `add`, or by index (`list[i] = todo`, `byId[todo.id] = todo`), selects on what is put in when it is read: taken apart (`const [first, ...rest] = list`), iterated, or returned, also in an object (`return { open, done }` of a hook). Puts through a `const` that names it again (`const out = list; out.push(todo)`), either branch of a conditional (`(todo.done ? done : open).push(todo)`), a list in an object made there (`acc.open.push(todo)` on `{ open: [], done: [] }`), a list of objects (`rows.push({ todo })`) and a `Map` of lists (`m.set(key, [...(m.get(key) ?? []), todo])`) count too. Handed to a function of the project or kept somewhere else (an object, a closure, a prop, another list), which could put more in, before or after it is filled, it cannot be traced: NOGQL1001 says where it went. So does a list in a class field or at module level, which keeps data across renders: make it in the function that reads it.
-- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list from out of sight whose items hold such callbacks is an error (NOGQL1055).
+- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list of another module the code calls the cells of itself (`todoColumns.map((column) => column.cell(todo))`, below) is followed too, when nothing adds to it. A list from out of sight whose items hold such callbacks, or another module's list handed to a table, is an error (NOGQL1055).
 - **Named render functions** (`todos.map(renderRow)`, `const renderRow = (todo) => ...`) are followed like ones written in place, fragment arguments included.
 - **Plain data next to schema data:** `<FilterChoices {...view} />` with a plain object, a query root or a feed in a hook's dependency list (`useMemo(..., [todos])`), and fixtures in tests (see [Testing](#testing)) select nothing.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
 
 Values that live across renders (`useState`, `useRef`, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id and look the object up in the current data (pattern 3). Context is followed; state and refs are not.
+
+A column registry: columns as objects with a function that renders a cell, in a module of their own.
+
+```tsx
+// src/columns.tsx
+import type { ReactNode } from 'react';
+import type { Todo } from './graphql';
+export interface Column<Row> { title: string; cell: (row: Row) => ReactNode }
+export const todoColumns: Column<Todo>[] = [
+  { title: 'Todo', cell: (todo) => todo.text },
+  { title: 'Author', cell: (todo) => todo.author.name },
+];
+
+// src/TodoTable.tsx
+import { todoColumns } from './columns';
+import { startQuery } from './graphql';
+export function TodoTable() {
+  return (
+    <table><tbody>
+      {startQuery().todos({ limit: 20 }).map((todo) => (
+        <tr key={todo.id}>{todoColumns.map((column) => <td key={column.title}>{column.cell(todo)}</td>)}</tr>
+      ))}
+    </tbody></table>
+  );
+}
+```
+
+```graphql
+query TodoTableQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
+```
+
+What every `cell` of the list reads is selected where a cell is called with a todo: the list
+may be in another module, iterated with an array method or `for...of`, as long as it is a
+`const` holding a list written out that nothing adds to (NOGQL1055 otherwise). A generic
+table component (`<Table rows={todos} columns={todoColumns} />`) follows columns written in
+the module that renders it; for a registry of another module, call the cells where the data
+is, as here.
 
 ### Assumptions
 

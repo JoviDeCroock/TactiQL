@@ -469,6 +469,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
   });
 
+  it('follows a registry of columns: the functions a const list holds, iterated here or handed to a generic table', () => {
+    const tables = compiler.transform(file('registry/tables.ts'))!;
+    expect(tables.diagnostics).toEqual([]);
+    // Two `cell`s of one list own a fragment each.
+    expect(compiler.transform(file('registry/columns.ts'))!.diagnostics).toEqual([]);
+    const document = (name: string) => tables.operations.find((operation) => operation.name === `tables_${name}Query`)!.document.replace(/\s+/g, ' ');
+    // Another module's registry, through `todoColumns.map((column) => column.cell(todo))`.
+    expect(document('RegistryTable')).toContain('todos_40b2a072: todos(limit: 10) { __typename author { __typename name } text }');
+    // This module's registry in a `for...of`.
+    expect(document('LocalTable')).toContain('comments_cfae54d3: comments(first: 1) { __typename } done');
+    expect(document('InlineTable')).toContain('tags');
+    // Typed `Column<Todo>[]`, handed to the generic table: what it holds is made here, not fetched.
+    expect(document('TypedTable')).toContain('text');
+    const errors = compiler.transform(file('registry/tableErrors.ts'))!.diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 NOGQL1055', '22 NOGQL1055']);
+    expect(errors[0]!.message).toContain('"growing" is not a list written out that nothing adds to');
+    expect(errors[1]!.message).toContain('"todoColumns" is a list of another module handed to "table"');
+  });
+
   it('reports reads it cannot attribute to a query', () => {
     const { diagnostics } = compiler.transform(file('errors.ts'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
@@ -3361,7 +3380,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(message('NOGQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
       // The same query defined twice: project-wide, so in check().
       // (Those of node(id) definitions: the test after this one.)
-      const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094' && diagnostic.file !== file('definitions/nodeDefinitions.tsx'));
+      const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094' &&
+        // Each pair there is compared on purpose (see below).
+        diagnostic.file !== file('definitions/nodeDefinitions.tsx') && diagnostic.file !== file('definitions/guardedObjects.tsx'));
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
         [
           "definitions/definitionErrors.tsx:27 The definition "sameTodo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "todo": one query written twice, two requests and two cache entries. Keep "todo": run it where "sameTodo" runs (startQuery(todo, arg), api.preload(todo, arg)), compute what "sameTodo" returns from its result there, and delete "sameTodo".",
@@ -3534,8 +3555,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/ and src/context/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/ and src/registry/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|registry)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -3553,6 +3574,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'actionParams_Saves_updateTodoMutation',
+      'actionParams_Toggles_updateTodoMutation',
+      'actionParams_listQuery',
       'actions_AddButton_addTodoMutation',
       'actions_AddId_addTodoMutation',
       'aliasHooks_useListQuery',
@@ -3587,6 +3611,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argNative_NestedQuery',
       'argNative_SameFieldQuery',
       'argNative_TwiceQuery',
+      'argumentObjectErrors_extraQuery',
+      'argumentObjectErrors_looseQuery',
+      'argumentObjectErrors_optionalIdQuery',
+      'argumentObjects_ListQuery',
+      'argumentObjects_RowsQuery',
+      'argumentObjects_byIdQuery',
+      'argumentObjects_pageQuery',
+      'argumentObjects_someTodosQuery',
       'basic_ComponentQuery',
       'bindingErrors_ChangingQuery',
       'bindingErrors_UnfollowedQuery',
@@ -3626,6 +3658,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'evaluated_startQuery2',
       'executorErrors_addAndCount_addTodoMutation',
       'fragmentHook_useFragmentTodoQuery',
+      'guardedObjects_withAndQuery',
+      'guardedObjects_withTernaryQuery',
       'kinds_AddButton_addTodoMutation',
       'kinds_KindsQuery',
       'locals_aliasedQuery',
@@ -3643,6 +3677,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nearDuplicates_oneRowQuery',
       'nestedQuery',
       'nestedQuery2',
+      'nodeDefinitions_sameNodeQuery',
+      'nodeDefinitions_todoNodeQuery',
+      'nodeDefinitions_userNodeQuery',
+      'nodeDefinitions_userOnlyQuery',
       'pagesErrors_AccumulatedQuery',
       'pagesErrors_DataParameter_feedPagesQuery',
       'pagesErrors_Escapes_feedPagesQuery',
@@ -3666,6 +3704,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'queries_todoQuery',
       'queries_todosQuery',
       'queries_viewerQuery',
+      'readerArguments_todoQueryQuery',
       'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
@@ -3723,7 +3762,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([168, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([184, 12, 6]);
   });
 });
 

@@ -795,6 +795,10 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
+  listMutated(variable: Ast.VariableDeclaration): boolean {
+    return this.analysisOf(variable.getSourceFile().fileName)?.mutatesList(variable) ?? true;
+  }
+
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${index}:${path.join('.')}`;
     const cached = this.binders.get(key);

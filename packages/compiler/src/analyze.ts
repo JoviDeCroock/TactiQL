@@ -166,6 +166,8 @@ export interface AnalysisHost {
    * `index`, then `path` into it), followed through components that pass it on.
    */
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders;
+  /** Whether a `const` list may get other elements in the module that declares it (see `ModuleAnalysis.mutatesList`). */
+  listMutated(variable: Ast.VariableDeclaration): boolean;
   /** `file:line:column` of a node anywhere in the project, for messages. */
   position(node: Ast.Node): string;
   /** The fields that find an object of a type on screen, for optimistic values. */
@@ -1104,6 +1106,7 @@ export class ModuleAnalysis {
   private preparing = false;
   private bases: Map<string, string> | undefined;
   private boundNames: Map<string, string> | undefined;
+  private propertyOrdinals: Map<string, string> | undefined;
   /** How far uses of each name or property path (`q.viewer`) may narrow it, by path: see `narrowingOf`. */
   private narrowings: Map<string, Narrowing> | undefined;
   /** Declared types of properties, by type id and name. */
@@ -2205,7 +2208,7 @@ export class ModuleAnalysis {
     let prefix: string | undefined;
     const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
       if (prefix === undefined) {
-        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.functionName(fn) ?? this.actionName(fn);
+        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.propertyOrdinal(fn) ?? this.functionName(fn) ?? this.actionName(fn);
         if (!name) return;
         prefix = callback?.bound ? name : this.qualifiedName(name);
       }
@@ -2246,6 +2249,37 @@ export class ModuleAnalysis {
   private boundName(fn: Ast.ArrowFunction | Ast.FunctionExpression, bound: BoundSite): string {
     const bases = this.boundBases();
     return bases.get(keyOf(fn)) ?? `${this.qualifiedName(this.ownerName(fn))}_${graphqlName(bound.path[0] ?? this.calleeText(bound.node))}`;
+  }
+
+  /**
+   * The name of a function literal written as a property (`{ cell: (todo) => ... }`) when
+   * another one before it in this module goes by the same name: with an ordinal, `cell_2`,
+   * so the items of a list of them (`[{ cell: ... }, { cell: ... }]`) each own a fragment.
+   * Only syntax goes into it.
+   */
+  private propertyOrdinal(fn: FnNode): string | undefined {
+    const k = this.kind;
+    const named = (candidate: FnNode): string | undefined => {
+      if (!this.isFunctionLiteral(candidate) || !candidate.parameters.length) return undefined;
+      let node: Ast.Node = candidate;
+      while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+      return node.parent?.kind === k.PropertyAssignment ? this.functionName(candidate) : undefined;
+    };
+    const name = named(fn);
+    if (name === undefined) return undefined;
+    if (!this.propertyOrdinals) {
+      this.propertyOrdinals = new Map();
+      const counts = new Map<string, number>();
+      this.prepare();
+      for (const other of [...this.functions].sort((a, b) => a.pos - b.pos)) {
+        const base = named(other);
+        if (base === undefined) continue;
+        const ordinal = (counts.get(base) ?? 0) + 1;
+        counts.set(base, ordinal);
+        if (ordinal > 1) this.propertyOrdinals.set(keyOf(other), `${base}_${ordinal}`);
+      }
+    }
+    return this.propertyOrdinals.get(keyOf(fn));
   }
 
   /** The named function a node is in, or the module. */
@@ -11168,14 +11202,16 @@ export class ModuleAnalysis {
     let node: Ast.Node = fn;
     while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
     const call = node.parent;
-    if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], node)) return undefined;
+    if (!call || call.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], node)) return undefined;
     let held: Ast.Node = call;
     while (held.parent && (held.parent.kind === k.ParenthesizedExpression || held.parent.kind === k.AsExpression || held.parent.kind === k.SatisfiesExpression)) held = held.parent;
     const declaration = held.parent;
     if (declaration?.kind !== k.VariableDeclaration || (declaration as Ast.VariableDeclaration).name.kind !== k.ArrayBindingPattern) return undefined;
     const run = ((declaration as Ast.VariableDeclaration).name as Ast.ArrayBindingPattern).elements[0];
-    if (run?.kind !== k.BindingElement || (run as Ast.BindingElement).name.kind !== k.Identifier) return undefined;
-    return this.isUseAction(call as Ast.CallExpression) ? ((run as Ast.BindingElement).name as Ast.Identifier).text : undefined;
+    if (!run || run.kind !== k.BindingElement) return undefined;
+    const name = (run as Ast.BindingElement).name;
+    if (!name || name.kind !== k.Identifier) return undefined;
+    return this.isUseAction(call as Ast.CallExpression) ? (name as Ast.Identifier).text : undefined;
   }
 
   /**
@@ -11416,6 +11452,8 @@ export class ModuleAnalysis {
         const variable = declaration as Ast.VariableDeclaration;
         if (variable.initializer && this.isConstName(variable.name)) return this.propertyValues(variable.initializer, name, depth + 1);
       }
+      const registry = declaration && this.importedRegistry(declaration);
+      if (registry) return this.propertyValues(registry, name, depth + 1);
     }
     // Anything else may define it when its type has it.
     const type = this.withoutNullish(this.typeAt(node));
@@ -11454,8 +11492,32 @@ export class ModuleAnalysis {
           return this.propertyValues(variable.initializer, ELEMENT, depth + 1);
         }
       }
+      const registry = declaration && this.importedRegistry(declaration);
+      if (registry) return this.propertyValues(registry, ELEMENT, depth + 1);
     }
     return this.isListValue(node) ? { ...none, unknown: node } : none;
+  }
+
+  /**
+   * The literal a `const` of another module of the project holds, when it is a list or an
+   * object written out there (`export const columns: Column<Todo>[] = [{ cell: ... }]`)
+   * that neither that module nor this one adds to: a registry of functions, followed
+   * like one written in this module.
+   */
+  private importedRegistry(declaration: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (declaration.kind !== k.VariableDeclaration) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    const file = variable.getSourceFile().fileName;
+    if (file === this.file || isExternalPath(file) || !variable.initializer || !this.isConstName(variable.name)) return undefined;
+    const literal = this.skipOuter(variable.initializer);
+    if (literal.kind !== k.ArrayLiteralExpression && literal.kind !== k.ObjectLiteralExpression) return undefined;
+    return this.host.listMutated(variable) || this.mutatedList(variable) ? undefined : literal;
+  }
+
+  /** Whether a `const` list of this module may get other elements (see `mutatedList`). */
+  mutatesList(variable: Ast.VariableDeclaration): boolean {
+    return this.mutatedList(variable);
   }
 
   /** Whether a `const` list may get other elements: a method that adds them is called on it, or it is handed on. */
@@ -11629,9 +11691,12 @@ export class ModuleAnalysis {
     if (provided && this.dataContext(provided)) return;
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
+    // A function held in the items of a list written out in the project (`columns.map((column) => column.cell(todo))`): what each reads.
+    const registry = this.registryCall(node);
+    if (registry) this.spreadRegistry(node as Ast.CallExpression, registry);
     // A callback parameter called with schema data: what the functions bound to it read.
-    const slot = this.callbackSlot(node);
-    if (slot) this.spreadBinders(node as Ast.CallExpression, slot.param, slot.fixed);
+    const slot = registry ? { fixed: registry.fixed } : this.callbackSlot(node);
+    if (slot && 'param' in slot) this.spreadBinders(node as Ast.CallExpression, slot.param, slot.fixed);
     // Only calls that are handed schema data, or objects that may hold some, can need a fragment.
     const relevant = inputs.filter((input) =>
       !(slot && !input.spread && slot.fixed.includes(input.index)) &&
@@ -11919,6 +11984,95 @@ export class ModuleAnalysis {
       });
     }
     return [...out].sort((a, b) => a - b);
+  }
+
+  /**
+   * A call of a function held in an item of a list that is no parameter, with schema data
+   * of fixed types: `columns.map((column) => column.cell(todo))`, `for (const column of
+   * columns) column.cell(todo)`, where `columns` is a `const` of this module or another
+   * that holds a list written out. `list` is that list, `path` the way to the function
+   * from it.
+   */
+  private registryCall(node: CallLike): { list: Ast.Node; path: readonly string[]; fixed: readonly number[] } | undefined {
+    const k = this.kind;
+    if (node.kind !== k.CallExpression) return undefined;
+    const callee = (node as Ast.CallExpression).expression;
+    const names: string[] = [];
+    let base = this.skipOuter(callee);
+    while (base.kind === k.PropertyAccessExpression || base.kind === k.ElementAccessExpression) {
+      const name = base.kind === k.PropertyAccessExpression
+        ? (base as Ast.PropertyAccessExpression).name.text
+        : this.literalKey((base as Ast.ElementAccessExpression).argumentExpression);
+      if (name === undefined) return undefined;
+      names.unshift(name);
+      base = this.skipOuter((base as Ast.PropertyAccessExpression).expression);
+    }
+    if (!names.length || base.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(base);
+    let list: Ast.Node | undefined;
+    if (declaration?.kind === k.Parameter) {
+      const fn = declaration.parent;
+      if (!this.isFunctionLiteral(fn)) return undefined;
+      const index = (fn as FnNode).parameters.findIndex((parameter) => same(parameter, declaration));
+      let holder: Ast.Node = fn;
+      while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+      const call = holder.parent;
+      if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], holder)) return undefined;
+      const member = this.calleeMember((call as Ast.CallExpression).expression);
+      if (!member?.name || !Object.hasOwn(ELEMENT_PARAMETERS, member.name) || !ELEMENT_PARAMETERS[member.name]!.includes(index)) return undefined;
+      list = member.receiver;
+    } else if (declaration?.kind === k.VariableDeclaration && declaration.parent?.parent?.kind === k.ForOfStatement) {
+      list = (declaration.parent.parent as Ast.ForOfStatement).expression;
+    }
+    if (!list || !this.isListValue(list) || this.paramPathOf(list)) return undefined;
+    // Only a list the compiler can see the items of: a `const` of the project holding one written out.
+    const held = this.skipOuter(list);
+    const variable = held.kind === k.Identifier ? this.declarationOf(held) : undefined;
+    if (variable?.kind !== k.VariableDeclaration) return undefined;
+    const fixed = this.fixedDataParameters(this.typeAt(callee));
+    return fixed.length ? { list, path: [ELEMENT, ...names], fixed } : undefined;
+  }
+
+  /** `registryCall`: the fragments of each function the list holds there are spread on what is passed, as `spreadBinders` does. */
+  private spreadRegistry(call: Ast.CallExpression, registry: { list: Ast.Node; path: readonly string[]; fixed: readonly number[] }): void {
+    let values: Ast.Node[] = [registry.list];
+    let unknown: Ast.Node | undefined;
+    for (const segment of registry.path) {
+      const next: Ast.Node[] = [];
+      for (const value of values) {
+        const found = this.propertyValues(value, segment);
+        next.push(...found.values);
+        unknown ??= found.unknown ?? (found.params.length ? value : undefined);
+      }
+      values = next;
+    }
+    const fns: FnNode[] = [];
+    for (const value of values) {
+      const found = this.callbacksIn(value);
+      fns.push(...found.fns);
+      unknown ??= found.unknown ?? (found.params.length ? value : undefined);
+    }
+    if (unknown) {
+      const list = this.text(registry.list);
+      this.report('error', codes.callbackUnbound, call.expression,
+        `Cannot see which functions "${this.text(call.expression)}" may be: it is called with schema data, and what those functions read has to ` +
+        `be added to the query, but ${same(unknown, registry.list) ? `"${list}" is not a list written out that nothing adds to` : `"${this.text(unknown)}" in "${list}" may be any function`}. ` +
+        `Make "${list}" a const of this project that holds a ` +
+        'list written out (nothing adds to it), with functions written in it or declared in this project.');
+      return;
+    }
+    for (const fn of fns) {
+      const entry = this.host.entryFor(fn);
+      for (const slot of entry?.slots ?? []) {
+        if (!registry.fixed.includes(slot.index)) continue;
+        const value = this.passedAt(call, slot.index, slot.path);
+        if (value.targets.length) this.addSpread(value.targets, slot, entry!, call, call, true);
+      }
+    }
+    const signature = this.checker.getResolvedSignature(call);
+    for (const index of registry.fixed) {
+      for (const arg of this.argumentsAt(call, index)) this.sink(arg, this.checker.getParameterType(signature, index), undefined);
+    }
   }
 
   /** A call of a callback parameter with schema data of fixed types: `onSelect(todo)`, `props.renderItem(item)`. */
@@ -12469,6 +12623,18 @@ export class ModuleAnalysis {
       if (this.checker.isUnknownSignature(signature)) return undefined;
       declaration = signature.declaration?.resolve();
       if (!declaration) return undefined;
+      // A function type of the project inside a generic type (`cell: (row: Row) => ...` of
+      // `Column<Row>`): its parameter is the type argument the value was declared with
+      // (`Column<Todo>`), and whatever function is stored there reads it.
+      const declared = this.checker.getSignatureFromDeclaration(declaration);
+      const own = this.checker.getParameterType(declared, index);
+      if (!isExternalPath(declaration.getSourceFile().fileName) && !declared.typeParameters?.length &&
+          own.flags & this.host.backend.sync.TypeFlags.TypeParameter && !this.isFnNode(declaration)) {
+        const instantiated = this.checker.getParameterType(signature, index);
+        if (!(instantiated.flags & this.host.backend.sync.TypeFlags.TypeParameter)) {
+          return name === undefined ? instantiated : this.checker.getTypeOfPropertyOfType(this.withoutNullish(instantiated), name);
+        }
+      }
     }
     let type: Sync.Type | undefined = this.checker.getParameterType(this.checker.getSignatureFromDeclaration(declaration), index);
     if (name !== undefined) {
@@ -12589,6 +12755,18 @@ export class ModuleAnalysis {
     if (this.carriedAt(expression).length) {
       const value = this.resolve(expression);
       if (!value.targets.length) {
+        // Made here, not fetched (column definitions typed `Column<Todo>[]`, a fixture): nothing to select.
+        if (!value.why && this.madeHere(expression)) return;
+        const inner = this.skipOuter(expression);
+        const declaration = inner.kind === this.kind.Identifier ? this.declarationOf(inner) : undefined;
+        if (!value.why && declaration && this.importedRegistry(declaration)) {
+          const callee = this.calleeTextOf(expression);
+          this.report('error', codes.callbackUnbound, expression,
+            `"${this.text(expression)}" is a list of another module handed to "${callee}": what the functions in its items read where ` +
+            `"${callee}" calls them with schema data is not followed from here. Call the functions of its items here, where the data is ` +
+            `(${this.text(expression)}.map((item) => ...)), or write the list in this module.`);
+          return;
+        }
         this.untraceable(expression, value.why);
         return;
       }

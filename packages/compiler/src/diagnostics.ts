@@ -544,7 +544,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'callback is called, through every call of the component and every component that passes the callback on. A ' +
       'function picked at runtime (`props.handlers[kind]`), handed over in a spread the compiler cannot follow, passed to a ' +
       'component called through a variable or a wrapper written in the project, or passed on through too many components ' +
-      'cannot be found that way, so what it reads would not be fetched.',
+      'cannot be found that way, so what it reads would not be fetched. Nor can a function in the items of a list the code ' +
+      'calls with schema data (`columns.map((column) => column.cell(todo))`) when the list is not a `const` holding a list ' +
+      'written out that nothing adds to, or a list of another module handed to a table that calls its functions.',
     recipes: [
       {
         title: 'Pass a function written here, or declared in the project',
