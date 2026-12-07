@@ -17,7 +17,7 @@ import {
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
-import { CORE_RUNTIME, generateSchemaModule } from './codegen.ts';
+import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
@@ -166,7 +166,7 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 
 /** Generates the schema module for a config; returns whether the file changed. */
 export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): boolean {
-  const code = generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields });
+  const code = generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals });
   const { output } = config;
   if (existsSync(output) && readFileSync(output, 'utf8') === code) return false;
   mkdirSync(dirname(output), { recursive: true });
@@ -181,6 +181,11 @@ export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.f
  */
 function coreRuntimeOf(runtime: string): string | undefined {
   return runtime === CORE_RUNTIME || runtime.startsWith(`${CORE_RUNTIME}/`) ? CORE_RUNTIME : undefined;
+}
+
+/** Where compiled code takes `connect` from: the signals entry with `signals: true` (its `connect` has `live`), else the core. */
+function connectRuntimeOf(config: ResolvedConfig): string | undefined {
+  return config.signals ? SIGNALS_RUNTIME : coreRuntimeOf(config.runtime);
 }
 
 /** The objects of a result, with those the options of the call name (`remove`, `insert`, typed patches) added. */
@@ -973,7 +978,7 @@ export class Compiler implements AnalysisHost {
     const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
-    const imports = analysis.importEdits(coreRuntimeOf(this.config.runtime));
+    const imports = analysis.importEdits(connectRuntimeOf(this.config));
     if (!operations.length && !analysis.edits.length && !imports.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }

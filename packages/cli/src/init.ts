@@ -23,9 +23,14 @@ function dependencies(dir: string): Record<string, string> {
   }
 }
 
+/** Packages that bring `@preact/signals-core`, which `signals: true` builds on. */
+const SIGNALS_PACKAGES = ['@preact/signals', '@preact/signals-react', '@preact/signals-core'];
+
 function configSource(schema: string, deps: Record<string, string>): string {
   const runtime = deps.preact && !deps.react ? "  runtime: '@nogql/runtime/preact',\n" : '';
-  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${runtime}}`;
+  // A signals package in the project: queries as signals, `api.live()`.
+  const signals = SIGNALS_PACKAGES.some((name) => deps[name]) ? '  signals: true,\n' : '';
+  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${runtime}${signals}}`;
   // `defineConfig` only adds types; without the compiler installed a plain object works.
   return deps['@nogql/compiler']
     ? `import { defineConfig } from '@nogql/compiler';\n\nexport default defineConfig(${body});\n`
