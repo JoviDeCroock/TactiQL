@@ -49,6 +49,8 @@ export interface Query {
   search(args: { text: string }): readonly SearchResult[];
   /** One todo, by its id. */
   todo(args: { id: string }): Todo | null;
+  /** Any object with an id: how a list that belongs to it reads it again. */
+  node(args: { id: string }): Node | null;
   readonly viewer: User;
 }
 
@@ -88,6 +90,8 @@ export interface User {
   readonly id: string;
   readonly name: string;
   avatar(args: { size: number }): string;
+  /** The todos this user wrote, a page at a time: `first` after the cursor `after`. */
+  todoPages(args: { first: number; after?: string | null }): TodoConnection;
 }
 
 /** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */

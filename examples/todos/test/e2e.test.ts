@@ -146,6 +146,7 @@ describe('example app, compiled by the vite plugin', () => {
       'mutation TodoList_onSubmit_addTodoMutation',
       'query AllTodos_feedPagesQuery',
       'query SearchQuery',
+      'query TodoDetails_AuthorTodos_feedPagesQuery',
       'query TodoListQuery',
       'query details_todoDetailsQuery',
       'query useViewerQuery',
@@ -191,9 +192,18 @@ describe('example app, compiled by the vite plugin', () => {
     // refetch() fetched what changed on the server, without showing a fallback.
     // A todo's details, preloaded on hover: shown on click without a fallback or a second request.
     // "you": the viewer, read from the context TodoList provides, fetched by TodoList's query.
-    expect(result.details).toBe('<h3>Ship persisted operations</h3><p>By you, open</p><ul><li>Looks good</li><li>Ship it</li></ul>');
+    // With the first page of the author's todos, a list that belongs to the author.
+    expect(result.details).toBe(
+      '<h3>Ship persisted operations</h3><p>By you, open</p><ul><li>Looks good</li><li>Ship it</li></ul>' +
+        '<ol><li>Write the compiler</li><li>Ship persisted operations</li></ol><button>More by Ada</button>',
+    );
     expect(result.detailsFallback).toBe('false');
     expect(result.detailsRequests).toBe('1');
+    // One request through first paint (the preload), then one per loadMore(). (Later, a
+    // mutation that returns a Todo refetches the details, and with them the pages after page one.)
+    expect(result.authorPagesAtFirstPaint).toBe('0');
+    expect(result.authorMore).toBe('<li>Write the compiler</li><li>Ship persisted operations</li><li>Take a nap</li>');
+    expect(JSON.parse(result.authorPages)).toEqual([{ id: 'u1', after: 't3' }]);
     const detailsQuery = find(requests, documents.manifest, 'query details_todoDetailsQuery')[0]!;
     expect(detailsQuery.variables).toEqual({ id: 't3' });
     expect(result.refreshed).toContain('Wire up urql, twice');

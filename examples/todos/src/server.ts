@@ -5,10 +5,19 @@ import sdl from '../schema.graphql?raw';
 
 const schema = buildSchema(sdl);
 
-const users = [
-  { __typename: 'User', id: 'u1', name: 'Ada', avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=ada` },
-  { __typename: 'User', id: 'u2', name: 'Grace', avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=grace` },
-];
+function createUser(id: string, name: string) {
+  const user = {
+    __typename: 'User',
+    id,
+    name,
+    avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=${name.toLowerCase()}`,
+    todoPages: ({ first, after }: { first: number; after?: string | null }): TodoPage =>
+      pageOf(todos.filter((todo) => todo.author === user), first, after),
+  };
+  return user;
+}
+
+const users = [createUser('u1', 'Ada'), createUser('u2', 'Grace')];
 
 const texts = ['Write the compiler', 'Wire up urql', 'Ship persisted operations', 'Delete the .graphql files', 'Take a nap'];
 
@@ -30,6 +39,21 @@ function createTodo(text: string, index: number, author = users[index % users.le
 type Todo = ReturnType<typeof createTodo>;
 
 const todos = texts.map((text, index) => createTodo(text, index));
+
+interface TodoPage {
+  edges: { cursor: string; node: Todo }[];
+  pageInfo: { hasNextPage: boolean; endCursor: string | null };
+}
+
+/** One page of a list of todos: the cursor is the id of the last todo of the page before. */
+function pageOf(list: Todo[], first: number, after: string | null | undefined): TodoPage {
+  const start = after ? list.findIndex((todo) => todo.id === after) + 1 : 0;
+  const page = list.slice(start, start + first);
+  return {
+    edges: page.map((todo) => ({ cursor: todo.id, node: todo })),
+    pageInfo: { hasNextPage: start + first < list.length, endCursor: page.at(-1)?.id ?? null },
+  };
+}
 /** The index of the next todo, for its id: deleting one never frees an id. */
 let created = todos.length;
 
@@ -67,15 +91,7 @@ const rootValue = {
     todos
       .filter((todo) => !status || todo.status === status)
       .slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit),
-  todoPages: ({ first, after }: { first: number; after?: string | null }) => {
-    // The cursor is the id of the last todo of the page before.
-    const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
-    const page = todos.slice(start, start + first);
-    return {
-      edges: page.map((todo) => ({ cursor: todo.id, node: todo })),
-      pageInfo: { hasNextPage: start + first < todos.length, endCursor: page.at(-1)?.id ?? null },
-    };
-  },
+  todoPages: ({ first, after }: { first: number; after?: string | null }) => pageOf(todos, first, after),
   search: ({ text }: { text: string }) => {
     const needle = text.toLowerCase();
     return [
@@ -84,6 +100,7 @@ const rootValue = {
     ];
   },
   todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
+  node: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? users.find((user) => user.id === id) ?? null,
   viewer: () => users[0],
   addTodo: ({ text }: { text: string }) => {
     const todo = createTodo(text, created++, users[0]);
