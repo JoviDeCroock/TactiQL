@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative } from 'node:path';
 import { Compiler, type LinkedOperation, type TransformResult } from './compiler.ts';
 import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
@@ -55,6 +55,15 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
 
 type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[] };
 
+/** What a module was last compiled to, as the build tool got it. */
+interface Handed {
+  /** The text it was compiled from. */
+  code: string;
+  /** A digest of the output and its diagnostics (see `digestOf`). */
+  output: string;
+  dependencies: readonly string[];
+}
+
 export class BuildSession {
   readonly options: BuildOptions;
   config!: ResolvedConfig;
@@ -62,16 +71,21 @@ export class BuildSession {
   mode: BuildMode = { serve: false, production: false };
   /** Whether a module reported an error since the build started: no manifest then. */
   failed = false;
-  /** Modules whose compiled output embeds fragments of the keyed module. */
+  /**
+   * What each module was last compiled to, as handed out: after a change, the modules
+   * whose output is now different are the ones the build tool must transform again.
+   */
+  private handed = new Map<string, Handed>();
+  /** The modules handed out, by each file their output depends on (see `Compiler.dependenciesOf`). */
   private dependents = new Map<string, Set<string>>();
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
   /** Modification times of the files the compiler has read, to find changes between builds. */
   private seen = new Map<string, number>();
   /**
-   * Results `cacheKey` compiled, by module, for the `transform` of the same text that
-   * follows when the cache misses: a module is compiled once per load. Dropped on any
-   * change, since another module's change can change this one's output.
+   * Results compiled ahead of the `transform` of the same text that follows (by `cacheKey`
+   * when the cache misses, by `affected` for a module whose output changed): a module is
+   * compiled once per change. Dropped on any change.
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
 
@@ -89,30 +103,42 @@ export class BuildSession {
     this.config = typeof config === 'object' ? resolveConfig(config, real) : await loadConfig(real, config);
     this.compiler?.close();
     this.compiler = await Compiler.create(this.config);
+    this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
     this.seen.clear();
     this.prepared.clear();
-    for (const file of this.config.schema) this.remember(file);
+    for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
   }
 
-  /** A new build of a running session (watch mode): catches up with what changed on disk. */
-  rebuild(): void {
+  /**
+   * A new build of a running session (watch mode): catches up with what changed on disk,
+   * files created in or deleted from the project included. Returns the modules whose
+   * output changes with it (see `affected`).
+   */
+  rebuild(): string[] {
     this.failed = false;
-    if (!this.compiler) return;
-    const changed: string[] = [];
-    const deleted: string[] = [];
+    if (!this.compiler) return [];
+    const changes: { file: string; event: 'update' | 'delete' }[] = [];
     for (const [file, time] of this.seen) {
       const now = mtime(file);
       if (now === time) continue;
-      if (now === undefined) deleted.push(file);
-      else changed.push(file);
+      changes.push({ file, event: now === undefined ? 'delete' : 'update' });
     }
-    this.changed([...changed.map((file) => ({ file, event: 'update' as const })), ...deleted.map((file) => ({ file, event: 'delete' as const }))]);
+    return this.changed(changes);
   }
 
   get schemaFiles(): readonly string[] {
     return this.config.schema;
+  }
+
+  /**
+   * Directories where a new module of the project can appear (the tsconfig's `include`),
+   * for watchers that otherwise only see the files a build read: a new module can feed a
+   * definition or a context that a bundled module holds the query of.
+   */
+  watchDirectories(): string[] {
+    return this.compiler?.watchDirectories() ?? [];
   }
 
   /** Whether a module is one the compiler may rewrite. */
@@ -120,51 +146,37 @@ export class BuildSession {
     return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output;
   }
 
-  /** Compiles a module; undefined when it is not one of the project's. */
+  /**
+   * Compiles a module; undefined when it is not one of the project's. `dependencies` are
+   * the files its output depends on (see `Compiler.dependenciesOf`): the build tool's
+   * watch files.
+   */
   transform(id: string, code: string): SessionResult | undefined {
     if (!this.compiler || !this.accepts(id)) return undefined;
-    const prepared = this.prepared.get(id);
-    if (prepared) {
-      this.prepared.delete(id);
-      if (prepared.code === code) return prepared.result;
-    }
-    const result = this.compiler.transform(id, code, {
-      verify: this.options.verify ?? this.mode.serve,
-      stripDocuments: stripsDocuments(this.config, this.mode),
-    });
+    const result = this.compile(id, code);
     if (!result) return undefined;
-    this.remember(id);
-    // What the compiler made of a module also depends on the schema (the fields it has,
-    // its key fields, the types a response can contain), though it is no module.
-    const dependencies = result.code !== undefined || result.diagnostics.length
-      ? [...new Set([...result.dependencies, ...this.config.schema])]
-      : result.dependencies;
-    for (const dependency of dependencies) {
-      this.remember(dependency);
-      let modules = this.dependents.get(dependency);
-      if (!modules) this.dependents.set(dependency, (modules = new Set()));
-      modules.add(id);
-    }
-    this.operations.set(id, result.operations);
-    const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-    if (errors.length) this.failed = true;
-    return { ...result, dependencies, errors, warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error') };
+    this.hand(id, code, result);
+    if (result.errors.length) this.failed = true;
+    return result;
   }
 
   /**
    * What a persistent transform cache (Vitest's `fsModuleCache`) must mix into a module's
-   * key besides its own text: a module's output also depends on other modules (a
-   * definition's document holds what its readers read, a component's the fragments of
-   * the components it renders), so the key is a digest of the output itself. Undefined
-   * for a module nogql leaves as it is, false (do not cache) for one with errors or
-   * before the session started. The result is kept for the `transform` that follows.
+   * key besides its own text: a module's output also depends on other files (a
+   * definition's document holds what its readers read, a component's the fragments of the
+   * components it renders, any module the types it imports), so the key is a digest of the
+   * output itself. Undefined for a module nogql leaves as it is, false (do not cache) for
+   * one with errors or before the session started. The result is kept for the `transform`
+   * that follows.
    */
   cacheKey(id: string, code: string): string | false | undefined {
     if (!this.compiler) return false;
     if (!this.accepts(id)) return undefined;
-    const result = this.transform(id, code);
+    const result = this.compile(id, code);
     this.prepared.set(id, { code, result });
     if (!result) return undefined;
+    // On a hit the tool runs the cached output, which is this one, without a transform.
+    this.hand(id, code, result);
     if (result.errors.length) return false;
     if (result.code === undefined) return undefined;
     const verify = this.options.verify ?? this.mode.serve;
@@ -175,11 +187,20 @@ export class BuildSession {
 
   /**
    * Brings the compiler up to date with files that changed (watch mode, hot updates);
-   * returns the modules whose compiled output changes with them (see `affected`).
+   * returns the modules whose compiled output changes with them (see `affected`). The
+   * project's files are what the tsconfig names now: a file created, renamed or deleted
+   * is a change also when no watcher reported it (one that only watches the files a
+   * build read).
    */
-  changed(changes: readonly { file: string; event: 'create' | 'update' | 'delete' }[]): string[] {
+  changed(reported: readonly { file: string; event: 'create' | 'update' | 'delete' }[]): string[] {
     const compiler = this.compiler;
-    if (!compiler || !changes.length) return [];
+    if (!compiler) return [];
+    const changes = [...reported];
+    const known = new Set(reported.map((change) => change.file));
+    const membership = compiler.membership();
+    for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
+    for (const file of membership.deleted) if (!known.has(file)) changes.push({ file, event: 'delete' });
+    if (!changes.length) return [];
     this.prepared.clear();
     const created: string[] = [];
     const updated: string[] = [];
@@ -187,7 +208,7 @@ export class BuildSession {
     let schema = false;
     for (const { file, event } of changes) {
       if (event === 'delete') {
-        this.operations.delete(file);
+        this.forget(file);
         this.seen.delete(file);
       } else {
         this.remember(file);
@@ -195,7 +216,7 @@ export class BuildSession {
       if (this.config.schema.includes(file)) schema = true;
       // The checker only looks at files it was told about: a new file is otherwise
       // served uncompiled until the next restart.
-      else if (SOURCE.test(file)) (event === 'create' ? created : event === 'delete' ? deleted : updated).push(file);
+      else if (SOURCE.test(file) || file === this.config.tsconfig) (event === 'create' ? created : event === 'delete' ? deleted : updated).push(file);
     }
     if (schema) compiler.reloadSchema();
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
@@ -203,20 +224,34 @@ export class BuildSession {
   }
 
   /**
-   * The modules whose compiled output changes with these files: those that spread their
-   * fragments, and those whose reads land in a query of theirs.
+   * The modules handed out whose compiled output changes with these files (their own
+   * text aside, which the build tool sees change): within those that list one of them
+   * as a dependency, and those whose operations a module importing one of them can start
+   * feeding (see `Compiler.affectedBy`), the ones that compile to something else now.
+   * A module that changes is compiled once: the result waits for its `transform`.
    */
   affected(files: readonly string[]): string[] {
     const compiler = this.compiler;
     if (!compiler) return [];
-    const affected = new Set<string>();
-    for (const file of files) {
-      for (const dependent of this.dependents.get(file) ?? []) affected.add(dependent);
-      // Reads of data a called hook returns land in that hook's query, even when this
-      // module just started calling it and is not one of its dependencies yet.
-      if (SOURCE.test(file) && !file.includes('/node_modules/')) for (const dependent of compiler.dependentsOf(file)) affected.add(dependent);
+    const changed = new Set(files);
+    const candidates = new Set<string>();
+    for (const file of files) for (const id of this.dependents.get(file) ?? []) candidates.add(id);
+    for (const id of compiler.affectedBy(files)) candidates.add(id);
+    const affected: string[] = [];
+    for (const id of candidates) {
+      if (changed.has(id)) continue;
+      const last = this.handed.get(id);
+      // Never handed out: nothing to compare with, the tool compiles it when it needs it.
+      // Changed on disk without word of it yet: the tool reads it again.
+      if (!last || readText(id) !== last.code) {
+        affected.push(id);
+        continue;
+      }
+      const result = this.compile(id, last.code);
+      this.prepared.set(id, { code: last.code, result });
+      if (digestOf(result) !== last.output) affected.push(id);
     }
-    return [...affected];
+    return affected.sort();
   }
 
   /**
@@ -282,9 +317,69 @@ export class BuildSession {
     this.compiler = undefined;
   }
 
+  /** Compiles a module without handing it out. */
+  private compile(id: string, code: string): SessionResult | undefined {
+    const prepared = this.prepared.get(id);
+    if (prepared) {
+      this.prepared.delete(id);
+      if (prepared.code === code) return prepared.result;
+    }
+    const result = this.compiler!.transform(id, code, {
+      verify: this.options.verify ?? this.mode.serve,
+      stripDocuments: stripsDocuments(this.config, this.mode),
+    });
+    if (!result) return undefined;
+    this.remember(id);
+    // A file first seen now: one whose time is known is brought up to date by `changed`.
+    for (const dependency of result.dependencies) if (!this.seen.has(dependency)) this.remember(dependency);
+    return {
+      ...result,
+      errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
+      warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error'),
+    };
+  }
+
+  /** Records what the build tool got for a module: what a later change is compared with. */
+  private hand(id: string, code: string, result: SessionResult): void {
+    this.forget(id);
+    this.handed.set(id, { code, output: digestOf(result), dependencies: result.dependencies });
+    for (const dependency of result.dependencies) {
+      let modules = this.dependents.get(dependency);
+      if (!modules) this.dependents.set(dependency, (modules = new Set()));
+      modules.add(id);
+    }
+    this.operations.set(id, result.operations);
+  }
+
+  private forget(id: string): void {
+    const last = this.handed.get(id);
+    if (!last) return;
+    for (const dependency of last.dependencies) this.dependents.get(dependency)?.delete(id);
+    this.handed.delete(id);
+    this.operations.delete(id);
+  }
+
   private remember(file: string): void {
     const time = mtime(file);
     if (time !== undefined) this.seen.set(file, time);
+  }
+}
+
+/** What a module compiled to, diagnostics included (a warning is shown where the module is transformed). */
+function digestOf(result: SessionResult | undefined): string {
+  if (!result) return '';
+  const hash = createHash('sha256').update(result.code ?? '\0');
+  for (const diagnostic of result.diagnostics) {
+    hash.update(`\0${diagnostic.severity}:${diagnostic.code}:${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`);
+  }
+  return hash.digest('hex');
+}
+
+function readText(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
   }
 }
 
