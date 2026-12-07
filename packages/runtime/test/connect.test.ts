@@ -106,7 +106,7 @@ describe('connect(client)', () => {
     await connect(warm).fetch(todos, 3);
     await connect(warm).preload(todos, 3);
     expect(preloaded(warm, key(3))).toBe('ready');
-    // A result with an error is not a preload, partial data or none.
+    // A result with an error is not a preload, partial data or none: the render asks again.
     server.partialFailure = true;
     await api.preload(todos, 4);
     expect(preloaded(client, key(4))).toBe('failed');
@@ -176,6 +176,23 @@ describe('connect(client)', () => {
     expect(await settled(read)).toEqual({ value: { done: true, value: undefined } });
     expect(await iterator.next()).toEqual({ done: true, value: undefined });
     expect(unsubscribed()).toBeLessThanOrEqual(1);
+  });
+
+  it('ends a completed subscription after its own events: urql\'s completion is not another one', async () => {
+    const single = stream();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    single.sink().next({ data: { tick: 7 } });
+    single.sink().complete();
+    expect(await settled(single.iterator.next())).toEqual({ value: { done: false, value: 7 } });
+    expect(await settled(single.iterator.next())).toEqual({ value: { done: true, value: undefined } });
+
+    const burst = stream();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    for (let tick = 0; tick < 1000; tick++) burst.sink().next({ data: { tick } });
+    burst.sink().complete();
+    const ticks: number[] = [];
+    for await (const tick of { [Symbol.asyncIterator]: () => burst.iterator }) ticks.push(tick);
+    expect(ticks).toEqual(Array.from({ length: 1000 }, (_, tick) => tick));
   });
 
   it('rejects one read with the error that ends a subscription, then is done', async () => {

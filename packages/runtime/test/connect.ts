@@ -174,6 +174,84 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     expect(server.requests.slice(before).map((request) => request.variables.limit)).toContain(a);
   });
 
+  it('uses a preload on the client it was made on: another Provider client requests', async () => {
+    const a = createServer();
+    const b = createServer();
+    const first = a.client();
+    const second = b.client();
+    const arg = ++limit;
+    b.revise('!');
+    await connect(second).fetch(todos, arg);
+    await connect(first).preload(todos, arg);
+    view.render(app(first, h(List, { limit: arg, policy: 'network-only' })));
+    await settles('t1 t2 t3 t4 t5 t6 t7');
+    b.revise('?');
+    // The same call site, now under the other client: its preload override does not carry over.
+    view.render(app(second, h(List, { limit: arg, policy: 'network-only' })));
+    await settles('t1? t2? t3? t4? t5? t6? t7?');
+    expect(b.requests.length).toBeGreaterThan(1);
+  });
+
+  it('uses a preload once whatever the policy: after a cache-first render, network-only requests again', async () => {
+    const server = createServer();
+    const client = server.client();
+    const arg = ++limit;
+    await connect(client).preload(todos, arg);
+    view.render(app(client, h(List, { key: 'a', limit: arg, policy: 'cache-first' })));
+    await settles('t1 t2 t3 t4 t5 t6 t7');
+    view.unmount();
+    server.revise('!');
+    view.render(app(client, h(List, { key: 'b', limit: arg, policy: 'network-only' })));
+    // Shows what the server has now: the first render used the preload.
+    await settles('t1! t2! t3! t4! t5! t6! t7!');
+  });
+
+  it('asks again after a preload that failed without data, when the cache holds an older partial result', async () => {
+    const server = createServer();
+    const client = server.client();
+    const api = connect(client);
+    const arg = ++limit;
+    server.partialFailure = true;
+    await api.preload(todos, arg);
+    server.partialFailure = false;
+    server.fail = 1;
+    await api.preload(todos, arg);
+    view.render(app(client, h(List, { limit: arg, policy: 'cache-first' })));
+    await settles('t1 t2 t3 t4 t5 t6 t7');
+    expect(server.requests.length).toBeGreaterThan(2);
+  });
+
+  it('preloads a definition whose default throws without throwing: the render throws it to the boundary', async () => {
+    const server = createServer();
+    const client = server.client();
+    const api = connect(client);
+    const throwing: CompiledDefinition = {
+      ...todos,
+      variables: () => {
+        throw new Error('no limit preference');
+      },
+    };
+    let preload: Promise<void> | undefined;
+    expect(() => (preload = api.preload(throwing, undefined))).not.toThrow();
+    await expect(preload).resolves.toBeUndefined();
+    let fetched: Promise<unknown> | undefined;
+    expect(() => (fetched = api.fetch(throwing, undefined))).not.toThrow();
+    await expect(fetched).rejects.toThrow('no limit preference');
+    function Throwing() {
+      const list = (bindings.startQuery as (definition: CompiledDefinition, arg: unknown) => Todo[])(throwing, undefined);
+      return h('p', null, list.length);
+    }
+    const error = console.error;
+    console.error = () => {};
+    try {
+      view.render(app(client, h(Throwing, null)));
+      await until(() => expect(view.text()).toBe('error: no limit preference'));
+    } finally {
+      console.error = error;
+    }
+    expect(server.requests.length).toBe(0);
+  });
+
   it('throws when a preload is called while rendering, in development', async () => {
     const server = createServer();
     const client = server.client();

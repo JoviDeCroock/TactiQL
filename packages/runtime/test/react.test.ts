@@ -18,6 +18,7 @@ interface Stream {
   kind: string;
   variables: Record<string, unknown> | undefined;
   next(result: ExecutionResult): void;
+  complete(): void;
   closed: boolean;
 }
 
@@ -35,6 +36,7 @@ function createTestClient(respond: (variables: Record<string, unknown>) => Execu
               kind: operation.kind,
               variables: request.variables as Record<string, unknown> | undefined,
               next: (result) => sink.next(result),
+              complete: () => sink.complete(),
               closed: false,
             };
             streams.push(stream);
@@ -134,6 +136,19 @@ describe('startSubscription (React)', () => {
     expect(seen.at(-1)).toBeUndefined();
     await act(async () => open()[0]!.next(event('3')));
     expect(seen.at(-1)).toEqual(['3']);
+  });
+
+  it('folds each event once when the stream completes', async () => {
+    const { client, open } = createTestClient();
+    const seen: unknown[] = [];
+    await mount(client, () => {
+      const executor = startSubscription() as (...args: unknown[]) => unknown;
+      seen.push(executor(subscription, 'todoAdded', { listId: 'a' }, (ids: string[] = [], todo: { id: string }) => [...ids, todo.id]));
+    }, {});
+    const stream = open()[0]!;
+    await act(async () => stream.next(event('7')));
+    await act(async () => stream.complete());
+    expect(seen.at(-1)).toEqual(['7']);
   });
 
   /** Subscribes with `listId`, latest event or folded ids; `seen` holds every rendered value. */

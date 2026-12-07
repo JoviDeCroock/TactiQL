@@ -25,8 +25,10 @@ export interface View {
   Suspense: unknown;
   StrictMode?: unknown;
   transition?(update: () => void): void;
-  /** An error boundary that renders `error: <message>`. */
+  /** An error boundary that renders `error: <message>` in a button that resets it. */
   Boundary: unknown;
+  /** Clicks the button of the error boundary that shows an error, as a user does. */
+  reset(): void;
   /** Renders a tree into a fresh container, replacing what was rendered before. */
   render(tree: unknown): void;
   text(): string;
@@ -61,6 +63,8 @@ export function createServer(count = 7) {
     fail: 0,
     /** Queries with these variables fail. */
     failIf: (_variables: Record<string, unknown>) => false,
+    /** Failing queries fail with a network error, not a GraphQL error. */
+    network: false,
     /** The resolver of `text` throws for the first and third todo: a result with data and errors. */
     partialFailure: false,
     /** The resolver of `text` throws in mutations: a mutation that rejects with partial data. */
@@ -106,6 +110,7 @@ export function createServer(count = 7) {
     if (!mutation && (server.fail > 0 || server.failIf(variables))) {
       if (server.fail > 0) server.fail--;
       server.failedResponses++;
+      if (server.network) throw new TypeError('The server is down');
       return Response.json({ errors: [{ message: 'The server is down' }] });
     }
     const result = await execute({
@@ -854,6 +859,23 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(view.text()).toBe('t1,t2 +');
   });
 
+  it('a refetch that overlaps loadMore asking again for a shown page that failed rejects when that page fails again', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.partialFailure = true;
+    await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'QueryError' });
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    server.delay = () => 30;
+    const more = seen.feed!.loadMore().then(() => 'settled');
+    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    const outcome = (promise: Promise<string>) => Promise.race([promise, sleep(400).then(() => 'pending')]);
+    expect(await Promise.all([outcome(more), outcome(refreshed)])).toEqual(['settled', 'rejected']);
+    expect(view.text()).toMatch(/^t1,t2,t3,t4 \+/);
+  });
+
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();
     start(server, h(Feed, null));
@@ -1083,6 +1105,61 @@ export function scenarios(view: View, bindings: Bindings): void {
       });
     }
   }
+
+  // A hand-written error boundary reset by the user asks again at once, however soon: a
+  // failure is held only for the renders of its moment, not for a while.
+  for (const [cacheName, makeClient] of clients) {
+    for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
+      for (const network of [false, true]) {
+        const failure = network ? 'network error' : 'GraphQL error';
+        it(`${cacheName}, ${name}: a hand-written boundary reset after a ${failure} asks again, and nothing is asked while the error shows`, async () => {
+          const server = createServer();
+          server.network = network;
+          const client = makeClient(server);
+          // Whatever releases the failure, it is not the time.
+          holdFailures(60_000);
+          server.fail = Infinity;
+          view.render(app(client, h(Component, { limit: 2 })));
+          await until(() => expect(view.text()).toContain('The server is down'));
+          let asked = server.requests.length;
+          await sleep(50);
+          expect(server.requests.length).toBe(asked);
+          // Still offline: the reset asks, and shows the new failure.
+          view.reset();
+          await until(() => expect(server.requests.length).toBeGreaterThan(asked));
+          await until(() => expect(view.text()).toContain('The server is down'));
+          asked = server.requests.length;
+          await sleep(50);
+          expect(server.requests.length).toBe(asked);
+          server.fail = 0;
+          view.reset();
+          const expected = name === 'query' ? 't1,t2' : 't1,t2 +';
+          await until(() => expect(view.text()).toBe(expected));
+          await sleep(30);
+          expect(view.text()).toBe(expected);
+        });
+      }
+    }
+  }
+
+  it('a failed first load under a boundary with a sibling whose Suspense resolves later is asked again only after the reset', async () => {
+    const server = createServer();
+    const client = server.client();
+    holdFailures(60_000);
+    server.failIf = (variables) => variables.limit === 1;
+    server.delay = (_, variables) => (variables.limit === 2 ? 40 : 5);
+    const sibling = (limit: number) => h(Suspense, { key: limit, fallback: h('span', null, `loading ${limit}`) }, h(Todos, { limit }));
+    view.render(h(bindings.Provider, { value: client }, h(Boundary, null, h('section', null, sibling(1), sibling(2)))));
+    await until(() => expect(view.text()).toContain('The server is down'));
+    await sleep(80);
+    expect(view.text()).toContain('The server is down');
+    const limits = () => server.requests.map(({ variables }) => variables.limit).filter((limit) => limit === 1);
+    expect(limits()).toHaveLength(1);
+    server.failIf = () => false;
+    view.reset();
+    await until(() => expect(view.text()).toBe('t1t1,t2'));
+    expect(limits()).toHaveLength(2);
+  });
 
   it('a loadMore queued behind a replacement page that fails settles, and the next loadMore asks again', async () => {
     const server = createServer();

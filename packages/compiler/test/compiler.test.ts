@@ -3168,6 +3168,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(variables).toEqual({ limit: calls + 1 });
       expect(module.counted.read({ todos_10fafee0: [] }, param).limit).toBe(calls + 1);
       expect(module.launch(undefined)[2]).toBe(calls + 1);
+
+      // An object it captures: the properties the callback reads, copied at the call.
+      expect(code).toContain('() => [{ limit: settings.limit }, { settings: settings == null ? settings : { limit: settings.limit, nested: (settings.nested == null ? settings.nested : { size: settings.nested.size }) } }]');
+      sent.length = 0;
+      const [one, two] = module.launchObject(undefined, { limit: 1, nested: { size: 3 } }) as [() => unknown, () => unknown];
+      expect([one(), two()]).toEqual([{ count: 1, limit: 1, size: 3 }, { count: 2, limit: 2, size: 4 }]);
+      expect(sent).toEqual([{ limit: 1 }, { limit: 2 }]);
     });
 
     it('returns scalars through locals and destructured roots, and takes locals computed from the argument as the argument', async () => {
@@ -3323,6 +3330,81 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('reports an operation started by a function the callback of api.query() calls, and a method taken off by a string key', async () => {
+      const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      const path = file('definitions/bypasses.ts');
+      const source = [
+        "import { connect, type Client } from '../graphql';",
+        "import { todo } from './queries';",
+        '',
+        '/** A function of the module that runs an operation, called from the function of api.query(). */',
+        'export async function viaHelper(client: Client) {',
+        '  const api = connect(client);',
+        "  const load = () => api.fetch(todo, 'a');",
+        '  function deeper() {',
+        '    return load();',
+        '  }',
+        '  return api.query((query) => ({ name: query.viewer?.name, nested: load(), twice: deeper() }));',
+        '}',
+        '',
+        '/** A helper that only defines a function running one, and one that runs nothing: both fine. */',
+        'export async function harmless(client: Client) {',
+        '  const api = connect(client);',
+        "  const later = () => () => api.preload(todo, 'a');",
+        "  const label = (name: string | undefined) => name ?? 'none';",
+        '  return api.query((query) => ({ name: label(query.viewer?.name), later: typeof later() }));',
+        '}',
+        '',
+        '/** A method taken off the object by a string key; called with one directly, it compiles. */',
+        'export async function bracket(client: Client) {',
+        '  const api = connect(client);',
+        "  const fetch = api['fetch'];",
+        "  const direct = await api['fetch'](todo, 'b');",
+        "  return [(await fetch(todo, 'a'))?.text, direct?.text];",
+        '}',
+        '',
+      ].join('\n');
+      try {
+        own.update({ created: [path], overlay: { [path]: source } });
+        const { diagnostics } = own.transform(path)!;
+        expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+          '25:17 NOGQL1120',
+          '11:68 NOGQL1093',
+          '11:83 NOGQL1093',
+        ]);
+        expect(diagnostics[1]!.message).toContain('load() cannot run inside the function of api.query(): it runs api.fetch(), which starts another operation');
+      } finally {
+        own.close();
+      }
+    });
+
+    it('reports two definitions as one query only when combining them keeps what each fetches', async () => {
+      const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      const head = "import { defineQuery, startQuery, type Todo } from '../graphql';\n";
+      const sources: Record<string, string> = {
+        // The same text, two module constants of other values.
+        'twins/a.ts': head + 'const size = Math.max(1);\nexport const a = defineQuery((query) => query.todos({ limit: size }).length);\n',
+        'twins/b.ts': head + 'const size = Math.max(2);\nexport const b = defineQuery((query) => query.todos({ limit: size }).length);\n',
+        // Readers that spread one fragment with other arguments: one operation cannot hold both.
+        'twins/readers.ts': head + 'function count(todo: Todo, first: number) {\n  return todo.comments({ first }).length;\n}\n' +
+          'export const c = defineQuery((query) => query.todos());\nexport const d = defineQuery((query) => query.todos());\n' +
+          'export const readC = () => count(startQuery(c)[0]!, 1);\nexport const readD = () => count(startQuery(d)[0]!, 3);\n',
+        // One constant, read alike, and readers that agree: the same query.
+        'twins/same.ts': head + 'const size = 2;\nexport const e = defineQuery((query) => query.todos({ limit: size }).length);\n' +
+          'export const f = defineQuery((query) => query.todos({ limit: size }).length);\n',
+      };
+      const paths = Object.keys(sources).map((name) => file(name));
+      try {
+        own.update({ created: paths, overlay: Object.fromEntries(Object.entries(sources).map(([name, text]) => [file(name), text])) });
+        const reported = own.check().diagnostics
+          .filter((diagnostic) => diagnostic.code === 'NOGQL1094' && diagnostic.file.includes('/twins/'))
+          .map((diagnostic) => `${diagnostic.file.split('/twins/')[1]}:${diagnostic.line} ${diagnostic.message.slice(0, diagnostic.message.indexOf(' asks'))}`);
+        expect(reported).toEqual(['same.ts:4 The definition "f"']);
+      } finally {
+        own.close();
+      }
+    });
+
     it('warns when data whose fields nothing reads is serialized', () => {
       const { diagnostics } = compiler.transform(file('definitions/serialize.ts'))!;
       // Logging data that is read anyway (read.map) stays quiet.
@@ -3455,6 +3537,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'errors_lateVariableQuery',
       'evaluated_countedQuery',
       'evaluated_startQuery',
+      'evaluated_startQuery2',
       'executorErrors_addAndCount_addTodoMutation',
       'fragmentHook_useFragmentTodoQuery',
       'kinds_AddButton_addTodoMutation',
@@ -3554,7 +3637,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([167, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([168, 10, 6]);
   });
 });
 

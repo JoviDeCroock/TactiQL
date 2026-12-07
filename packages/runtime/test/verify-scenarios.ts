@@ -5,14 +5,14 @@
  * the variables the operation was started with. The same scenarios run in React and
  * Preact (`react-pages.test.ts`, `preact-pages.test.ts`).
  */
-import type { Client } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, mapExchange } from '@urql/core';
 import { afterEach, expect, it } from 'vitest';
 import { setRuntimeGuard } from '../src/guard.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { createServer, until, type Bindings, type View } from './scenarios.ts';
 
-type Verify = (receiver: unknown, key: string, roots: readonly string[], paths: readonly string[], args: unknown) => string;
+type Verify = (receiver: unknown, key: string, roots: readonly (string | readonly string[])[], paths: readonly string[], args: unknown) => string;
 
 interface Todo {
   id: string;
@@ -168,5 +168,113 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     await until(() => expect(view.text()).toBe('t1,t2'));
     await seen!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+  });
+
+  it('checks a fragment read on an object a cache hands out at two places by the arguments of either place', async () => {
+    // `Row(data.left[0], 1)` and `Row(data.right[0], 2)`: the fragment's `size` is bound to $a at `left` and to $b at `right`.
+    const shared: OperationArtifact = {
+      kind: 'query',
+      name: 'SharedQuery',
+      id: 'shared',
+      document: 'query SharedQuery($a: Int, $b: Int) { left: todos(limit: $a) { __typename id text } right: todos(limit: $b) { __typename id text } }',
+      verify: { spreads: { Row_todo: [{ path: ['left'], args: { size: { variable: 'a' } } }, { path: ['right'], args: { size: { variable: 'b' } } }] } },
+    };
+    const row = { __typename: 'Todo', id: 'one', text: 'shared' };
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      // A normalized cache gives the same entity the same object wherever it is in the response.
+      exchanges: [mapExchange({ onResult: (result) => (result.data ? { ...result, data: { left: [row], right: [row] } } : result) }), fetchExchange],
+      fetch: async () => Response.json({ data: { left: [row], right: [row] } }),
+      preferGetMethod: false,
+    });
+    function Shared(props: { a: number; b: number; read: [number, number] }) {
+      const data = startQuery(shared, { a: props.a, b: props.b }) as { left: Todo[]; right: Todo[] };
+      const Row = (todo: Todo, size: number) => todo[verify(todo, 'text', [['Row_todo', '']], ['size', 'size'], { size }) as 'text'];
+      return h('p', null, `${Row(data.left[0]!, props.read[0])} and ${Row(data.right[0]!, props.read[1])}`);
+    }
+    view.render(app(client, h(Shared, { a: 1, b: 2, read: [1, 2] })));
+    await until(() => expect(view.text()).toBe('shared and shared'));
+    // Arguments that are those of neither place still throw.
+    view.render(app(client, h(Shared, { a: 1, b: 2, read: [3, 2] })));
+    await until(() => expect(view.text()).toMatch(/^error: nogql: "text" is read from the data of SharedQuery at left\.0 with size = 3/));
+  });
+
+  it('compares a file sent in a multipart request with the file at the read', async () => {
+    const uploads: OperationArtifact = {
+      kind: 'query',
+      name: 'UploadQuery',
+      id: 'upload',
+      document: 'query UploadQuery($file: Upload!) { todos_1: todos(file: $file) { __typename id text } }',
+    };
+    const first = new File(['first'], 'first.txt', { type: 'text/plain', lastModified: 1 });
+    const sent: string[] = [];
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, fetchExchange],
+      fetch: async (_url, init) => {
+        sent.push(await ((init?.body as FormData).get('0') as File).text());
+        return Response.json({ data: { todos_1: [{ __typename: 'Todo', id: 'one', text: 'data' }] } });
+      },
+      preferGetMethod: false,
+    });
+    function Upload(props: { file: File; read: File }) {
+      const data = startQuery(uploads, { file: props.file });
+      const todos = data[verify(data, 'todos_1', ['UploadQuery'], ['file', 'file'], { file: props.read })] as Todo[];
+      return h('p', null, todos.map((todo) => todo.text).join(','));
+    }
+    // The same file, or a copy of it, passes.
+    view.render(app(client, h(Upload, { file: first, read: new File(['first'], 'first.txt', { type: 'text/plain', lastModified: 1 }) })));
+    await until(() => expect(view.text()).toBe('data'));
+    expect(sent[0]).toBe('first');
+    view.unmount();
+    view.render(app(client, h(Upload, { file: first, read: new File(['second'], 'second.txt', { type: 'text/plain', lastModified: 2 }) })));
+    await until(() => expect(view.text()).toMatch(/^error: nogql: "todos_1" is read from the data of UploadQuery with file = "\[file second\.txt \(6 bytes, text\/plain/));
+  });
+
+  it('compares a page with the variables it was sent with when an object argument changes in place while it loads', async () => {
+    /** `startPages((query, offset = 0) => query.todos({ limit: 1, offset, filter: props.filter }), ...)`, compiled. */
+    const filtered: OperationArtifact = {
+      kind: 'query',
+      name: 'FilteredQuery',
+      id: 'filtered',
+      document: 'query FilteredQuery($offset: Int, $filter: TodoFilter) { todos_1: todos(limit: 1, offset: $offset, filter: $filter) { __typename id text } }',
+      typenames: ['Todo'],
+    };
+    let release: (() => void) | undefined;
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [fetchExchange],
+      preferGetMethod: false,
+      fetch: async (_url, init) => {
+        const { variables } = JSON.parse(String(init?.body)) as { variables: { offset: number; filter: { done: boolean } } };
+        if (variables.offset === 1) await new Promise<void>((resolve) => (release = resolve));
+        const text = `${variables.filter.done ? 'done' : 'open'}${variables.offset + 1}`;
+        return Response.json({ data: { todos_1: [{ __typename: 'Todo', id: String(variables.offset + 1), text }] } });
+      },
+    });
+    const props = { filter: { done: false } };
+    let seen: Pages<Todo[]> | undefined;
+    function Feed() {
+      const feed = startPages<Todo[]>(
+        filtered,
+        (offset = 0) => [{ offset, filter: props.filter }, offset],
+        (query, offset) =>
+          (query as Record<string, Todo[]>)[verify(query, 'todos_1', ['FilteredQuery'], ['offset', 'offset', 'filter', 'filter'], { offset, filter: props.filter })],
+        (page, offset) => ((page as Todo[]).length === 1 && offset === 0 ? 1 : undefined),
+      );
+      seen = feed;
+      return h('p', null, feed.pages.flat().map((todo) => todo.text).join(','));
+    }
+    view.render(app(client, h(Feed, null)));
+    await until(() => expect(view.text()).toBe('open1'));
+    const more = seen!.loadMore();
+    await until(() => expect(release).toBeDefined());
+    // The second page was sent with done = false; the page callback now reads done = true.
+    props.filter.done = true;
+    release!();
+    expect(await Promise.race([more.then(() => 'settled'), new Promise((resolve) => setTimeout(resolve, 500, 'pending'))])).toBe('settled');
+    await until(() =>
+      expect(view.text()).toMatch(/^error: nogql: "todos_1" is read from the data of FilteredQuery with filter = \{"done":true\}, but FilteredQuery was started with \$filter = \{"done":false\}/),
+    );
   });
 }

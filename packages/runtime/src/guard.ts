@@ -69,6 +69,15 @@ interface Origin {
 
 const proxies = new WeakMap<object, object>();
 const origins = new WeakMap<object, Origin>();
+/**
+ * The other places an object was reached through, after the first (`origins`): a cache
+ * may hand out one object at two places of a response (a normalized cache does, for the
+ * same entity), and one proxy stands for it, so `===` holds as it does in production.
+ */
+const elsewhere = new WeakMap<object, Origin[]>();
+
+/** Whether two origins are the same place of the same operation run. */
+const samePlace = (a: Origin, b: Origin) => a.run === b.run && a.path.length === b.path.length && a.path.every((step, index) => step === b.path[index]);
 /** Each guard proxy, with the response data it wraps. */
 const guarded = new WeakMap<object, object>();
 
@@ -117,7 +126,15 @@ function message(key: string, origin: Origin): string {
 function wrap(value: unknown, origin: Origin): unknown {
   if (typeof value !== 'object' || value === null || guarded.has(value)) return value;
   const known = proxies.get(value);
-  if (known) return known;
+  if (known) {
+    const first = origins.get(value)!;
+    if (!samePlace(first, origin)) {
+      const others = elsewhere.get(value);
+      if (!others) elsewhere.set(value, [origin]);
+      else if (!others.some((other) => samePlace(other, origin))) others.push(origin);
+    }
+    return known;
+  }
   origins.set(value, origin);
   const proxy = new Proxy(value, HANDLER);
   proxies.set(value, proxy);
@@ -154,8 +171,26 @@ export function verifyArguments(receiver: unknown, key: string, roots: readonly 
   if (typeof receiver === 'object' && receiver !== null) mockReads.get(receiver)?.(key, args);
   if (process.env.NODE_ENV === 'production' || !enabled) return key;
   const target = typeof receiver === 'object' && receiver !== null ? guarded.get(receiver) : undefined;
-  if (target) verify({ key, roots, paths, args }, origins.get(target)!);
-  return key;
+  if (!target) return key;
+  const check = { key, roots, paths, args };
+  const others = elsewhere.get(target);
+  if (!others) {
+    verify(check, origins.get(target)!);
+    return key;
+  }
+  // One object at several places: which one this read came through cannot be told, so
+  // the read passes when its arguments are those of any of them, and throws only when
+  // they are those of none (never wrongly).
+  let failure: unknown;
+  for (const origin of [origins.get(target)!, ...others]) {
+    try {
+      verify(check, origin);
+      return key;
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  throw failure;
 }
 
 /**
@@ -207,11 +242,35 @@ function snapshot(variables: Readonly<Record<string, unknown>>): Record<string, 
  * both use `stringifyVariables`), read back as plain data: `toJSON()` called without a
  * key (a `Date` becomes its ISO string), holes and undefined entries of arrays `null`,
  * undefined values, functions and symbols left out of objects, a value that refers to
- * itself `null`. Comparing these compares what goes over the wire, nothing else.
+ * itself `null`. Comparing these compares what goes over the wire, nothing else. A file
+ * or blob in plain objects and arrays (a multipart upload, which urql writes as `null`
+ * and sends as a part of its own) stands for its name, type, size and last change.
  */
 function serialized(value: unknown): unknown {
-  const written = stringifyVariables(value);
+  const written = stringifyVariables(describeFiles(value, new Set()));
   return written === '' ? undefined : JSON.parse(written);
+}
+
+/** The value with each `File` or `Blob` in plain objects and arrays as a description of it; the value itself when it has none. */
+function describeFiles(value: unknown, seen: Set<object>): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  if (typeof Blob !== 'undefined' && value instanceof Blob) {
+    const file = value as Blob & { name?: string; lastModified?: number };
+    const name = typeof file.name === 'string' ? `${file.name} ` : '';
+    const modified = typeof file.lastModified === 'number' ? `, modified ${new Date(file.lastModified).toISOString()}` : '';
+    return `[file ${name}(${file.size} bytes, ${file.type || 'no type'}${modified})]`;
+  }
+  if (!isPlain(value) || seen.has(value)) return value;
+  seen.add(value);
+  let copy: Record<string, unknown> | unknown[] | undefined;
+  for (const [key, entry] of Object.entries(value)) {
+    const described = describeFiles(entry, seen);
+    if (described === entry) continue;
+    copy ??= Array.isArray(value) ? [...value] : { ...value };
+    (copy as Record<string, unknown>)[key] = described;
+  }
+  seen.delete(value);
+  return copy ?? value;
 }
 
 function isPlain(value: unknown): value is object {

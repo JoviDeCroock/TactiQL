@@ -789,8 +789,8 @@ Values that live across renders (`useState`, `useRef`, store hooks) are not trac
 What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
 
 - **Arguments and guards are stable and free of effects.** A field's arguments and the conditions a read depends on (`if`, `?:`, `&&`, `||`, `??`) are evaluated once more where the query starts. They are assumed to have the same value there as at the read, and evaluating them is assumed to change nothing. Property reads are assumed to be plain: no getters that return something different each time, and no proxies. Components and hooks must be pure while they render anyway, so code that changes props, state or module data between `startQuery()` and a read is already broken; objects made during the render are the ones to change.
-- **The compiler rejects the writes it can see land on an argument.** A write between the start of the query and the read is an error (NOGQL1004, at the write) when it lands on the value an argument reads, on a property on the way to it (`p.opts = x` for `p.opts.size`) or inside it (`p.filter.done = true` for `filter: p.filter`), and the compiler can tell it is that object: the binding itself; a `const`, a `let` never assigned again, or a destructured name for it; a member of a literal or of a spread copy that holds it; what a project function returns of its parameter, `Object.assign` or `Object.freeze` of their target, `list.sort()` of the list, `list.at(0)`; an element in `for...of` or in an array method's callback; and a project function, method, getter, setter or constructor that writes its parameter, `this` or a module-level object. A write is an assignment, `++`, `delete`, a destructuring assignment, `Object.assign`, `Object.defineProperty`, `Reflect.set`, or a method such as `push` (a list's `length` and its elements change each other). A write after the read, or in a block that returns or throws before it, does not count; writes before the query starts are done by then. Everything else compiles and is left to the argument check: a `let` assigned another object on some ways only, an object kept in a container or a closure, a generator, a proxy, a bound function, a callback a helper calls, a getter or setter reached through brackets, a constructor that returns what it is given, two parameters that are one object.
-- **The argument check is on in development and in tests.** It is the guarantee for what the compiler cannot see: the compiled read computes each argument again where you wrote it and throws when it differs from what the query was started with. Vitest with `@nogql/vite-plugin` has it (Vitest runs a Vite dev server, where `verify` defaults to on). With another runner, or a test of compiled output, compile with `verify: true`: `nogql({ verify: true })` for the Vite plugin and `@nogql/unplugin`, `nogql transform --verify`, `compiler.transform(file, code, { verify: true })`. Keep `NODE_ENV` other than `production` there and leave the runtime guard on. Variables are compared as JSON, so a different `File` in a multipart upload is not detected.
+- **The compiler rejects the writes it can see land on an argument.** A write between the start of the query and the read is an error (NOGQL1004, at the write) when it lands on the value an argument reads, on a property on the way to it (`p.opts = x` for `p.opts.size`) or inside it (`p.filter.done = true` for `filter: p.filter`), and the compiler can tell it is that object: the binding itself; a `const`, a `let` never assigned again, or a destructured name for it; a member of a literal or of a spread copy that holds it; what a project function returns of its parameter, `Object.assign` or `Object.freeze` of their target, `list.sort()` of the list, `list.at(0)`; an element in `for...of` or in an array method's callback; and a project function, method, getter, setter or constructor that writes its parameter, `this` or a module-level object. A write is an assignment, `++`, `delete`, a destructuring assignment, `Object.assign`, `Object.defineProperty`, `Reflect.set`, or a method such as `push` (a list's `length` and its elements change each other). A write after the read, or in a block that returns or throws before it, does not count, nor one on a branch the read is not on (the other side of an `if` or a `?:`), in a `finally` whose `try` returns, or on an element at an index the compiler cannot name (`rows[i]`, an array method's callback) when the read is of one element; assigning a function (`el.onclick = () => ...`) does not run it. Writes before the query starts are done by then. Everything else compiles and is left to the argument check: a `let` assigned another object on some ways only, an object kept in a container or a closure, a generator, a proxy, a bound function, a callback a helper calls, a getter or setter reached through brackets, a constructor that returns what it is given, two parameters that are one object.
+- **The argument check is on in development and in tests.** It is the guarantee for what the compiler cannot see: the compiled read computes each argument again where you wrote it and throws when it differs from what the query was started with. Vitest with `@nogql/vite-plugin` has it (Vitest runs a Vite dev server, where `verify` defaults to on). With another runner, or a test of compiled output, compile with `verify: true`: `nogql({ verify: true })` for the Vite plugin and `@nogql/unplugin`, `nogql transform --verify`, `compiler.transform(file, code, { verify: true })`. Keep `NODE_ENV` other than `production` there and leave the runtime guard on. Variables are compared as they are sent, as JSON, copied when the request is made (each page of a feed with its own); a `File` or `Blob` of a multipart upload compares by its name, type, size and last change. When a cache hands out one object at two places of a response (a normalized cache does, for the same entity), the check cannot tell which place a read came through: it passes when the arguments are those of either place.
 
   ```ts fragment
   // vitest.config.ts
@@ -800,7 +800,7 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
   export default defineConfig({ plugins: [nogql({ verify: true })], test: { environment: 'jsdom' } });
   ```
 
-- **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. That costs a little over-fetching and is never an error.
+- **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. So does a call the compiler cannot see into (a bound function, one held in a prop or made by another call), unless the condition reads only locals that never left the function, and a library function handed what the condition reads. That costs a little over-fetching and is never an error.
 - **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
 - **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way (NOGQL1137); the argument check catches the rest at the read.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
@@ -1232,9 +1232,15 @@ export function InboxScreen() {
 - `pending` shows while a query below loads for the first time. `fallback` is an element,
   or a function of the error and `retry`: `retry` renders the children again, and the
   queries that failed ask the server again, once per retry. While the error shows, nothing
-  is sent. For a second, every render that asks hands out the same failure (React may yield
-  in the middle of a render and render again); after that, mounting the component again, or
-  resetting an error boundary of another kind, asks again too.
+  is sent. A failed first load is held: the renders that ask for it before the boundary
+  shows it (React renders again after an error, siblings under one boundary, a sibling's
+  Suspense resolving) all get the same failure and send nothing. It is let go, and the next
+  render that asks sends the request again, by a `QueryBoundary` retry; by input from the
+  user anywhere in the page (a click, key or pointer press, a form submit, a back or
+  forward navigation), which is what resets a hand-written error boundary or mounts the
+  component again; with Preact, by any commit after it; and otherwise a second after it
+  first showed (a reset or remount done by code alone, in React, which tells a library
+  nothing when it commits).
 - It handles every error thrown below it, not only query errors: a boundary that let some
   through would surprise. Nest one around a part of the page to keep its failures there.
   It is the same for React and Preact.
@@ -1557,15 +1563,16 @@ query queries_todoQuery($id: ID!) {
   it returns then (`null` here), `api.preload` resolves at once and `api.watch` calls the
   listener with that, not loading.
 - Call the methods on the object: `api.fetch(todo, id)`. A method taken off it
-  (`const { fetch } = api`, `api.watch` passed as a value) is an error (NOGQL1120): the
-  compiler finds a definition's readers by those calls.
+  (`const { fetch } = api`, `const fetch = api['fetch']`, `api.watch` passed as a value) is
+  an error (NOGQL1120): the compiler finds a definition's readers by those calls.
+  `api['fetch'](todo, id)`, called where it is written, is the same call.
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request within 30 seconds uses it, once per preload, even with `network-only` or `cache-and-network` (the call's or the client's); a later render follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)). Throws while rendering, in development |
-| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here) |
+| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)). When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
+| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), and with the error of a default that throws |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
-| `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values (calls in flight at once each get their own) |
+| `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`) are copied at the call, so calls in flight at once each get their own (an object it uses whole is the object itself) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
 | `subscription.field(args)` | an async iterable of the events, read with `for await`; leaving the loop unsubscribes |
 
@@ -1600,7 +1607,10 @@ export async function firstAdded(client: Client): Promise<string> {
 - Costs: every preload, fetch and render of a definition fetches what all its readers
   read. A script that reads every comment of a todo makes each `TodoPage` fetch them too:
   when readers want very different fields, give them separate definitions. Two definitions
-  of the same query are a warning (NOGQL1094); a component's own `startQuery()` that
+  of the same query are a warning (NOGQL1094), only where running one in place of the other
+  sends the same request and fetches what both readers read: arguments computed alike
+  from the same constants (`size` declared in two modules is two values), and readers
+  that pass one fragment the same arguments. A component's own `startQuery()` that
   repeats a definition is not detected, so run the definition there instead.
 
 ## Fragment arguments
@@ -1971,7 +1981,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1090 | A definition is not a module-level const with an inline callback | `export const todo = defineQuery((query, id: string) => query.todo({ id }))` at the top of a module; pass what changes as the argument |
 | NOGQL1091 | A definition takes more than one argument | Pass one object: `(query, { owner, name }: { owner: string; name: string }) => ...` |
 | NOGQL1092 | A definition reads something other than its argument and module constants | Make the value (state, a signal) part of the argument and pass it where the definition runs |
-| NOGQL1093 | An operation is started inside a definition or `api.query()` | Read the data from the query root it is given |
+| NOGQL1093 | An operation is started inside a definition or `api.query()`, there or in a function of the module it calls | Read the data from the query root it is given |
 | NOGQL1094 | Two definitions are the same query (warning) | Import the one that exists and run it; never write the query twice |
 | NOGQL1095 | A definition is run without its name | Pass the definition by its name (declared or imported) to `startQuery`, `api.fetch` and `api.watch` |
 | NOGQL1096 | Schema data is serialized without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |

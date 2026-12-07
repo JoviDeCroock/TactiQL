@@ -23,6 +23,7 @@ import {
 } from './index.ts';
 import {
   addRenderCheck,
+  completes,
   consumePreload,
   guardUncompiled,
   isDefinition,
@@ -149,10 +150,14 @@ interface ActionSite {
 interface Awaited {
   promise: Promise<void>;
   result: OperationResult | undefined;
-  /** When a failure was first handed out: it is let go after a retry, or after `failureHeld` ms. */
-  failedAt?: number;
-  /** `QueryBoundary` retries before it started: a failure from before a retry is not handed out again. */
-  retries: number;
+  /** When its failure was first handed out here, if it failed: it is held from then (see `moment`). */
+  failed?: Moment;
+}
+
+/** When a failure was first handed out: the moment (see `moment`) and the time. */
+interface Moment {
+  moment: number;
+  at: number;
 }
 
 /**
@@ -299,31 +304,65 @@ interface CallSite {
 
 const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
 
-/** How many times a `QueryBoundary` rendered its children again after an error. */
-let retries = 0;
-
 /**
- * How long a failure thrown to an error boundary is handed to the renders that ask for it
- * again, when no `QueryBoundary` retried: React may yield in the middle of a render and
- * render again after, and must see the same failure, or the boundary never shows it. A
- * remount, or a boundary of another kind reset after this, asks again.
+ * A failed first load is held: every render that asks for its request gets the same
+ * failure, and nothing is sent, until something happens after it was first handed out
+ * that only a new render follows. Then the next render that asks sends the request again.
+ *
+ * - Held for the renders of its moment: the view library renders the call site again
+ *   before the error boundary shows the failure (React renders again to recover from the
+ *   error, after yielding in the middle of a render; siblings under one boundary ask for
+ *   the same request; a sibling's Suspense resolving renders them again). Those renders
+ *   must all throw it, or the boundary never shows it and the request is sent again.
+ * - While the error shows, the call site is not rendered at all: nothing is sent.
+ * - Let go by a `QueryBoundary` retry; by input from the user anywhere in the page (a
+ *   click, a key or pointer press, a form submit, a history navigation: what resets a
+ *   hand-written error boundary or mounts the component again); with Preact, by the
+ *   commit that follows the render that threw (Preact renders without yielding, so the
+ *   next render is a new one); and otherwise a second after it was first handed out (a
+ *   reset or a remount done by code alone, in React, which tells a library nothing when it
+ *   commits).
  */
+let moment = 0;
+
+/** Starts a new moment: a failure handed out before it is asked for anew. */
+function nextMoment(): void {
+  moment++;
+}
+
+/** How long a failure is held without a new moment, in milliseconds. */
 let failureHeld = 1000;
 
-/** For tests: how long failures are held, in milliseconds. */
+/** For tests: how long failures are held without a new moment, in milliseconds. */
 export function holdFailures(ms: number): void {
   failureHeld = ms;
 }
 
-/** Whether a failure handed out at `at`, after `before` retries, is from before a retry or a while ago. */
-function held(before: number, at: number): boolean {
-  return before < retries || Date.now() - at > failureHeld;
+/** Whether a failure first handed out then is let go now (see `moment`). */
+function released(failed: Moment): boolean {
+  return failed.moment < moment || Date.now() - failed.at > failureHeld;
 }
 
+/** What the user does that starts a new moment: what resets an error boundary or navigates. */
+const INPUT = ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'click', 'submit', 'popstate', 'hashchange'];
+let listening = false;
+
+/** Listens for input from the user once a failure is held, where there is a window. */
+function listenForInput(): void {
+  if (listening) return;
+  listening = true;
+  const target = (globalThis as { window?: { addEventListener?: (type: string, listener: () => void, options: object) => void } }).window;
+  for (const type of INPUT) target?.addEventListener?.(type, nextMoment, { capture: true, passive: true });
+}
 
 /** Called by `QueryBoundary` when it retries: failures thrown before are asked for anew. */
 export function boundaryRetried(): void {
-  retries++;
+  nextMoment();
+}
+
+/** Called by a view library that renders without yielding when it commits: the renders after it are new ones. */
+export function renderCommitted(): void {
+  nextMoment();
 }
 
 export function createBindings(hooks: UrqlHooks): Bindings {
@@ -340,17 +379,17 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   };
 
   /**
-   * The first loads that went to an error boundary, by client and request: the number of
-   * `QueryBoundary` retries before, and when. urql's hook hands the failure back to the
-   * renders after it (marked stale or not) until a request replaces it. The renders of
-   * that moment (React rendering again after yielding, siblings, an update) throw it
-   * again; after a retry, or a while later (a remount), the request is asked for anew.
+   * The first loads that went to an error boundary, by client and request, and when (see
+   * `moment`). urql's hook hands the failure back to the renders after it (marked stale or
+   * not) until a request replaces it: the renders of its moment throw it again, a render
+   * after it asks for the request anew.
    */
-  const thrownFor = new WeakMap<Client, Map<number, { retries: number; at: number }>>();
+  const thrownFor = new WeakMap<Client, Map<number, Moment>>();
   const thrown = (client: Client, key: number) => {
+    listenForInput();
     let byKey = thrownFor.get(client);
     if (!byKey) thrownFor.set(client, (byKey = new Map()));
-    if (!byKey.has(key)) byKey.set(key, { retries, at: Date.now() });
+    if (!byKey.has(key)) byKey.set(key, { moment, at: Date.now() });
   };
 
   /**
@@ -365,6 +404,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     variables: Record<string, unknown>,
     key: number,
     context: Partial<OperationContext>,
+    again = false,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
     const cached = readCached(client, query, variables, context);
@@ -373,17 +413,24 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     let requests = awaited.get(client);
     if (!requests) awaited.set(client, (requests = new Map()));
     let entry = requests.get(key);
-    if (entry?.result?.error && held(entry.retries, entry.failedAt ?? Date.now())) {
-      // Handed out before a retry, or a while ago: the boundary was reset, or the tree mounted again.
+    // A failure the hook threw instead (no render took it from here) is let go when the
+    // hook's failure is (`again`).
+    if (entry?.result?.error && (entry.failed ? released(entry.failed) : again)) {
+      // Handed out in an earlier moment: the boundary was reset, or the tree mounted again.
       requests.delete(key);
       entry = undefined;
     }
     if (!entry) {
-      const started: Awaited = { result: undefined, promise: undefined!, retries };
+      const started: Awaited = { result: undefined, promise: undefined! };
       started.promise = client
         .query(query, variables, context)
         .toPromise()
-        .then((result) => void (started.result = result));
+        .then((result: OperationResult | undefined) => {
+          // Ended without a result: another reader of the request (urql's hook, unmounting or
+          // suspending) tore it down, which ends every source of it. The next render asks again.
+          if (result) started.result = result;
+          else if (requests!.get(key) === started) requests!.delete(key);
+        });
       requests.set(key, (entry = started));
     }
     if (!entry.result) throw entry.promise;
@@ -393,11 +440,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // the result to the first one only would start the request over for the next one,
     // which suspends the boundary again, and so on without end.
     // A failure goes to the error boundary (with partial data too, unless the call site
-    // asked for it), so nothing may commit it. The renders of this moment (React rendering
-    // again at once or after yielding, siblings under one boundary) all see it; a render
-    // after a `QueryBoundary` retry, or a while later (another boundary was reset, the tree
-    // mounted again), asks again.
-    if (entry.result.error) entry.failedAt ??= Date.now();
+    // asked for it), so nothing may commit it. The renders of this moment all see it; a
+    // render after it asks again (see `moment`).
+    if (entry.result.error && !entry.failed) {
+      listenForInput();
+      entry.failed = { moment, at: Date.now() };
+    }
     return entry.result;
   };
 
@@ -558,9 +606,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (pause) return () => {};
       const stream: Stream = { client, key: request.key, context };
       site.open = stream;
+      let previous: OperationResult | undefined;
       const subscription = client.executeSubscription(request, context).subscribe((result) => {
         // A stream that was closed can still deliver what was already on its way.
         if (site.open !== stream) return;
+        // The stream ended: urql hands out the last event again, which the reducer must not fold twice.
+        if (completes(result, previous)) return;
+        previous = result;
         // Its objects patch what is on screen, as a mutation's result does.
         if (!result.error && result.data != null) optimism.event(client, artifact, result.data, site.refetch);
         setState((current) => {
@@ -616,15 +668,21 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       update: () => setVersion((version) => version + 1),
     }));
     if (site.hydrating !== key) site.hydrating = undefined;
-    // The first render after a preload of this request reads what the preload brought,
-    // whatever the policy (the call's or the client's): requesting it again would wait for
-    // the network a second time. After a preload that failed it asks again, whatever the
-    // policy: the cache may hold the failure. Once that render commits the preload is used;
-    // this call site keeps the policy it chose while it shows this request.
-    const [shot] = hooks.useState(() => ({ key: undefined as number | undefined, policy: undefined as 'network-only' | 'cache-first' | undefined }));
-    let override: 'network-only' | 'cache-first' | undefined = skipped ? undefined : shot.key === key ? shot.policy : undefined;
+    // The first render after a preload of this request on this client reads what the
+    // preload brought, whatever the policy (the call's or the client's): requesting it again
+    // would wait for the network a second time. After a preload that failed it asks again,
+    // whatever the policy: the cache may hold the failure. Once that render commits the
+    // preload is used, whatever its policy; this call site keeps the policy it chose while it
+    // shows this request on this client.
+    const [shot] = hooks.useState(() => ({
+      client: undefined as Client | undefined,
+      key: undefined as number | undefined,
+      policy: undefined as 'network-only' | 'cache-first' | undefined,
+    }));
+    let override: 'network-only' | 'cache-first' | undefined = skipped ? undefined : shot.client === client && shot.key === key ? shot.policy : undefined;
+    let preload: 'ready' | 'failed' | undefined;
     if (!override && !skipped) {
-      const preload = preloaded(client, key);
+      preload = preloaded(client, key);
       if (preload === 'failed') override = 'network-only';
       else if (preload === 'ready') {
         const policy = requestPolicyOf(client, requested, options?.requestPolicy);
@@ -640,11 +698,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
     const context = queryContext(artifact, policy, keep ? false : (hooks.suspense ?? true));
     useLayoutEffect(() => {
-      if (override) consumePreload(client, key);
+      if (preload) consumePreload(client, key);
+      shot.client = override ? client : undefined;
       shot.key = override ? key : undefined;
       shot.policy = override;
       return () => {};
-    }, [client, key, override]);
+    }, [client, key, override, preload]);
     // A skipped query keeps its hook, paused: hooks are called in the same order every render.
     const [result] = hooks.useQuery({ query, variables, context, pause: skipped });
     const request: Fetch | undefined = skipped ? undefined : { artifact, client, query, variables, key, context };
@@ -725,8 +784,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     });
     const failing = !had && result.operation?.key === key && fails(result);
     const last = failing ? thrownFor.get(client)?.get(key) : undefined;
-    // Thrown in this moment: thrown again. From before a retry or a while ago: asked anew.
-    const again = last !== undefined && held(last.retries, last.at);
+    // Thrown in this moment: thrown again. In an earlier one: asked anew (see `moment`).
+    const again = last !== undefined && released(last);
     if (again) thrownFor.get(client)!.delete(key);
     if (result.operation?.key !== key && had) {
       // Rendered again before the hook caught up (it does once the render commits): the
@@ -751,7 +810,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // Outside Suspense mode the hook has no result at all until the request is in.
         // A failure handed out again, marked stale, is the failure of an earlier mount (the
         // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
-        const awaitedResult = cached ?? awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context);
+        const awaitedResult = cached ?? awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again);
         if (fails(awaitedResult)) {
           thrown(client, key);
           throw queryError(artifact, query, awaitedResult.error!);

@@ -291,6 +291,15 @@ function observe<T>(source: unknown, push: (value: T) => void, end: () => void):
 }
 
 /**
+ * Whether a subscription result only tells that the stream completed: urql's
+ * `subscriptionExchange` ends a stream by handing out the last event again, merged with
+ * `hasNext: false` (the same data object). It is not another event.
+ */
+export function completes(result: OperationResult, previous: OperationResult | undefined): boolean {
+  return result.hasNext === false && previous !== undefined && result.data === previous.data;
+}
+
+/**
  * A subscription as an async iterable: each event of the root field, in order. Every
  * `next()` settles, in the order it was called: with an event, with `done` once the
  * stream ended or was closed, or, for one read only, with the error that ended it.
@@ -325,10 +334,13 @@ function subscriptionStream(client: Client): Subscribe {
           for (const read of waiting.splice(0)) read.resolve(DONE);
         };
         const request = createRequest(toDocument(artifact), variables);
+        let previous: OperationResult | undefined;
         subscription = observe<OperationResult>(
           client.executeSubscription(request, options?.context),
           (result) => {
             if (done) return;
+            if (completes(result, previous)) return;
+            previous = result;
             if (result.error) return finish(result.error);
             if (result.data == null) return;
             // Its objects patch what is on screen, as a mutation's result does.
@@ -398,7 +410,14 @@ export function connect(client: Client): Api {
     preload(value, arg) {
       notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
       const compiled = definition(value, 'preload');
-      const [variables] = compiled.variables(compiled.arity ? arg : undefined);
+      let variables: Record<string, unknown>;
+      try {
+        [variables] = compiled.variables(compiled.arity ? arg : undefined);
+      } catch {
+        // The definition's default threw: there is nothing to send. The render that runs
+        // it throws the same error to its boundary; a route loader must not throw instead.
+        return Promise.resolve();
+      }
       // Nothing would be sent for this argument: there is nothing to preload.
       if (skippedBy(compiled.artifact, variables)) return Promise.resolve();
       const query = toDocument(compiled.artifact);
@@ -416,13 +435,16 @@ export function connect(client: Client): Api {
         .query(query, variables, { ...context, requestPolicy: 'network-only' })
         .toPromise()
         .then(
-          // A result with any error is not kept as a preload: the render asks again and
-          // follows the first-load rule (a failure throws to its boundary).
-          // A failure without data is not cached either; one with data may be.
+          // A result with any error is not kept as a preload: the render asks again, whatever
+          // its policy, and follows the first-load rule (a failure throws to its boundary).
+          // The cache may hold a failure with data, or an older one when this one had none;
+          // when it holds nothing, the render asks as its policy says.
           (result) => {
             optimism.fetched(client, key, result);
-            if (result.data == null) consumePreload(client, key);
-            else recordPreload(client, key, result.error ? 'failed' : Date.now());
+            const kept = result.data != null || client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' })?.data != null;
+            if (!result.error) recordPreload(client, key, Date.now());
+            else if (kept) recordPreload(client, key, 'failed');
+            else consumePreload(client, key);
           },
           () => consumePreload(client, key),
         );

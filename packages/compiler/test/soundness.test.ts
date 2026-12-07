@@ -276,10 +276,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     await expect(run('verify.ts', 'FragmentNested', { a: 1, b: 3 }, (o: { b: number }) => void o.b++)).rejects.toThrow(
       /at todo_\w+\.author\.todos\.0\.author\.todos\.0 with first = 4, but verify_FragmentNestedQuery was started with \$b = 3 for it/,
     );
-    // A guard that changed: the field is not in the response, and the message says why.
-    await expect(run('verify.ts', 'Guarded', { show: false }, touch)).rejects.toThrow(
-      /selects it only under a condition, and verify_GuardedQuery was started with \$\w+ = false/,
+    // A guard that changed where the compiler cannot see: the field is not in the response,
+    // and the message says why.
+    let shown = 0;
+    await expect(run('verify.ts', 'GuardedGetter', { get show() { return shown++ > 0; } })).rejects.toThrow(
+      /selects it only under a condition, and verify_GuardedGetterQuery was started with \$\w+ = false/,
     );
+    // A function the compiler cannot see is handed what the guard reads: the guard is widened.
+    expect((await run('verify.ts', 'Guarded', { show: false }, touch)).value).toBe(1);
     // Valid programs do not trip it.
     expect((await run('verify.ts', 'Props', { n: 2, status: null, ids: ['u1'] })).value).toEqual([2, 3]);
     expect((await run('verify.ts', 'Optional', {})).value).toBe(3);
@@ -821,6 +825,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('guardWrites.ts', 'GuardAfterExtend', [1])).value).toBe(1);
     const p = { show: false };
     expect((await run('guardWrites.ts', 'GuardThroughOther', p, p)).value).toBe('todo 1');
+  });
+
+  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, another element, a handler not run', async () => {
+    const rows = () => ({ rows: [{ limit: 1 }, { limit: 2 }, { limit: 3 }] });
+    expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: false })).value).toBe(2);
+    expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: true })).value).toBe(0);
+    expect((await run('pathWrites.ts', 'ConditionalBranches', { limit: 2, hidden: false })).value).toBe(2);
+    expect((await run('pathWrites.ts', 'ConditionalExpression', { limit: 2, hidden: false })).value).toBe(2);
+    expect((await run('pathWrites.ts', 'OtherNumericIndex', rows(), 1)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'OtherProvenIndex', rows(), 2)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'OtherMappedEntry', rows(), 1)).value).toBe(1);
+    expect((await run('pathWrites.ts', 'EventTiming', { limit: 2 }, {})).value).toBe(2);
+    // An unknown index that is the one read after all: the development check says so at the read.
+    await expect(run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).resolves.toBeDefined();
+    await expect(run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).resolves.toBeDefined();
+    // Where a path does lead from the write to the read, it is still an error.
+    expect(staleReads('pathWriteErrors.ts')).toEqual(['14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004']);
+  });
+
+  it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {
+    const operations = documents('guardCalls.ts');
+    for (const name of ['GuardBound', 'GuardHeld', 'GuardMade']) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
+    expect((await run('guardCalls.ts', 'GuardBound', { on: false })).value).toBe('user 0');
+    expect((await run('guardCalls.ts', 'GuardHeld', { on: false, enable(this: { on: boolean }) { this.on = true; } })).value).toBe('user 0');
+    expect((await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => { o.on = true; })).value).toBe('user 0');
+    // Nothing but the function that starts the query holds `o`: the guard stays, and is sent.
+    expect(operations.guardCalls_GuardLocalQuery).toContain('@include');
+    const local = await run('guardCalls.ts', 'GuardLocal', { on: false }, () => {});
+    expect(local.value).toBeNull();
+    expect(Object.values(local.sent[0]!.variables)).toEqual([false]);
   });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {

@@ -29,6 +29,12 @@ export function Guarded(p: { show: boolean }, touch: (o: { show: boolean }) => v
   return p.show ? q.todo({ id: '1' })!.comments({ first: 1 }).length : null;
 }
 
+/** A guard read through a getter: what it returns is no write the compiler can see. */
+export function GuardedGetter(p: { show: boolean }) {
+  const q = startQuery();
+  return p.show ? q.todo({ id: '1' })!.comments({ first: 1 }).length : null;
+}
+
 // Read from a mutation's result: its arguments are sent with the mutation.
 export async function AfterMutation(p: { n: number }, touch: (o: { n: number }) => void) {
   const mutation = startMutation();
