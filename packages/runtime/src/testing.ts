@@ -15,7 +15,8 @@
  * A custom scalar's value is not schema data: the fields named in `scalars` (as
  * `nogql print --fixture` lists them) are returned as they are given.
  */
-import { isProbe, mockReads } from './guard.ts';
+import { isProbe, liveMocks, mockReads } from './guard.ts';
+import type { Live } from './signals.ts';
 
 /**
  * Any part of a schema type: each field optional, a field with arguments given as its
@@ -109,4 +110,47 @@ function answer(target: object, field: string, key: string, args: unknown, state
   const fields = item ? state.fields : [...state.fields, field];
   if (!item && state.scalars.has(fields.join('.'))) return result;
   return wrap(result, [...state.path, key === field ? field : `${field}(…)`], fields, state.scalars);
+}
+
+/** What `mockLive()` sets besides the data. */
+export interface MockLiveState {
+  /** `false` unless given. */
+  loading?: boolean;
+  error?: Error | undefined;
+}
+
+const mockedLives = new Set<object>();
+let restoring = false;
+
+/**
+ * Puts data in a live query of `api.live()` for a test, without a client:
+ * `mockLive(current, mock<Todo>({ text: 'Write tests' }))`. Its `data`, `loading` and `error`
+ * show what is given (`loading` false unless given) and nothing is requested until it is
+ * undone. Undone by the function it returns, by `restoreLive()`, and after each test where
+ * the test runner has a global `afterEach` (Vitest with `globals: true`, Jest); with Vitest's
+ * imported `afterEach`, call `afterEach(restoreLive)` once in the test file.
+ * `nogql print --fixture <Component>` prints the call for each live query a component reads.
+ */
+export function mockLive<T>(live: Live<T>, data: T | undefined, state: MockLiveState = {}): () => void {
+  const set = liveMocks.get(live);
+  if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
+  set({ data, loading: state.loading ?? false, error: state.error });
+  mockedLives.add(live);
+  const hook = (globalThis as { afterEach?: (fn: () => void) => void }).afterEach;
+  if (!restoring && typeof hook === 'function') {
+    restoring = true;
+    hook(restoreLive);
+  }
+  return () => {
+    if (!mockedLives.delete(live)) return;
+    set(undefined);
+  };
+}
+
+/** Undoes every `mockLive()`: the live queries show what their client answers again. */
+export function restoreLive(): void {
+  for (const live of [...mockedLives]) {
+    mockedLives.delete(live);
+    liveMocks.get(live)?.(undefined);
+  }
 }

@@ -347,6 +347,19 @@ export function cachelessFrom(client: Client, known?: boolean): boolean | undefi
   return cachelessClients.get(client);
 }
 
+/** Told of every answer from the network of any client (see `onNetworkAnswer`). */
+const answerListeners = new Set<(client: Client) => void>();
+
+/**
+ * Calls `listener` with the client of every query answer from the network that reaches the
+ * runtime (`api.fetch()`, a component, a preload): the cache may hold something new. Live
+ * queries nobody observes read it again (see `signals.ts`). Returns what stops it.
+ */
+export function onNetworkAnswer(listener: (client: Client) => void): () => void {
+  answerListeners.add(listener);
+  return () => void answerListeners.delete(listener);
+}
+
 /** Who hears of each answer from the network, by client and request key (see `onAnswer`). */
 const listeners = new WeakMap<Client, Map<number, Set<(result: OperationResult) => void>>>();
 
@@ -416,6 +429,7 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
         partial?.delete(key);
       }
       for (const listener of [...(listeners.get(client)?.get(key) ?? [])]) listener(result);
+      for (const listener of [...answerListeners]) listener(client);
     }
     return result;
   }

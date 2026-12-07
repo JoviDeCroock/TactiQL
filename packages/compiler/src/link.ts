@@ -61,6 +61,7 @@ import {
   type SpreadNode,
   type VariableDef,
   type AmbientValue,
+  type AmbientLive,
   type AmbientPlace,
   type AmbientWrite,
   ambientKey,
@@ -991,8 +992,35 @@ class OperationLink {
         { file: outside.file, start: outside.start, end: outside.end },
         [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }]);
     }
-    for (const value of fragment.ambient ?? []) env.set(value.name, value.contexts.length && outside ? undefined : this.ambientVariable(value, own));
+    for (const value of fragment.ambient ?? []) {
+      const self = this.ownLive(value);
+      if (self) env.set(value.name, value.guard ? TRUE : this.ownLiveArgument(value, self));
+      else env.set(value.name, value.contexts.length && outside ? undefined : this.ambientVariable(value, own));
+    }
     return env;
+  }
+
+  /**
+   * The live query running this operation, when an ambient value reads one of its signals
+   * (`current.loading.value`, `current.data.value?.done`). The operation cannot compute it:
+   * the live query computes its variables before it has a result (and a query cannot depend
+   * on its own), so a condition on it selects the field unconditionally, and an argument is
+   * an error (`ownLiveArgument`).
+   */
+  private ownLive(value: AmbientValue): AmbientLive | undefined {
+    const operation = this.operation;
+    if (operation.definition === undefined) return undefined;
+    return value.lives?.find((live) => live.file === operation.file && live.at >= operation.start && live.at < operation.end);
+  }
+
+  /** NOGQL1149: a field argument computed from the live query whose operation selects the field. */
+  private ownLiveArgument(value: AmbientValue, live: AmbientLive): undefined {
+    this.problem(codes.liveOwnResult,
+      `"${value.text}" is read from ${live.name}, and ${this.operation.name}, which ${live.name} runs, would need it to start: a query ` +
+      `cannot depend on its own result. Make a second definition that takes the value as its argument, and run it on ${live.name}'s ` +
+      `data: export const second = api.live(secondQuery, computed(() => ${value.text})).`,
+      { file: value.file, start: value.start, end: value.end });
+    return undefined;
   }
 
   private ambientVariable(value: AmbientValue, hidden: ReadonlySet<string>): ArgValue | undefined {
@@ -1211,7 +1239,11 @@ class OperationLink {
           opaque: `${what}, but the compiler cannot see what is passed as "${prop}" here. Call it directly with "${prop}" as a literal or a prop.`,
           default: `${what}, but nothing is passed for it here and the default that applies (${passed.text}) is not a literal. Pass "${prop}", or use a literal default.`,
         };
-        this.problem(codes.unknownArgument, messages[passed.reason], at);
+        // A reader of a live query: no component starts it, and only what it reads directly is computed where it runs.
+        const live = passed.reason === 'local' && passed.live &&
+          `${what}, but "${passed.text}" is not one of this function's own parameters. ${passed.live} computes where it runs the arguments ` +
+          `its readers read fields with directly: read the field here with "${passed.text}" as its argument, or pass a literal.`;
+        this.problem(codes.unknownArgument, live || messages[passed.reason], at);
         return undefined;
       }
     }

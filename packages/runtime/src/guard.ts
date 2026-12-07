@@ -56,11 +56,19 @@ interface Run {
   artifact: OperationArtifact;
   variables: Readonly<Record<string, unknown>> | undefined;
   /**
-   * Shown while the data of newer variables loads (`keepPrevious`): reads compute the
-   * newer arguments, so they are not compared with these.
+   * Shown while the data of newer variables loads (`keepPrevious`, or a live query whose
+   * variables changed): reads compute the newer arguments, so they are not compared with
+   * these, and a field only the newer variables include reads `undefined`.
    */
   stale?: boolean;
+  /** Data of a live query (`api.live()`), which computes its variables where it runs: messages say what applies there. */
+  live?: boolean;
 }
+
+/** What to do about a value that changed after a live query computed its variables. */
+const LIVE_ADVICE =
+  'Make the value a signal (or a computed of signals): the live query runs again when it changes. A value that is not a signal ' +
+  '(a property of a module-level object) is read only when the live query runs: call refetch() on it after changing the value.';
 
 interface Origin {
   run: Run;
@@ -118,8 +126,10 @@ function message(key: string, origin: Origin): string {
     return (
       `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
       `the operation selects it only under a condition, and ${started(artifact)} with ${values}. ` +
-      'The condition around this read most likely changed after the query started. Compute it before the query starts ' +
-      'and keep it unchanged until the read, or read the field in a child component that starts its own query.'
+      (origin.run.live
+        ? `The condition around this read changed after the live query computed its variables. ${LIVE_ADVICE}`
+        : 'The condition around this read most likely changed after the query started. Compute it before the query starts ' +
+          'and keep it unchanged until the read, or read the field in a child component that starts its own query.')
     );
   }
   return (
@@ -157,8 +167,13 @@ const HANDLER: ProxyHandler<object> = {
   get(target, key, receiver) {
     const value = Reflect.get(target, key, receiver);
     if (typeof key !== 'string') return value;
-    if (value === undefined && !(key in target) && !isProbe(key)) throw new Error(message(key, origins.get(target)!));
     const origin = origins.get(target)!;
+    if (value === undefined && !(key in target) && !isProbe(key)) {
+      // Shown while the data of newer variables loads (a live query whose condition changed):
+      // a field those variables include and these did not is not there yet.
+      if (origin.run.stale) return undefined;
+      throw new Error(message(key, origin));
+    }
     // A frozen property must be returned as it is (a proxy invariant).
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
     if (!descriptor || (descriptor.configurable === false && descriptor.writable === false)) return value;
@@ -209,6 +224,20 @@ export function verifyArguments(receiver: unknown, key: string, roots: readonly 
  * made on it: compiled code computes them in `verifyArguments` just before the read.
  */
 export const mockReads = new WeakMap<object, (key: string, args: unknown) => void>();
+
+/** What `mockLive()` puts in a live query's signals in place of what its client answers. */
+export interface MockedState {
+  readonly data: unknown;
+  readonly loading: boolean;
+  readonly error: Error | undefined;
+}
+
+/**
+ * Each live query of `api.live()` (`signals.ts`), with what shows a mocked state in its
+ * signals, or with `undefined` the client's answers again. Here, so `testing.ts` reaches
+ * it without loading the signals entry.
+ */
+export const liveMocks = new WeakMap<object, (state: MockedState | undefined) => void>();
 
 /** An operation by name, or a fragment with the places inside it of the object a read is made on. */
 type Root = string | readonly string[];
@@ -368,8 +397,10 @@ function verify(check: Check, origin: Origin): void {
     throw new Error(
       `nogql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
         `with ${sent} for it: the value changed after that, so the response holds "${field}" for the old value. ` +
-        `Compute the value before the ${artifact.kind === 'query' ? 'query starts' : `${artifact.kind} is sent`} and keep it unchanged until the read, ` +
-        'or read the field in a child component that receives the value as a prop and starts its own query.',
+        (origin.run.live
+          ? LIVE_ADVICE
+          : `Compute the value before the ${artifact.kind === 'query' ? 'query starts' : `${artifact.kind} is sent`} and keep it unchanged until the read, ` +
+            'or read the field in a child component that receives the value as a prop and starts its own query.'),
     );
   }
 }
@@ -425,8 +456,10 @@ export function guardAs<T>(value: T, like: unknown): T {
  * off. `variables` are those the operation was started with, for `verifyArguments`; they
  * are copied here, so the caller hands them over when the operation starts.
  */
-export function guardData<T>(data: T, artifact: OperationArtifact, variables?: Readonly<Record<string, unknown>>): T {
+export function guardData<T>(data: T, artifact: OperationArtifact, variables?: Readonly<Record<string, unknown>>, live = false): T {
   if (process.env.NODE_ENV === 'production' || !enabled) return data;
   installCloneSupport((value) => guarded.get(value));
-  return wrap(data, { run: { artifact, variables: variables && snapshot(variables) }, path: [] }) as T;
+  const run: Run = { artifact, variables: variables && snapshot(variables) };
+  if (live) run.live = true;
+  return wrap(data, { run, path: [] }) as T;
 }

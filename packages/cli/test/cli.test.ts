@@ -217,6 +217,8 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
     expect(JSON.parse(reader.stdout).fragments[0]).toMatchObject({ name: 'Header_current', live: 'todo', definition: true, mergedInto: 'todoQuery' });
     const why = JSON.parse(run('why', 'src/Header.tsx:5:77', '--json').stdout);
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'queries_todoQueryQuery', file: 'src/queries.ts' }) })]);
+    // A component that reads the live query itself: the fixture to put in it, for a test.
+    expect(run('print', '--fixture', 'Header').stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
   });
 
   it('print: comments what a mutation selects for the cache and for other queries, which is never sent', () => {

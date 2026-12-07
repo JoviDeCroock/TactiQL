@@ -110,6 +110,7 @@ export const codes = {
   liveArgument: 'NOGQL1146',
   liveOption: 'NOGQL1147',
   liveHandoff: 'NOGQL1148',
+  liveOwnResult: 'NOGQL1149',
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
   helperOnScalar: 'NOGQL1161',
@@ -1316,6 +1317,24 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Hand on only what is needed, as a computed projection',
         before: 'export const current = { todo };',
         after: 'export const author = computed(() => ({ name: todo.data.value?.author.name }));',
+      },
+    ],
+  },
+  NOGQL1149: {
+    title: 'A field argument computed from the live query that fetches it',
+    explanation:
+      'A live query computes its variables before it sends its request, and again when a signal they read changes. A field ' +
+      'argument read from its own data (or its loading and error signals) would be needed before the data is there, and would ' +
+      'change the request each time the answer changes it: a query cannot depend on its own result. Fetch the field in a second ' +
+      'query that takes the value as its argument, run on the first one\'s data. (A condition on them is not an error: the field ' +
+      'is fetched whatever it says.)',
+    recipes: [
+      {
+        title: 'A second definition, run on the first one\'s data',
+        before: 'current.data.value?.comments({ first: current.data.value?.tags.length })',
+        after:
+          'export const commentsQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n' +
+          'export const comments = api.live(commentsQuery, computed(() => ({ id: selected.value, first: current.data.value?.tags.length ?? 0 })));',
       },
     ],
   },

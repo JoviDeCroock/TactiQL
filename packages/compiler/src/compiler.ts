@@ -651,7 +651,7 @@ export class Compiler implements AnalysisHost {
       if (!analysis) continue;
       for (const live of analysis.livesOf(fn)) {
         const name = (live.name as Ast.Identifier).text;
-        for (const reader of this.modulesNaming(live, name, false, (other) => same(other, live))) {
+        for (const reader of this.liveModules(live, name)) {
           const readers = this.analysisOf(reader);
           if (!readers) continue;
           for (const { base, start } of readers.liveReadersOf(live)) found.set(`${readers.file}#${base}`, { file: readers.file, base, start });
@@ -691,6 +691,32 @@ export class Compiler implements AnalysisHost {
    * and, where a module exports it as `default` or `export =`, the modules importing that
    * one and those reading a `.default` property. See `CallerIndex` for why that is all of them.
    */
+  /**
+   * The modules that may read a live query: those naming it, and those naming a module-level
+   * alias of it or of its signals another module exports (`export const data = current.data`).
+   */
+  private liveModules(live: Ast.VariableDeclaration, name: string): string[] {
+    const modules = new Set(this.modulesNaming(live, name, false, (other) => same(other, live)));
+    const queue = [...modules];
+    const seen = new Set<Ast.Node>();
+    while (queue.length) {
+      const file = queue.pop()!;
+      for (const entry of this.exportsOf(file)) {
+        const declaration = entry.declaration;
+        if (seen.has(declaration)) continue;
+        seen.add(declaration);
+        const holder = this.analysisOf(declaration.getSourceFile().fileName)?.liveAliasOf(declaration);
+        if (!holder || !same(holder.declaration, live)) continue;
+        for (const reader of this.modulesNaming(declaration, entry.name, false, (other) => same(other, declaration))) {
+          if (modules.has(reader)) continue;
+          modules.add(reader);
+          queue.push(reader);
+        }
+      }
+    }
+    return [...modules];
+  }
+
   private modulesNaming(origin: Ast.Node, name: string | undefined, anyName: boolean, denotes: (declaration: Ast.Node) => boolean): string[] {
     const index = this.callerIndex();
     const names = new Set<string>();

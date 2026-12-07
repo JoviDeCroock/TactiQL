@@ -212,6 +212,8 @@ export type PassedValue =
       readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition';
       readonly definition?: string;
       readonly text: string;
+      /** The live query whose reader passes it (`local` only): its variables are computed where it runs. */
+      readonly live?: string | undefined;
       readonly start: number;
       readonly end: number;
     };
@@ -301,6 +303,20 @@ export interface AmbientValue extends AmbientSource {
   readonly hint: string;
   /** The module-level values it reads, where the compiler can tell (see `SpreadNode.writes`). */
   readonly places?: readonly AmbientPlace[] | undefined;
+  /** Set for the condition of an `@include` (`!!(details.value)`), not a field argument. */
+  readonly guard?: boolean | undefined;
+  /**
+   * The live queries (`api.live()`) it reads a signal of: their own operation cannot compute
+   * it (a query cannot depend on its own result), see `link.ts`.
+   */
+  readonly lives?: readonly AmbientLive[] | undefined;
+}
+
+/** A live query an ambient value reads: its name, and where its definition's callback starts. */
+export interface AmbientLive {
+  readonly name: string;
+  readonly file: string;
+  readonly at: number;
 }
 
 /** Identifies an ambient value: the same expression of the same bindings, of the same type. */

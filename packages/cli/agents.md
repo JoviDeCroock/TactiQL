@@ -310,9 +310,10 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 repeating one; `defineQuery()` in a function (NOGQL1090); state read in the callback, not passed as the argument (NOGQL1092);
 `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` (NOGQL1096); `const { fetch } = api` (NOGQL1120).
 **Signals** (`signals: true`): module-level `const todo = api.live(def, selected)`, read anywhere (`todo.data.value?.text`); not in a
-function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). **Server components** (`serverComponents: true`;
-`withNogql()`): `await getApi().fetch(def, arg)`, `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks (NOGQL1185); live
-data: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; actions: `api.accept(result)`.
+function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). A signal in a reader's argument reruns it (its own
+data: NOGQL1149); tests: `mockLive(todo, fixture)`. **Server components** (`serverComponents: true`; `withNogql()`): `await
+getApi().fetch(def, arg)`, `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks (NOGQL1185); live data: `startQuery()` in
+`'use client'` under `<Hydrate api={api}>`; actions: `api.accept(result)`.
 
 ## Costs to know
 

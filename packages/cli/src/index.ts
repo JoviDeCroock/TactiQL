@@ -79,7 +79,8 @@ const COMMANDS: Record<string, Command> = {
       'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
-      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test. A value of\n' +
+      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
+      'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
       'an interface or union is printed as one of its object types (the first one the component narrows to), with\n' +
       'that type\'s fields; a comment names the others, and --type <Name> prints that one instead. A list prop is\n' +
       'printed as a list ([mock<Todo>(...)]); a custom scalar as a value of its configured type, listed in\n' +
@@ -592,10 +593,10 @@ function explain(context: Context, code: string | undefined): number {
   return 0;
 }
 
-/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data. */
+/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data, a `mockLive()` call per live query it reads. */
 function printFixture(context: Context, compiler: Compiler, component: string, type: string | undefined): number {
   const fixtures = fixturesOf(compiler, component, { type });
-  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type.`);
+  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type, or that reads a live query.`);
   if (type !== undefined && !fixtures.some((fixture) => fixture.types?.includes(type))) {
     const types = [...new Set(fixtures.flatMap((fixture) => fixture.types ?? []))];
     throw new UsageError(
