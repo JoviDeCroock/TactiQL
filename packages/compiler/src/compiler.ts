@@ -902,7 +902,9 @@ export class Compiler implements AnalysisHost {
     }
     const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
     edits.push(...imports);
-    if (verify) declarations = analysis.verifyDeclarations(this.config.runtime) + declarations;
+    // The check's helper comes from the framework-free core where there is one: a module of
+    // definitions compiled with the check loads no view library either.
+    if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);

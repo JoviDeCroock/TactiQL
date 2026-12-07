@@ -24,6 +24,15 @@ export const name = defineQuery((query) => query.viewer?.name);
 import { name } from './definition.ts';
 export const load = (client: Client) => connect(client).fetch(name);
 `,
+  // An argument the development check compares where it is read.
+  'counted.ts': `import { defineQuery } from './graphql.ts';
+export const counted = defineQuery((query, limit: number) => query.todos({ limit }).length);
+`,
+  // The generated module as a namespace: its definitions and connect, and a type.
+  'namespace.ts': `import * as graphql from './graphql.ts';
+export const viewer = graphql.defineQuery((query) => query.viewer?.name);
+export const open = (client: graphql.Client) => graphql.connect(client).fetch(viewer);
+`,
 };
 
 /** Runs `script` as an ES module in a plain node process started in `root`. */
@@ -36,7 +45,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  it.each(['@nogql/runtime/react', '@nogql/runtime/preact'])('load under plain node without the view library (%s)', async (bound) => {
+  it.each([
+    ['@nogql/runtime/react', false],
+    ['@nogql/runtime/preact', false],
+    ['@nogql/runtime/react', true],
+    ['@nogql/runtime/preact', true],
+  ] as const)('load under plain node without the view library (%s, development check %s)', async (bound, verify) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-framework-')));
     roots.push(root);
     const modules = join(root, 'node_modules');
@@ -57,8 +71,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
       compiler.update({ created: [config.output] });
       for (const file of Object.keys(FILES)) {
         const path = join(root, 'src', file);
-        const result = compiler.transform(path)!;
+        const result = compiler.transform(path, undefined, { verify })!;
         expect(result.diagnostics).toEqual([]);
+        if (file === 'counted.ts') expect(result.code!.includes('verifyArguments')).toBe(verify);
         // A module with nothing to compile is left as written.
         if (result.code !== undefined) writeFileSync(path, result.code);
       }
@@ -72,8 +87,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
       root,
       `const { name } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'definition.ts')).href)});
        const { load } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'load.ts')).href)});
-       console.log(JSON.stringify({ operation: name.artifact.kind, load: typeof load }));`,
+       const { counted } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'counted.ts')).href)});
+       const { viewer, open } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'namespace.ts')).href)});
+       console.log(JSON.stringify({ operation: name.artifact.kind, load: typeof load, counted: counted.artifact.kind, viewer: viewer.artifact.kind, open: typeof open }));`,
     );
-    expect(JSON.parse(imported)).toEqual({ operation: 'query', load: 'function' });
+    expect(JSON.parse(imported)).toEqual({ operation: 'query', load: 'function', counted: 'query', viewer: 'query', open: 'function' });
   });
 });

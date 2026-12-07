@@ -11518,6 +11518,11 @@ export class ModuleAnalysis {
       if (statement.kind !== k.ImportDeclaration) continue;
       const declaration = statement as Ast.ImportDeclaration;
       const clause = declaration.importClause;
+      if (clause && clause.phaseModifier === undefined && !clause.name && clause.namedBindings?.kind === k.NamespaceImport) {
+        const edits = this.namespaceImportEdits(declaration, clause.namedBindings as Ast.NamespaceImport, core);
+        if (edits) out.push(...edits);
+        continue;
+      }
       // `import type { ... }` and `import defer` (a phase modifier) stay as written.
       if (!clause || clause.phaseModifier !== undefined || clause.name || clause.namedBindings?.kind !== k.NamedImports) continue;
       const kept: string[] = [];
@@ -11556,6 +11561,53 @@ export class ModuleAnalysis {
       out.push({ start: declaration.getStart(this.sourceFile), end: declaration.end, text: parts.join(' ') });
     }
     return out;
+  }
+
+  /**
+   * `import * as graphql from './graphql'` of the generated module, used only as
+   * `graphql.defineQuery(...)` (compiled away), `graphql.connect` (taken from the core) and
+   * in types: it becomes `import type * as graphql`, and `graphql.connect` the core's, so
+   * the module loads no view library, as with named imports. Any other use keeps it.
+   */
+  private namespaceImportEdits(declaration: Ast.ImportDeclaration, namespace: Ast.NamespaceImport, core: string | undefined): Edit[] | undefined {
+    const k = this.kind;
+    const name = namespace.name as Ast.Identifier;
+    let symbol = this.symbolAt(name);
+    if (!symbol || !(symbol.flags & this.host.backend.sync.SymbolFlags.Alias)) return undefined;
+    symbol = this.facts.aliased(symbol);
+    if (!symbol.declarations.some((handle) => handle.path === this.host.generatedPath)) return undefined;
+    const uses: Ast.Identifier[] = [];
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === name.text && !same(node, name)) uses.push(node as Ast.Identifier);
+      node.forEachChild(visit);
+    };
+    for (const statement of this.sourceFile.statements) if (!same(statement, declaration)) visit(statement);
+    this.prefetchSymbols(uses);
+    const edits: Edit[] = [];
+    const connect = core && this.binding('$nogqlConnect');
+    let connected = false;
+    for (const use of uses) {
+      const own = this.symbolAt(use);
+      // Another binding of the same name (a parameter, a local) is not a use.
+      if (!own || !same(own.declarations[0]?.resolve(), namespace)) continue;
+      const parent = use.parent!;
+      // `graphql.Client`, `typeof graphql.defineQuery`: a type, which `import type` keeps.
+      if (parent.kind === k.QualifiedName) continue;
+      if (parent.kind !== k.PropertyAccessExpression || !same((parent as Ast.PropertyAccessExpression).expression, use)) return undefined;
+      const member = this.text((parent as Ast.PropertyAccessExpression).name);
+      if (member === DEFINE_QUERY && parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) continue;
+      if (member === CONNECT && connect) {
+        edits.push({ start: parent.getStart(this.sourceFile), end: parent.end, text: connect });
+        connected = true;
+        continue;
+      }
+      return undefined;
+    }
+    const from = this.text(declaration.moduleSpecifier);
+    const parts = [`import type * as ${name.text} from ${from};`];
+    if (connected) parts.push(`import { ${CONNECT} as ${connect} } from ${JSON.stringify(core)};`);
+    edits.push({ start: declaration.getStart(this.sourceFile), end: declaration.end, text: parts.join(' ') });
+    return edits;
   }
 
   /** The names a binding pattern binds, in order: `{ a, b: { c = 1 }, ...rest }` binds a, c and rest. */
