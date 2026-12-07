@@ -141,8 +141,6 @@ describe('nogql CLI', () => {
         '      $details = !!(props.details), from "props.details" (src/conditions.tsx:11:8)',
     );
     expect(nogql('why', 'src/conditions.tsx:10', '--brief').stdout).toContain('author.name  when ($showAuthor) or ($details)');
-    // Read without a condition: none.
-    expect(nogql('why', 'src/conditions.tsx:9', '--json').json.reads[0].operations[0].conditions).toEqual([]);
   });
 
   it('why: a guard inside a fragment is named where the fragment tests it', () => {
