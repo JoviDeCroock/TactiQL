@@ -2641,6 +2641,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('state.tsx'))!.diagnostics.map((diagnostic) => diagnostic.column)).not.toContain(47);
   });
 
+  it('follows the function a consumer is given to its code, or says it cannot', () => {
+    const named = compiler.transform(file('context/consumers/Named.tsx'))!;
+    expect(named.diagnostics).toEqual([]);
+    const [app] = named.operations;
+    // A declaration, a const, a local function, useCallback, useMemo, an import, both branches, the children attribute.
+    expect(app!.fragments.map((fragment) => fragment.name).sort()).toEqual(expect.arrayContaining([
+      'Named_large_user', 'Named_renderId_user', 'Named_renderName_user', 'Named_sessionName_viewer', 'Named_small_user', 'render_renderAuthor_user',
+    ]));
+    for (const size of [1, 2, 3, 4, 5, 6]) expect(app!.document).toContain(`avatar(size: ${size})`);
+    expect(app!.document).toMatch(/todos \{/);
+    // Preact's context and hooks, the same way.
+    const preact = compiler.transform(file('context/consumers/preact.tsx'))!;
+    expect(preact.diagnostics).toEqual([]);
+    expect(preact.operations[0]!.document).toContain('avatar(size: 7)');
+    expect(preact.operations[0]!.document).toMatch(/\bname\b[\s\S]*\.\.\.preact_named_viewer/);
+    // A prop, a function picked at runtime, what a call returns: NOGQL1139 at the child, with the fix.
+    const { diagnostics } = compiler.transform(file('context/consumers/errors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:28 NOGQL1139', '16:25 NOGQL1139', '17:25 NOGQL1139']);
+    expect(diagnostics[0]!.message).toContain('The child of <Author.Consumer> is "render", which the compiler cannot follow to the code of a function');
+    expect(diagnostics[0]!.message).toContain('Write the function in place (<Author.Consumer>{(value) => ...}</Author.Consumer>)');
+    expect(diagnostics[0]!.message).toContain('useContext(Author)');
+  });
+
   it('recompiles the providers of a context when a module starts reading it', () => {
     const later = file('context/later.tsx');
     const original = readFileSync(later, 'utf8');

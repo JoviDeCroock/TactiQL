@@ -1087,6 +1087,8 @@ export class ModuleAnalysis {
   /** Contexts that carry schema data, by the key of their declaration (`null`: not one). */
   private dataContexts = new Map<string, DataContext | null>();
   private contextBaseNames: Map<string, string> | undefined;
+  /** Functions of this module with no fragments of their own that are the child of `<Ctx.Consumer>` elements, by key. */
+  private consumerFunctions: Map<string, Ast.Node[]> | undefined;
   /** The imports compiled code adds for ambient values, by binding (see `ambientName`). */
   private ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
@@ -7809,14 +7811,149 @@ export class ModuleAnalysis {
     }
   }
 
-  /** The `<Ctx.Consumer>` element a function is the child of. */
-  private consumerElementOf(fn: FnNode): Ast.Node | undefined {
+  /**
+   * The `<Ctx.Consumer>` elements a function is the child of: written in place (also as
+   * a branch of `?:`, `&&`, `||`, `??`, or as the `children` attribute), or, for a
+   * function with no fragments of its own, named by the child (see `consumerChild`).
+   */
+  private consumerElementsOf(fn: FnNode): readonly Ast.Node[] {
     const k = this.kind;
-    let node: Ast.Node = fn.parent;
-    while (node.kind === k.ParenthesizedExpression) node = node.parent;
-    if (node.kind !== k.JsxExpression || node.parent.kind !== k.JsxElement) return undefined;
-    const opening = (node.parent as Ast.JsxElement).openingElement;
-    return this.contextNamed(opening) ? opening : undefined;
+    let node: Ast.Node = fn;
+    for (;;) {
+      const parent: Ast.Node = node.parent;
+      if (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression || parent.kind === k.NonNullExpression) {
+        node = parent;
+      } else if (parent.kind === k.ConditionalExpression && (parent as Ast.ConditionalExpression).condition !== node) {
+        node = parent;
+      } else if (parent.kind === k.BinaryExpression && this.isChoice(parent as Ast.BinaryExpression) && ((parent as Ast.BinaryExpression).right === node ||
+        (parent as Ast.BinaryExpression).operatorToken.kind !== k.AmpersandAmpersandToken)) {
+        node = parent;
+      } else break;
+    }
+    const opening = node.parent.kind === k.JsxExpression ? this.consumerOfChild(node.parent as Ast.JsxExpression) : undefined;
+    if (opening) return [opening];
+    return this.consumerFunctionMap().get(keyOf(fn)) ?? [];
+  }
+
+  /** `&&`, `||` or `??`: an operator whose value may be its right operand. */
+  private isChoice(binary: Ast.BinaryExpression): boolean {
+    const k = this.kind;
+    const operator = binary.operatorToken.kind;
+    return operator === k.AmpersandAmpersandToken || operator === k.BarBarToken || operator === k.QuestionQuestionToken;
+  }
+
+  /** The `<Ctx.Consumer>` opening element a JSX expression is the child (or `children` attribute) of. */
+  private consumerOfChild(expression: Ast.JsxExpression): Ast.Node | undefined {
+    const k = this.kind;
+    const parent = expression.parent;
+    let opening: Ast.Node | undefined;
+    if (parent.kind === k.JsxElement) opening = (parent as Ast.JsxElement).openingElement;
+    else if (parent.kind === k.JsxAttribute && this.attributeName(parent as Ast.JsxAttribute) === 'children') opening = parent.parent.parent;
+    return opening && this.isConsumerElement(opening) ? opening : undefined;
+  }
+
+  private attributeName(attribute: Ast.JsxAttribute): string | undefined {
+    return attribute.name.kind === this.kind.Identifier ? (attribute.name as Ast.Identifier).text : undefined;
+  }
+
+  /** `<Ctx.Consumer>`, by syntax (see `contextNamed`). */
+  private isConsumerElement(node: Ast.Node): boolean {
+    const k = this.kind;
+    return (node.kind === k.JsxOpeningElement || node.kind === k.JsxSelfClosingElement) && !!this.contextNamed(node);
+  }
+
+  /** What a `<Ctx.Consumer>` element is given as its function: its expression children and its `children` attribute. */
+  private consumerChildren(opening: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): Ast.Node[] {
+    const k = this.kind;
+    const out = this.jsxChildren(opening);
+    for (const attribute of opening.attributes.properties) {
+      if (attribute.kind !== k.JsxAttribute || this.attributeName(attribute as Ast.JsxAttribute) !== 'children') continue;
+      const initializer = (attribute as Ast.JsxAttribute).initializer;
+      const expression = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
+      if (expression) out.push(expression);
+    }
+    return out;
+  }
+
+  /**
+   * The functions the child of a `<Ctx.Consumer>` may be: a function declaration, a
+   * `const` holding a function (also through `useCallback` and `useMemo`), an imported
+   * one, through both branches of `?:`, `&&`, `||` and `??`. Function literals written
+   * in place are read where they are (see `consumerElementsOf`). `unknown`: a part that
+   * cannot be followed to the code of a function (a prop, what a call returns, an element
+   * of an object picked at runtime).
+   */
+  private consumerChild(expression: Ast.Node, depth = 0): { fns: FnNode[]; unknown: Ast.Node | undefined } {
+    const k = this.kind;
+    const none = { fns: [] as FnNode[], unknown: undefined as Ast.Node | undefined };
+    // `useMemo(() => (v) => ..., deps)`, also held in a `const`: the function it returns.
+    const held = this.memoized(expression);
+    const node = this.skipOuter(held);
+    if (depth > 8) return { fns: [], unknown: node };
+    if (this.isFunctionLiteral(node)) return held === expression ? none : { fns: [node], unknown: undefined };
+    if (this.isNullish(node) || node.kind === k.FalseKeyword) return none;
+    const both = (parts: readonly Ast.Node[]) => {
+      const results = parts.map((part) => this.consumerChild(part, depth + 1));
+      return { fns: results.flatMap((result) => result.fns), unknown: results.find((result) => result.unknown)?.unknown };
+    };
+    if (node.kind === k.ConditionalExpression) return both([(node as Ast.ConditionalExpression).whenTrue, (node as Ast.ConditionalExpression).whenFalse]);
+    if (node.kind === k.BinaryExpression && this.isChoice(node as Ast.BinaryExpression)) {
+      const binary = node as Ast.BinaryExpression;
+      return binary.operatorToken.kind === k.AmpersandAmpersandToken ? both([binary.right]) : both([binary.left, binary.right]);
+    }
+    if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined') return none;
+    const fn = node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.CallExpression ? this.functionFromExpression(node) : undefined;
+    if (!fn) return { fns: [], unknown: node };
+    return { fns: [fn], unknown: undefined };
+  }
+
+  /** Functions of this module with no fragments of their own that a `<Ctx.Consumer>` of it names as its child. */
+  private consumerFunctionMap(): ReadonlyMap<string, Ast.Node[]> {
+    if (this.consumerFunctions) return this.consumerFunctions;
+    const map = new Map<string, Ast.Node[]>();
+    this.consumerFunctions = map;
+    for (const node of this.prepare().calls) {
+      if (!this.isConsumerElement(node) || !this.contextReadAt(node)?.context) continue;
+      for (const child of this.consumerChildren(node as Ast.JsxOpeningElement)) {
+        for (const fn of this.consumerChild(child).fns) {
+          if (fn.getSourceFile().fileName !== this.file || this.entryOf(fn)) continue;
+          const key = keyOf(fn);
+          map.set(key, [...(map.get(key) ?? []), node]);
+        }
+      }
+    }
+    return map;
+  }
+
+  /**
+   * A `<Ctx.Consumer>` whose child names a function with fragments of its own: they are
+   * spread on what the context holds, so its readers' fields reach every provider. A
+   * child that cannot be followed to a function is NOGQL1139: what it reads would be in
+   * no query.
+   */
+  private spreadConsumerChild(opening: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, context: DataContext): void {
+    const value = memo(() => this.contextRead(opening) ?? EMPTY);
+    const consumer = this.text(opening.tagName);
+    for (const child of this.consumerChildren(opening)) {
+      const { fns, unknown } = this.consumerChild(child);
+      if (unknown) {
+        this.report('error', codes.contextData, unknown,
+          `The child of <${consumer}> is "${this.text(unknown)}", which the compiler cannot follow to the code of a function, so what it ` +
+          `reads from ${context.name} would be in no query. Write the function in place (<${consumer}>{(value) => ...}</${consumer}>), ` +
+          `name one declared in the project, or read the context with useContext(${context.name}) in a component.`);
+        continue;
+      }
+      for (const fn of fns) {
+        const entry = this.host.entryFor(fn);
+        if (!entry) continue; // Read where it is (see `consumerElementsOf`), or given no schema data.
+        for (const slot of entry.slots) {
+          if (slot.index !== 0) continue;
+          let member = value();
+          for (const name of slot.path) member = this.memberOf(member, name, child, undefined);
+          if (member.targets.length) this.addSpread(member.targets, slot, entry, child, undefined);
+        }
+      }
+    }
   }
 
   /** NOGQL1139 at a provider whose value the compiler cannot follow. */
@@ -10691,8 +10828,11 @@ export class ModuleAnalysis {
     if (this.rejectedPages.has(keyOf(fn))) return { targets: EMPTY.targets, why: REPORTED };
 
     // `<Ctx.Consumer>{(value) => ...}</Ctx.Consumer>`: what the context holds, read like useContext(Ctx).
-    const consumer = this.consumerElementOf(fn);
-    if (consumer) return same(fn.parameters[0], parameter) ? this.contextRead(consumer) ?? EMPTY : EMPTY;
+    const consumers = this.consumerElementsOf(fn);
+    if (consumers.length) {
+      if (!same(fn.parameters[0], parameter)) return EMPTY;
+      return this.mergeValues(consumers.map((consumer) => this.contextRead(consumer) ?? EMPTY));
+    }
 
     // The listener of `api.watch(def, arg, (state) => ...)`: `state.data` is what the
     // definition's callback returns, read like the result of `startQuery(def, arg)`.
@@ -11252,6 +11392,11 @@ export class ModuleAnalysis {
     // on its value (see `spreadContextReaders`).
     const provided = this.providerNamed(node);
     if (provided && this.dataContext(provided)) return;
+    // A consumer of one: the functions it is given read what the context holds.
+    if (!this.isCallLike(node) && this.isConsumerElement(node)) {
+      const consumed = this.contextReadAt(node)?.context;
+      if (consumed) return this.spreadConsumerChild(node, consumed);
+    }
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
     // A callback parameter called with schema data: what the functions bound to it read.
