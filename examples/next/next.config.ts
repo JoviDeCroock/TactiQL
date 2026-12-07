@@ -1,0 +1,9 @@
+import { withNogql } from '@nogql/next';
+
+export default withNogql({
+  // A build of its own, so that a test can build with webpack and with Turbopack side by side.
+  distDir: process.env.NEXT_DIST_DIR ?? '.next',
+  // `next dev` would write an AGENTS.md here.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
+});

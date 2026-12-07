@@ -1,0 +1,69 @@
+type Query {
+  todos(limit: Int, offset: Int, status: Status): [Todo!]!
+  """Every todo, a page at a time: `first` after the cursor `after`."""
+  todoPages(first: Int!, after: String): TodoConnection!
+  search(text: String!): [SearchResult!]!
+  """One todo, by its id."""
+  todo(id: ID!): Todo
+  viewer: User!
+}
+
+interface Node {
+  id: ID!
+}
+
+type Todo implements Node {
+  id: ID!
+  text: String!
+  status: Status!
+  author: User!
+  comments(first: Int): [Comment!]!
+}
+
+type TodoConnection {
+  edges: [TodoEdge!]!
+  pageInfo: PageInfo!
+}
+
+type TodoEdge {
+  cursor: String!
+  node: Todo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  avatar(size: Int!): String!
+}
+
+type Comment implements Node {
+  id: ID!
+  body: String!
+  author: User!
+}
+
+union SearchResult = Todo | User
+
+enum Status {
+  OPEN
+  DONE
+}
+
+type Mutation {
+  """Adds a todo, written by the viewer, on top of the list."""
+  addTodo(text: String!): Todo!
+  """Marks an open todo done, or a done one open again."""
+  toggleTodo(id: ID!): Todo!
+  """Deletes a todo. True when there was one to delete."""
+  deleteTodo(id: ID!): Boolean!
+}
+
+type Subscription {
+  """Every todo that is added, as it is added."""
+  todoAdded: Todo!
+}
