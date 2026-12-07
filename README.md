@@ -1741,8 +1741,9 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   values every query computes for itself. They are specialized per spread like fragment
   arguments (a `first` prop: `<AuthorTodos author={author} first={5} />`). Local state is NOGQL1167: a list
   filtered by local state is its own query, `startPages((query, after = null) => …)`.
-  The source must be schema data the function received (NOGQL1169), and the page function
-  reads no other schema data (NOGQL1170).
+  The source must be schema data the function received (NOGQL1169), there when the feed
+  starts (not `null` or `undefined`: NOGQL1235), and the page function reads no other
+  schema data (NOGQL1170).
 - **Page one is the parent's object**: no request at mount, and it updates with the
   parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
   one refreshed now: the pages after it are requested again with the parameters it gives,
@@ -2610,6 +2611,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1169 | The source of a nested feed is not schema data the function received | Pass a parameter or prop typed with a schema type, data from `startQuery()`, or the query root |
 | NOGQL1170 | A nested page function reads data other than its first parameter | Read it outside the page function and pass the value in as a prop |
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
+| NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |

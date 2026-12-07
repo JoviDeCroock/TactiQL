@@ -3299,6 +3299,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
   });
 
+  it('says a nested feed\'s source that may be missing is to be narrowed in a component, which compiles (NOGQL1235)', () => {
+    const { diagnostics } = compiler.transform(file('pages/nullableSource.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:5 NOGQL1235', '16:5 NOGQL1235']);
+    expect(diagnostics[0]!.message).toBe(
+      '"viewer" may be null (its type is User | null), and startPages() reads the list\'s first page from it and later pages by its key: ' +
+        'while it is missing there is no list. Start the feed in a component rendered once it is there, {viewer && <Feed user={viewer} />}, ' +
+        'calling startPages(user, (user, after = null) => ...) in Feed with the prop typed User.',
+    );
+    // What it says to write.
+    const fixed = compiler.transform(file('pages/nullableSourceFixed.tsx'))!;
+    expect(fixed.diagnostics).toEqual([]);
+    expect(fixed.operations.map((operation) => operation.name).sort()).toEqual(['nullableSourceFixed_Feed_feedPagesQuery', 'nullableSourceFixed_MaybeViewerQuery']);
+  });
+
   it('reports what startPages() and refetch() cannot compile', () => {
     const { diagnostics } = compiler.transform(file('pages/pagesErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
@@ -4382,6 +4396,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nodeDefinitions_todoNodeQuery',
       'nodeDefinitions_userNodeQuery',
       'nodeDefinitions_userOnlyQuery',
+      'nullableSourceFixed_Feed_feedPagesQuery',
+      'nullableSourceFixed_MaybeViewerQuery',
+      'nullableSource_MaybeViewerQuery',
       'pagesErrors_AccumulatedQuery',
       'pagesErrors_DataParameter_feedPagesQuery',
       'pagesErrors_Escapes_feedPagesQuery',
@@ -4465,7 +4482,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([214, 16, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([217, 16, 6]);
   });
 });
 

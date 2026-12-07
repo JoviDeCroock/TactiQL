@@ -2775,6 +2775,20 @@ export class ModuleAnalysis {
       return false;
     };
     if (!shape(page, 'page function') || !shape(next, 'second function')) return undefined;
+    // A source that may be missing has no first page to read: it is narrowed first, where a hook may still run.
+    if (source && this.nullishPart(this.typeAt(source))) {
+      this.rejectedPages.add(keyOf(page)).add(keyOf(next));
+      const text = this.text(source);
+      const type = this.withoutNullish(this.typeAt(source));
+      const typeName = this.checker.typeToString(type);
+      const prop = /^[A-Z]\w*$/.test(typeName) ? `${typeName[0]!.toLowerCase()}${typeName.slice(1)}` : 'item';
+      this.report('error', codes.pagesSourceNullable, source,
+        `"${text}" may be ${this.nullishPart(this.typeAt(source))} (its type is ${this.checker.typeToString(this.typeAt(source))}), and ${START_PAGES}() ` +
+        `reads the list's first page from it and later pages by its key: while it is missing there is no list. Start the feed in a component ` +
+        `rendered once it is there, {${text} && <Feed ${prop}={${text}} />}, calling ${START_PAGES}(${prop}, (${prop}, after = null) => ...) in Feed ` +
+        `with the prop typed ${typeName}.`);
+      return undefined;
+    }
 
     let holder: Ast.Node = call;
     while (holder.parent && (holder.parent.kind === k.ParenthesizedExpression || holder.parent.kind === k.AsExpression ||
@@ -7587,6 +7601,15 @@ export class ModuleAnalysis {
       else return text[at] === char ? at : undefined;
     }
     return undefined;
+  }
+
+  /** "null", "undefined" or "null or undefined": what a type allows of them, or undefined for neither. */
+  private nullishPart(type: Sync.Type): string | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const isNull = members.some((member) => !!(member.flags & TypeFlags.Null));
+    const isUndefined = members.some((member) => !!(member.flags & (TypeFlags.Undefined | TypeFlags.Void)));
+    return isNull && isUndefined ? 'null or undefined' : isNull ? 'null' : isUndefined ? 'undefined' : undefined;
   }
 
   /** Whether an expression may be null or undefined by the types it is declared with. */
