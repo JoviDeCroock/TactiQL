@@ -99,6 +99,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](#queries-as-signals) |
 | `serverComponents` | `false` | React server components: a hook in a module only server components import is an error (NOGQL1185), see [Server components](#server-components) |
+| `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -1430,6 +1431,10 @@ Three ways, from the least to the most machinery (pattern 6, the code below, and
   request and cache entry, and suspends on its own.
 - **`startPages()`**: one list, loaded page by page.
 
+A list that belongs to something (an issue's comments, an author's todos) is
+`startPages(author, ...)`: its first page comes with the parent's query
+([below](#a-list-that-belongs-to-something)).
+
 Pages as components: each page starts its own query; the parent keeps the cursors.
 
 ```tsx
@@ -1543,10 +1548,100 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Costs: one request per page, and with urql's document cache a mutation that returns a
   type the pages contain refetches every loaded page (see
   [Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
-- A `startPages()` list cannot be preloaded from outside a component yet; a definition
-  (`defineQuery()`) loads one page, for the argument it is given.
+- A list that belongs to something is preloaded with its parent: `startPages(author, ...)`
+  puts its first page in the query `author` comes from, so `api.preload` of that query (and
+  its first paint) has it. A standalone `startPages()` list cannot be preloaded from
+  outside a component yet; a definition (`defineQuery()`) loads one page, for the argument
+  it is given.
 
 There is no `loadPrevious` yet.
+
+### A list that belongs to something
+
+Given schema data first, `startPages()` reads the list from it. The page function is
+written once and compiled twice: into the parent's selection of `author`, with the page
+parameter at its default (page one, no request of its own), and into a pages operation
+that reads the author again by its key for every later page.
+
+```tsx
+// src/AuthorTodos.tsx
+import { startPages, type User } from './graphql';
+
+export function AuthorTodos({ author }: { author: User }) {
+  const feed = startPages(
+    author,
+    (author, after: string | null = null) => author.todoPages({ first: 10, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  return (
+    <>
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ul>
+      {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>}
+    </>
+  );
+}
+
+// src/TodoAuthor.tsx
+import { startQuery } from './graphql';
+import { AuthorTodos } from './AuthorTodos';
+
+export function TodoAuthor({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return todo && <AuthorTodos author={todo.author} />;
+}
+```
+
+```graphql
+query TodoAuthorQuery($id: ID!) {
+  todo_ddac779b: todo(id: $id) { author { id ...AuthorTodos_author } id }
+}
+fragment AuthorTodos_author on User {
+  id
+  todoPages_2e050dfb: todoPages(after: null, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } }
+}
+query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
+  node_ddac779b: node(id: $id) {
+    id
+    ... on User { id todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } } }
+  }
+}
+```
+
+- **How later pages find the parent**, the first that applies: the query root itself
+  (`startPages(query, ...)` with `query` from `startQuery()`: page one rides in that
+  query, later pages are the standalone pages operation); the call's
+  `refetchFrom: (query) => query.repository({ owner, name })`; the config's
+  `refetch: { Board: 'board' }` (a Query field that returns the type and takes its key
+  fields as arguments, checked against the schema, NOGQL1171); `node(id:)` when the type
+  implements `Node`. Without any of them it is NOGQL1165, which prints the config line and
+  the `refetchFrom` to write. `nogql print` notes both places: `# first page of
+  AuthorTodos_feedPagesQuery` on the parent's field, and `# page one comes with TodoAuthorQuery;
+  User through node(id:)` on the pages operation; `nogql why` lists both.
+- **What the page function may use**: its first parameter, the page parameter with a
+  literal default (NOGQL1168: the default is written into the parent's document), and the
+  values a fragment argument may be: props and parameters of the function, literals,
+  values every query computes for itself. They are specialized per spread like fragment
+  arguments (a `first` prop: `<AuthorTodos author={author} first={5} />`). Local state is NOGQL1167: a list
+  filtered by local state is its own query, `startPages((query, after = null) => …)`.
+  The source must be schema data the function received (NOGQL1169), and the page function
+  reads no other schema data (NOGQL1170).
+- **Page one is the parent's object**: no request at mount, and it updates with the
+  parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
+  one refreshed now: the pages after it are requested again with the parameters it gives,
+  and the old list stays until they are consistent with it, as in any feed. A page one
+  with the same data as before changes nothing.
+- `refetch(feed)` reads every page, page one too, through the pages operation, and that
+  list is shown until the parent hands over a newer page one. `refetch()` of the parent
+  refreshes page one and, through it, the rest.
+- When the source is another entity (a new prop), the list starts over from that entity's
+  page one, which is already in the parent's data: nothing suspends.
+- Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds. Page one
+  is the parent's: what is inserted at its start goes into the parent's list and shows until
+  the parent's query has the server's data.
+- In development, a later page whose entity is not the one page one came with (a
+  `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
+- **Use the standalone form** for lists driven by local state (a search box, a filter in
+  `useState`), and for top-level lists whose route does not render their parent.
 
 ## Queries outside components
 
@@ -2028,6 +2123,36 @@ how the cache learns about a mutation.
   about objects without a key). There is no per-type setting yet; Graphcache's own `keys`
   config still decides how it identifies objects.
 
+## Coming from Relay
+
+The concepts carry over; most of the API is the code you already write. Relay's
+compiler reads GraphQL in your components; nogql's reads your components and writes the
+GraphQL.
+
+| Relay | nogql |
+| --- | --- |
+| `useFragment(graphql\`fragment … on Issue\`, ref)` | A parameter or prop typed `Issue`: what the function reads is its fragment |
+| `useLazyLoadQuery` | `startQuery()`, then read fields off it |
+| `loadQuery` + `usePreloadedQuery` | `defineQuery()` + `api.preload(definition, arg)` in the route or on hover, `startQuery(definition, arg)` in the component |
+| Fragment arguments (`@argumentDefinitions`, `@arguments`) | Props: `<Avatar user={user} size={128} />` specializes the fragment |
+| `@refetchable` + `useRefetchableFragment` | `refetch(query)`; new variables are state in the component that starts the query, `keepPrevious: true` and `isStale()` keep the old data on screen |
+| `usePaginationFragment` (`@connection`) | `startPages(issue, (issue, after = null) => issue.comments({ first, after }), next)`: page one in the parent's query, later pages through `node(id:)`, the config's `refetch` or `refetchFrom` ([Pagination](#a-list-that-belongs-to-something)) |
+| A paginated root query | `startPages((query, after = null) => query.issues({ first, after }), next)` |
+| `@include` / `@skip` | `if` and `?:` around reads become `@include` |
+| `@alias`, response key clashes | Automatic: the same field with other arguments gets its own response key; narrowing (`node.__typename === 'Issue'`) is a type condition |
+| Type refinement on interfaces and unions | `if (actor.__typename === 'Bot')` selects `... on Bot` |
+| `commitMutation` / `useMutation` | `startMutation()`, with `useAction()` for pending and error state |
+| `optimisticResponse` | `{ optimistic: { ... } }`, also on payload wrappers |
+| `@appendEdge`, `@deleteEdge`, `ConnectionHandler` | `insert: { into: feed, value }` and `remove: issue` on the mutation call |
+| `useSubscription` + `requestSubscription` | `subscription.issueCommentAdded({ issueId }, reducer)` |
+| Suspense, error boundaries | `QueryBoundary` from the generated module, `partial: true`, `errorsOf()` ([Errors](#errors)) |
+| `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...`; nothing bubbles a null to the parent fragment, and there is no `LOG` |
+| Store updaters (`updater`, `commitLocalUpdate`) | None. A mutation result updates the objects it returns; lists change with `insert` / `remove` or a refetch |
+| Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`); there is no client state in the store: keep it next to the data |
+| `@defer` / `@stream` | None: a part that should come later is a child with its own query, a second request |
+| Persisted queries | `persisted: true` ([Persisted operations](#persisted-operations)) |
+| `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](#testing)) |
+
 ## Persisted operations
 
 Every operation has a stable id (SHA-256 of its document), sent to urql as
@@ -2291,6 +2416,13 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
 | NOGQL1186 | A client made once for every request of a server (warning) | Make it per request: `const getApi = cache(() => connect({ url }))` |
+| NOGQL1165 | A nested feed's type cannot be read again by its key | Add `refetch: { Type: 'field' }` to the config, or `refetchFrom: (query) => query.field({ ... })` to the call |
+| NOGQL1166 | `refetchFrom` does not return the type the list belongs to | Return that entity from a root field: `refetchFrom: (query) => query.board({ name: board.name })`, written inline |
+| NOGQL1167 | A nested page function captures a value the parent cannot supply | Pass it as a prop or parameter; a list filtered by local state is its own query, `startPages((query, after = null) => …)` |
+| NOGQL1168 | A nested feed's page parameter has no literal default | `(author, after: string \| null = null) => ...`, `= 0` for an offset |
+| NOGQL1169 | The source of a nested feed is not schema data the function received | Pass a parameter or prop typed with a schema type, data from `startQuery()`, or the query root |
+| NOGQL1170 | A nested page function reads data other than its first parameter | Read it outside the page function and pass the value in as a prop |
+| NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
@@ -2300,7 +2432,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 ## Not built yet
 
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
-- **Paginated definitions**: preloading or running a `startPages()` list outside a component.
+- **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
+  component (a list that belongs to something preloads with its parent).
 
 ## Examples
 

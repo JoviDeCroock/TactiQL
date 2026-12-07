@@ -169,6 +169,11 @@ export interface LinkResult {
   problems: LinkProblem[];
 }
 
+/** Whether a field in the set, or below it, carries a note for `nogql print`. */
+const hasNote = (set: SelectionSet): boolean =>
+  [...set.fields.values()].some((field) => field.note !== undefined || (!!field.set && hasNote(field.set))) ||
+  [...set.inline.values()].some(hasNote);
+
 /** Values of a fragment's arguments; `undefined` is an argument that is not passed. */
 type Env = ReadonlyMap<string, ArgValue | undefined>;
 
@@ -626,12 +631,14 @@ class OperationLink {
       noted = this.forTheCache(inlineSet);
       if (nativeSet) this.forTheCache(nativeSet);
     }
+    // A first page that comes with its parent is noted where it is selected (`startPages(issue, ...)`).
+    noted ||= hasNote(inlineSet) || [...this.inlineFragments.values()].some((fragment) => hasNote(fragment.set));
 
     const options = { keyFields: this.host.keyFields?.bind(this.host) };
     const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>, notes = false) =>
       [
         printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, { ...options, notes }),
-        ...byKey(fragments).map((fragment) => printFragment(fragment, options)),
+        ...byKey(fragments).map((fragment) => printFragment(fragment, { ...options, notes })),
       ].join('\n\n') + '\n';
     const document = print(inlineSet, inlineUsed, this.inlineFragments);
     const native = nativeSet && print(nativeSet, nativeUsed!, this.nativeFragments);
@@ -1247,6 +1254,7 @@ class OperationLink {
       return;
     }
     if (existing.include !== field.include) existing.include = undefined;
+    existing.note ??= field.note;
   }
 
   /**

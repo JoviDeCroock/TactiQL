@@ -3079,6 +3079,410 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.find((diagnostic) => diagnostic.line === 105)!.message).toContain('it is what startPages() returned, not data');
   });
 
+  describe('feeds whose first page comes with their parent', () => {
+    it('selects page one in the parent, specialized per spread, and later pages through node(id:)', () => {
+      expect(documents('pages/nested.tsx')).toMatchInlineSnapshot(`
+        "query nested_UserTodos_feedPagesQuery($id: ID!, $first: Int!, $after: String) {
+          node_ddac779b: node(id: $id) {
+            __typename
+            ... on User {
+              __typename
+              id
+              todoPages_6ff4bf27: todoPages(after: $after, first: $first) {
+                __typename
+                edges {
+                  __typename
+                  cursor
+                  node {
+                    __typename
+                    ...TodoItem_todo
+                  }
+                }
+                pageInfo {
+                  __typename
+                  endCursor
+                  hasNextPage
+                }
+              }
+            }
+          }
+        }
+
+        fragment TodoItem_Author_user on User {
+          __typename
+          name
+        }
+
+        fragment TodoItem_todo on Todo {
+          __typename
+          author {
+            __typename
+            ...TodoItem_Author_user
+          }
+          done
+          text
+        }
+
+        query nested_ProfileQuery {
+          viewer {
+            __typename
+            ...nested_UserTodos_user_15c6be2b
+          }
+        }
+
+        fragment TodoItem_Author_user on User {
+          __typename
+          name
+        }
+
+        fragment TodoItem_todo on Todo {
+          __typename
+          author {
+            __typename
+            ...TodoItem_Author_user
+          }
+          done
+          text
+        }
+
+        fragment nested_UserTodos_user_15c6be2b on User {
+          __typename
+          id
+          todoPages_6ff4bf27: todoPages(after: null, first: 5) {
+            __typename
+            edges {
+              __typename
+              cursor
+              node {
+                __typename
+                ...TodoItem_todo
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+        }
+
+        query nested_AuthorsQuery {
+          todos_63f06fd0: todos(limit: 3) {
+            __typename
+            author {
+              __typename
+              ...nested_UserTodos_user_8976684a
+            }
+          }
+        }
+
+        fragment TodoItem_Author_user on User {
+          __typename
+          name
+        }
+
+        fragment TodoItem_todo on Todo {
+          __typename
+          author {
+            __typename
+            ...TodoItem_Author_user
+          }
+          done
+          text
+        }
+
+        fragment nested_UserTodos_user_8976684a on User {
+          __typename
+          id
+          todoPages_6ff4bf27: todoPages(after: null, first: 20) {
+            __typename
+            edges {
+              __typename
+              cursor
+              node {
+                __typename
+                ...TodoItem_todo
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+        }
+
+        query nested_useUserTodosPagesQuery($id: ID!, $after: String) {
+          node_ddac779b: node(id: $id) {
+            __typename
+            ... on User {
+              __typename
+              id
+              todoPages_de729563: todoPages(after: $after, first: 3, status: OPEN) {
+                __typename
+                edges {
+                  __typename
+                  node {
+                    __typename
+                    text
+                  }
+                }
+                pageInfo {
+                  __typename
+                  endCursor
+                }
+              }
+            }
+          }
+        }
+
+        query nested_RootTodosQuery {
+          todoPages_2e050dfb: todoPages(after: null, first: 10) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                done
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+          viewer {
+            __typename
+            name
+          }
+        }
+
+        query nested_RootTodos_feedPagesQuery($after: String) {
+          todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                done
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+        }
+
+        query nested_BoardTodos_feedPagesQuery($name: String!, $after: String) {
+          board_023fdf6d: board(name: $name) {
+            __typename
+            todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+              __typename
+              edges {
+                __typename
+                node {
+                  __typename
+                  text
+                }
+              }
+              pageInfo {
+                __typename
+                endCursor
+              }
+            }
+          }
+        }
+
+        query nested_BoardsQuery {
+          boards {
+            __typename
+            name
+            ...nested_BoardTodos_board
+          }
+        }
+
+        fragment nested_BoardTodos_board on Board {
+          __typename
+          name
+          todoPages_2e050dfb: todoPages(after: null, first: 10) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                text
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+            }
+          }
+        }
+
+        query nested_MineQuery {
+          viewer {
+            __typename
+            ...nested_OpenTodos_user
+          }
+        }
+
+        fragment nested_OpenTodos_user on User {
+          __typename
+          todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                text
+              }
+            }
+          }
+          ...nested_useUserTodos_user
+        }
+
+        fragment nested_useUserTodos_user on User {
+          __typename
+          id
+          todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {
+            __typename
+            pageInfo {
+              __typename
+              endCursor
+            }
+          }
+        }
+        "
+      `);
+    });
+
+    it('passes the source and the page variables to startPages()', () => {
+      const calls = body('pages/nested.tsx').split('\n').filter((line) => line.includes('startPages($nogql'));
+      expect(calls.join('\n')).toMatchInlineSnapshot(`
+        "  const feed = startPages($nogql_nested_UserTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, first: first, after: $nogql_param }, $nogql_param], user,
+          return startPages($nogql_nested_useUserTodosPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, after: $nogql_param }, $nogql_param], user,
+          const feed = startPages($nogql_nested_RootTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param }, $nogql_param], query,
+          const feed = startPages($nogql_nested_BoardTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ name: board.name, after: $nogql_param }, $nogql_param], board,"
+      `);
+    });
+
+    it('tells the runtime how to find the entity in a later page', () => {
+      const { code } = compiler.transform(file('pages/nested.tsx'))!;
+      const feeds = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"feed":(\{[^}]*\})/g)].map(([, name, feed]) => `${name} ${feed}`);
+      expect(feeds).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
+          "nested_useUserTodosPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
+          "nested_RootTodos_feedPagesQuery {"path":[],"keys":[],"type":"Query","via":"root"}",
+          "nested_BoardTodos_feedPagesQuery {"path":["board_023fdf6d"],"keys":[],"type":"Board","via":"refetchFrom"}",
+        ]
+      `);
+    });
+
+    it('notes both places for nogql print, without changing the document sent', () => {
+      const operations = compiler.transform(file('pages/nested.tsx'))!.operations;
+      const notes = operations.flatMap((operation) =>
+        (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
+      expect(notes).toMatchInlineSnapshot(`
+        [
+          "nested_ProfileQuery: todoPages_6ff4bf27: todoPages(after: null, first: 5) {  # first page of nested_UserTodos_feedPagesQuery",
+          "nested_AuthorsQuery: todoPages_6ff4bf27: todoPages(after: null, first: 20) {  # first page of nested_UserTodos_feedPagesQuery",
+          "nested_RootTodosQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_RootTodos_feedPagesQuery",
+          "nested_BoardsQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_BoardTodos_feedPagesQuery",
+          "nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of nested_useUserTodosPagesQuery",
+        ]
+      `);
+      for (const operation of operations) expect(operation.annotated?.replace(/ {2}# .*$/gm, '') ?? operation.document).toBe(operation.document);
+      expect(operations.flatMap((operation) => (operation.feed ? [`${operation.name} ${JSON.stringify(operation.feed)}`] : []))).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery {"type":"User","via":"node","parent":"nested_UserTodos_user"}",
+          "nested_useUserTodosPagesQuery {"type":"User","via":"node","parent":"nested_useUserTodos_user"}",
+          "nested_RootTodos_feedPagesQuery {"type":"Query","via":"root","parent":"nested_RootTodosQuery"}",
+          "nested_BoardTodos_feedPagesQuery {"type":"Board","via":"refetchFrom","parent":"nested_BoardTodos_board"}",
+        ]
+      `);
+    });
+
+    it('shows page one and later pages in why', () => {
+      const lines = readFileSync(file('pages/nested.tsx'), 'utf8').split('\n');
+      const line = lines.findIndex((text) => text.includes('user.todoPages({ first, after })')) + 1;
+      const result = why(compiler, file('pages/nested.tsx'), line, lines[line - 1]!.indexOf('user.todoPages') + 1)!;
+      expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')])).toMatchInlineSnapshot(`
+        [
+          [
+            "nested_UserTodos_feedPagesQuery",
+            "node_ddac779b.todoPages_6ff4bf27",
+          ],
+          [
+            "nested_ProfileQuery",
+            "viewer.todoPages_6ff4bf27",
+          ],
+          [
+            "nested_AuthorsQuery",
+            "todos_63f06fd0.author.todoPages_6ff4bf27",
+          ],
+        ]
+      `);
+    });
+
+    it('reports what a nested feed cannot compile', () => {
+      const { diagnostics } = compiler.transform(file('pages/nestedErrors.tsx'))!;
+      // One diagnostic for each mistake: no NOGQL1001 for reads of a source that is not traced.
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
+        [
+          "16:18 NOGQL1166 refetchFrom must return the Board the list belongs to, read from the query it is given, and returns User. Read it by a root field: refetchFrom: (query) => query.board({ ... }).",
+          "24:107 NOGQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
+          "30:63 NOGQL1168 The page parameter "after" needs a literal default: the first page is part of the parent's query with the page parameter at its default, which is written into that document, and "start()" is not a literal. Write (user, after: string | null = null) => ... for a cursor, = 0 for an offset.",
+          "36:27 NOGQL1169 "current" is not schema data Picked received, so startPages() cannot read its first page from the query it comes from. Pass a parameter or prop typed with a schema type (issue: Issue), data from startQuery() in Picked, or the query root; for a list of its own, leave it out: startPages((query, after = null) => query.field({ ..., after }), next).",
+          "42:116 NOGQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Read what you need of it outside the page function and pass the value in as a prop.",
+          "9:16 NOGQL1165 Later pages of this list are read from Board again by its key, and the compiler finds no way to: Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+        ]
+      `);
+    });
+
+    it('compiles insert: { into: feed } of a nested feed as of any feed', () => {
+      const { code, diagnostics } = compiler.transform(file('pages/nestedInsert.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      expect(code).toContain('insert: { into: { feed: feed, type: "Todo", edge: "TodoEdge" }');
+    });
+
+    it("reads a type again through the config's refetch field", async () => {
+      const configured = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, refetch: { Board: 'board' } }));
+      try {
+        const result = configured.transform(file('pages/nestedErrors.tsx'))!;
+        expect(result.diagnostics.filter((diagnostic) => diagnostic.line === 9)).toEqual([]);
+        const pages = result.operations.find((operation) => operation.name === 'nestedErrors_NoPath_feedPagesQuery')!;
+        expect(pages.document).toMatchInlineSnapshot(`
+          "query nestedErrors_NoPath_feedPagesQuery($name: String!, $after: String) {
+            board_023fdf6d: board(name: $name) {
+              __typename
+              name
+              todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+                __typename
+                pageInfo {
+                  __typename
+                  endCursor
+                }
+              }
+            }
+          }
+          "
+        `);
+        expect(pages.feed).toEqual({ type: 'Board', via: 'config:board', parent: 'nestedErrors_NoPath_board' });
+      } finally {
+        configured.close();
+      }
+    });
+
+    it("rejects a config refetch field that does not fit the schema", async () => {
+      await expect(Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'boards' } }))).rejects.toThrowErrorMatchingInlineSnapshot(`[Error: nogql: NOGQL1171 the config's refetch does not fit the schema. refetch: { Board: 'boards' }: Query.boards returns a list, [Board!]!, not one Board. Each entry names a Query field that returns the type and takes its key fields as arguments.]`);
+    });
+  });
+
   describe('query definitions', () => {
     const operation = (name: string) => compiler.check().operations.find((candidate) => candidate.name === name)!;
 
@@ -3634,8 +4038,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nearDuplicates_maybeOneRowQuery',
       'nearDuplicates_nextRowsQuery',
       'nearDuplicates_oneRowQuery',
+      'nestedErrors_Computed_feedPagesQuery',
+      'nestedErrors_Filtered_feedPagesQuery',
+      'nestedErrors_Foreign_feedPagesQuery',
+      'nestedErrors_NoPath_feedPagesQuery',
+      'nestedErrors_Picked_feedPagesQuery',
+      'nestedErrors_WrongType_feedPagesQuery',
+      'nestedInsert_UserTodosAdd_feedPagesQuery',
+      'nestedInsert_add_addTodoMutation',
       'nestedQuery',
       'nestedQuery2',
+      'nested_AuthorsQuery',
+      'nested_BoardTodos_feedPagesQuery',
+      'nested_BoardsQuery',
+      'nested_MineQuery',
+      'nested_ProfileQuery',
+      'nested_RootTodosQuery',
+      'nested_RootTodos_feedPagesQuery',
+      'nested_UserTodos_feedPagesQuery',
+      'nested_useUserTodosPagesQuery',
       'pagesErrors_AccumulatedQuery',
       'pagesErrors_DataParameter_feedPagesQuery',
       'pagesErrors_Escapes_feedPagesQuery',
@@ -3718,7 +4139,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([176, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([192, 11, 6]);
   });
 });
 
@@ -3758,8 +4179,14 @@ describe('schema module', () => {
        * Reads one list page by page. \`page\` reads one page from its query, given the page
        * parameter (the first page gets the parameter's default); \`next\` returns the parameter
        * of the page after a page, or \`null\` or \`undefined\` when there is none. Write both inline.
+       * Given schema data first (\`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)\`),
+       * the first page comes with the query that data comes from, and later pages are read through the entity's
+       * key: \`node(id:)\`, the config's \`refetch\` field for its type, or \`refetchFrom\`.
        */
-      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions) => Pages<ReturnType<F>> = $startPages as never;
+      export const startPages: {
+        <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions): Pages<ReturnType<F>>;
+        <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+      } = $startPages as never;
 
       /**
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
@@ -3805,7 +4232,7 @@ describe('schema module', () => {
     // A schema type called `Pages` keeps its name.
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
     expect(clash).not.toMatch(/export type Pages/);
-    expect(clash).toMatch(/=> \$Pages<ReturnType<F>>/);
+    expect(clash).toMatch(/\): \$Pages<ReturnType<F>>;/);
   });
 
   it('exports a type for each custom scalar the config types', () => {

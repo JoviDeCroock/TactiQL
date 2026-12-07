@@ -400,6 +400,16 @@ export function unguarded<T>(value: T): T {
 }
 
 /**
+ * Guards `value` as data read at the place `like` was: `like` is response data the guard
+ * wrapped (or the data it wraps), `value` the same object patched by an optimistic overlay
+ * (a copy). Data the guard never wrapped is returned as it is.
+ */
+export function guardAs<T>(value: T, like: unknown): T {
+  const origin = typeof like === 'object' && like !== null ? origins.get(unguarded(like)) : undefined;
+  return origin ? (wrap(value, origin) as T) : value;
+}
+
+/**
  * Wraps response data in development; returns it as it is in production or when turned
  * off. `variables` are those the operation was started with, for `verifyArguments`; they
  * are copied here, so the caller hands them over when the operation starts.

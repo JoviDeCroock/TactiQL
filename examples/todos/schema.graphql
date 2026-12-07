@@ -5,6 +5,8 @@ type Query {
   search(text: String!): [SearchResult!]!
   """One todo, by its id."""
   todo(id: ID!): Todo
+  """Any object with an id: how a list that belongs to it reads it again."""
+  node(id: ID!): Node
   viewer: User!
 }
 
@@ -39,6 +41,8 @@ type User implements Node {
   id: ID!
   name: String!
   avatar(size: Int!): String!
+  """The todos this user wrote, a page at a time: `first` after the cursor `after`."""
+  todoPages(first: Int!, after: String): TodoConnection!
 }
 
 type Comment implements Node {

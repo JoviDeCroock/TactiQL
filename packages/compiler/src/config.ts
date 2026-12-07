@@ -68,6 +68,12 @@ export interface NogqlConfig {
    * passed. Off by default; `@nogql/next` does not turn it on for you.
    */
   serverComponents?: boolean;
+  /**
+   * How later pages of a list that belongs to an object of a type read that object again,
+   * for a type without `node(id:)`: a `Query` field returning the type whose arguments
+   * are its key fields, `refetch: { Repository: 'repository' }`.
+   */
+  refetch?: Record<string, string>;
 }
 
 export interface ResolvedConfig {
@@ -84,6 +90,7 @@ export interface ResolvedConfig {
   mutationResults: 'shared' | 'own';
   signals: boolean;
   serverComponents: boolean;
+  refetch: Readonly<Record<string, string>>;
 }
 
 /**
@@ -139,6 +146,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     mutationResults: config.mutationResults ?? 'shared',
     signals: config.signals ?? false,
     serverComponents: config.serverComponents ?? false,
+    refetch: config.refetch ?? {},
   };
 }
 

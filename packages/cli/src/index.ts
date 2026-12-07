@@ -289,6 +289,8 @@ class Context {
       typenames: operation.typenames,
       // A query whose every root field is conditional sends nothing when this holds.
       ...(operation.skip ? { notSentWhen: skipCondition(operation.skip, expressionsOf(operation)) } : {}),
+      // The pages operation of a list whose first page is selected in `parent` (a query or fragment).
+      ...(operation.feed ? { firstPageWith: operation.feed.parent, refetch: { type: operation.feed.type, via: operation.feed.via } } : {}),
       fragments: operation.fragments.map((fragment) => ({
         name: fragment.name,
         file: this.display(fragment.file),
@@ -605,6 +607,21 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
   return 0;
 }
 
+/**
+ * Where the first page of a list that comes with its parent is sent, and how later pages
+ * read the entity again: `page one comes with IssueQuery; Issue through node(id:)`.
+ */
+function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => readonly LinkedOperation[]): string {
+  const all = operations();
+  const parents = all.some((operation) => operation.name === feed.parent)
+    ? [feed.parent]
+    : all.filter((operation) => operation.fragments.some((fragment) => fragment.name === feed.parent || fragment.into?.includes(feed.parent))).map((operation) => operation.name);
+  const comes = `page one comes with ${parents.length ? parents.join(', ') : feed.parent}`;
+  if (feed.via === 'root') return `${comes}; later pages from the query root`;
+  const how = feed.via === 'node' ? 'node(id:)' : feed.via === 'refetchFrom' ? 'refetchFrom' : `Query.${feed.via.replace(/^config:/, '')} (the config's refetch)`;
+  return `${comes}; ${feed.type} through ${how}`;
+}
+
 function print(context: Context, compiler: Compiler, args: readonly string[]): number {
   const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)));
   const names = args.filter((arg) => !files.includes(arg));
@@ -675,6 +692,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     });
     return ok ? 0 : 1;
   }
+  // Every operation, for where a nested feed's first page is sent; checked when one is printed.
+  let all: readonly LinkedOperation[] | undefined;
   for (const operation of selected) {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
     for (const variable of operation.variables) {
@@ -684,6 +703,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     }
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
+    if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => (all ??= compiler.check().operations))}`);
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
