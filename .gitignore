@@ -5,3 +5,4 @@ dist
 .nogql
 packages/compiler/test/fixtures/*/src/graphql.ts
 .gstack/
+packages/vite-plugin/test/.scratch

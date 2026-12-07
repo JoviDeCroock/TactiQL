@@ -338,17 +338,19 @@ passed as a value (NOGQL1120: call methods on the object).
 
 ## Workflow
 
-1. Edit, then run `nogql check <changed files> --json` in the package that depends on `@nogql/cli`. Exit code
-   0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or config is wrong (`--config`, `--cwd`).
+1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
+   app, not its root). Exit code 0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or
+   config is wrong (`--config`, `--cwd`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
    (`# merges X ... into Y`), the `# typenames` that refetch it, and `# for other queries` on mutations.
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
-5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast
-   or `any` around it. `DataCloneError` in development only (`postMessage`): pass `unguarded(data)` (`@nogql/runtime`).
-6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing`
-   (`nogql print --fixture <Component>` prints one); a plain object reading fields with arguments is NOGQL1110.
+5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
+   `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
+   `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
+6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing` (`nogql print --fixture <Component>`
+   prints one; a plain object reading fields with arguments: NOGQL1110). Vitest: `@nogql/vite-plugin` in its plugins.
 
 ## Commands
 
@@ -362,7 +364,8 @@ print [files|names...]     operations: [{ name, kind, id, file, document, variab
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Component> [--type <Name>]
 why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path }],
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path }]
-explain [code] | transform [files...] (--out-dir <dir> | --stdout) | codegen | persist | init
+explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }])
+codegen | persist | init
 ```
 
 `why` kinds: `read`, `untraced` (an error; `untraced` is the lost hop), `structural` (`selectedAt`: the call sites

@@ -18,6 +18,10 @@ interface Output {
   /** The source map of a compiled module. */
   map: string | undefined;
   compiled: boolean;
+  /** Other files its output is computed from: transform it again when one changes. */
+  dependencies: readonly string[];
+  /** Modules whose output its reads are part of, also those not listing it yet. */
+  dependents: readonly string[];
 }
 
 /** Compiled TypeScript reads response keys its types do not name: type-check the sources, not this. */
@@ -55,8 +59,11 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     diagnostics.push(...(result?.diagnostics ?? []));
     operations.push(...(result?.operations ?? []));
     const path = relative(root, file);
+    // As the bundler plugins register them (see BuildSession): output also depends on the schema.
+    const dependencies = result && (result.code !== undefined || result.diagnostics.length) ? [...new Set([...result.dependencies, ...config.schema])] : [];
+    const dependents = result ? compiler.dependentsOf(file) : [];
     if (result?.code === undefined) {
-      outputs.push({ file: path, code, map: undefined, compiled: false });
+      outputs.push({ file: path, code, map: undefined, compiled: false, dependencies, dependents });
       continue;
     }
     const typescript = /\.[cm]?tsx?$/.test(file);
@@ -67,7 +74,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     map.file = basename(at);
     // The line in front shifts the generated lines by one.
     if (typescript) map.mappings = `;${map.mappings}`;
-    outputs.push({ file: path, code: typescript ? NO_CHECK + result.code : result.code, map: map.toString(), compiled: true });
+    outputs.push({ file: path, code: typescript ? NO_CHECK + result.code : result.code, map: map.toString(), compiled: true, dependencies, dependents });
   }
 
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
@@ -89,6 +96,8 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
       files: outputs.map((output) => ({
         file: output.file,
         compiled: output.compiled,
+        dependencies: output.dependencies.map((dependency) => context.display(dependency)),
+        dependents: output.dependents.map((dependent) => context.display(dependent)),
         ...(outDir && ok ? { output: context.display(join(outDir, output.file)), ...(output.map ? { map: context.display(join(outDir, `${output.file}.map`)) } : {}) } : {}),
         ...(options.stdout ? { code: output.code } : {}),
       })),

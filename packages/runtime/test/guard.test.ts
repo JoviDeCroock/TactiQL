@@ -24,6 +24,11 @@ describe('the development guard', () => {
     );
     expect(() => data.todos[0].author.avatar).toThrow('at todos.0.author');
     expect(() => data.todos[0].done).toThrow('nogql why <file>:<line>:<column>');
+    // The other cause: code compiled before the read was written, kept by a cache.
+    expect(() => data.todos[0].done).toThrow(
+      'Or the running code was compiled before this read was written (a stale build or test cache): restart the dev server, ' +
+        'or clear the test cache (vitest --clearCache)',
+    );
     // Present but null or undefined is data, not a missing field.
     expect(data.todos[1].author).toBeNull();
     expect(data.viewer.nickname).toBeUndefined();

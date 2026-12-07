@@ -1,0 +1,15 @@
+type Query {
+  viewer: User
+}
+
+type User {
+  id: ID!
+  name: String!
+  email: String!
+  handle: String!
+  settings: Settings!
+}
+
+type Settings {
+  theme: String!
+}

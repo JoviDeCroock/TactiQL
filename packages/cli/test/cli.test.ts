@@ -449,9 +449,9 @@ describe('nogql transform', () => {
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
     expect(json.files).toEqual(expect.arrayContaining([
-      { file: 'src/app.ts', compiled: true, output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
-      { file: 'src/todo.ts', compiled: false, output: 'out/src/todo.ts' },
-      { file: 'src/graphql.ts', compiled: false, output: 'out/src/graphql.ts' },
+      { file: 'src/app.ts', compiled: true, dependencies: ['src/todo.ts', 'schema.graphql'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
+      { file: 'src/todo.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/todo.ts' },
+      { file: 'src/graphql.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/graphql.ts' },
     ]));
     const compiled = readFileSync(join(root, 'out', 'src', 'app.ts'), 'utf8');
     expect(compiled.split('\n')[0]).toBe('// @ts-nocheck: compiled by nogql; type-check the sources instead');
@@ -469,6 +469,21 @@ describe('nogql transform', () => {
     expect(tsc.stdout + tsc.stderr).toBe('');
     expect(tsc.status).toBe(0);
     expect(readFileSync(join(root, 'out', 'js', 'app.js'), 'utf8')).toContain('startQuery($nogql_app_todoLinesQuery, { limit: limit })');
+  });
+
+  it('--json lists what each output depends on, and the modules whose output reads of a module are part of', () => {
+    const root = join(scratch, 'transform-dependencies');
+    cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    const { status, json } = nogqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
+    expect(status).toBe(0);
+    expect(json.files.map(({ file, dependencies, dependents }: Record<string, unknown>) => ({ file, dependencies, dependents }))).toEqual([
+      // The definition holds what its readers read; the parent, its child's fragment.
+      { file: 'src/queries.ts', dependencies: ['src/contact.ts', 'src/name.ts', 'src/settings.ts', 'schema.graphql'], dependents: [] },
+      { file: 'src/card.ts', dependencies: ['src/badge.ts', 'schema.graphql'], dependents: [] },
+      // A reader: when it changes, the definition is transformed again, also before it lists it.
+      { file: 'src/contact.ts', dependencies: ['schema.graphql'], dependents: ['src/queries.ts'] },
+      { file: 'src/badge.ts', dependencies: [], dependents: [] },
+    ]);
   });
 
   it('prints one module with --stdout; writes nothing when there are errors', () => {
@@ -498,6 +513,21 @@ describe('config problems', () => {
     expect(message).toContain('Run nogql in the package that has the config and depends on @nogql/cli');
     expect(message).toContain('--config <file>');
     expect(stderr).toContain('No nogql config in');
+  });
+
+  it('name the directories below that have a config: a monorepo root, where the app package has it', () => {
+    const workspace = mkdtempSync(join(scratch, 'workspace-'));
+    mkdirSync(join(workspace, 'apps', 'web'), { recursive: true });
+    writeFileSync(join(workspace, 'apps', 'web', 'nogql.config.ts'), 'export default { schema: "schema.graphql" };');
+    // Not in dependencies or build output.
+    mkdirSync(join(workspace, 'node_modules', 'some-package'), { recursive: true });
+    writeFileSync(join(workspace, 'node_modules', 'some-package', 'nogql.config.ts'), '');
+    const { status, json } = nogqlIn(workspace, 'check', '--json');
+    expect(status).toBe(2);
+    expect(json.diagnostics[0].message).toContain(
+      'The project below it is in apps/web: run nogql in that package, which has the config and depends on @nogql/cli ' +
+        '(cd apps/web && pnpm exec nogql check), or pass --cwd apps/web.',
+    );
   });
 
   it('--config: paths in the config resolve against its directory', () => {

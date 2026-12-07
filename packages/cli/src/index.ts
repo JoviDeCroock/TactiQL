@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -106,7 +106,12 @@ const COMMANDS: Record<string, Command> = {
       'do not name, so it starts with // @ts-nocheck: type-check the sources (tsc --noEmit), not the output.\n' +
       '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
-      '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".',
+      '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".\n' +
+      "A module's output depends on other files: a query's document holds what the modules that read its data read\n" +
+      'and the fragments of the components it renders, and every compiled module the schema. A pipeline that keeps\n' +
+      'outputs between runs keys each module on its own text and its --json "dependencies", and when a file changes\n' +
+      'transforms again: that file, the modules whose dependencies list it, and the modules in its "dependents" as the\n' +
+      'run after the change reports them (a module that starts running a definition is not among its dependencies yet).',
     example: 'nogql transform --out-dir build/compiled && tsc -p build/compiled',
   },
   persist: {
@@ -192,6 +197,8 @@ class Positions {
 
 class Context {
   readonly cwd: string;
+  /** The command being run, for messages that say how to run it elsewhere. */
+  command = '';
   readonly json: boolean;
   readonly color = useColor();
   readonly positions = new Positions();
@@ -338,6 +345,7 @@ export async function main(argv: string[]): Promise<void> {
     }
     if (!COMMANDS[command]) throw new UsageError(`Unknown command "${command}".\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
+    context.command = command;
     process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
@@ -368,8 +376,20 @@ const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs',
 async function load(context: Context, file: string | undefined): Promise<ResolvedConfig> {
   const path = file ? resolve(context.cwd, file) : CONFIG_FILES.map((name) => join(context.cwd, name)).find((candidate) => existsSync(candidate));
   if (!path) {
+    // A monorepo root: the config is in an app's package, where `nogql` is installed too.
+    const below = configsBelow(context.cwd).map((directory) => relative(context.cwd, directory));
+    const looked = `No nogql config in ${context.cwd} (looked for ${CONFIG_FILES.join(', ')}).`;
+    if (below.length) {
+      throw new UsageError(
+        `${looked} ${below.length === 1 ? 'The project below it is in' : 'Projects below it are in'} ${below.join(', ')}: run nogql ` +
+          `in ${below.length === 1 ? 'that package' : 'one of those packages'}, which has the config and depends on @nogql/cli ` +
+          `(cd ${below[0]} && pnpm exec nogql ${context.command}), ` +
+          `or pass --cwd ${below[0]}.`,
+        'config',
+      );
+    }
     throw new UsageError(
-      `No nogql config in ${context.cwd} (looked for ${CONFIG_FILES.join(', ')}). Run nogql in the package that has ` +
+      `${looked} Run nogql in the package that has ` +
         'the config and depends on @nogql/cli, or point at the config with --config <file> (paths in it resolve against ' +
         'its directory) or at its directory with --cwd <dir>. "nogql init" creates one.',
       'config',
@@ -382,6 +402,31 @@ async function load(context: Context, file: string | undefined): Promise<Resolve
     throw new UsageError((error as Error).message, 'config', path);
   }
   return context.config;
+}
+
+/** Directories below this one (not in dependencies or build output) that have a nogql config, nearest first. */
+function configsBelow(root: string, depth = 4): string[] {
+  const found: string[] = [];
+  let level = [root];
+  for (let step = 0; step < depth && level.length && found.length < 10; step++) {
+    const next: string[] = [];
+    for (const directory of level) {
+      let entries;
+      try {
+        entries = readdirSync(directory, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      if (directory !== root && entries.some((entry) => entry.isFile() && CONFIG_FILES.includes(entry.name))) found.push(directory);
+      for (const entry of entries) {
+        if (entry.isDirectory() && !entry.name.startsWith('.') && !['node_modules', 'dist', 'build', 'coverage', 'out'].includes(entry.name)) {
+          next.push(join(directory, entry.name));
+        }
+      }
+    }
+    level = next.sort();
+  }
+  return found.slice(0, 10);
 }
 
 async function withCompiler<T>(context: Context, file: string | undefined, use: (compiler: Compiler) => T): Promise<T> {
