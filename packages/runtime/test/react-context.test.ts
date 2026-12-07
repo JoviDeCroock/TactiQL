@@ -65,7 +65,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
       Abstract: '<i>user 5</i>',
     };
     for (const [name, html] of Object.entries(expected)) {
-      const result = await render(join(out, 'App.tsx'), name);
+      const result = await render(join(out, 'narrowed.tsx'), name);
       expect([name, result.errors]).toEqual([name, []]);
       expect(result.html).toContain(html);
     }
@@ -74,13 +74,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   it('reads a default that holds no schema data outside every provider, and the provider\'s data inside', async () => {
     const { out, errors } = await compileFixtures(backend, 'context/defaults');
     expect(errors).toEqual([]);
-    const inside = await render(join(out, 'App.tsx'));
+    const inside = await render(join(out, 'defaults.tsx'));
     expect(inside.errors).toEqual([]);
     expect(inside.html).toBe('<i>todo 1,todo 2</i><i>false,true<!-- -->todo 1</i>'.replace(/<!--.*?-->/g, ''));
-    const outside = await render(join(out, 'App.tsx'), 'Outside');
+    const outside = await render(join(out, 'defaults.tsx'), 'Outside');
     expect(outside.errors).toEqual([]);
     expect(outside.html).toBe('<i></i><i></i>');
     expect(outside.sent).toEqual([]);
+  });
+
+  it('selects what readers read once when a reader provides the context again with something added', async () => {
+    const { out, errors } = await compileFixtures(backend, 'context/again');
+    expect(errors).toEqual([]);
+    const { html, errors: thrown } = await render(join(out, 'again.tsx'));
+    expect(thrown).toEqual([]);
+    expect(html).toBe('<i>user 0spread</i><i>user 0member</i><b>u0</b>');
+    const swapped = await render(join(out, 'again.tsx'), 'Swapped');
+    expect(swapped.errors).toEqual([]);
+    expect(swapped.html).toBe('<i>user 1/u0</i>');
   });
 });
 

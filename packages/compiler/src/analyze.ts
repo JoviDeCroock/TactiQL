@@ -1084,6 +1084,8 @@ export class ModuleAnalysis {
   private ambientReads = new Map<string, AmbientRead | undefined>();
   /** Reader fragments of contexts that carry schema data, by the context's name (see `contextFragment`). */
   private contextReaders = new Map<FragmentIR, string>();
+  /** The member path of the context's value each reader fragment reads at, joined. */
+  private contextReaderPaths = new Map<FragmentIR, string>();
   /** Contexts that carry schema data, by the key of their declaration (`null`: not one). */
   private dataContexts = new Map<string, DataContext | null>();
   private contextBaseNames: Map<string, string> | undefined;
@@ -7741,6 +7743,7 @@ export class ModuleAnalysis {
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, context.name);
       this.contextReaders.set(fragment, context.name);
+      this.contextReaderPaths.set(fragment, path.join('.'));
       // Editing what this reads changes the queries of the providers.
       for (const file of this.host.contextProvidersOf(context.declaration)) if (file !== this.file) this.feeds.add(file);
     }
@@ -7782,7 +7785,9 @@ export class ModuleAnalysis {
       // No value: the readers read `undefined`.
       if (!expression) continue;
       const source = this.memoized(expression);
-      const readers = this.host.contextReadersOf(context.declaration);
+      // A hook read of the context in the function that renders the provider sees the providers above it, never this one.
+      const above = this.hookReadsAround(element, context);
+      const readers = this.host.contextReadersOf(context.declaration).filter((reader) => reader.file !== this.file || !above.has(reader.base));
       const start = element.getStart(this.sourceFile);
       const walk = (items: readonly Returned[], value: Value, syntax: Ast.Node | undefined, path: readonly string[]) => {
         if (syntax && this.isNullish(syntax)) return;
@@ -7793,6 +7798,10 @@ export class ModuleAnalysis {
               continue;
             }
             for (const target of value.targets) {
+              // What a reader read of this context, provided again at the same place (`<C value={{ ...c, extra }}>`):
+              // the same data on the way down, which every provider above already selects all readers' fields on.
+              if (target.set === target.root.set && target.root.kind === 'fragment' && this.contextReaders.get(target.root) === context.name &&
+                  this.contextReaderPaths.get(target.root) === path.join('.')) continue;
               for (const reader of readers) {
                 const name = consumerName(reader.base, path);
                 const key = `${reader.file}#${name}`;
@@ -7809,6 +7818,23 @@ export class ModuleAnalysis {
       };
       walk(context.shape, this.resolve(source), source, []);
     }
+  }
+
+  /** Base names of the reader fragments of `useContext(Ctx)`/`use(Ctx)` calls in the function a provider element is in. */
+  private hookReadsAround(element: Ast.Node, context: DataContext): Set<string> {
+    const owner = (node: Ast.Node): Ast.Node | undefined => {
+      for (let parent = node.parent; parent; parent = parent.parent) if (this.isFnNode(parent)) return parent;
+      return undefined;
+    };
+    const fn = owner(element);
+    const bases = new Set<string>();
+    if (!fn) return bases;
+    for (const node of this.prepare().calls) {
+      if (node.kind !== this.kind.CallExpression || owner(node) !== fn || this.contextReadAt(node)?.context !== context) continue;
+      const base = this.contextBases().get(keyOf(node));
+      if (base) bases.add(base);
+    }
+    return bases;
   }
 
   /**

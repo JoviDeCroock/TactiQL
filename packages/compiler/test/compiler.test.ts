@@ -2677,9 +2677,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('merges what readers of a context read under the type its provider\'s value was narrowed to', () => {
-    const result = compiler.transform(file('context/narrowed/App.tsx'))!;
+    const result = compiler.transform(file('context/narrowed/narrowed.tsx'))!;
     expect(result.diagnostics).toEqual([]);
-    const document = (name: string) => result.operations.find((operation) => operation.name === `App_${name}Query`)!.document;
+    const document = (name: string) => result.operations.find((operation) => operation.name === `narrowed_${name}Query`)!.document;
     // By __typename, a switch, a type predicate, in a map callback, a filtered list, a value picked under a guard.
     for (const name of ['Mapped', 'Interface', 'Switched', 'Predicate', 'Guarded']) {
       expect([name, document(name)]).toEqual([name, expect.stringContaining('... on User {\n      __typename\n      name\n    }')]);
@@ -2689,9 +2689,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('judges a context\'s default by what it holds: an empty list or an object of empty members holds no schema data', () => {
-    const result = compiler.transform(file('context/defaults/App.tsx'))!;
+    const result = compiler.transform(file('context/defaults/defaults.tsx'))!;
     expect(result.diagnostics).toEqual([]);
     expect(result.operations[0]!.document).toContain('done\n    text');
+  });
+
+  it('compiles a reader that provides its context again with something added', () => {
+    const result = compiler.transform(file('context/again/again.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toContain('viewer {\n    __typename\n    id\n    name\n  }');
   });
 
   it('recompiles the providers of a context when a module starts reading it', () => {
