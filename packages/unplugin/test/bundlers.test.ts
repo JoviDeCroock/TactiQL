@@ -56,13 +56,11 @@ describe('esbuild', () => {
           ...todo_describeTodo_todo
         }
       }
-
       fragment todo_describeTodo_todo on Todo {
         __typename
         id
         text
-      }
-      "
+      }"
     `);
     expect(code).toContain('startQuery($nogql_app_viewerNameQuery)');
     expect(code).toContain('startQuery($nogql_app_todoLinesQuery, { limit })');
