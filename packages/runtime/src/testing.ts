@@ -16,6 +16,8 @@
  * `nogql print --fixture` lists them) are returned as they are given.
  */
 import { isProbe, liveMocks, mockReads } from './guard.ts';
+import { mockClient as $mockClient, networkError } from './mock-client.ts';
+import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import type { Live } from './signals.ts';
 
 /**
@@ -154,3 +156,24 @@ export function restoreLive(): void {
     liveMocks.get(live)?.(undefined);
   }
 }
+
+export { networkError };
+export type { Answer, Answered, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
+
+/** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
+export interface MockClient<F> {
+  (fixture: F, options?: MockClientOptions): import('@urql/core').Client;
+  /** An error that fails the request as a network error, when a field function of the fixture throws or rejects with it. */
+  networkError: typeof networkError;
+}
+
+/**
+ * Binds `mockClient` to a schema: what the generated `graphql.testing.ts` does,
+ * `export const mockClient = bindMockClient<$Fixture>(table)`. A test imports that one.
+ */
+export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
+  return Object.assign((fixture: F, options?: MockClientOptions) => $mockClient(table, fixture, options), { networkError });
+}
+
+/** The unbound form: `mockClient(table, fixture, options)`. */
+export { $mockClient as mockClientOf };

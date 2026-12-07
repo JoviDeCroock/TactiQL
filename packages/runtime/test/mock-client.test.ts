@@ -1,0 +1,246 @@
+/**
+ * `mockClient()` answering operations by reading their documents over a fixture, at the
+ * level of urql: what is in the data (exactly what the document selects), what fails, and
+ * how. The screens on top of it, in React and Preact, are in `mock-client-views.ts`.
+ */
+import { gql, type Client } from '@urql/core';
+import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
+import { pipe, subscribe } from 'wonka';
+import { describe, expect, it } from 'vitest';
+import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
+import { connect, type CompiledDefinition } from '../src/client.ts';
+import { mockClientOf, networkError, type SchemaTable } from '../src/testing.ts';
+
+export const SDL = `
+  scalar DateTime
+  interface Event { id: ID! at: DateTime }
+  type Opened implements Event { id: ID! at: DateTime title: String }
+  type Closed implements Event { id: ID! at: DateTime reason: String! }
+  union Actor = User | Bot
+  type Bot { id: ID! model: String }
+  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type DraftEdge { node: Draft! }
+  type DraftConnection { edges: [DraftEdge!]! pageInfo: PageInfo! }
+  type Draft { id: ID! reply: String status: String }
+  type Project { id: ID! name: String! description: String drafts(first: Int, after: String): DraftConnection! events: [Event!]! actors: [Actor!]! owner: User }
+  type User { id: ID! name: String email: String project(id: ID!): Project }
+  type Query { viewer: User node(id: ID!): Event }
+  type Mutation { approveDraft(draftId: ID!): Draft }
+  type Subscription { draftChanged(projectId: ID!): Draft! }
+`;
+export const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
+
+const screen = gql`query ProjectScreenQuery($id: ID!, $details: Boolean!) {
+  viewer { __typename id project_a1: project(id: $id) { __typename id name description @include(if: $details)
+    drafts_b2: drafts(first: 2, after: null) { __typename edges { __typename node { __typename id reply } } pageInfo { __typename hasNextPage endCursor } }
+    events { __typename id ... on Event { at } ... on Opened { title } ... on Closed { reason } }
+    ...Actors } } }
+  fragment Actors on Project { actors { __typename ... on User { id name } ... on Bot { id model } } }`;
+const pages = gql`query ProjectScreen_feedPagesQuery($id: ID!, $after: String) {
+  viewer { __typename id project_a1: project(id: $id) { __typename id
+    drafts_c3: drafts(first: 2, after: $after) { __typename edges { __typename node { __typename id reply } } pageInfo { __typename hasNextPage endCursor } } } } }`;
+const approve = gql`mutation DraftRow_approveDraftMutation($draftId: ID!) { approveDraft(draftId: $draftId) { __typename id status } }`;
+
+const drafts = ['d1', 'd2', 'd3'].map((id) => ({ id, reply: `reply ${id}`, status: 'PENDING' }));
+const page = (first: number, after: string | null) => {
+  const start = after ? drafts.findIndex((draft) => draft.id === after) + 1 : 0;
+  const slice = drafts.slice(start, start + first);
+  return { edges: slice.map((node) => ({ node })), pageInfo: { hasNextPage: start + first < drafts.length, endCursor: slice.at(-1)?.id ?? null } };
+};
+const at = new Date('2026-01-01T00:00:00Z');
+const project = (id: string) => ({
+  id, name: 'nogql', description: 'A client',
+  drafts: ({ first, after }: { first: number; after: string | null }) => page(first, after),
+  events: [{ __typename: 'Opened', id: 'e1', at, title: 'It broke' }, { __typename: 'Closed', id: 'e2', at, reason: 'fixed' }],
+  actors: [{ __typename: 'User', id: 'u2', name: 'Ada', email: 'ada@example.com' }, { __typename: 'Bot', id: 'b1', model: 'x' }],
+});
+const fixture = {
+  query: {
+    viewer: {
+      id: 'u1', name: 'Viewer',
+      email: 'never@selected.example', // the screen's operation does not select it
+      project: ({ id }: { id: string }) => (id === 'p1' ? project(id) : null),
+    },
+  },
+  mutation: { approveDraft: ({ draftId }: { draftId: string }) => ({ id: draftId, status: 'POSTED', reply: 'not selected' }) },
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const run = (client: Client, query: ReturnType<typeof gql>, variables: Record<string, unknown>) => client.query<any>(query, variables).toPromise();
+
+describe('mockClient', () => {
+  it('answers exactly what the document selects: aliases, @include, fragments, type conditions, lists, custom scalars', async () => {
+    const client = mockClientOf(table, fixture);
+    const { data, error } = await run(client, screen, { id: 'p1', details: false });
+    expect(error).toBeUndefined();
+    expect(data).toEqual({
+      viewer: {
+        __typename: 'User', id: 'u1',
+        project_a1: {
+          __typename: 'Project', id: 'p1', name: 'nogql',
+          drafts_b2: {
+            __typename: 'DraftConnection',
+            edges: [{ __typename: 'DraftEdge', node: { __typename: 'Draft', id: 'd1', reply: 'reply d1' } }, { __typename: 'DraftEdge', node: { __typename: 'Draft', id: 'd2', reply: 'reply d2' } }],
+            pageInfo: { __typename: 'PageInfo', hasNextPage: true, endCursor: 'd2' },
+          },
+          events: [{ __typename: 'Opened', id: 'e1', at, title: 'It broke' }, { __typename: 'Closed', id: 'e2', at, reason: 'fixed' }],
+          actors: [{ __typename: 'User', id: 'u2', name: 'Ada' }, { __typename: 'Bot', id: 'b1', model: 'x' }],
+        },
+      },
+    });
+    // In the fixture, not selected: not in the data. A read of it fails as against a server.
+    expect('email' in data.viewer).toBe(false);
+    expect('email' in data.viewer.project_a1.actors[0]).toBe(false);
+    expect('description' in data.viewer.project_a1).toBe(false);
+    const detailed = await run(client, screen, { id: 'p1', details: true });
+    expect(detailed.data.viewer.project_a1.description).toBe('A client');
+  });
+
+  it('calls a field function with the arguments each request sends: page two from the same function', async () => {
+    const client = mockClientOf(table, fixture);
+    const one = await run(client, screen, { id: 'p1', details: false });
+    const two = await run(client, pages, { id: 'p1', after: one.data.viewer.project_a1.drafts_b2.pageInfo.endCursor });
+    expect(two.data.viewer.project_a1.drafts_c3.edges.map((edge: { node: { id: string } }) => edge.node.id)).toEqual(['d3']);
+    const other = await run(client, screen, { id: 'p2', details: false });
+    expect(other.data.viewer.project_a1).toBeNull();
+  });
+
+  it('names the operation, the path and the field a fixture lacks', async () => {
+    const client = mockClientOf(table, { query: { viewer: { id: 'u1', project: { id: 'p1', name: 'x' } } } });
+    const { data, error } = await run(client, screen, { id: 'p1', details: false });
+    expect(data).toBeNull();
+    expect(error!.graphQLErrors[0]!.message).toBe(
+      'nogql: ProjectScreenQuery selects viewer.project_a1.drafts_b2 (Project.drafts), and the mock client\'s fixture has no "drafts" there. ' +
+        'Add drafts to the Project at viewer.project_a1: `nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
+    );
+  });
+
+  it('writes __typename from the schema, and needs it where the type can be several', async () => {
+    const client = mockClientOf(table, { query: { node: { id: 'e1', at, title: 't' } } });
+    const query = gql`query EventQuery { node(id: "e1") { __typename id ... on Opened { title } } }`;
+    const { error } = await run(client, query, {});
+    expect(error!.graphQLErrors[0]!.message).toBe("nogql: the fixture's object at node in EventQuery is a Event, which can be Closed or Opened: give it __typename ('Closed', say).");
+    const typed = mockClientOf(table, { query: { node: { __typename: 'Opened', id: 'e1', title: 't' } } });
+    expect((await run(typed, query, {})).data).toEqual({ node: { __typename: 'Opened', id: 'e1', title: 't' } });
+    const wrong = mockClientOf(table, { query: { node: { __typename: 'User', id: 'e1' } } });
+    expect((await run(wrong, query, {})).error!.message).toMatch(/says __typename: 'User', but a Event is one of Closed, Opened/);
+  });
+
+  it('turns a throwing field function into an error at its path, nulling up to the nearest nullable field', async () => {
+    const failing = (field: string) => mockClientOf(table, {
+      query: { viewer: { id: 'u1', project: () => ({ ...project('p1'), [field]: () => { throw new Error(`${field} is down`); } }) } },
+    });
+    // `description: String`: null where it is, the rest stays.
+    const nullable = await run(failing('description'), screen, { id: 'p1', details: true });
+    expect(nullable.data.viewer.project_a1.description).toBeNull();
+    expect(nullable.data.viewer.project_a1.name).toBe('nogql');
+    expect(nullable.error!.graphQLErrors.map((error) => [error.path, error.message])).toEqual([[['viewer', 'project_a1', 'description'], 'description is down']]);
+    // `name: String!` nulls the project (`project: Project`, nullable).
+    const nonNull = await run(failing('name'), screen, { id: 'p1', details: false });
+    expect(nonNull.data.viewer).toEqual({ __typename: 'User', id: 'u1', project_a1: null });
+    expect(nonNull.error!.graphQLErrors[0]!.path).toEqual(['viewer', 'project_a1', 'name']);
+    // `reason: String!` of an item of `[Event!]!` nulls the list, which nulls the project.
+    const item = mockClientOf(table, { query: { viewer: { id: 'u1', project: { ...project('p1'), events: [{ __typename: 'Closed', id: 'e2', at, reason: () => { throw new Error('no reason'); } }] } } } });
+    const nested = await run(item, screen, { id: 'p1', details: false });
+    expect(nested.data.viewer.project_a1).toBeNull();
+    expect(nested.error!.graphQLErrors[0]!.path).toEqual(['viewer', 'project_a1', 'events', 0, 'reason']);
+  });
+
+  it('holds a request whose field function returns a promise until it settles', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const client = mockClientOf(table, { query: { viewer: async () => { await held; return { id: 'u1', name: 'late' }; } } });
+    const results: unknown[] = [];
+    const { unsubscribe } = pipe(client.query(gql`query Late { viewer { __typename id name } }`, {}), subscribe((result) => results.push(result.data)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(results).toEqual([]);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(results).toEqual([{ viewer: { __typename: 'User', id: 'u1', name: 'late' } }]);
+    unsubscribe();
+  });
+
+  it('fails the request with mockClient.networkError(), thrown or rejected', async () => {
+    for (const viewer of [() => { throw networkError('offline'); }, () => Promise.reject(networkError())]) {
+      const client = mockClientOf(table, { query: { viewer } });
+      const { data, error } = await run(client, gql`query Offline { viewer { __typename id } }`, {});
+      expect(data).toBeUndefined();
+      expect(error!.networkError?.message).toMatch(/offline|Failed to fetch/);
+      expect(error!.graphQLErrors).toEqual([]);
+    }
+  });
+
+  it('answers a mutation from the mutation root, selecting what it selects', async () => {
+    const client = mockClientOf(table, fixture);
+    const { data } = await client.mutation<any>(approve, { draftId: 'd1' }).toPromise();
+    expect(data).toEqual({ approveDraft: { __typename: 'Draft', id: 'd1', status: 'POSTED' } });
+    const none = mockClientOf(table, { query: {} });
+    expect((await none.mutation(approve, { draftId: 'd1' }).toPromise()).error!.message).toMatch(/its fixture has no mutation: give mockClient\(\{ mutation: \{ … \} \}\)/);
+  });
+
+  it('answers a subscription field that returns an async iterable, one result per event', async () => {
+    const client = mockClientOf(table, {
+      subscription: {
+        draftChanged: async function* ({ projectId }: { projectId: string }) {
+          yield { id: `${projectId}-1`, status: 'PENDING', reply: 'x' };
+          yield { id: `${projectId}-2`, status: 'POSTED' };
+        },
+      },
+    });
+    const events: unknown[] = [];
+    await new Promise<void>((done) => {
+      pipe(client.subscription(gql`subscription Drafts($p: ID!) { draftChanged(projectId: $p) { __typename id status } }`, { p: 'p1' }),
+        subscribe((result) => {
+          events.push(result.data);
+          if (events.length === 2) done();
+        }));
+    });
+    expect(events).toEqual([
+      { draftChanged: { __typename: 'Draft', id: 'p1-1', status: 'PENDING' } },
+      { draftChanged: { __typename: 'Draft', id: 'p1-2', status: 'POSTED' } },
+    ]);
+  });
+
+  it('says tests need a development build when the documents were stripped', async () => {
+    const client = mockClientOf(table, fixture);
+    const stripped = { kind: 'Document', definitions: [], documentId: 'abc' } as never;
+    // urql's development build rejects a document without text: a stripped build runs in production.
+    const env = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    let error;
+    try {
+      ({ error } = await client.query(stripped, {}).toPromise());
+    } finally {
+      process.env.NODE_ENV = env;
+    }
+    expect(error!.message).toMatch(/this build stripped the documents \(persisted\.stripDocuments\): tests need a development build/);
+  });
+
+  it('runs behind Graphcache with the generated options, and connect(client)', async () => {
+    const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema: false });
+    const { stripTypeScriptTypes } = await import('node:module');
+    const options = (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)).graphcache;
+    const client = mockClientOf(table, fixture, { exchanges: [graphcacheExchange(options)] });
+    const first = await run(client, screen, { id: 'p1', details: false });
+    expect(first.data.viewer.project_a1.name).toBe('nogql');
+    const approved = await client.mutation<any>(approve, { draftId: 'd1' }).toPromise();
+    expect(approved.data.approveDraft.status).toBe('POSTED');
+    // The mutation's result went through Graphcache: the draft is POSTED wherever it is read.
+    const status = gql`query Status($id: ID!) { viewer { __typename id project_a1: project(id: $id) { __typename id drafts_b2: drafts(first: 2, after: null) { __typename edges { __typename node { __typename id status } } } } } }`;
+    const fresh = mockClientOf(table, fixture, { exchanges: [graphcacheExchange(options)] });
+    await run(fresh, status, { id: 'p1' });
+    await fresh.mutation(approve, { draftId: 'd1' }).toPromise();
+    const cached = await fresh.query<any>(status, { id: 'p1' }, { requestPolicy: 'cache-only' }).toPromise();
+    expect(cached.data.viewer.project_a1.drafts_b2.edges[0].node).toEqual({ __typename: 'Draft', id: 'd1', status: 'POSTED' });
+    // connect(): an operation of a definition, through the same client.
+    const api = connect(client);
+    const definition: CompiledDefinition = {
+      artifact: { kind: 'query', name: 'ViewerName', id: 'viewer-name', document: 'query ViewerName { viewer { __typename id name } }', typenames: ['User'] },
+      arity: 0,
+      variables: () => [{}, undefined],
+      read: (data) => (data as { viewer: unknown }).viewer,
+    };
+    const viewer = await api.fetch(definition as never);
+    expect(viewer).toEqual({ __typename: 'User', id: 'u1', name: 'Viewer' });
+  });
+});
