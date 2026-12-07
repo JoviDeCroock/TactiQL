@@ -846,14 +846,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
 
   it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {
     const operations = documents('guardCalls.ts');
-    for (const name of ['GuardBound', 'GuardHeld', 'GuardMade', 'GuardThroughHelper', 'GuardModuleThroughHelper', 'GuardNestedAlias']) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
+    for (const name of exported('guardCalls.ts').filter((name) => name !== 'GuardLocal' && name.startsWith('Guard'))) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
     expect((await run('guardCalls.ts', 'GuardBound', { on: false })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardHeld', { on: false, enable(this: { on: boolean }) { this.on = true; } })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => { o.on = true; })).value).toBe('user 0');
     // A callback out of sight run by a helper the compiler follows; an object on the way to the guard held elsewhere.
-    for (const name of ['GuardThroughHelper', 'GuardNestedAlias']) {
+    for (const name of ['GuardThroughHelper', 'GuardNestedAlias', 'GuardConstructor', 'GuardGetter', 'GuardIterated']) {
       const p = { on: false };
       expect([name, (await run('guardCalls.ts', name, p, () => { p.on = true; })).value]).toEqual([name, 'user 0']);
+    }
+    // However the call or the object is written.
+    const list: { on: boolean }[] = [];
+    expect((await run('guardCalls.ts', 'GuardStored', list, () => { list[0]!.on = true; })).value).toBe('user 0');
+    const p = { on: false };
+    expect((await run('guardCalls.ts', 'GuardClassHeld', p, class { constructor() { p.on = true; } })).value).toBe('user 0');
+    const items = [{ on: false }];
+    expect((await run('guardCalls.ts', 'GuardEach', items, () => { items[0]!.on = true; })).value).toBe('user 0');
+    const tagged = { on: false };
+    expect((await run('guardCalls.ts', 'GuardTagged', tagged, () => { tagged.on = true; return ''; })).value).toBe('user 0');
+    for (const name of ['GuardOptionalCall', 'GuardInvoked']) {
+      expect([name, (await run('guardCalls.ts', name, { on: false, enable(this: { on: boolean }) { this.on = true; } })).value]).toEqual([name, 'user 0']);
+    }
+    expect((await run('guardCalls.ts', 'GuardClosure', () => {})).value).toBe('user 0');
+    // A library's hook, a declared class: widened. Built-ins, helpers that call nothing out of sight, and JSX keep the guard.
+    for (const [name, document] of Object.entries(documents('guardCallsDeclared.tsx'))) {
+      if (name.includes('_Wide')) expect(document, name).not.toContain('@include');
+      else expect(document, name).toContain('@include');
     }
     // Nothing but the function that starts the query holds `o`: the guard stays, and is sent.
     expect(operations.guardCalls_GuardLocalQuery).toContain('@include');
