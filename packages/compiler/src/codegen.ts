@@ -325,7 +325,17 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     .sort((a, b) => a.name.localeCompare(b.name));
 
   for (const type of types) {
-    if (isScalarType(type)) continue;
+    if (isScalarType(type)) {
+      // A custom scalar the config gives a type has a name of its own, for values passed
+      // around on their own (`const at: DateTime = order.placedAt`); fields spell the type out.
+      // Not when that type names the scalar (`Date: 'Date'` would be an alias of itself).
+      const mapped = options.scalars && Object.hasOwn(options.scalars, type.name) && !(type.name in BUILTIN_SCALARS) ? options.scalars[type.name]! : undefined;
+      if (mapped !== undefined && !new RegExp(`(^|[^\\w$.])${type.name}($|[^\\w$])`).test(mapped)) {
+        out += doc(type.description, undefined, '');
+        out += `export type ${type.name} = ${mapped};\n\n`;
+      }
+      continue;
+    }
     out += doc(type.description, undefined, '');
     if (isObjectType(type)) {
       out += `export interface ${type.name} {\n  readonly __typename: '${type.name}';\n`;

@@ -3762,6 +3762,26 @@ describe('schema module', () => {
     expect(clash).toMatch(/=> \$Pages<ReturnType<F>>/);
   });
 
+  it('exports a type for each custom scalar the config types', () => {
+    const code = generateSchemaModule(
+      SchemaModel.fromSDL(`
+        "A point on the map."
+        scalar GeoPoint
+        scalar DateTime
+        scalar Date
+        scalar Loose
+        type Query { at: GeoPoint! when: DateTime day: Date loose: Loose id: ID }
+      `),
+      { runtime: '@nogql/runtime/react', scalars: { GeoPoint: '{ readonly lat: number; readonly lng: number }', DateTime: 'string', Date: 'Date', ID: 'string' } },
+    );
+    expect(code).toContain('/** A point on the map. */\nexport type GeoPoint = { readonly lat: number; readonly lng: number };\n');
+    expect(code).toContain('export type DateTime = string;\n');
+    // Fields spell the type out, as before.
+    expect(code).toContain('readonly when: string | null;');
+    // An alias of itself would not compile; a scalar the config leaves out is typed unknown, without a name; built-in scalars keep none.
+    expect(code).not.toMatch(/export type (Date|Loose|ID) =/);
+  });
+
   it('generates definitions and connect without hooks for @nogql/runtime', () => {
     const code = generateSchemaModule(
       SchemaModel.fromSDL('type Query { hello: String } type Mutation { touch: Int } type Subscription { tick: Int }'),

@@ -8101,6 +8101,8 @@ export interface experience_variance_order_by {
   readonly level?: order_by | null;
 }
 
+export type float8 = number;
+
 export interface float8_comparison_exp {
   readonly _eq?: number | null;
   readonly _gt?: number | null;
@@ -12492,6 +12494,8 @@ export interface itemsprites_variance_order_by {
   readonly id?: order_by | null;
   readonly item_id?: order_by | null;
 }
+
+export type jsonb = unknown;
 
 export interface jsonb_cast_exp {
   readonly String?: String_comparison_exp | null;
@@ -32824,6 +32828,8 @@ export interface regionname_variance_order_by {
   readonly language_id?: order_by | null;
   readonly region_id?: order_by | null;
 }
+
+export type smallint = number;
 
 export interface smallint_comparison_exp {
   readonly _eq?: number | null;
