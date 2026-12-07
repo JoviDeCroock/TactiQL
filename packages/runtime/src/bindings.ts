@@ -124,10 +124,11 @@ export interface Bindings {
   startQuery(definition: CompiledDefinition, argOrOptions?: unknown, options?: QueryOptions): unknown;
   /**
    * The runtime behind the generated `startPages`. Source code passes the two
-   * callbacks; the compiler puts the operation and a function computing each page's
-   * variables in front of them.
+   * callbacks (after the source, for a feed whose first page comes with its parent);
+   * the compiler puts the operation and a function computing each page's variables in
+   * front of them.
    */
-  startPages(artifact?: OperationArtifact, variables?: PageVariables, page?: PageCallback, next?: NextCallback, options?: PagesOptions): Pages<unknown>;
+  startPages(artifact?: OperationArtifact, variables?: PageVariables, ...rest: unknown[]): Pages<unknown>;
   /** Runs what `startQuery()` or `startPages()` returned again; see the generated `refetch`. */
   refetch(target: unknown, options?: RefetchOptions): Promise<void>;
   /** The runtime behind the generated `startMutation`: a stable executor per client. */
@@ -871,9 +872,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       return (typeof target === 'object' && target !== null && handed.get(target)?.stale) || false;
     },
 
-    startPages(artifact, variables, page, next, options) {
+    startPages(artifact, variables, ...rest) {
+      // A feed whose first page comes with its parent takes the parent's data first.
+      const nested = !!artifact?.feed;
+      const [page, next, options] = (nested ? rest.slice(1) : rest) as [PageCallback?, NextCallback?, PagesOptions?];
       if (!artifact || !variables || !page || !next) notCompiled('startPages');
-      return pages.startPages(artifact, variables, page, next, options);
+      return pages.startPages(artifact, variables, page, next, options, nested ? { value: rest[0] } : undefined);
     },
 
     refetch(target, options) {

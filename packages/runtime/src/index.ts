@@ -65,6 +65,13 @@ export interface OperationArtifact {
    * other values of these has another shape, so `keepPrevious` does not show it.
    */
   guards?: readonly string[];
+  /**
+   * Set on the pages operation of a feed whose first page comes with its parent
+   * (`startPages(issue, (issue, after = null) => issue.comments(...), next)`): the response
+   * keys from the root to the entity the pages are read from, the entity's key fields (the
+   * development check compares them with the source's), and how the operation reaches it.
+   */
+  feed?: { readonly path: readonly string[]; readonly keys: readonly string[]; readonly type: string; readonly via: string };
 }
 
 export type { NullableShape, OptimisticShape };

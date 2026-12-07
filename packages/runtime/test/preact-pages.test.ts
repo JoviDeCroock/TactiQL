@@ -4,6 +4,7 @@ import { connectScenarios } from './connect.ts';
 import { scenarios, type View } from './scenarios.ts';
 import { verifyScenarios } from './verify-scenarios.ts';
 import { policyScenarios } from './policy.ts';
+import { nestedScenarios } from './nested.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -67,4 +68,8 @@ describe('definitions preloaded with connect(client), then rendered (Preact)', (
 
 describe('QueryBoundary, skipping, polling, keepPrevious, useAction and hydration (Preact)', () => {
   policyScenarios(view, bindings);
+});
+
+describe('feeds whose first page comes with their parent (React)', () => {
+  nestedScenarios(view, bindings);
 });

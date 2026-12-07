@@ -105,6 +105,8 @@ interface Inserted {
   readonly parent: string | null | undefined;
   readonly key: string | undefined;
   readonly page: number | undefined;
+  /** For a feed's page: the response path of the object whose list it is (a nested feed's entity); the root when undefined. */
+  readonly within?: string | undefined;
   /** The connection's edge typename, when the list is a connection's `edges`. */
   readonly edge: string | undefined;
   /** The list's item type, which the value is unless it says otherwise. */
@@ -585,8 +587,8 @@ function apply(
     for (const inserted of merged.inserts) {
       let name: string | undefined;
       if (inserted.page !== undefined) {
-        if (path || inserted.page !== key) continue;
-        // A feed's page: the one list of its root.
+        if (path !== (inserted.within ?? '') || inserted.page !== key) continue;
+        // A feed's page: the one list of its root (of the entity, for a nested feed).
         const lists = Object.keys(object).filter((field) => {
           const value = object[field];
           return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
@@ -1187,7 +1189,7 @@ export interface Request {
 }
 
 /** The feed `insert.into` names, as `startPages()` handed it out: its page keys, first to last (see pages.ts). */
-let feedOf: (pages: unknown) => { keys: readonly number[]; hasMore: boolean } | undefined = () => undefined;
+let feedOf: (pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string } | undefined = () => undefined;
 export function setFeedLookup(lookup: typeof feedOf): void {
   feedOf = lookup;
 }
@@ -1220,10 +1222,12 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     const found = keyOf(value, artifact.entities, into.type);
     let parent: string | null | undefined;
     let page: number | undefined;
+    let within: string | undefined;
     if ('feed' in into) {
       const feed = feedOf(into.feed);
       // The end of a feed with more pages to load is not on screen.
       page = feed && !(at === 'end' && feed.hasMore) ? (at === 'end' ? feed.keys.at(-1) : feed.keys[0]) : undefined;
+      within = feed?.within;
     } else if (into.parent === null) parent = null;
     else parent = keyOf(into.parent, artifact.entities)?.key;
     if (found && (parent !== undefined || page !== undefined)) {
@@ -1231,6 +1235,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         parent,
         key: typeof into.key === 'string' ? into.key : undefined,
         page,
+        within,
         edge: typeof into.edge === 'string' ? into.edge : undefined,
         type: into.type,
         value,
