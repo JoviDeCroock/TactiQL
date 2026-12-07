@@ -552,6 +552,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('starts the query with the child\'s literal default where a value every query computes is undefined, at every level', async () => {
+    const rows = async (fn: string, settings: Record<string, unknown>) => {
+      const { value, sent } = await run('passedDefaults.ts', fn, settings);
+      return [value, sent.map((each) => each.variables)];
+    };
+    expect(await rows('Plain', {})).toEqual([['avatar-32'], [{ avatar: 32 }]]);
+    expect(await rows('Plain', { avatar: 8 })).toEqual([['avatar-8'], [{ avatar: 8 }]]);
+    expect(await rows('Inner', {})).toEqual([['avatar-32'], [{ avatar: 32 }]]);
+    expect(await rows('Inner', { avatar: 8 })).toEqual([['avatar-8'], [{ avatar: 8 }]]);
+    expect(await rows('Whole', {})).toEqual([['avatar-32'], [{ size: 32 }]]);
+    expect(await rows('Whole', { size: 8 })).toEqual([['avatar-8'], [{ size: 8 }]]);
+    expect(await rows('Condition', {})).toEqual([['user 1'], [{ show: true }]]);
+    expect(await rows('Condition', { show: false })).toEqual([[null], [{ show: false }]]);
+    // The default of the function between applies first.
+    expect(await rows('Twice', {})).toEqual([['avatar-16'], [{ avatar: 16 }]]);
+    expect(await rows('Twice', { avatar: 8 })).toEqual([['avatar-8'], [{ avatar: 8 }]]);
+  });
+
   it('fetches what every reader of a context reads in the query of its provider, and a provider out of sight is caught at the read', async () => {
     const provider = compile('contextProvider.tsx');
     expect(failures(provider.diagnostics)).toEqual([]);

@@ -243,6 +243,12 @@ export type PassedValue =
    * when the child reads it itself. Its type is the child's argument's.
    */
   | { readonly kind: 'ambient'; readonly value: Omit<AmbientValue, 'name' | 'type'> }
+  /**
+   * An object literal written at the call, in a function that is not where the query
+   * starts (`options={{ size: CFG.size }}`, `options={{ size }}`): what each member is,
+   * followed member by member into the child's destructuring with its defaults.
+   */
+  | { readonly kind: 'object'; readonly members: readonly (readonly [string, PassedValue])[]; readonly text: string; readonly start: number; readonly end: number }
   | {
       readonly kind: 'unknown';
       /**

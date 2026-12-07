@@ -410,6 +410,12 @@ function follow(spread: SpreadNode, arg: FragmentArgument, level: number, value:
       }
       return level === path.length ? value : { kind: 'ambient', value: { ...value.value, template, text, expr: text, hint: rest.at(-1) ?? value.value.hint } };
     }
+    case 'object': {
+      // The object as a whole is no argument's value: only its members are followed.
+      if (!rest.length) return { kind: 'unknown', reason: 'local', text: value.text, start: value.start, end: value.end };
+      const member = value.members.find(([name]) => name === path[level]);
+      return member ? follow(spread, arg, level + 1, member[1]) : fromLevel(spread, arg, level + 1, undefined);
+    }
     case 'unknown':
       return value;
   }
@@ -506,6 +512,18 @@ function composed(spread: SpreadNode, arg: FragmentArgument):
 const asComputed = (arg: FragmentArgument): FragmentArgument =>
   ({ ...arg, computed: { template: [0], leaves: [{ slot: arg.slot, defaults: arg.defaults, label: propOf(arg) }] } });
 
+/**
+ * A value every query can compute passed for a child's prop, with the prop's literal
+ * default where the value is `undefined`, as when the child destructures it.
+ */
+function ambientDefaulted(value: Extract<PassedValue, { kind: 'ambient' }>['value'], leaf: SlotDefault): Extract<PassedValue, { kind: 'ambient' }>['value'] {
+  if (leaf.kind !== 'literal') return value;
+  const instead = atomicText(JSON.stringify(leaf.value));
+  const text = atomicText(value.text);
+  const defaulted = `(${text} === undefined ? ${instead} : ${text})`;
+  return { ...value, template: ['((', ...value.template, `) === undefined ? ${instead} : (`, ...value.template, '))'], text: defaulted, expr: defaulted };
+}
+
 /** A leaf's value as JavaScript text, when it is a literal or left to a literal default. */
 function leafText(passed: PassedValue | undefined, leaf: ComputedArgument['leaves'][number]): string | undefined {
   if (passed?.kind === 'literal') return atomicText(JSON.stringify(passed.value));
@@ -590,9 +608,11 @@ function ambientRead(fragment: FragmentIR): readonly Pick<AmbientValue, 'text' |
   const out: Pick<AmbientValue, 'text' | 'contextKeys' | 'places' | 'file' | 'start' | 'end'>[] = [...(fragment.ambient ?? [])];
   walkSelectionSets(fragment.set, (set) => {
     for (const spread of set.spreads.values()) {
-      for (const passed of spread.passed.values.values()) {
+      const add = (passed: PassedValue): void => {
+        if (passed.kind === 'object') for (const [, member] of passed.members) add(member);
         if (passed.kind === 'ambient' && !out.some((other) => other.start === passed.value.start && other.file === passed.value.file)) out.push(passed.value);
-      }
+      };
+      for (const passed of spread.passed.values.values()) add(passed);
     }
   });
   return out;
@@ -1326,10 +1346,11 @@ class OperationLink {
         return own ? variable(own.name) : TRUE;
       }
       case 'ambient': {
-        // An `@include` the operation computes where it starts, as when the child tests the value itself.
-        const template = [negate ? '!(' : '!!(', ...passed.value.template, ')'];
-        const expr = `${negate ? '!' : '!!'}(${passed.value.text})`;
-        return this.passedAmbient({ ...passed.value, name: '', template, expr, hint: (negate ? 'not_' : '') + (passed.value.hint || arg.name), type: 'Boolean!', guard: true }, root);
+        // An `@include` the operation computes where it starts, as when the child tests the value itself (after its default).
+        const value = ambientDefaulted(passed.value, arg.defaults.at(-1)!);
+        const template = [negate ? '!(' : '!!(', ...value.template, ')'];
+        const expr = `${negate ? '!' : '!!'}(${value.text})`;
+        return this.passedAmbient({ ...value, name: '', template, expr, hint: (negate ? 'not_' : '') + (value.hint || arg.name), type: 'Boolean!', guard: true }, root);
       }
       case 'computed':
       case 'unknown':
@@ -1583,7 +1604,7 @@ class OperationLink {
         return undefined;
       }
       case 'ambient':
-        return this.passedAmbient({ ...passed.value, name: '', type: arg.type, hint: passed.value.hint || prop }, root);
+        return this.passedAmbient({ ...ambientDefaulted(passed.value, arg.defaults.at(-1)!), name: '', type: arg.type, hint: passed.value.hint || prop }, root);
       case 'unknown': {
         const at = { file: root.file, start: passed.start, end: passed.end };
         const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;

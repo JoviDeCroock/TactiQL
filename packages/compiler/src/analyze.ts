@@ -8476,6 +8476,9 @@ export class ModuleAnalysis {
         this.ambientWritten(node, root as FragmentIR);
         return { kind: 'ambient', value: this.ambientSource(root as FragmentIR, ambient, node, this.variableHint(node, [])) };
       }
+      // An object literal written here (`options={{ size: CFG.size }}`): each member, followed into the child's destructuring.
+      const object = this.passedObject(node, root, timely, context);
+      if (object) return object;
       // Read from what a definition returns: its query starts with the definition's argument and nothing else.
       if (definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
       // Computed from this function's own props (`n={count + 1}`): computed again by whoever spreads it.
@@ -8486,6 +8489,33 @@ export class ModuleAnalysis {
     }
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
+  }
+
+  /**
+   * An object literal passed in a fragment root, as its members (see `PassedValue`), when
+   * each has a plain name and none is a spread, a method or an accessor.
+   */
+  private passedObject(
+    node: Ast.Node,
+    root: RootIR,
+    timely: boolean,
+    context: Parameters<ModuleAnalysis['classifyPassed']>[3],
+  ): PassedValue | undefined {
+    const k = this.kind;
+    if (node.kind !== k.ObjectLiteralExpression) return undefined;
+    const members: [string, PassedValue][] = [];
+    for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return undefined;
+      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      if (name === undefined) return undefined;
+      const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name;
+      const passed = this.classifyPassed(value, root, timely, context);
+      const at = members.findIndex(([other]) => other === name);
+      if (at >= 0) members.splice(at, 1);
+      // `undefined`: as if the member were left out.
+      if (passed) members.push([name, passed]);
+    }
+    return { kind: 'object', members, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
   /**

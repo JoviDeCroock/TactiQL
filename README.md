@@ -493,7 +493,9 @@ src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), a
 need not forward it. A field argument is a prop as the parent passes it, or such a value,
 also passed on as a child's prop by a component that receives data (`<Avatar
 user={todo.author} size={AVATAR.size} />`: computed where the query starts, checked on the
-way like the child's own read). Operators combine props and literals (see [Fragment
+way like the child's own read, with the child's literal default where it is `undefined`, at
+every level: `{ size = 32 }`, `{ options: { size = 32 } = {} }` given `options={{ size:
+AVATAR.size }}` or `options={AVATAR}`, `show = true`). Operators combine props and literals (see [Fragment
 arguments](#fragment-arguments)), or such values and literals, not both: `n + CFG.size`
 mixes a prop with a module-level value, and is NOGQL1005, which names both (pass `CFG.size` in
 as a prop too, or compute the value in the parent).
