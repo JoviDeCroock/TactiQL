@@ -1028,7 +1028,9 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
   });
 
   it("puts nothing of the server's connect() options in any page, HTML or Flight (React's development payload included), and serves two users each their own data", async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    // A build directory of its own: after this many routes compiled in one, webpack's next dev
+    // started again on it missed a route added later (see the report of this round).
+    const server = await serve('dev', bundler, `.next-e2e-dev-pages-${bundler}`);
     try {
       await nothingOfTheServersOptions(server);
       await eachSeesItsOwn(server);
