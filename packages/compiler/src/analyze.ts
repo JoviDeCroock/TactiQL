@@ -506,7 +506,13 @@ export interface OpaqueRun {
  * `new`, a tagged template, a `for...of` and a spread (`[...items]`), which run what the
  * iterable's iterator does, and a property read or write a project getter or setter handles.
  */
-type WindowCall = Ast.CallExpression | Ast.NewExpression | Ast.TaggedTemplateExpression | Ast.ForOfStatement | Ast.SpreadElement | Ast.PropertyAccessExpression;
+/**
+ * Where code may run between the start of a query and a read: a call, `new`, a tagged
+ * template, an iteration, a getter or setter, or code the language runs without a call
+ * written (see `ModuleAnalysis.implicitRun`): a coercion, `await`, `instanceof`, a decorator,
+ * `using`.
+ */
+type WindowCall = Ast.Node;
 
 /** How deep `runsOpaque` follows callees: further, a call counts as one it cannot see into. */
 const OPAQUE_DEPTH = 12;
@@ -561,6 +567,18 @@ export const MAX_CALLBACK_HOPS = 8;
 const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
 const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
 /** Array methods that change the array they are called on. */
+/** Methods a conversion to a primitive may run. */
+const COERCION_METHODS = new Set(['valueOf', 'toString', 'toJSON', 'toLocaleString']);
+/** Built-ins that iterate their first argument (see `ModuleAnalysis.builtinLeaves`). */
+const ITERATING_BUILTINS = new Set([
+  'Array.from', 'Array.fromAsync', 'Object.fromEntries', 'Object.groupBy', 'Map.groupBy', 'Set', 'Map', 'WeakSet', 'WeakMap',
+  'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any', 'Iterator.from',
+]);
+/** Built-ins that convert their arguments to primitives (and `Math.*`). */
+const COERCING_BUILTINS = new Set([
+  'String', 'Number', 'BigInt', 'Symbol', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Date', 'Date.UTC', 'JSON.stringify',
+  'encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'Number.parseInt', 'Number.parseFloat', 'String.raw',
+]);
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 /** Array methods whose result is elements of the list they are called on, or a list of them. */
 /** The generated module's exports compiled code imports differently (see `importEdits`). */
@@ -1223,6 +1241,7 @@ export class ModuleAnalysis {
   private bases: Map<string, string> | undefined;
   private boundNames: Map<string, string> | undefined;
   private propertyOrdinals: Map<string, string> | undefined;
+  private coercing: Set<number> | undefined;
   /** How far uses of each name or property path (`q.viewer`) may narrow it, by path: see `narrowingOf`. */
   private narrowings: Map<string, Narrowing> | undefined;
   /** Declared types of properties, by type id and name. */
@@ -4901,10 +4920,15 @@ export class ModuleAnalysis {
           node.forEachChild((child) => visit(child, site ?? now));
           return;
         }
-        if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
+        if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) {
+          // Defining a class runs its decorators, its `extends` expression, computed member
+          // names, static initializers and static blocks; its methods run on its instances.
+          for (const part of this.classDefinitionParts(node as Ast.ClassLikeDeclaration)) visit(part, site);
+          return;
+        }
       }
       if (node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression || node.kind === k.ForOfStatement ||
-          node.kind === k.SpreadElement) {
+          node.kind === k.SpreadElement || this.implicitRun(node)) {
         out.push({ call: node as WindowCall, site: site ?? node });
       } else if (node.kind === k.PropertyAccessExpression) {
         accesses.push({ call: node as Ast.PropertyAccessExpression, site: site ?? node });
@@ -4940,6 +4964,7 @@ export class ModuleAnalysis {
     pending?: Set<string>,
   ): 'leaves' | 'touches' | 'opaque' {
     const k = this.kind;
+    if (this.implicitRun(call)) return this.implicitLeaves(call, owner, depth, pending);
     if (call.kind === k.ForOfStatement) return this.iterationLeaves((call as Ast.ForOfStatement).expression);
     if (call.kind === k.SpreadElement) return this.iterationLeaves((call as Ast.SpreadElement).expression);
     if (call.kind === k.PropertyAccessExpression) return this.accessorLeaves(call as Ast.PropertyAccessExpression, owner, depth, pending);
@@ -4964,7 +4989,7 @@ export class ModuleAnalysis {
     // `f.call(self, ...)` of a function out of sight: as a call of it.
     const handled = invoked ? this.calleeTarget(invoked.fn)?.symbol?.declarations ?? [] : handles;
     if (!handled.length || !handled.every((handle) => isExternalPath(handle.path))) return 'opaque';
-    if (handled.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return 'leaves';
+    if (handled.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return this.builtinLeaves(callee, args);
     if (invoked) return 'opaque';
     if (/^use[A-Z]/.test(target!.symbol!.name)) return 'leaves';
     // A library function sees what it is given: an object of `roots`, or something holding one.
@@ -4981,6 +5006,239 @@ export class ModuleAnalysis {
       }
     }
     return 'leaves';
+  }
+
+  /**
+   * Code the language runs at a node without a call written there, which may be the
+   * program's: a coercion of an operand to a primitive (`+v`, `v + ''`, `v < 1`, `v == 1`,
+   * `${v}`, `o[v]`, `v++`, which run `valueOf`, `toString` or `Symbol.toPrimitive`), `await`
+   * (a thenable's `then`), `instanceof` (`Symbol.hasInstance`), array destructuring and
+   * `yield*` (an iterator), a decorator, and a `using` declaration (`Symbol.dispose`).
+   * Judged by `implicitLeaves`.
+   */
+  private implicitRun(node: Ast.Node): boolean {
+    const k = this.kind;
+    switch (node.kind) {
+      case k.PrefixUnaryExpression: {
+        const operator = (node as Ast.PrefixUnaryExpression).operator;
+        return operator === k.PlusToken || operator === k.MinusToken || operator === k.TildeToken || operator === k.PlusPlusToken || operator === k.MinusMinusToken;
+      }
+      case k.PostfixUnaryExpression:
+      case k.AwaitExpression:
+      case k.Decorator:
+        return true;
+      case k.BinaryExpression:
+        return this.coercingOperators().has((node as Ast.BinaryExpression).operatorToken.kind) || (node as Ast.BinaryExpression).operatorToken.kind === k.InstanceOfKeyword ||
+          (node as Ast.BinaryExpression).operatorToken.kind === k.InKeyword ||
+          // `[a] = it`: a destructuring assignment iterates.
+          ((node as Ast.BinaryExpression).operatorToken.kind === k.EqualsToken && this.skipOuter((node as Ast.BinaryExpression).left).kind === k.ArrayLiteralExpression);
+      case k.TemplateExpression:
+        return node.parent?.kind !== k.TaggedTemplateExpression;
+      case k.ElementAccessExpression:
+        return this.literalKey((node as Ast.ElementAccessExpression).argumentExpression) === undefined;
+      case k.YieldExpression:
+        return !!(node as Ast.YieldExpression).asteriskToken;
+      case k.VariableDeclaration: {
+        const variable = node as Ast.VariableDeclaration;
+        const using = !!node.parent && !!(node.parent.flags & this.host.backend.ast.NodeFlags.Using);
+        return using || (variable.name.kind === k.ArrayBindingPattern && !!variable.initializer);
+      }
+      default:
+        return false;
+    }
+  }
+
+  /** Operators that convert their operands to primitives, which may run `valueOf` or `toString` of an object. */
+  private coercingOperators(): ReadonlySet<number> {
+    if (this.coercing) return this.coercing;
+    const k = this.kind;
+    return (this.coercing = new Set<number>([
+      k.PlusToken, k.MinusToken, k.AsteriskToken, k.SlashToken, k.PercentToken, k.AsteriskAsteriskToken,
+      k.AmpersandToken, k.BarToken, k.CaretToken, k.LessThanLessThanToken, k.GreaterThanGreaterThanToken, k.GreaterThanGreaterThanGreaterThanToken,
+      k.LessThanToken, k.GreaterThanToken, k.LessThanEqualsToken, k.GreaterThanEqualsToken, k.EqualsEqualsToken, k.ExclamationEqualsToken,
+      k.PlusEqualsToken, k.MinusEqualsToken, k.AsteriskEqualsToken, k.SlashEqualsToken, k.PercentEqualsToken, k.AsteriskAsteriskEqualsToken,
+      k.AmpersandEqualsToken, k.BarEqualsToken, k.CaretEqualsToken, k.LessThanLessThanEqualsToken, k.GreaterThanGreaterThanEqualsToken,
+      k.GreaterThanGreaterThanGreaterThanEqualsToken,
+    ]));
+  }
+
+  /** What code `implicitRun` names runs: the language's own (`leaves`), or code that may be the program's (`opaque`). */
+  private implicitLeaves(node: Ast.Node, owner: FnNode | undefined, depth: number, pending: Set<string> | undefined): 'leaves' | 'opaque' {
+    const k = this.kind;
+    const verdict = (runs: boolean) => (runs ? 'opaque' : 'leaves');
+    switch (node.kind) {
+      case k.PrefixUnaryExpression:
+        return verdict(this.coercionRuns((node as Ast.PrefixUnaryExpression).operand));
+      case k.PostfixUnaryExpression:
+        return verdict(this.coercionRuns((node as Ast.PostfixUnaryExpression).operand));
+      case k.TemplateExpression:
+        return verdict((node as Ast.TemplateExpression).templateSpans.some((span) => this.coercionRuns(span.expression)));
+      case k.ElementAccessExpression:
+        return verdict(this.coercionRuns((node as Ast.ElementAccessExpression).argumentExpression));
+      case k.YieldExpression:
+        return (node as Ast.YieldExpression).expression ? this.iterationLeaves((node as Ast.YieldExpression).expression!) : 'leaves';
+      case k.AwaitExpression:
+        return verdict(this.awaitRuns((node as Ast.AwaitExpression).expression));
+      case k.Decorator: {
+        // `@dec` calls `dec` with the class; `@dec(x)` is a call of its own, and calls what it returns.
+        const expression = this.skipOuter((node as Ast.Decorator).expression);
+        const bodies = expression.kind === k.CallExpression ? [] : this.functionsOf(expression);
+        return bodies.length && !this.followedOpaque(bodies, undefined, owner, depth, pending) ? 'leaves' : 'opaque';
+      }
+      case k.VariableDeclaration: {
+        const variable = node as Ast.VariableDeclaration;
+        // Disposal runs `Symbol.dispose` of what it holds when the block is left.
+        if (node.parent && node.parent.flags & this.host.backend.ast.NodeFlags.Using) return 'opaque';
+        return this.iterationLeaves(variable.initializer!);
+      }
+      case k.BinaryExpression: {
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        if (operator === k.EqualsToken) return this.iterationLeaves(binary.right);
+        if (operator === k.InstanceOfKeyword) return verdict(this.hasInstanceRuns(binary.right));
+        if (operator === k.InKeyword) return verdict(this.coercionRuns(binary.left));
+        if (operator === k.EqualsEqualsToken || operator === k.ExclamationEqualsToken) {
+          // Against `null` or `undefined`, nothing is converted.
+          const nullish = (side: Ast.Node) => {
+            const value = this.skipOuter(side);
+            return value.kind === k.NullKeyword || (value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined');
+          };
+          if (nullish(binary.left) || nullish(binary.right)) return 'leaves';
+        }
+        return verdict(this.coercionRuns(binary.left) || this.coercionRuns(binary.right));
+      }
+      default:
+        return 'opaque';
+    }
+  }
+
+  /**
+   * Whether converting a value to a primitive may run the program's code (`valueOf`,
+   * `toString`, `Symbol.toPrimitive`, `toJSON` for `JSON.stringify`): not for a primitive
+   * by type, nor for a literal written there without such a method, nor for an object of
+   * a type the language declares (a `Date`, a list of primitives), whose methods are the
+   * language's own. Any other object may be the program's.
+   */
+  private coercionRuns(expression: Ast.Node, depth = 0): boolean {
+    const k = this.kind;
+    if (depth > 4) return true;
+    const node = this.skipOuter(expression);
+    switch (node.kind) {
+      case k.NumericLiteral: case k.BigIntLiteral: case k.StringLiteral: case k.NoSubstitutionTemplateLiteral:
+      case k.TrueKeyword: case k.FalseKeyword: case k.NullKeyword: case k.RegularExpressionLiteral:
+      case k.ArrowFunction: case k.FunctionExpression:
+        return false;
+      case k.TemplateExpression:
+        // Its own spans are judged where they are.
+        return false;
+      case k.ArrayLiteralExpression:
+        return (node as Ast.ArrayLiteralExpression).elements.some((element) => element.kind === k.SpreadElement || this.coercionRuns(element, depth + 1));
+      case k.ObjectLiteralExpression:
+        return (node as Ast.ObjectLiteralExpression).properties.some((property) => {
+          if (property.kind === k.SpreadAssignment) return true;
+          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          if (name === undefined || COERCION_METHODS.has(name)) return true;
+          if (property.kind === k.PropertyAssignment) return this.coercionRuns((property as Ast.PropertyAssignment).initializer, depth + 1);
+          if (property.kind === k.ShorthandPropertyAssignment) return this.coercionRuns((property as Ast.ShorthandPropertyAssignment).name, depth + 1);
+          return property.kind !== k.MethodDeclaration;
+        });
+    }
+    return this.typeCoercionRuns(this.typeAt(node), 0);
+  }
+
+  /** `coercionRuns` by type: a primitive, or an object of a type the language declares (and lists of them), runs nothing of the program's. */
+  private typeCoercionRuns(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (depth > 4) return true;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeCoercionRuns(member, depth + 1));
+    if (!this.mayBeObject(type)) return false;
+    if (!(type.flags & TypeFlags.Object)) return true;
+    if (this.facts.isList(type)) {
+      return this.checker.getTypeArguments(type as Sync.TypeReference).some((element) => this.typeCoercionRuns(element, depth + 1));
+    }
+    // A function converts with `Function.prototype.toString`, unless it has a method of its own.
+    const symbol = type.getSymbol();
+    const handles = symbol?.declarations ?? [];
+    const builtin = handles.length > 0 && handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path));
+    return !builtin;
+  }
+
+  /** Whether `await` of a value may run the program's code: a thenable that is no promise of the language. */
+  private awaitRuns(expression: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.checker.getNonNullableType(this.typeAt(this.skipOuter(expression)));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.some((member) => {
+      if (!this.mayBeObject(member)) return false;
+      const symbol = member.getSymbol();
+      return !(symbol?.name === 'Promise' && symbol.declarations.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path)));
+    });
+  }
+
+  /**
+   * Whether `x instanceof C` may run the program's code: `C` is a class of the project
+   * with a static `[Symbol.hasInstance]` (or extends one), or a value out of sight. A
+   * class the language declares (`Error`) runs its own.
+   */
+  private hasInstanceRuns(constructor: Ast.Node): boolean {
+    const k = this.kind;
+    const classes = this.classesOf(this.skipOuter(constructor));
+    if (classes.length) {
+      const own = classes.some((made) => made.members.some((member) => {
+        const name = (member as Ast.MethodDeclaration).name;
+        return !!name && name.kind === k.ComputedPropertyName && /hasInstance/.test(this.foreignText(name));
+      }));
+      const base = (classes.at(-1)!.heritageClauses?.find((clause) => clause.token === k.ExtendsKeyword)?.types[0] as Ast.ExpressionWithTypeArguments | undefined)?.expression;
+      return own || (!!base && this.hasInstanceRuns(base));
+    }
+    const handles = this.calleeTarget(constructor)?.symbol?.declarations ?? [];
+    return !handles.length || !handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path));
+  }
+
+  /**
+   * What a built-in of the language runs of what it is handed: the iterator of an
+   * iterable (`Array.from(it)`, `new Set(it)`, `Promise.all(it)`, `Object.fromEntries(it)`,
+   * see `iterationLeaves`), or a conversion to a primitive (`String(v)`, `Math.max(v)`,
+   * `JSON.stringify(v)`, see `coercionRuns`). Any other built-in runs nothing of the program's.
+   */
+  private builtinLeaves(callee: Ast.Node, args: readonly Ast.Node[]): 'leaves' | 'opaque' {
+    const k = this.kind;
+    const node = this.skipOuter(callee);
+    const name = node.kind === k.Identifier ? (node as Ast.Identifier).text
+      : node.kind === k.PropertyAccessExpression ? (node as Ast.PropertyAccessExpression).name.text : undefined;
+    const owner = node.kind === k.PropertyAccessExpression ? this.skipOuter((node as Ast.PropertyAccessExpression).expression) : undefined;
+    const ownerName = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
+    const qualified = ownerName ? `${ownerName}.${name}` : name;
+    if (qualified === undefined) return 'leaves';
+    const values = args.map((arg) => (arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg));
+    if (ITERATING_BUILTINS.has(qualified)) {
+      const first = values[0];
+      return first && this.iterationLeaves(first) === 'opaque' ? 'opaque' : 'leaves';
+    }
+    if (COERCING_BUILTINS.has(qualified) || ownerName === 'Math') {
+      return values.some((value) => this.coercionRuns(value)) ? 'opaque' : 'leaves';
+    }
+    return 'leaves';
+  }
+
+  /** What defining a class runs (see `windowCallsIn`): decorators, the `extends` expression, computed names, static initializers and blocks. */
+  private classDefinitionParts(node: Ast.ClassLikeDeclaration): Ast.Node[] {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    const decorators = (member: Ast.Node) => ((member as { modifiers?: readonly Ast.Node[] }).modifiers ?? []).filter((modifier) => modifier.kind === k.Decorator);
+    out.push(...decorators(node));
+    for (const clause of node.heritageClauses ?? []) {
+      if (clause.token === k.ExtendsKeyword) out.push(...clause.types.map((type) => (type as Ast.ExpressionWithTypeArguments).expression));
+    }
+    for (const member of node.members) {
+      out.push(...decorators(member));
+      const name = (member as Ast.PropertyDeclaration).name;
+      if (name?.kind === k.ComputedPropertyName) out.push((name as Ast.ComputedPropertyName).expression);
+      const isStatic = !!(member as Ast.PropertyDeclaration).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword);
+      if (member.kind === k.PropertyDeclaration && isStatic && (member as Ast.PropertyDeclaration).initializer) out.push((member as Ast.PropertyDeclaration).initializer!);
+      if (member.kind === k.ClassStaticBlockDeclaration) out.push((member as Ast.ClassStaticBlockDeclaration).body);
+    }
+    return out;
   }
 
   /**
