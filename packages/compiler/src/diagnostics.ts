@@ -1096,7 +1096,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'What components read from a context holding schema data is added to the query of every provider of that context. ' +
       'That needs every provider in sight with a value the compiler can trace (query data, an object literal or useMemo ' +
       'holding it, a fragment prop), and a default that holds no data (null or undefined): a reader with no provider above ' +
-      'it gets the default.',
+      'it gets the default. A context used as a value (passed on, put in a list, given to createElement) may be provided ' +
+      'where the compiler cannot see it.',
     recipes: [
       {
         title: 'Provide query data, or an object literal holding it',
@@ -1107,6 +1108,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Give the context a default without data',
         before: 'export const ViewerContext = createContext<User>(guest);',
         after: 'export const ViewerContext = createContext<User | null>(null);',
+      },
+      {
+        title: 'Provide and read the context in JSX and with its hook, not as a value',
+        before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
+        after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
       },
     ],
   },

@@ -270,8 +270,10 @@ Not allowed: function calls (`Number(x)`: compute the value before `startQuery()
 `useInbox(useDeferredValue(x))`), query data (`todo.id` from
 the same query: start a second query in a child that takes the id), and bindings
 reassigned later. A mutation's arguments must be known when it is sent.
-Inside a component that receives data (a fragment), field arguments must be literals or
-the component's own props, with literal defaults.
+Inside a component that receives data (a fragment), field arguments must be literals, the
+component's own props (with literal defaults), or [values every query can compute for
+itself](#values-every-query-can-compute): a module-level const, a module-level signal's
+`.value`, `useContext()` of a module-level context.
 
 **An argument is computed when the query starts. Do not change what it reads before the
 read** (components must be pure anyway). The compiler rejects the cases it can see: a write
@@ -336,7 +338,7 @@ When an argument changes, the query starts again: the component suspends (the ne
 `<Suspense>` shows its fallback) and a `startPages()` list starts over from its first page.
 To keep what is on screen until the new data is in, start it with `keepPrevious: true`
 ([Query options](#query-options)), in React and Preact alike; with React,
-`useDeferredValue(value)` (pattern 8) or `startTransition` (pattern 6) work too.
+`useDeferredValue(value)` (pattern 7) or `startTransition` (pattern 6) work too.
 
 `nogql why <file>:<line>:<column>` on an argument says which variable of which operation it
 becomes and the expression computed where the query starts, or the literal it was folded into.
@@ -366,6 +368,121 @@ export function TodoSearch() {
       {todos.map((todo) => <p key={todo.id}>{todo.text} {details.value && todo.status}</p>)}  {/* @include(if: $details) */}
     </div>
   );
+}
+```
+
+### Values every query can compute
+
+A currency or a locale is global: threading it as a prop through every component down to
+the one that reads `price({ currency })` is busywork. Inside a component that receives data
+(and a hook it calls), a field argument or a condition may also be a value every query can
+compute for itself:
+
+- a module-level `const`, exported or in the same module (`AVATAR.size`);
+- a module-level signal's `.value` or `.peek()` (`currency.value`);
+- `useContext(Ctx)` or `use(Ctx)` of a context that is a module-level `const`, and its members;
+- operators over these and literals, without other calls.
+
+```tsx
+// src/settings.ts
+import { createContext } from 'react';
+export const AVATAR = { size: 32 };
+export const Density = createContext<'compact' | 'comfortable'>('comfortable');
+
+// src/CommentAuthor.tsx
+import { useContext } from 'react';
+import type { User } from './graphql';
+import { AVATAR, Density } from './settings';
+export function CommentAuthor({ user }: { user: User }) {
+  const density = useContext(Density);
+  return <img src={user.avatar({ size: density === 'compact' ? 16 : AVATAR.size })} alt={user.name} />;
+}
+
+// src/CommentList.tsx
+import { CommentAuthor } from './CommentAuthor';
+import { startQuery } from './graphql';
+export function CommentList({ id }: { id: string }) {
+  const comments = startQuery().todo({ id })?.comments({ first: 5 }) ?? [];
+  return comments.map((comment) => <p key={comment.id}><CommentAuthor user={comment.author} /> {comment.body}</p>);
+}
+```
+
+Such a value becomes a variable of every operation that includes the fragment, and the
+query computes the same expression where it starts, importing what it reads (an import the
+transform adds; a binding of another module must be exported, NOGQL1135). `nogql print`
+says where it comes from (`# $size: Int! = ... (ambient, read in src/CommentAuthor.tsx)`), and
+`nogql why` on the argument names it. Nothing passes it on the way down: a render callback
+need not forward it, and props and these values mix freely.
+
+Signals and module constants are the same object everywhere, so this is always sound;
+setting the signal re-renders the component that starts the query (it reads the signal now),
+which starts it again with the new value, once (`keepPrevious: true` keeps the page on
+screen meanwhile). A context is read again where the query starts, which gives the reader
+the same value unless a provider of that context sits between the two: where the compiler
+sees one, that is an error (NOGQL1137); otherwise the development argument check throws at
+the read, naming the context. A context made in a component, or read through anything but a
+module-level `const`, is NOGQL1136. `defineQuery()` runs outside components, where no context
+can be read: a fragment reading a context cannot be spread from a definition's data
+(NOGQL1138; pass the value as the definition's argument and as a prop), while signals and
+constants are evaluated when the definition runs. A prop is still the default: reach for
+these only for what is truly global.
+
+### Data through context
+
+A context whose value holds schema data (directly, `createContext<User | null>(null)`, or as
+members of an object, `{ viewer, signOut }`) is followed: what every `useContext(Ctx)`,
+`use(Ctx)` and `<Ctx.Consumer>` in the project reads from its schema parts is merged into the
+selection of every provider of it, the way what a hook's callers read is merged into the
+hook's query (`nogql print` shows `# merges … (Greeting, read through Viewer)`, `nogql why`
+names the provider's operation). Unlike state and refs, a provider gives its value again on
+every render, so it is never data of an older query.
+
+```tsx
+// src/ViewerProvider.tsx
+import { createContext, useMemo, type ReactNode } from 'react';
+import { startQuery, type User } from './graphql';
+export const Viewer = createContext<{ viewer: User; signOut: () => void } | null>(null);
+export function ViewerProvider({ children, onSignOut }: { children: ReactNode; onSignOut: () => void }) {
+  const viewer = startQuery().viewer;
+  const value = useMemo(() => ({ viewer, signOut: onSignOut }), [viewer, onSignOut]);
+  return <Viewer value={value}>{children}</Viewer>;
+}
+
+// src/Greeting.tsx
+import { use } from 'react';
+import { Viewer } from './ViewerProvider';
+export function Greeting() {
+  const session = use(Viewer);
+  return session && <button onClick={session.signOut}>Sign out {session.viewer.name}</button>;
+}
+```
+
+```graphql
+query ViewerProviderQuery { viewer { id name } }
+```
+
+- **The context** is a module-level `const` made with `createContext()` (React or Preact).
+  Its default must hold no schema data (`null` or `undefined` there): a reader outside every
+  provider reads the default, and nothing is selected for it (NOGQL1139).
+- **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
+  an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
+  fragment (compound components: `<Tabs product={product}>` providing it to its panels).
+  A value the compiler cannot follow, or the context used as a value anywhere else (where it
+  could be provided out of sight), is NOGQL1139.
+- **Readers add their fields to every provider's query**, whichever provider is above them at
+  runtime; a reader with no provider in the project compiles and selects nothing. Their field
+  arguments must be constants or values every query can compute (NOGQL1005): there is no way
+  to compute a reader's own value where a provider's query starts.
+- Editing a reader recompiles the modules of the providers' queries (hot reload included).
+
+```tsx error NOGQL1139
+// src/Remembered.tsx
+import { createContext, useState, type ReactNode } from 'react';
+import type { User } from './graphql';
+export const Picked = createContext<User | null>(null);
+export function Remembered({ children }: { children: ReactNode }) {
+  const [user] = useState<User | null>(null);
+  return <Picked value={user}>{children}</Picked>; // NOGQL1139: state is not followed
 }
 ```
 
@@ -427,7 +544,7 @@ export function CommentItem({ comment }: { comment: Comment }) {
 fragment CommentItem_comment on Comment { author { id name } body id }
 ```
 
-**3. Keep a selection as an id in state** (state, refs, context and stores are not traced),
+**3. Keep a selection as an id in state** (state, refs and stores are not traced; context is, pattern 9),
 and look it up in the current data.
 
 ```tsx
@@ -509,29 +626,7 @@ query PagedTodosQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $
 
 `startTransition` keeps the page on screen while the next loads (Preact shows the fallback).
 
-**7. Pages as components**: each page starts its own query; the parent keeps the cursors.
-
-```tsx
-// src/TodoPages.tsx
-import { Suspense, useState } from 'react';
-import { startQuery } from './graphql';
-function TodoPage({ after, onMore }: { after: string | null; onMore?: (after: string) => void }) {
-  const { edges, pageInfo } = startQuery().todoPages({ first: 10, after });
-  const more = onMore && pageInfo.endCursor && <button onClick={() => onMore(pageInfo.endCursor!)}>More</button>;
-  return <>{edges.map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}{more}</>;
-}
-export function TodoPages() {
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const pages = cursors.map((after, index) => (
-    <Suspense key={after} fallback={<li>Loading…</li>}>
-      <TodoPage after={after} onMore={index === cursors.length - 1 ? (next) => setCursors([...cursors, next]) : undefined} />
-    </Suspense>
-  ));
-  return <ul>{pages}</ul>;
-}
-```
-
-**8. A filtered list loaded page by page, whose rows run a mutation**: a hook owns the
+**7. A filtered list loaded page by page, whose rows run a mutation**: a hook owns the
 `startPages()` feed and takes the filter; the parent hands each row a callback.
 
 ```tsx
@@ -596,6 +691,48 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 | a mutation returns a `Todo` | each page refetches; the list changes once all agree |
 | an argument changes | the list starts over from its first page, which suspends; with `keepPrevious`, the pages stay until it is in |
 
+**8. A value every query computes for itself**, read where it is used: no prop on the way down.
+
+```tsx
+// src/Avatar.tsx
+import { createContext, useContext } from 'react';
+import type { User } from './graphql';
+export const AvatarSize = createContext(24);
+export function Avatar({ user }: { user: User }) {
+  return <img src={user.avatar({ size: useContext(AvatarSize) })} alt={user.name} />;
+}
+```
+
+A query with `Avatar` in it computes `useContext(AvatarSize)` where it starts (`$size`, pattern 9);
+also a module const or a signal's `.value`. A prop is still the default: reach for these only
+for what is truly global (currency, locale). See [Values every query can compute](#values-every-query-can-compute).
+
+**9. Schema data through context**: a provider, and readers anywhere below it.
+
+```tsx
+// src/SessionProvider.tsx
+import { createContext, useContext, type ReactNode } from 'react';
+import { Avatar } from './Avatar';
+import { startQuery, type User } from './graphql';
+export const Session = createContext<User | null>(null);
+export function SessionProvider({ children }: { children: ReactNode }) {
+  return <Session value={startQuery().viewer}>{children}</Session>;
+}
+// A reader, in any module below the provider:
+export function Me() {
+  const viewer = useContext(Session);
+  return viewer && <Avatar user={viewer} />;
+}
+```
+
+```graphql
+query SessionProviderQuery($size: Int!) { viewer { id ...Avatar_user } }
+fragment Avatar_user on User { avatar_659d836a: avatar(size: $size) id name }
+```
+
+What any `useContext(Session)`, `use(Session)` or `<Session.Consumer>` in the project reads goes
+into the query of every provider. See [Data through context](#data-through-context).
+
 ### Costs to know
 
 - A fragment spread on a list item is fetched for every item: a details panel given
@@ -615,13 +752,14 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property, and so does one returning objects it makes around each item with `map` (`todos.map((todo) => ({ todo }))`).
 - **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
 - **Render props and callbacks:** a function passed to a project component that calls it with schema data is followed to its reads. With `Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void })` calling `onSelect(todo)`, `<Row todo={todo} onSelect={(t) => track(t.status)} />` selects `status` in `Row`'s fragment, merged there rather than sent as a fragment of its own, so a caller that reads fields already selected leaves the document and its id unchanged (`nogql print` shows `# merges List_onSelect_t`, `nogql why` names the caller). Calls as `props.renderItem(item, index)`, `items.map(renderItem)` and `onSelect?.(todo)` work the same way. The function may be written inline, named, wrapped in `useCallback`, or picked by a condition (`a ? f : g`); components that pass the callback on (`<Row onSelect={onSelect} />`, `{...rest}`) are followed, up to 8 of them. When several callers pass a function for the same prop, the fragment selects what any of them reads. What the callee reads from the result (`pick(todos).text`) is selected on what the functions passed return. An exported component that nothing in the project passes a callback to compiles: a caller outside the project gets what its fragment selects, and the development guard throws on a read of anything else. A generic callee (`<T>(props: { items: T[]; renderItem: (item: T) => ... })`) or a library function passes on only what it is given alongside, and a callback typed with some fields (`(todo: Pick<Todo, 'id' | 'status'>) => void`) selects those where it is called. Errors, each with its fix: a callee whose code is out of sight and that is not generic (NOGQL1018), a callee that keeps the callback and calls it later (NOGQL1007, NOGQL1018), a function picked at runtime (`props.handlers[kind]`, NOGQL1055), and a callback that returns data it does not get through its parameters (NOGQL1056). Higher-order components are seen through when they render what they wrap with the props they are given: `memo`, `forwardRef`, a library's wrapper typed with the component's props (`withErrorBoundary(Item)`), and a project wrapper whose returned component renders `<Inner {...props} />` and uses `props` for nothing else. Any other wrapper is an error that says so (NOGQL1007): render the component where the data is passed to it.
+- **Context:** a module-level context made with `createContext()` whose value holds schema data: what its readers read is added to the query of every provider (see [Data through context](#data-through-context)). A value every query can compute for itself (a module-level const or signal, a context read) may be a field argument in a fragment (see [Values every query can compute](#values-every-query-can-compute)).
 - **Built-ins that box data again:** `Object.groupBy`, `Map.groupBy`, `Array.from`, `new Map(...)` and `.get()`, iterating a `new Set(...)`, `Object.entries`, `Object.fromEntries` and `structuredClone` hand on the data they are given, so reads of what they return select on it.
 - **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list from out of sight whose items hold such callbacks is an error (NOGQL1055).
 - **Named render functions** (`todos.map(renderRow)`, `const renderRow = (todo) => ...`) are followed like ones written in place, fragment arguments included.
 - **Plain data next to schema data:** `<FilterChoices {...view} />` with a plain object, a query root or a feed in a hook's dependency list (`useMemo(..., [todos])`), and fixtures in tests (see [Testing](#testing)) select nothing.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
 
-Values that live across renders (`useState`, `useRef`, `useContext`, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id and look the object up in the current data (pattern 3).
+Values that live across renders (`useState`, `useRef`, store hooks) are not traced: they may hold data of a query that has changed since. Keep the id and look the object up in the current data (pattern 3). Context is followed; state and refs are not.
 
 ### Assumptions
 
@@ -641,6 +779,7 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
 
 - **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. That costs a little over-fetching and is never an error.
 - **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
+- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way (NOGQL1137); the argument check catches the rest at the read.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
@@ -1083,7 +1222,7 @@ once.
 
 ## Pagination
 
-Three ways, from the least to the most machinery (patterns 6 to 8 show each):
+Three ways, from the least to the most machinery (pattern 6, the code below, and pattern 7):
 
 - **Page numbers**: the page is a query argument (`query.todos({ limit, offset: page * limit })`).
   One page is on screen at a time. With React, set the page in `startTransition` to keep
@@ -1092,6 +1231,30 @@ Three ways, from the least to the most machinery (patterns 6 to 8 show each):
   parent that keeps the cursors (`<TodoPage after={cursor} />`). Each page is its own
   request and cache entry, and suspends on its own.
 - **`startPages()`**: one list, loaded page by page.
+
+Pages as components: each page starts its own query; the parent keeps the cursors.
+
+```tsx
+// src/TodoPages.tsx
+import { Suspense, useState } from 'react';
+import { startQuery } from './graphql';
+function TodoPage({ after, onMore }: { after: string | null; onMore?: (after: string) => void }) {
+  const { edges, pageInfo } = startQuery().todoPages({ first: 10, after });
+  const more = onMore && pageInfo.endCursor && <button onClick={() => onMore(pageInfo.endCursor!)}>More</button>;
+  return <>{edges.map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}{more}</>;
+}
+export function TodoPages() {
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const pages = cursors.map((after, index) => (
+    <Suspense key={after} fallback={<li>Loading…</li>}>
+      <TodoPage after={after} onMore={index === cursors.length - 1 ? (next) => setCursors([...cursors, next]) : undefined} />
+    </Suspense>
+  ));
+  return <ul>{pages}</ul>;
+}
+```
+
+One list with `startPages()`:
 
 ```tsx
 // src/AllTodos.tsx
