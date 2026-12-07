@@ -1843,7 +1843,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 ```
 
 - `data`, `loading` and `error` are signals, changed together in one `batch`, and
-  `dispose()` stops the live query for good. They follow the rules of
+  `dispose()` stops the live query for good (the signals keep what they show, `loading`
+  false). They follow the rules of
   [Errors](#errors): on the first load `data` is `undefined` and `loading` is `true`; a first
   load that fails, or answers with GraphQL errors, sets `error` and leaves `data`
   `undefined`, unless `{ partial: true }` (then `errorsOf(current.data.value)` lists them); a
@@ -1856,12 +1857,28 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   (read once, when the module loads: NOGQL1146); derive one with `computed(() => ...)`. A
   definition whose reads are all excluded for an argument sends nothing and is not loading:
   `data` is what its callback returns on the empty root.
+- Readers may read a field with an argument or under a condition that reads any signal
+  (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`): the live
+  query computes every variable of its operation where it runs and follows the signals they
+  read as it follows the argument. When one changes it runs again, once per batch, and an
+  answer for the old variables is dropped. Meanwhile the argument's data stays, with
+  `loading` true and `isStale(current)` true; a field only the new variables select reads
+  `undefined` until the answer is in, so read it with `?.` (or check `isStale`).
+- A condition on the live query's own `loading`, `error` or `data` selects the field
+  whatever it says. A field argument computed from its own data is an error (NOGQL1149):
+  a query cannot depend on its own result. Make a second definition that follows the first,
+  `api.live(comments, computed(() => current.data.value?.tags.length))`.
+- A value that is not a signal (a property of a module-level object, `config.locale`) is
+  read each time the live query runs, but a change of it is not followed: make it a signal,
+  or call `refetch(current)` after changing it. A condition on a reader component's own
+  props or state is no variable: the field is fetched whatever it says.
 - Lazy and shared: the request starts when the first effect, component or `computed` that
   is watched reads a signal, and the live query stops a microtask after the last one goes
   (so StrictMode's second mount, or a component replacing another, keeps it). `.peek()`
   and a `computed` nobody watches read without starting anything. However many read it,
   there is one request. With the data in the cache, the first value is there at once, not
-  loading; `api.preload(definition, arg)` (finished or in flight) is used by the first live
+  loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
+  put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
   answer is in and rejects when it fails. `refetch`, `errorsOf` and `isStale` also take
   `current.data.value`.
@@ -1869,12 +1886,16 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 - The compiler follows the live query wherever it is read: `current.data.value?.text` and
   `.peek()`, destructured (`const { data } = current`), in components, hooks, effects,
   functions, `computed()` and `useComputed()` of any module that imports it (also through a
-  re-export, or a module-level `computed()` of another module), and handed to a component as
-  the data (`current.data.value`) or its signal (`current.data`, typed
-  `ReadonlySignal<Todo | undefined>`). It must be a module-level `const` (NOGQL1145): with a
-  client per request (a server), run the definition there instead (`api.fetch()`,
-  `startQuery()`). Where it goes out of sight (an object, a `let`, a package's function, a
-  computed key) it is an error that names the hop (NOGQL1148): hand on only what is needed,
+  re-export, or a module-level `computed()` of another module), through module-level
+  aliases read in other modules (`export const data = current.data`, `export const { data }
+  = current`, a `computed()` that maps the data, `export { queries }` of a namespace import),
+  handed to a component as the data (`current.data.value`) or its signal (`current.data`,
+  typed `ReadonlySignal<Todo | null | undefined>` when the definition's field is nullable),
+  and given as the value of a context of the project. It must be a module-level `const`
+  (NOGQL1145): with a client per request (a server), run the definition there instead
+  (`api.fetch()`, `startQuery()`). Where it goes out of sight (an object, a `let`, a class
+  field, a package's function, a computed key) it is an error that names the hop
+  (NOGQL1148): hand on only what is needed,
   `computed(() => ({ name: current.data.value?.author.name }))`.
 - React components need `@preact/signals-react` to re-render on a signal they read: its
   Babel transform, or `useSignals()` at the top of the component. A server render does not
@@ -2113,13 +2134,16 @@ export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Wr
 A plain object passed to a component that reads a field with arguments cannot answer that
 read, and is an error (NOGQL1110); one that reads none may be a plain object.
 
-A component that reads a [live query](#queries-as-signals) is tested through a component
-that takes the signal of its data as a prop (`<TodoView data={todo.data} />`, typed
-`ReadonlySignal<Todo | undefined>`), rendered with a fixture in a signal:
-`<TodoView data={signal(mock<Todo>({ text: 'Write tests' }))} />` (`nogql print --fixture`
-prints it in a signal). A component that reads
-the module's live query itself can be rendered with the module replaced
-(`vi.mock('./queries', ...)`) by `{ data, loading, error }` signals holding a fixture.
+A component that takes the signal of a [live query](#queries-as-signals)'s data as a prop
+(`<TodoView data={todo.data} />`, typed `ReadonlySignal<Todo | null | undefined>`) is
+rendered with a fixture in a signal: `<TodoView data={signal(mock<Todo>({ text: 'Write
+tests' }))} />` (`nogql print --fixture` prints it in a signal). For a component that reads
+the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` of
+`@nogql/runtime/testing` puts the fixture in its `data` (`loading` false; a third argument
+`{ loading, error }` sets those) without a client, and nothing is requested until it is
+undone: by the function it returns, `restoreLive()`, or after each test when the runner has
+a global `afterEach` (else `afterEach(restoreLive)`). `nogql print --fixture TodoTitle`
+prints that call, with what the component and the children it hands the data to read.
 
 ### With Vitest
 
