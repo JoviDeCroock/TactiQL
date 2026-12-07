@@ -187,6 +187,8 @@ export interface AnalysisHost {
   contextReadersOf(declaration: Ast.VariableDeclaration): readonly Consumer[];
   /** The modules that provide a context (see `ModuleAnalysis.providesContext`). */
   contextProvidersOf(declaration: Ast.VariableDeclaration): readonly string[];
+  /** The functions the providers of a context put in its value at `path`, across the project (see `ModuleAnalysis.contextFunctions`). */
+  contextFunctionsOf(declaration: Ast.VariableDeclaration, path: readonly string[]): Passed;
   /** The `signals` config: `api.live()` is available. */
   readonly signals: boolean;
   /** The live query a module-level `const` of any module holds (see `ModuleAnalysis.liveOf`). */
@@ -10646,6 +10648,49 @@ export class ModuleAnalysis {
     });
   }
 
+  /**
+   * The functions this module's providers of a context put in its value at `path` (`<Remove
+   * value={remove}>`, `<Actions value={{ remove, archive }}>`, also made with `useMemo(() =>
+   * ({ remove }), deps)` or held in a `const`): for a reader that calls what it reads of
+   * the context with schema data. A `run` of `useAction(fn)` is `fn`.
+   */
+  contextFunctions(declaration: Ast.VariableDeclaration, path: readonly string[]): Passed {
+    const k = this.kind;
+    const out: Passed = { fns: [], params: [] };
+    for (const node of this.prepare().calls) {
+      const named = this.providerNamed(node);
+      if (!named || !same(this.declarationOf(named), declaration)) continue;
+      const value = this.jsxAttributes(node as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement).get('value');
+      if (!value) {
+        out.unknown ??= node;
+        continue;
+      }
+      // `useMemo(() => ({ remove }), deps)`, through a `const` that holds it: what the function returns.
+      const unwrap = (expression: Ast.Node, depth: number): Ast.Node[] => {
+        const inner = this.skipOuter(expression);
+        if (depth < 4 && inner.kind === k.Identifier) {
+          const held = this.declarationOf(inner);
+          const initializer = held?.kind === k.VariableDeclaration && this.isConstName((held as Ast.VariableDeclaration).name)
+            ? (held as Ast.VariableDeclaration).initializer : undefined;
+          if (initializer && this.skipOuter(initializer).kind === k.CallExpression) return unwrap(initializer, depth + 1);
+        }
+        if (inner.kind === k.CallExpression && RENDER_HOOKS.has(this.hookName((inner as Ast.CallExpression).expression) ?? '')) {
+          const made = (inner as Ast.CallExpression).arguments[0] && this.skipOuter((inner as Ast.CallExpression).arguments[0]!);
+          const hook = this.hookName((inner as Ast.CallExpression).expression);
+          if (made && this.isFunctionLiteral(made)) return hook === 'useCallback' ? [made] : this.returnsOf(made).flatMap((returned) => unwrap(returned, depth + 1));
+        }
+        return [expression];
+      };
+      for (const expression of unwrap(value, 0)) {
+        const found = this.functionsAlong(expression, path);
+        out.fns.push(...found.fns.filter((fn) => !out.fns.some((other) => same(other, fn))));
+        out.params.push(...found.params);
+        out.unknown ??= found.unknown;
+      }
+    }
+    return out;
+  }
+
   /** The expression naming the context a JSX element provides, by syntax. */
   private providerNamed(node: Ast.Node): Ast.Node | undefined {
     const k = this.kind;
@@ -16578,12 +16623,51 @@ export class ModuleAnalysis {
     // The `run` of one of several actions (`const run = useEither(flag)`, a hook returning `flag ? remove : archive`).
     const actions = node.kind === this.kind.Identifier || node.kind === this.kind.PropertyAccessExpression ? this.actionsOf(node) : undefined;
     if (actions && actions.length > 1) return { fns: actions, params: [] };
+    // A function read from a context (`const remove = useContext(Remove)`, `const { remove } = useContext(Actions)`, `actions.remove`): what its providers put there.
+    const provided = this.providedFunctions(node);
+    if (provided) return provided;
     if (node.kind === this.kind.Identifier && !this.paramPathOf(node)) {
       const source = this.bindingSource(this.declarationOf(node));
       if (source && 'param' in source) return { fns: [], params: [source.param] };
       if (source) return this.functionsAlong(source.expression, source.path);
     }
     return this.callbacksIn(node);
+  }
+
+  /**
+   * The functions a callee read from a context may be: what every provider of the context
+   * puts in its value there (see `contextFunctions`). Undefined when the callee is not read
+   * from a context the compiler finds by its name.
+   */
+  private providedFunctions(callee: Ast.Node): Passed | undefined {
+    const k = this.kind;
+    let source: { expression: Ast.Node; path: readonly string[] } | undefined;
+    if (callee.kind === k.Identifier) {
+      const declaration = this.declarationOf(callee);
+      if (declaration?.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).name.kind === k.Identifier &&
+          (declaration as Ast.VariableDeclaration).initializer && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+        source = { expression: (declaration as Ast.VariableDeclaration).initializer!, path: [] };
+      } else {
+        const bound = this.bindingSource(declaration);
+        if (bound && 'expression' in bound) source = bound;
+      }
+    } else if (callee.kind === k.PropertyAccessExpression) {
+      const receiver = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+      const name = (callee as Ast.PropertyAccessExpression).name.text;
+      // `useContext(Actions).remove(todo)`
+      if (receiver.kind === k.CallExpression) source = { expression: receiver, path: [name] };
+      const declaration = receiver.kind === k.Identifier ? this.declarationOf(receiver) : undefined;
+      if (declaration?.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
+        source = { expression: (declaration as Ast.VariableDeclaration).initializer!, path: [name] };
+      }
+    }
+    const read = source && this.skipOuter(source.expression);
+    if (!read || read.kind !== k.CallExpression || source!.path.some((segment) => segment === ELEMENT)) return undefined;
+    const context = this.contextReadAt(read);
+    const declaration = context && this.declarationOf(context.named);
+    if (!declaration || declaration.kind !== k.VariableDeclaration || !this.contextBinding(context.named)) return undefined;
+    const found = this.host.contextFunctionsOf(declaration as Ast.VariableDeclaration, source!.path);
+    return found.fns.length || found.params.length ? found : undefined;
   }
 
   /** Whether a function value may be one of the project's: its type has a signature declared in the project, or says nothing. */
@@ -17399,7 +17483,7 @@ export class ModuleAnalysis {
     if (!declaration) return `the compiler cannot tell which function "${callee}" is`;
     if (declaration.kind === k.FunctionType && this.isActionRun(declaration.resolve())) {
       return `"${callee}" runs a useAction() function, and the compiler cannot follow "${callee}" back to the useAction() call ` +
-        '(it follows run destructured where useAction() is called, the tuple indexed or destructured later, and a hook returning them, also one of several). ' +
+        '(it follows run destructured where useAction() is called, the tuple indexed or destructured later, a hook returning them, also one of several, and the value of a provider of a context). ' +
         `Destructure run where useAction is called (const [run] = useAction(fn)) and call it, or hand it on, from there; or pass the id instead of the object.`;
     }
     if (isExternalPath(declaration.path) || declaration.kind === k.FunctionDeclaration || declaration.kind === k.MethodDeclaration) {

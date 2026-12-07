@@ -1294,6 +1294,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('hookBranches.ts', 'EarlyEmpty', false)).value).toEqual([]);
   });
 
+  it("selects what an action reads where a reader of a context its provider puts run in calls it: one action, an object of several, another module", () => {
+    // (A provider is JSX, which the runner does not run: each reader's query is checked to select what its action reads.)
+    expect(compile('contextActionsProvider.tsx').diagnostics).toEqual([]);
+    const selected = Object.entries(documents('contextActions.tsx'))
+      .filter(([name]) => name.endsWith('Query'))
+      .map(([name, document]) => [name, ['done', 'text'].filter((field) => new RegExp(`\\b${field}\\b`).test(document))]);
+    expect(selected).toEqual([
+      ['contextActions_LocalReaderQuery', ['done']], ['contextActions_OtherModuleQuery', ['done']], ['contextActions_DestructuredQuery', ['text']],
+      ['contextActions_ThroughConstQuery', ['done']], ['contextActions_OnTheReadQuery', ['text']],
+    ]);
+  });
+
   it("selects what the caller of an action's run reads of the mutation result the action returns", async () => {
     expect((await run('actions.ts', 'ReturnsInline')).value).toBe('inline');
     expect((await run('actions.ts', 'ReturnsFromBlock')).value).toBe('user 9');
