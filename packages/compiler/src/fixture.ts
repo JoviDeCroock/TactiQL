@@ -8,6 +8,9 @@
  * A value of an interface or union is printed as one of its object types, with the
  * fields that type gets: the first type the component narrows to, or the one asked for
  * (`--type User`). Its `__typename` says which, and a comment names the others.
+ *
+ * A function that reads a live query itself gets `mockLive(current, mock<Todo>({ ... }))`
+ * with what it and the children it hands the data to read.
  */
 import { getNamedType, getNullableType, isEnumType, isListType, isNonNullType, type GraphQLOutputType } from 'graphql';
 import type { Compiler } from './compiler.ts';
@@ -45,8 +48,11 @@ export function fixturesOf(compiler: Compiler, name: string, options: FixtureOpt
     const analysis = compiler.analyze(file);
     if (!analysis) continue;
     for (const fragment of analysis.fragments.values()) {
-      if (fragment.consumer || analysis.ownerOf(fragment).function !== name) continue;
-      const { code, types } = printFixture(compiler, fragment, options);
+      if (analysis.ownerOf(fragment).function !== name) continue;
+      // What the function reads of a live query itself: the call that puts the fixture in it.
+      const live = fragment.consumer ? analysis.liveFixtureOf(fragment) : undefined;
+      if (fragment.consumer && !live) continue;
+      const { code, types } = printFixture(compiler, fragment, options, live);
       out.push({ component: name, fragment: fragment.name, file: fragment.file, on: fragment.on, code, ...(types.length ? { types } : {}) });
     }
   }
@@ -72,10 +78,20 @@ interface Collecting {
   types: Set<string>;
 }
 
-function printFixture(compiler: Compiler, fragment: FragmentIR, options: FixtureOptions): { code: string; types: string[] } {
+function printFixture(
+  compiler: Compiler,
+  fragment: FragmentIR,
+  options: FixtureOptions,
+  live?: { live: string; list: boolean },
+): { code: string; types: string[] } {
   const root = new Map<string, Value>();
   const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap([[root, new Set([fragment.name])]]), types: new Set() };
   collect(context, fragment.set, root, [fragment.name]);
+  if (live) {
+    // A list of one item, read through the fragment like each item of the definition's list.
+    const value = print({ kind: 'object', fields: root, list: live.list ? 1 : 0 }, '');
+    return { code: `mockLive(${live.live}, mock<${fragment.on}${live.list ? '[]' : ''}>(${value}))`, types: [...context.types].sort() };
+  }
   const code = `mock<${fragment.on}>(${print({ kind: 'object', fields: root, list: 0 }, '')})`;
   // A component that takes the signal of its data (a live query's `data`) gets it in a signal of @preact/signals.
   const signal = compiler.analyze(fragment.file)?.takesSignal(fragment);

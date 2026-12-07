@@ -80,6 +80,7 @@ declare module '@nogql/runtime/react' {
 
 declare module '@nogql/runtime/testing' {
   export function mock<T>(data: unknown): T;
+  export function mockLive<T>(live: { readonly data: { readonly value: T | undefined } }, data: T | undefined): () => void;
 }
 
 declare module '@nogql/runtime/signals' {

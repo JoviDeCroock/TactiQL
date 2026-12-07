@@ -6,6 +6,9 @@
  * development build (the development check and guard on) and as a production build, on
  * both compiler backends, in an effect, in Preact components and in server renders.
  */
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../../compiler/src/index.ts';
@@ -241,5 +244,84 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       expect(renderToString(h(module.App as never, null))).toBe('<p>1 open a, b</p>');
       expect(compiled.sent.length).toBe(2);
     });
+  });
+});
+
+/**
+ * `nogql print --fixture` for a component that reads a live query itself: the printed
+ * `mockLive(current, mock<Todo>(...))`, pasted into a test, type-checks and renders the
+ * component and the children it hands the data to.
+ */
+describe.each<BackendName>(['typescript', 'tsrs'])('a fixture printed for a reader of a live query on %s', (backend) => {
+  const TITLE = `import type { ReadonlySignal } from '@preact/signals';
+import type { Todo, User } from './graphql';
+import { current } from './queries';
+
+function Author({ user }: { user: User }) {
+  return <b>{user.name}</b>;
+}
+export function TodoView({ data }: { data: ReadonlySignal<Todo | null | undefined> }) {
+  const todo = data.value;
+  return <article>{todo?.comments({ first: 2 }).map((comment) => <p key={comment.id}>{comment.body}</p>)}</article>;
+}
+export function TodoTitle() {
+  if (current.loading.value) return <p>Loading</p>;
+  const author = current.data.value?.author;
+  return <h1>{current.data.value?.text} by {author && <Author user={author} />}<TodoView data={current.data} /></h1>;
+}
+`;
+  const QUERIES = `import { signal } from '@preact/signals';
+import { client } from './client';
+import { connect, defineQuery } from './graphql';
+
+export const api = connect(client);
+export const todo = defineQuery((query, id: string) => query.todo({ id }));
+export const selected = signal('1');
+export const current = api.live(todo, selected);
+`;
+  const test = (printed: string) => `import { renderToString } from 'preact-render-to-string';
+import { mock, mockLive } from '@nogql/runtime/testing';
+import type { Todo } from './graphql';
+import { current } from './queries';
+import { TodoTitle } from './title';
+
+export function run(): string {
+  const restore = ${printed};
+  try {
+    return renderToString(<TodoTitle />);
+  } finally {
+    restore();
+  }
+}
+`;
+  let compiled: Project;
+  beforeAll(async () => {
+    compiled = await project('fixture', backend, { 'queries.ts': QUERIES, 'title.tsx': TITLE, 'title.test.tsx': test('() => {}') });
+  });
+  afterAll(() => compiled.close());
+
+  it('prints mockLive() with every field the component and its children read, which type-checks and renders', async () => {
+    const { fixturesOf } = await import('../../compiler/src/index.ts');
+    const printed = fixturesOf(compiled.compiler, 'TodoTitle').map((fixture) => fixture.code);
+    expect(printed).toEqual(["mockLive(current, mock<Todo>({ author: { name: 'name' }, text: 'text', comments: [{ id: '1', body: 'body' }] }))"]);
+    const file = join(compiled.root, 'src', 'title.test.tsx');
+    writeFileSync(file, test(printed[0]!));
+    compiled.compiler.update({ overlay: { [file]: readFileSync(file, 'utf8') } });
+    // Type-checked against the runtime's published types.
+    const dist = join(import.meta.dirname, '..', 'dist');
+    writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
+      extends: './tsconfig.json',
+      compilerOptions: { paths: { '@nogql/runtime': [join(dist, 'index.d.ts')], '@nogql/runtime/*': [join(dist, '*.d.ts')] } },
+    }));
+    const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
+    const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], { encoding: 'utf8' });
+    expect(checked.stdout + checked.stderr).toBe('');
+    expect(checked.status).toBe(0);
+    for (const verify of [true, false]) {
+      const { load } = compiled.build({ verify });
+      const { run } = await load<{ run(): string }>('title.test.tsx');
+      expect(run()).toBe('<h1>text by <b>name</b><article><p>body</p></article></h1>');
+    }
+    expect(compiled.sent).toEqual([]);
   });
 });

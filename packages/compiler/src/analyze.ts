@@ -9218,6 +9218,8 @@ export class ModuleAnalysis {
         if (same(call.expression, node)) return { node, what: `"${text}" is called,` };
         const entry = this.generatedEntry(call);
         if (kind === 'live' && (entry === REFETCH || entry === ERRORS_OF || entry === IS_STALE)) return undefined;
+        // `mockLive(current, fixture)` of @nogql/runtime/testing reads nothing of it.
+        if (kind === 'live' && same(call.arguments[0], node) && this.isMock(call, 'mockLive')) return undefined;
         const fn = this.calleeFunction(call);
         if (fn && !isExternalPath(fn.getSourceFile().fileName)) return undefined;
         return { node, what: `"${text}" is passed to ${this.text(call.expression)}(), which is not a function of the project,` };
@@ -10560,9 +10562,9 @@ export class ModuleAnalysis {
   }
 
   /** A call of `mock()` from `@nogql/runtime/testing`, recognised by the module that declares it. */
-  private isMock(call: Ast.CallExpression): boolean {
+  private isMock(call: Ast.CallExpression, name = 'mock'): boolean {
     const target = this.calleeTarget(call.expression);
-    if (!target?.symbol || target.symbol.name !== 'mock') return false;
+    if (!target?.symbol || target.symbol.name !== name) return false;
     return target.symbol.declarations.some((declaration) => MOCK_PATH.test(declaration.path) || this.declaredInModule(declaration, MOCK_MODULE));
   }
 
@@ -13448,6 +13450,8 @@ export class ModuleAnalysis {
           this.spreadPassThrough(input, new Set(), context);
           continue;
         }
+        // A fixture of mock() (`mockLive(current, mock<Todo>({ ... }))`) selects nothing wherever it goes.
+        if (this.isMockValue(input.expression)) continue;
         this.sinkInput(input, context);
       }
     }
@@ -15968,6 +15972,29 @@ export class ModuleAnalysis {
       ...(this.contextReaders.has(fragment) ? { context: true as const } : {}),
       ...(this.liveReaders.has(fragment) ? { live: this.liveReaders.get(fragment)! } : this.signalReaders.has(fragment) ? { signal: true as const } : {}),
     };
+  }
+
+  /**
+   * For what a function reads of a live query as a whole (the fragment of `current.data.value`):
+   * the live query as the function names it (`current`, `queries.current`) and whether its data
+   * is a list, for `mockLive(current, mock<Todo>(...))` of `print --fixture`. Undefined for any
+   * other fragment, and for a part of what the definition returns.
+   */
+  liveFixtureOf(fragment: FragmentIR): { live: string; list: boolean } | undefined {
+    if (!this.liveReaders.has(fragment) || !this.wholeResults.has(fragment)) return undefined;
+    const find = (node: Ast.Node): Ast.Node | undefined => {
+      if (node.getStart(this.sourceFile) === fragment.start && node.end === fragment.end) return node;
+      if (node.getStart(this.sourceFile) > fragment.start || node.end < fragment.end) return undefined;
+      return node.forEachChild(find);
+    };
+    let node = find(this.sourceFile);
+    if (!node) return undefined;
+    // `queries.current` for a member of a namespace import.
+    const parent = node.parent;
+    if (parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) node = parent;
+    const data = this.checker.getTypeOfPropertyOfType(this.typeAt(node), 'data');
+    const value = data && this.checker.getTypeOfPropertyOfType(data, 'value');
+    return { live: this.text(node), list: !!value && this.facts.isList(this.withoutNullish(value)) };
   }
 
   /** Every read that starts in a range of this module (a line), in source order. */
