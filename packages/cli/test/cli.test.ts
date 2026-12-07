@@ -41,7 +41,8 @@ describe('nogql CLI', () => {
       help: expect.stringContaining('Receive the data as a parameter'),
       file: 'src/errors.ts',
       range: { start: { line: 7, column: 10, offset: expect.any(Number) }, end: { line: 7, column: 14, offset: expect.any(Number) } },
-      related: [],
+      // The call the data comes from, which is what to change.
+      related: [{ file: 'src/errors.ts', message: 'the data comes from here: "loadTodo()"', range: { start: { ...position, line: 6, column: 16 }, end: position } }],
     });
     const fixable = json.diagnostics.find((diagnostic: { fix?: unknown }) => diagnostic.fix);
     expect(fixable).toMatchObject({
@@ -246,6 +247,19 @@ describe('nogql CLI', () => {
       code: "mock<Todo>({ author: { name: 'name' }, text: 'text', done: false })",
     }]);
     expect(nogql('print', '--fixture', 'Nothing').status).toBe(2);
+  });
+
+  it('print --fixture --type: a value of an interface or union printed as the object type asked for', () => {
+    expect(nogql('print', '--fixture', 'Union').stdout).toBe(
+      "// printedFixtures_Union_item in src/soundness/printedFixtures.ts\nmock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })\n",
+    );
+    expect(nogql('print', '--fixture', 'Union', '--type', 'User').stdout).toBe(
+      "// printedFixtures_Union_item in src/soundness/printedFixtures.ts\nmock<SearchResult>({ __typename: 'User' /* or Todo: --type Todo */, name: 'name' })\n",
+    );
+    expect(nogql('print', '--fixture', 'Union', '--json').json.fixtures[0].types).toEqual(['Todo', 'User']);
+    const wrong = nogql('print', '--fixture', 'Union', '--type', 'Comment');
+    expect([wrong.status, wrong.stderr]).toEqual([2, expect.stringContaining('no interface or union value Union reads can be a Comment. It can be: Todo, User.')]);
+    expect(nogql('print', '--fixture', 'Shell', '--type', 'User').status).toBe(2);
   });
 
   it('why: a line without reads lists its calls and what each does with schema data', () => {

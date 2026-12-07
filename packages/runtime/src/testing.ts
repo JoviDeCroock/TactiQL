@@ -52,6 +52,9 @@ export function mock<T>(data: Fixture<T>): T {
 
 function wrap(value: unknown, path: readonly string[]): unknown {
   if (typeof value !== 'object' || value === null) return value;
+  // Plain objects and lists are schema data; anything else (a `Date` for a custom scalar) is a value as it is.
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null && !Array.isArray(value)) return value;
   const known = proxies.get(value);
   if (known) return known;
   const state: State = { path, pending: undefined };

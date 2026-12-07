@@ -65,7 +65,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'nogql print [files-or-names...] | nogql print --fixture <Component>',
+    usage: 'nogql print [files-or-names...] | nogql print --fixture <Component> [--type <Name>]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -77,7 +77,9 @@ const COMMANDS: Record<string, Command> = {
       'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
-      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test.',
+      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test. A value of\n' +
+      'an interface or union is printed as one of its object types (the first one the component narrows to), with\n' +
+      'that type\'s fields; a comment names the others, and --type <Name> prints that one instead.',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -322,6 +324,7 @@ export async function main(argv: string[]): Promise<void> {
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
         fixture: { type: 'string' },
+        type: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -414,6 +417,7 @@ async function run(
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
     fixture?: string | undefined;
+    type?: string | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -479,7 +483,7 @@ async function run(
         return ok ? 0 : 1;
       });
     case 'print':
-      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!));
+      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
     case 'transform':
       return withCompiler(context, options.config, (compiler) =>
@@ -530,9 +534,17 @@ function explain(context: Context, code: string | undefined): number {
 }
 
 /** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data. */
-function printFixture(context: Context, compiler: Compiler, component: string): number {
-  const fixtures = fixturesOf(compiler, component);
+function printFixture(context: Context, compiler: Compiler, component: string, type: string | undefined): number {
+  const fixtures = fixturesOf(compiler, component, { type });
   if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type.`);
+  if (type !== undefined && !fixtures.some((fixture) => fixture.types?.includes(type))) {
+    const types = [...new Set(fixtures.flatMap((fixture) => fixture.types ?? []))];
+    throw new UsageError(
+      types.length
+        ? `--type ${type}: no interface or union value ${component} reads can be a ${type}. It can be: ${types.join(', ')}.`
+        : `--type ${type}: ${component} reads no value of an interface or union, so there is no type to choose.`,
+    );
+  }
   if (context.json) {
     context.emit({ ok: true, diagnostics: [], fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })) });
     return 0;
