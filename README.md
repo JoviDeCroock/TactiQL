@@ -1843,7 +1843,8 @@ nogql print [files|names...]     the documents: variables, their source expressi
                                  each fragment as its operations send it; --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
 nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
-                                 --brief: one row per read and operation (line, column, text, kind, operation, path)
+                                 with the conditions each operation fetches it under; --brief: one row per read and
+                                 operation (line, column, text, kind, operation, path, when)
 nogql persist [file]             write the persisted operations manifest
 nogql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 nogql explain [code]             explain a diagnostic and how to fix it
@@ -1929,7 +1930,20 @@ name; a line without reads lists its `calls` (array methods, functions) and what
 does with schema data. A position anywhere in a read (or in its arguments: inside
 `avatar({ size: 24 })` means `avatar`) explains that read. `--brief` gives one row per
 read and operation that includes it: `{ line, column, text, kind, operation, path }`,
-with `lost` for an untraced read; agents should start there.
+with `lost` for an untraced read and `when` for a conditional one; agents should start there.
+A read behind a guard is fetched only when its `@include` variables hold: each operation
+lists them (`conditions` in `--json`: one list per place the field is selected, any of which
+fetches it), what each is computed as where the query starts, and where the guard is written,
+in the component that starts the query or in the fragment that tests it:
+
+```
+$ nogql why src/TodoItem.tsx:18:38
+src/TodoItem.tsx:18:38: todo.author
+  selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
+  in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
+    fetched only when $detailed
+      $detailed = !!(detailed), from "showAuthor" (src/TodoItem.tsx:18:8)
+```
 
 ```
 $ nogql why src/TodoItem.tsx:5

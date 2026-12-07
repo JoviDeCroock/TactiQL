@@ -37,4 +37,4 @@ export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, Structu
 export { callsOnLine, why, whyLine } from './why.ts';
 export { fixtureCode, fixturesOf } from './fixture.ts';
 export type { Fixture } from './fixture.ts';
-export type { WhyArgument, WhyCall, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
+export type { WhyArgument, WhyCall, WhyCondition, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';

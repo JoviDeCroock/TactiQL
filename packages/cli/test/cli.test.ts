@@ -113,11 +113,48 @@ describe('nogql CLI', () => {
       operation: { name: 'TodoListQuery', kind: 'query', id: expect.any(String), file: 'src/TodoList.tsx' },
       via: ['TodoItem_todo', 'TodoItem_Author_user'],
       path: [expect.stringMatching(/^todos_/), 'author', 'name'],
+      conditions: [],
     });
     // TodoItem renders in a mutation result too.
     expect(json.operations).toContainEqual(expect.objectContaining({ path: ['addTodo', 'author', 'name'] }));
     const human = nogql('why', 'src/TodoItem.tsx:4:22');
     expect(human.stdout).toContain('in query TodoListQuery via TodoItem_todo → TodoItem_Author_user: data.todos_');
+  });
+
+  it('why: the conditions an operation fetches a read under, with the guards they come from', () => {
+    const range = { start: position, end: position };
+    const { json } = nogql('why', 'src/conditions.tsx:10:41', '--json');
+    expect(json.operations).toEqual([
+      expect.objectContaining({
+        path: [expect.stringMatching(/^todos_/), 'author', 'name'],
+        // Read under `props.showAuthor` here, and under `props.details` by TodoItem: either fetches it.
+        conditions: [
+          [{ variable: 'showAuthor', include: true, expr: '!!(props.showAuthor)', sources: [{ file: 'src/conditions.tsx', text: 'props.showAuthor', range }] }],
+          [{ variable: 'details', include: true, expr: '!!(props.details)', sources: [{ file: 'src/conditions.tsx', text: 'props.details', range }] }],
+        ],
+      }),
+    ]);
+    expect(json.operations[0].conditions[0][0].sources[0].range.start).toMatchObject({ line: 10, column: 8 });
+    expect(nogql('why', 'src/conditions.tsx:10:41').stdout).toContain(
+      '    fetched only when ($showAuthor) or ($details)\n' +
+        '      $showAuthor = !!(props.showAuthor), from "props.showAuthor" (src/conditions.tsx:10:8)\n' +
+        '      $details = !!(props.details), from "props.details" (src/conditions.tsx:11:8)',
+    );
+    expect(nogql('why', 'src/conditions.tsx:10', '--brief').stdout).toContain('author.name  when ($showAuthor) or ($details)');
+    // Read without a condition: none.
+    expect(nogql('why', 'src/conditions.tsx:9', '--json').json.reads[0].operations[0].conditions).toEqual([]);
+  });
+
+  it('why: a guard inside a fragment is named where the fragment tests it', () => {
+    const { json } = nogql('why', 'src/ArgItem.tsx:19:37', '--json');
+    const query = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery');
+    expect(query.conditions).toEqual([
+      [{ variable: 'detailed', include: true, expr: '!!(props.detailed)', sources: [{ file: 'src/ArgItem.tsx', text: 'showAuthor', range: { start: position, end: position } }] }],
+    ]);
+    expect(query.conditions[0][0].sources[0].range.start).toMatchObject({ line: 19, column: 8 });
+    // The caller passes `todo.done`, which is known only once the data is in: always fetched.
+    const rows = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgList_ArgRowsQuery');
+    expect(rows.conditions).toEqual([]);
   });
 
   it('why and print: what a callback reads lands where the component it is passed to calls it', () => {
@@ -132,6 +169,7 @@ describe('nogql CLI', () => {
       operation: { name: 'ListQuery', kind: 'query', id: expect.any(String), file: 'src/callbacks/List.tsx' },
       via: ['Row_todo', 'List_onSelect_t'],
       path: [expect.stringMatching(/^todos_/), 'done'],
+      conditions: [],
     }]);
     // Callers' callbacks are merged into the query of the component that calls them.
     const { stdout } = nogql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
@@ -215,7 +253,9 @@ describe('nogql CLI', () => {
       operation: 'TodoListQuery',
       path: expect.stringMatching(/^todos_[0-9a-f]+\.author\.name$/),
     });
-    for (const row of json.reads) expect(Object.keys(row).sort()).toEqual(['column', 'kind', 'line', 'operation', 'path', 'text']);
+    // `when`: in an operation that spreads TodoItem under a condition (conditions.tsx).
+    for (const row of json.reads) expect(Object.keys(row).filter((key) => key !== 'when').sort()).toEqual(['column', 'kind', 'line', 'operation', 'path', 'text']);
+    expect(json.reads).toContainEqual(expect.objectContaining({ operation: 'conditions_ConditionalQuery', when: '($showAuthor) or ($details)' }));
     const lost = nogql('why', 'src/soundness/lossErrors.ts:26', '--brief', '--json');
     expect(lost.status).toBe(1);
     expect(lost.json.reads).toEqual([{

@@ -359,14 +359,15 @@ check [files...]           operations: [{ name, kind, id, file }], feeds (other 
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Component> [--type <Name>]
-why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path }],
-                           untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path }]
+why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path, conditions }],
+                           untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
 explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }])
 codegen | persist | init
 ```
 
 `why` kinds: `read`, `untraced` (an error; `untraced` is the lost hop), `structural` (`selectedAt`: the call sites
-that select it), `none` (`nearest` read), `argument` (the variable it becomes, or the literal). A diagnostic:
+that select it), `none` (`nearest` read), `argument` (the variable it becomes, or the literal). `conditions`: when the
+operation fetches the read, any of its lists of `{ variable, include, expr, sources: [{ file, text, range }] }`; [] is always. A diagnostic:
 `{ code, severity, title, message, help, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
 
 ## Fixes by code

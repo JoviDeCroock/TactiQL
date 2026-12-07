@@ -1051,6 +1051,12 @@ export class ModuleAnalysis {
   private untracedOrigins = new Map<Diagnostic, string>();
   /** The variable name of a guard (`!!(shown.value)` → `shown`), by its text. */
   private guardNames = new Map<string, string>();
+  /** Where each guard is written (see `guardPart`), by its text. */
+  private guardSites = new Map<string, { start: number; end: number }[]>();
+  /** The guards each `@include` variable of an operation or argument of a fragment tests, where they are written (see `guardSourcesOf`). */
+  private guardVariables = new Map<RootIR, Map<string, { start: number; end: number }[]>>();
+  /** Where each guard of a fragment is written, by its key (see `guardOf`). */
+  private fragmentGuardSites = new Map<FragmentIR, Map<string, { start: number; end: number }[]>>();
   /** Field write summaries of this module's functions, and those being computed (see `fieldWrites`). */
   private fieldSummaries = new Map<string, FieldWrites>();
   private fieldComputing = new Set<string>();
@@ -3468,7 +3474,41 @@ export class ModuleAnalysis {
     const part = nullish ? `(${text}) == null` : `${positive ? '!!' : '!'}(${text})`;
     const name = nullish ? undefined : this.nameOfValue(expression);
     if (name !== undefined && !this.guardNames.has(part)) this.guardNames.set(part, `${positive ? '' : 'not_'}${name}`);
+    const start = expression.getStart(this.sourceFile);
+    let sites = this.guardSites.get(part);
+    if (!sites) this.guardSites.set(part, (sites = []));
+    if (!sites.some((site) => site.start === start)) sites.push({ start, end: expression.end });
     return part;
+  }
+
+  /**
+   * Where the guards an `@include` variable of one of this module's operations, or a guard
+   * argument of one of its fragments, tests are written, for `nogql why`. None for a
+   * variable that is not a guard of the operation itself (one a fragment's guard becomes, linked).
+   */
+  guardSourcesOf(root: string, variable: string): readonly { start: number; end: number; text: string }[] {
+    const ir = this.operations.find((candidate) => candidate.name === root) ?? this.fragments.get(root);
+    const sites = ir && this.guardVariables.get(ir)?.get(variable);
+    return (sites ?? []).map((site) => ({ ...site, text: this.sourceText.slice(site.start, site.end) }));
+  }
+
+  /** Remembers where a guard of a fragment is written (see `guardSourcesOf`). */
+  private noteFragmentGuard(fragment: FragmentIR, key: string, node: Ast.Node): void {
+    let byKey = this.fragmentGuardSites.get(fragment);
+    if (!byKey) this.fragmentGuardSites.set(fragment, (byKey = new Map()));
+    let sites = byKey.get(key);
+    if (!sites) byKey.set(key, (sites = []));
+    const start = node.getStart(this.sourceFile);
+    if (!sites.some((site) => site.start === start)) sites.push({ start, end: node.end });
+  }
+
+  /** Records the guards a variable (an operation's) or argument (a fragment's) tests (see `guardSourcesOf`). */
+  private noteGuardVariable(root: RootIR, name: string, sites: readonly { start: number; end: number }[]): void {
+    let byName = this.guardVariables.get(root);
+    if (!byName) this.guardVariables.set(root, (byName = new Map()));
+    const known = byName.get(name) ?? [];
+    for (const site of sites) if (!known.some((other) => other.start === site.start)) known.push(site);
+    byName.set(name, known.sort((a, b) => a.start - b.start));
   }
 
   /**
@@ -6439,6 +6479,7 @@ export class ModuleAnalysis {
     const use: ArgUse = positive ? 'guard' : 'not';
     const slot: ArgSlot = { index: param.index, path: param.path };
     const key = `${use}:${slotKey(slot)}`;
+    this.noteFragmentGuard(fragment, key, expression);
     let guards = this.guards.get(fragment);
     if (!guards) this.guards.set(fragment, (guards = new Map()));
     const existing = guards.get(key);
@@ -6457,6 +6498,7 @@ export class ModuleAnalysis {
     if (!read || 'fail' in read) return undefined;
     if (read.contexts.length && this.definitionConsumers.has(fragment)) return undefined;
     const key = `ambient:${positive}:${ambientKey({ ...read, type: 'Boolean!' })}`;
+    this.noteFragmentGuard(fragment, key, node);
     let guards = this.guards.get(fragment);
     if (!guards) this.guards.set(fragment, (guards = new Map()));
     if (!guards.has(key)) {
@@ -6483,6 +6525,11 @@ export class ModuleAnalysis {
   private finalizeFragment(fragment: FragmentIR): void {
     const guards = this.guards.get(fragment);
     const argument = (cond: Condition): string | undefined => {
+      const name = guardArgument(cond);
+      if (name !== undefined) this.noteGuardVariable(fragment, name, this.fragmentGuardSites.get(fragment)?.get([...cond!][0]!) ?? []);
+      return name;
+    };
+    const guardArgument = (cond: Condition): string | undefined => {
       // A field carries one guard argument; reads behind different guards widen.
       if (!cond || cond.size !== 1 || !guards) return undefined;
       const guard = guards.get([...cond][0]!);
@@ -12787,7 +12834,9 @@ export class ModuleAnalysis {
       // `!!(props.showAuthor)` reads best as `$showAuthor`.
       const simple = /^(!!?)\(([\w$.]+)\)$/.exec(expr);
       const hint = this.guardNames.get(expr) ?? (simple ? `${simple[1] === '!' ? 'not_' : ''}${simple[2]!.split('.').pop()}` : 'include');
-      return this.addVariable(operation, hint, 'Boolean!', expr);
+      const name = this.addVariable(operation, hint, 'Boolean!', expr);
+      this.noteGuardVariable(operation, name, alternatives.flat().flatMap((part) => this.guardSites.get(part) ?? []));
+      return name;
     };
     const keyed = this.keyedFields(operation.set, undefined);
     walkSelectionSets(operation.set, (set) => {
