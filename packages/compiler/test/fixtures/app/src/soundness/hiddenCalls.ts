@@ -14,6 +14,19 @@ interface Ext {
 class Base {
   run() {}
 }
+class Runner {
+  go() {}
+}
+class HandedRunner extends Runner {
+  private readonly f: () => void;
+  constructor(f: () => void) {
+    super();
+    this.f = f;
+  }
+  override go() {
+    this.f();
+  }
+}
 function noop() {}
 function quiet() {}
 
@@ -158,6 +171,13 @@ export function HiddenOverridden(p: P, f: () => void, ext: Ext) {
   const q = startQuery();
   const b: Base = ext.sub(Base, f);
   b.run();
+  return p.on ? q.viewer?.name : null;
+}
+
+export function HiddenProjectOverride(p: P, f: () => void) {
+  const runners: Runner[] = [new Runner(), new HandedRunner(f)];
+  const q = startQuery();
+  for (const runner of runners) runner.go();
   return p.on ? q.viewer?.name : null;
 }
 

@@ -14,7 +14,9 @@ import {
   type FnNode,
   type FieldWrites,
   type LiveQuery,
+  type Member,
   type OpaqueRun,
+  type Passed,
   type Returned,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
@@ -277,6 +279,8 @@ export class Compiler implements AnalysisHost {
   /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
   private providers = new Map<string, readonly string[]>();
   private listWriters = new Map<string, Ast.Node | undefined>();
+  /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
+  private memberIndex = new Map<string, readonly Member[]>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -376,6 +380,7 @@ export class Compiler implements AnalysisHost {
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
+    this.memberIndex.clear();
     this.exportTables.clear();
     this.serverGraph = undefined;
     this.closures.clear();
@@ -973,6 +978,20 @@ export class Compiler implements AnalysisHost {
     }
     this.listWriters.set(key, writer);
     return writer;
+  }
+
+  membersNamed(name: string): readonly Member[] {
+    const cached = this.memberIndex.get(name);
+    if (cached) return cached;
+    const members: Member[] = [];
+    // Every module that mentions the name, in a stable order.
+    for (const file of [...this.callerIndex().filesWith(name)].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
+    this.memberIndex.set(name, members);
+    return members;
+  }
+
+  memberFunctions(member: Member): Passed {
+    return this.analysisOf(member.member.getSourceFile().fileName)?.memberFunctions(member) ?? { fns: [], params: [], unknown: member.member };
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {

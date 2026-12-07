@@ -188,7 +188,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
-        .replace(/\bexport\s+(?=(?:async\s+)?function|const)/g, ''),
+        .replace(/\bexport\s+(?=(?:async\s+)?function|const|class|abstract\s+class)/g, ''),
     );
     const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
     const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, ...Object.values(hooks))[fn](...args);
@@ -361,7 +361,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       },
     };
     const hidden = names.filter((name) => name.startsWith('Hidden'));
-    expect(hidden).toHaveLength(29);
+    expect(hidden).toHaveLength(30);
     for (const name of hidden) {
       expect([name, operations[`hiddenCalls_${name}Query`]]).not.toEqual([name, expect.stringContaining('@include')]);
       const p = { on: false };
@@ -402,6 +402,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(called!.message).toContain('Call it directly: `column.cell(...)`');
     expect(returned!.message).toContain('"pick(key)" is a function that call returns, which the compiler does not follow to every function it may return. Call each function by its name, or where the list or object of the project that holds them is iterated');
     expect(handed!.message).toContain('the function "({ cell }) => out.push(cell(todo))" gets it from the call it is handed to');
+  });
+
+  it('selects what the method of every class or object of the project a receiver may be reads, or reports the call', async () => {
+    // An override in a subclass (here, or of a class of another module), a class or object
+    // implementing an interface, each implementation of an abstract method; an exported
+    // function's parameter, which a caller out of sight may pass any of.
+    const table: [string, unknown[], unknown][] = [
+      ['Overridden', [false], 'todo 1'], ['Overridden', [true], 'user 1'],
+      ['AnyBase', [{ render: (todo: { author?: { name: string } }) => todo.author?.name }], 'user 1'],
+      ['Interface', [true], false], ['Interface', [false], '1'], ['Abstract', [true], 'u1'], ['Abstract', [false], 'todo 1'],
+      ['Imported', [true], 'user 1'], ['Imported', [false], 'todo 1'],
+    ];
+    expect([...new Set(table.map(([fn]) => fn))].sort()).toEqual(exported('overrides.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, args, (await run('overrides.ts', fn, ...args)).value]).toEqual([fn, args, value]);
+    // An abstract method nothing implements; an override that writes what an argument was computed from.
+    expect(errors('overridesErrors.ts')).toEqual(['30:3 NOGQL1004', '9:24 NOGQL1007']);
   });
 
   it('selects what every function a call may return reads, or reports the call', async () => {
@@ -957,7 +973,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       ['aliasWritesCaught.ts', () => [box(), false], {}],
       ['callbacksCaught.ts', () => [box()], { ProjectEach: () => [boxes()], PassedOn: () => [boxes()] }],
       ['reviewCaught.ts', () => [box()], {
-        VirtualMethod: () => [{ n: 1, holder: { change: (value: { n: number }) => void value.n++ } }],
         BoundArrayMethod: () => [[1]],
         ArrayPrototypeCall: () => [[1]],
       }],
@@ -968,7 +983,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [name, standard, special] of modules) {
       documents(name);
       for (const fn of exported(name)) {
-        if (fn === 'makeDerived') continue;
         const args = (special[fn] ?? standard)();
         if (fine.includes(fn)) {
           const { sent } = await run(name, fn, ...args);
@@ -979,7 +993,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         caught++;
       }
     }
-    expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 22);
+    expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 21);
   });
 
   it('catches at the read a write to what a computed signal out of sight is computed from', async () => {
