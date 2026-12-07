@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
 import { unguarded, type OperationArtifact } from '../src/index.ts';
 import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
+import { mock, mockLive, restoreLive } from '../src/testing.ts';
 import { createServer, until } from './scenarios.ts';
 
 interface Todo {
@@ -521,5 +522,41 @@ describe('api.live(): what nobody watches', () => {
     await sleep(40);
     expect(server.requests.length).toBe(1);
     again();
+  });
+});
+
+describe('mockLive() of @nogql/runtime/testing', () => {
+  it('shows a fixture in the signals without a request, and gives the live query back to its client when undone', async () => {
+    const server = createServer();
+    const { client, operations } = counted(server);
+    const todo = connect(client).live(todos, 2);
+    const seen: unknown[] = [];
+    const stop = effect(() => void seen.push([todo.loading.value, texts(todo.data.value), todo.error.value?.message]));
+    const restore = mockLive(todo, mock<Todo[]>([{ text: 'mocked' }]));
+    expect(todo.data.value).toEqual([{ text: 'mocked' }]);
+    expect(todo.loading.value).toBe(false);
+    // Read through the fixture: a field it lacks throws, naming it.
+    expect(() => (todo.data.value as Todo[])[0]!.id).toThrow('the fixture passed to mock() has no "id"');
+    mockLive(todo, undefined, { error: new Error('down') });
+    expect([todo.data.value, todo.loading.value, todo.error.value?.message]).toEqual([undefined, false, 'down']);
+    await refetch(todo);
+    restore();
+    // Undone: the subscriber's request starts again.
+    await until(() => expect(texts(todo.data.peek())).toBe('t1 t2'));
+    stop();
+    // The first request, ended by the mock, and the one after it: none while mocked.
+    expect(operations.length).toBe(2);
+    expect(seen).toContainEqual([false, 'mocked', undefined]);
+    expect(seen).toContainEqual([false, undefined, 'down']);
+  });
+
+  it('is undone by restoreLive(), and takes only a live query', () => {
+    const todo = connect(createServer().client()).live(todos, 2);
+    mockLive(todo, []);
+    expect(todo.data.value).toEqual([]);
+    restoreLive();
+    expect(todo.data.peek()).toBeUndefined();
+    expect(todo.loading.peek()).toBe(true);
+    expect(() => mockLive({ data: signal(1), loading: signal(false), error: signal(undefined), dispose() {} } as never, 1)).toThrow('mockLive() takes what api.live() returns');
   });
 });

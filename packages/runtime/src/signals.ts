@@ -40,7 +40,7 @@ import {
 } from './client.ts';
 import type { ConnectOptions } from './hydration.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
-import { guardData, markStale, sentVariables } from './guard.ts';
+import { guardData, liveMocks, markStale, sentVariables, type MockedState } from './guard.ts';
 import { toDocument, withTypenames, type QueryErrorEntry, type RefetchOptions } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { sameParam } from './pages.ts';
@@ -195,6 +195,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   let shown: Shown | undefined;
   /** Set while the variables are computed: a read of this live query's own signals then throws instead of looping. */
   let computing = false;
+  /** What a test put in the signals (`mockLive()` of `@nogql/runtime/testing`): nothing is requested meanwhile. */
+  let mocked: MockedState | undefined;
   /**
    * Written when the cache may have changed while nothing observes the live query: every
    * read subscribes to it, so a `computed` nobody watches reads the cache again.
@@ -283,7 +285,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   /** Brings the signals up to date with the cache while nothing observes them. */
   const sync = () => {
     if (computing) throw ownRead(artifact.name);
-    if (disposed) return;
+    if (disposed || mocked) return;
     if (active) return untracked(apply);
     const next = untracked(snapshot);
     if (!sameState(next, state)) publish(next);
@@ -432,7 +434,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   const watched = () => {
     if (disposed) return;
     observers++;
-    if (observers === 1 && !active) begin();
+    if (observers === 1 && !active && !mocked) begin();
   };
   const unwatched = () => {
     if (disposed) return;
@@ -450,7 +452,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
 
   /** `refetch(todo)`: asks the network for the current argument again. */
   const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
-    if (disposed) return Promise.resolve();
+    if (disposed || mocked) return Promise.resolve();
     // The variables now: a value they read that is not a signal (a module object) may have changed.
     const asked = untracked(() => variablesOf(currentArg()));
     if ('thrown' in asked) return Promise.resolve();
@@ -496,6 +498,23 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     },
   };
   registerTarget(result, target);
+  liveMocks.set(result, (next) => {
+    if (disposed) return;
+    if (next) {
+      // What the test says, as it says it: no request, no cache, and the data as given (a fixture of mock()).
+      end();
+      mocked = next;
+      publish({ data: next.data, loading: next.loading, error: next.error, key: undefined, variables: undefined, stale: false, errors: NO_ERRORS });
+      return;
+    }
+    if (!mocked) return;
+    mocked = undefined;
+    shown = undefined;
+    publish({ data: undefined, loading: true, error: undefined, key: undefined, variables: undefined, stale: false, errors: NO_ERRORS });
+    // Back to the client: what observes it starts it again, what reads it later reads the cache.
+    if (observers > 0) begin();
+    else sync();
+  });
   return result;
 }
 

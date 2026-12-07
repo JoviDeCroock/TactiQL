@@ -225,6 +225,20 @@ export function verifyArguments(receiver: unknown, key: string, roots: readonly 
  */
 export const mockReads = new WeakMap<object, (key: string, args: unknown) => void>();
 
+/** What `mockLive()` puts in a live query's signals in place of what its client answers. */
+export interface MockedState {
+  readonly data: unknown;
+  readonly loading: boolean;
+  readonly error: Error | undefined;
+}
+
+/**
+ * Each live query of `api.live()` (`signals.ts`), with what shows a mocked state in its
+ * signals, or with `undefined` the client's answers again. Here, so `testing.ts` reaches
+ * it without loading the signals entry.
+ */
+export const liveMocks = new WeakMap<object, (state: MockedState | undefined) => void>();
+
 /** An operation by name, or a fragment with the places inside it of the object a read is made on. */
 type Root = string | readonly string[];
 
