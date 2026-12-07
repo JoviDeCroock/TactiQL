@@ -232,7 +232,8 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
   if (config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`)) {
     files.push({
       path: companionPath(config.output, 'testing'),
-      code: generateTestingModule(schema, basename(config.output).replace(/\.[cm]?tsx?$/, '')),
+      // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
+      code: generateTestingModule(schema, basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js')),
     });
   }
   return files;
