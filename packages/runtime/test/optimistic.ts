@@ -482,9 +482,18 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
 
   it('re-renders only what the overlay changes, with stable identities', async () => {
     const server = createServer();
-    server.delay = (request) => (request.operation.endsWith('Mutation') ? 60 : 5);
+    // The mutations are answered once the checks are done: their answers change what the cache
+    // holds, and the queries it refetches render again, which is not what is measured here.
+    const answers = gate();
+    server.hold = (request) => (request.operation.endsWith('Mutation') ? answers.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(One, { key: 'one' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:oone t2:o'));
+    // Counted once mounting is over: Preact runs effects after paint (on a timer), where urql's
+    // hook subscribes and renders once more. A timer set now fires after the ones set before.
+    for (let last = -1; last !== seen.renders.one; ) {
+      last = seen.renders.one;
+      await sleep(50);
+    }
     const renders = seen.renders.one;
     const done = [toggle('t1', true), toggle('t3', true)];
     await until(() => expect(text()).toBe('t1:x t2:o t3:x t4:o t5:oone t2:o'));
@@ -495,6 +504,7 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     view.render(app(client, [h(Todos, { key: 'todos' }), h(One, { key: 'one' }), h(Mutator, { key: 'mutator' })]));
     await sleep(10);
     expect(seen.query).toBe(before);
+    answers.release();
     await Promise.all(done);
     await until(() => expect(plain(client)).toBe(true));
   });
