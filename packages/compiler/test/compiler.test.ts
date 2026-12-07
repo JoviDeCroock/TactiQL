@@ -3613,6 +3613,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('tells the runtime the key fields of the objects in the pages, which a feed shows once each', () => {
+      const { code } = compiler.transform(file('pages/nested.tsx'))!;
+      const keys = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);
+      expect(keys).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery {"Comment":["id"],"Todo":["id"],"User":["id"]}",
+          "nested_useUserTodosPagesQuery {"Comment":["id"],"Todo":["id"],"User":["id"]}",
+          "nested_RootTodos_feedPagesQuery {"Todo":["id"]}",
+          "nested_BoardTodos_feedPagesQuery {"Todo":["id"]}",
+        ]
+      `);
+    });
+
     it('notes both places for nogql print, without changing the document sent', () => {
       const operations = compiler.transform(file('pages/nested.tsx'))!.operations;
       const notes = operations.flatMap((operation) =>

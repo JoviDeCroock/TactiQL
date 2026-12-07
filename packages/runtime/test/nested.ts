@@ -62,6 +62,8 @@ function createServer() {
     /** What `node(id:)` answers with: another issue makes the pages another issue's. */
     nodeOf: (id: string) => id,
     failNoteFor: undefined as string | undefined,
+    /** Runs as each request comes in, before it is answered. */
+    arrived: (_operation: string) => {},
     release(operation?: string) {
       const index = server.held.findIndex((entry) => operation === undefined || entry.operation === operation);
       if (index < 0) throw new Error(`nothing held for ${operation}`);
@@ -123,6 +125,7 @@ function createServer() {
     const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
     const variables = body.variables ?? {};
     server.requests.push({ operation: body.operationName, variables });
+    server.arrived(body.operationName);
     if (server.hold(body.operationName, variables)) await new Promise<void>((go) => server.held.push({ operation: body.operationName, go }));
     else await new Promise((resolve) => setTimeout(resolve, 3));
     if (!body.query.trimStart().startsWith('mutation') && server.fail > 0) {
@@ -145,8 +148,16 @@ function createServer() {
   return server;
 }
 
-const query = (name: string, document: string, more: Partial<OperationArtifact> = {}): OperationArtifact =>
-  ({ kind: 'query', name, id: name, document, typenames: ['Issue', 'Comment', 'CommentConnection', 'CommentEdge', 'PageInfo'], ...more });
+/** A query as the compiler writes it: a pages operation lists the key fields of what its pages contain. */
+const query = (name: string, document: string, more: Partial<OperationArtifact> = {}): OperationArtifact => ({
+  kind: 'query',
+  name,
+  id: name,
+  document,
+  typenames: ['Issue', 'Comment', 'CommentConnection', 'CommentEdge', 'PageInfo'],
+  ...(/Pages(Query)?$/.test(name) ? { keys: { Issue: ['id'], Comment: ['id'] } } : {}),
+  ...more,
+});
 
 const CONNECTION = '{ __typename edges { __typename cursor node { __typename id body } } pageInfo { __typename hasNextPage endCursor } }';
 
@@ -231,7 +242,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
   const app = (client: Client, child: unknown) =>
     h(bindings.Provider, { value: client }, h(Boundary, null, h(Suspense, { fallback: h(Fallback, null) }, child)));
 
-  const seen: { parent?: unknown; feed?: Pages<unknown>; renders: string[][] } = { renders: [] };
+  const seen: { parent?: unknown; feed?: Pages<unknown>; renders: string[][]; stale?: boolean[] } = { renders: [] };
 
   function Comments({ issue, pages = pagesQuery }: { issue: Record<string, unknown>; pages?: OperationArtifact }) {
     const feed = startPages(
@@ -264,6 +275,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
     seen.feed = feed;
     const ids = (feed.pages as Comment[][]).flat().map((comment) => comment.body);
     seen.renders.push(ids);
+    seen.stale?.push((bindings as Bindings & { isStale(target: unknown): boolean }).isStale(feed));
     return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}`);
   }
 
@@ -399,16 +411,45 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       expect(rootRenders.filter((bodies) => bodies.includes('1c3'))).toEqual([]);
     });
 
-    it.skip(`a nested offset feed shows a row once when the server adds one between its pages (${cacheName})`, async () => {
+    it(`a nested offset feed shows a row once when the server adds one between its pages (${cacheName})`, async () => {
       const server = createServer();
       const client = server.client(exchange());
       view.render(strictApp(client, h(ListIssue, { id: '1' })));
       await until(() => expect(view.text()).toBe('1c1,1c2 +'));
       server.issues.get('1')!.comments.unshift({ id: '1c0', body: '1c0' });
+      seen.renders = [];
+      seen.stale = [];
+      // Offsets 2-3 bring 1c2 again: it shows once, where page one has it.
       await seen.feed!.loadMore();
-      await until(() => expect(view.text()).toContain('1c3'));
+      // Pages that overlap are of different lists: the feed asks for its pages again, once, and shows what they make now.
+      await until(() => expect(view.text()).toBe('1c0,1c1,1c2,1c3 +'));
+      // Stale while it does.
+      const shown = seen.renders.map((ids, index) => `${ids.join(',')}${seen.stale![index] ? ' (stale)' : ''}`);
+      expect([...new Set(shown)].filter((ids) => ids !== '1c1,1c2')).toEqual(['1c1,1c2,1c3 (stale)', '1c0,1c1,1c2,1c3']);
+      seen.stale = undefined;
+      consistentRenders(['1c1', '1c2', '1c3'], ['1c0', '1c1', '1c2', '1c3']);
+      const offsets = server.requests.filter(({ operation }) => operation === listPages.name).map(({ variables }) => variables.offset);
+      expect(offsets).toEqual([2, 0, 2]);
+    });
+
+    it(`a feed whose pages still overlap after it asked for them again shows each row once and asks no more (${cacheName})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      view.render(strictApp(client, h(ListIssue, { id: '1' })));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      // Every request of the pages operation finds one more comment ahead of the list.
+      let added = 0;
+      server.arrived = (operation) => {
+        if (operation === listPages.name) server.issues.get('1')!.comments.unshift({ id: `1n${++added}`, body: `1n${added}` });
+      };
+      seen.renders = [];
+      await seen.feed!.loadMore();
+      await sleep(150);
       const ids = (seen.feed!.pages as Comment[][]).flat().map(({ id }) => id);
       expect(ids).toEqual([...new Set(ids)]);
+      for (const shown of seen.renders) expect(new Set(shown).size).toBe(shown.length);
+      // The pages after loadMore, and the one refresh of both: no more.
+      expect(server.requests.filter(({ operation }) => operation === listPages.name)).toHaveLength(3);
     });
 
     it(`two readers of a nested feed share its page requests, and one unmounting leaves the other as it is (${cacheName})`, async () => {

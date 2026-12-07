@@ -39,6 +39,7 @@ const feedQuery = query(
   'Feed_feedPagesQuery',
   'query Feed_feedPagesQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename ' +
     'edges { __typename cursor node { __typename id done } } pageInfo { __typename hasNextPage endCursor } } }',
+  { keys: { Todo: ['id'] } },
 );
 
 const artifact = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({

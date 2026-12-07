@@ -140,7 +140,9 @@ export function createServer(count = 7) {
   return server;
 }
 
-const artifact = (name: string, document: string): OperationArtifact => ({ kind: 'query', name, id: name, document, typenames: ['Todo'] });
+/** A query as the compiler writes it: a pages operation lists the key fields of what its pages contain. */
+const artifact = (name: string, document: string): OperationArtifact =>
+  ({ kind: 'query', name, id: name, document, typenames: ['Todo'], ...(name.endsWith('PagesQuery') ? { keys: { Todo: ['id'] } } : {}) });
 
 /** What the compiler makes of `startQuery().todos({ limit })`, reading `text`. */
 const todosQuery = artifact('TodosQuery', 'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id text } }');
@@ -619,6 +621,34 @@ export function scenarios(view: View, bindings: Bindings): void {
     await refetch(seen.feed);
     await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
     expect(seen.renders.every((ids) => new Set(ids).size === ids.length)).toBe(true);
+  });
+
+  it('an offset feed shows a row once when the server adds one between its pages, and asks for its pages again', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.todos.unshift({ id: 't0', text: 't0' });
+    server.requests.length = 0;
+    seen.renders = [];
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
+    // Offsets 2-3 brought t2 again: shown once, where page one has it, until the pages are in again.
+    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual(['t1,t2,t3', 't0,t1,t2,t3']);
+    expect(server.requests.map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
+  });
+
+  it('a cursor feed shows a row once when it moved between its pages, and asks for its pages again', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    // t1 moves behind t2: the page after t2 starts with it.
+    server.todos.splice(0, 2, server.todos[1]!, server.todos[0]!);
+    server.requests.length = 0;
+    seen.renders = [];
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t2,t1,t3,t4 +'));
+    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual(['t1,t2,t3', 't2,t1,t3,t4']);
+    expect(server.requests.map(({ variables }) => variables.after)).toEqual(['t2', null, 't1']);
   });
 
   it('handles the next cursor disappearing while loading more', async () => {

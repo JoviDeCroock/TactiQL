@@ -15714,6 +15714,11 @@ export class ModuleAnalysis {
     return this.binding(artifactBinding(operation));
   }
 
+  /** Whether the operation is the pages operation of a `startPages()` call. */
+  isPages(operation: OperationIR): boolean {
+    return this.operationMeta.get(operation)?.pages?.kind === 'pages';
+  }
+
   /**
    * The development check of a read whose arguments hoist values: `q.todos({ limit: p.n })`
    * compiles to `q[$nogqlVerify(q, "todos_ab12cd34", roots, paths, { limit: p.n })]`

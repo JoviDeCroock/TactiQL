@@ -1626,7 +1626,13 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
-  says there is no more drops the pages after it. A list never has an item twice.
+  says there is no more drops the pages after it.
+- A list never has an object twice: an object (by its key fields, an edge by its node's)
+  shows once, at its first place. Pages that overlap (the server's list changed between
+  their requests: a row added ahead of an offset, a row that moved) are of different
+  lists, so the feed asks for its loaded pages again, once, showing each object once
+  meanwhile with `isStale(feed)` true; when they still overlap, that list stays. Objects of
+  types without key fields show as the server sent them.
 - No page is shown from a request sent before the request of a page ahead of it: such a
   page may predate an insertion or removal that moved items across its boundary, so it is
   requested again first. Pages refreshed together (by the cache, after a mutation) are
