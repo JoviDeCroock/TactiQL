@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { ARGS, cells } from './matrix.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', 'soundness', name);
@@ -138,6 +139,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   const run = async (name: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const { code, diagnostics } = compile(name, true);
     expect(failures(diagnostics)).toEqual([]);
+    return runCode(code!, fn, ...args);
+  };
+  /** `run` for a module already compiled. */
+  const runCode = async (code: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const sent: Run['sent'] = [];
     const execute = (artifact: Artifact, variables: Record<string, unknown> | undefined) => {
       // As urql serializes them: undefined values are left out.
@@ -194,6 +199,61 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, ...Object.values(hooks))[fn](...args);
     return { value, sent };
   };
+
+  it('compiles every passed value against every kind of child argument to a document that reads what is asked, or names what to change', async () => {
+    const native = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' }));
+    const path = file('matrixCell.ts');
+    const original = readFileSync(path, 'utf8');
+    const problems: string[] = [];
+    const advice = /\b(Pass|pass|Use|use|Read|read|Compute|compute|Change|Move|Make|Give|give|Declare|Call|Write|Narrow|Provide|render)\b/;
+    try {
+      for (const cell of cells()) {
+        for (const [mode, each] of [['inline', compiler], ['native', native]] as const) {
+          let result;
+          try {
+            result = each.transform(path, cell.code, { verify: true })!;
+          } catch (error) {
+            problems.push(`${cell.id} (${mode}): the compiler throws ${(error as Error).message}`);
+            continue;
+          }
+          const errors = failures(result.diagnostics);
+          for (const error of errors) {
+            if (error.code === 'NOGQL2003') problems.push(`${cell.id} (${mode}): NOGQL2003 ${error.message}`);
+            else if (!advice.test(error.message)) problems.push(`${cell.id} (${mode}): ${error.code} says nothing to change: ${error.message}`);
+          }
+          if (cell.error) {
+            if (!errors.length) problems.push(`${cell.id} (${mode}): compiles, but no query can compute the value passed`);
+            continue;
+          }
+          if (errors.length) {
+            problems.push(`${cell.id} (${mode}): ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);
+            continue;
+          }
+          // Native fragment arguments are checked by parsing; the executor runs the inline documents.
+          if (mode === 'native' || cell.compileOnly) {
+            for (const operation of result.operations) {
+              try {
+                parse(operation.document, { experimentalFragmentArguments: true });
+              } catch (error) {
+                problems.push(`${cell.id} (native): the document does not parse: ${(error as Error).message}`);
+              }
+            }
+            continue;
+          }
+          try {
+            const { value } = await runCode(result.code!, 'Run', ...ARGS);
+            if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
+          } catch (error) {
+            problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
+          }
+        }
+      }
+    } finally {
+      compiler.transform(path, original);
+      native.close();
+    }
+    expect(problems).toEqual([]);
+  });
 
   it('rewrites computed field keys at their brackets, keeping keys with effects', async () => {
     expect((await run('rewrites.ts', 'BracketInKey')).value).toBe('todo 1');
@@ -550,6 +610,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     } finally {
       provided = undefined;
     }
+  });
+
+  it('starts the query with the child\'s literal default where a value every query computes is undefined, at every level', async () => {
+    const rows = async (fn: string, settings: Record<string, unknown>) => {
+      const { value, sent } = await run('passedDefaults.ts', fn, settings);
+      return [value, sent.map((each) => each.variables)];
+    };
+    expect(await rows('Plain', {})).toEqual([['avatar-32'], [{ avatar: 32 }]]);
+    expect(await rows('Plain', { avatar: 8 })).toEqual([['avatar-8'], [{ avatar: 8 }]]);
+    expect(await rows('Inner', {})).toEqual([['avatar-32'], [{ avatar: 32 }]]);
+    expect(await rows('Inner', { avatar: 8 })).toEqual([['avatar-8'], [{ avatar: 8 }]]);
+    expect(await rows('Whole', {})).toEqual([['avatar-32'], [{ size: 32 }]]);
+    expect(await rows('Whole', { size: 8 })).toEqual([['avatar-8'], [{ size: 8 }]]);
+    expect(await rows('Condition', {})).toEqual([['user 1'], [{ show: true }]]);
+    expect(await rows('Condition', { show: false })).toEqual([[null], [{ show: false }]]);
+    // The default of the function between applies first.
+    expect(await rows('Twice', {})).toEqual([['avatar-16'], [{ avatar: 16 }]]);
+    expect(await rows('Twice', { avatar: 8 })).toEqual([['avatar-8'], [{ avatar: 8 }]]);
   });
 
   it('fetches what every reader of a context reads in the query of its provider, and a provider out of sight is caught at the read', async () => {
@@ -1191,7 +1269,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // A global declared in a `.d.ts` and implemented in the project is one function to
     // the checker; a module's `.d.ts` stays out of sight.
     expect(errors('declared.ts')).toEqual(['14:23 NOGQL1007']);
-    expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
+    // What it returns is followed: `.text` of the todo it hands back is selected (its own fragment selects nothing, so it is left out).
+    expect(compile('declared.ts').operations[0]!.document).toMatch(/todo\(id: "1"\) \{\n\s+__typename\n\s+text\n/);
   });
 
   it('computes the members of an arguments object under the guards the call is under', async () => {

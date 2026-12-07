@@ -213,7 +213,8 @@ then follows every read:
    destructuring, array methods, callbacks), each property you read adds a field.
 2. **A function parameter typed with a schema type is a fragment**, named
    `Module_function_parameter`. Passing data to that function, as a call or JSX,
-   spreads the fragment where the data came from. Queries are linked across modules.
+   spreads the fragment where the data came from (one that selects nothing, like a helper
+   that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally
    (`{ name: string }`) takes schema data or plain objects and selects exactly the
    fields its type names, where the data is passed.
@@ -493,10 +494,14 @@ src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), a
 need not forward it. A field argument is a prop as the parent passes it, or such a value,
 also passed on as a child's prop by a component that receives data (`<Avatar
 user={todo.author} size={AVATAR.size} />`: computed where the query starts, checked on the
-way like the child's own read). Operators combine props and literals (see [Fragment
+way like the child's own read, with the child's literal default where it is `undefined`, at
+every level: `{ size = 32 }`, `{ options: { size = 32 } = {} }` given `options={{ size:
+AVATAR.size }}` or `options={AVATAR}`, `show = true`). Operators combine props and literals (see [Fragment
 arguments](#fragment-arguments)), or such values and literals, not both: `n + CFG.size`
-mixes a prop with a module-level value, and is NOGQL1005, which names both (pass `CFG.size` in
-as a prop too, or compute the value in the parent).
+mixes a prop with a module-level value, and is NOGQL1005, which names both; such a value passed
+beside a prop into one computation of the child (`<Sum a={extra} b={CFG.size} />`) is NOGQL1012
+with the same advice: pass `CFG.size` in as a prop too, from the component that starts the
+query as `n` is, or compute the value there and pass the result.
 
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
@@ -508,7 +513,9 @@ provider), the components between, a component the reader is the children of
 (`<Layout>{element}</Layout>`) or another prop of (`<Layout header={element} />`), a
 project function the element is handed to (`wrap(element)`), and the reader before the read
 (a hook's caller after the call, a context's reader, and, for one that gets its data through
-a context, what the provider of the data holds around it). A write to the value there while rendering is an error at the write
+a context, what the provider of the data holds around it, followed down through the
+components it renders, in any module, and what they put around their `children` and other
+element props). A write to the value there while rendering is an error at the write
 (NOGQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
 `++`, `Object.assign`, `delete`, a project function that does one. A write in an event
 handler or an effect runs after rendering and is fine; set a signal there. A context is
@@ -564,11 +571,14 @@ query ViewerProviderQuery { viewer { id name } }
   default, and nothing is selected for it (NOGQL1139). Its value holds schema data as the
   query returns it, directly or in members of objects up to three levels down; the object
   type may be written as an intersection (`Session & { depth: number }`), a union of object
-  types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`. A member a
+  types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`, or one of
+  those or a primitive (`{ viewer } | string`: readers narrow it with `typeof` before they read
+  a member; a type guard is not followed into, NOGQL1007; a provider of a string gives them
+  nothing to read). A member a
   provider's object literal leaves out, or an empty `[]`, gives its readers nothing to read.
   In a `Map`, a `Set` or a record keyed by strings it is not followed, and a read of it is
   NOGQL1001 saying so: provide the list and look the item up in the reader. Any other type
-  that holds schema data (`{ viewer: User } | string`, members further down) is NOGQL1001
+  that holds schema data (members further down) is NOGQL1001
   naming the context and the type: change the type.
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
@@ -2686,7 +2696,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
 | NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal or context from its module |
 | NOGQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)` |
-| NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop |
+| NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop (a reader of a hook's or a context's data: render it outside the provider) |
 | NOGQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
 | NOGQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
 | NOGQL1145 | A live query is not bound to a module-level const | `export const todo = api.live(todoQuery, selected)` at module level; with a client per request, use `api.fetch()` or `startQuery()` |
