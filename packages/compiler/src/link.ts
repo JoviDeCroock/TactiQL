@@ -13,6 +13,7 @@
  * where GraphQL could not tell that two fragments' arguments agree (`specializeNative`).
  */
 import { createHash } from 'node:crypto';
+import { basename } from 'node:path';
 import {
   getNullableType,
   isAbstractType,
@@ -49,11 +50,14 @@ import {
   type JsLiteral,
   type OperationIR,
   type PassedValue,
+  type ProviderSite,
   type RootIR,
   type SelectionSet,
   type SlotDefault,
   type SpreadNode,
   type VariableDef,
+  type AmbientValue,
+  ambientKey,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments, printFragment, printOperation, printValue } from './print.ts';
@@ -556,6 +560,8 @@ class OperationLink {
   private readonly mergedRoots = new Map<string, Set<string>>();
   /** Fields that only callers of a hook read, merged in from consumer fragments (see `isMerged`). */
   private readonly consumerFields = new WeakSet<FieldNode>();
+  /** Each fragment's ambient values, bound to the operation's variables (see `ambientEnv`). */
+  private readonly ambientEnvs = new Map<FragmentIR, Map<string, ArgValue | undefined>>();
 
   constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode) {
     this.linker = linker;
@@ -567,6 +573,7 @@ class OperationLink {
 
   run(): LinkResult {
     const operation = this.operation;
+    this.checkProviders(operation.set, operation, [], []);
     const inlineSet = this.inline(operation.set, operation, undefined, []);
     this.nameSpecializations();
     this.checkMerged(inlineSet);
@@ -587,6 +594,11 @@ class OperationLink {
     const nativeUsed = nativeSet && usedVariables(nativeSet);
     // Specializations in the native document use the operation's variables directly.
     for (const name of this.nativeInlined) usedVariables(this.nativeFragments.get(name)!.set, nativeUsed);
+    // So do the ambient values of fragments (see `ambientEnv`).
+    if (nativeUsed) {
+      const ambient = new Set(this.variables.flatMap((v) => (v.ambient ? [v.name] : [])));
+      for (const fragment of this.nativeFragments.values()) for (const name of usedVariables(fragment.set)) if (ambient.has(name)) nativeUsed.add(name);
+    }
     const variables = this.variables.filter((v) => inlineUsed.has(v.name) || nativeUsed?.has(v.name));
 
     const options = { keyFields: this.host.keyFields?.bind(this.host) };
@@ -723,8 +735,86 @@ class OperationLink {
     return fragment;
   }
 
+  /**
+   * The operation's variables for a fragment's ambient values, by the names its reads use:
+   * the operation computes each where its query starts (see `AmbientValue`).
+   */
+  private ambientEnv(fragment: FragmentIR): Map<string, ArgValue | undefined> {
+    let env = this.ambientEnvs.get(fragment);
+    if (env) return env;
+    env = new Map();
+    this.ambientEnvs.set(fragment, env);
+    // In the native document the fragment's own arguments would hide variables of the same name.
+    const own = new Set(this.linker.argumentsOf(fragment).map((arg) => arg.name));
+    const operation = this.operation;
+    // One error per fragment: the fix (a prop instead of the context) is the same for its reads.
+    const outside = operation.outsideRender ? fragment.ambient?.find((value) => value.contexts.length) : undefined;
+    if (outside) {
+      this.problem(codes.ambientContextOutsideRender,
+        `"${outside.text}" reads ${outside.contexts.join(', ')}, which ${operation.name} would compute where its query starts, but ${operation.outsideRender}: ` +
+        'no context can be read there. Take the value as a prop instead, passed from a component that reads the context' +
+        (operation.definition ? `, and make it part of the definition's argument: (query, { value }) => ..., startQuery(${operation.definition}, { value }).` : '.'),
+        { file: outside.file, start: outside.start, end: outside.end },
+        [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }]);
+    }
+    for (const value of fragment.ambient ?? []) env.set(value.name, value.contexts.length && outside ? undefined : this.ambientVariable(value, own));
+    return env;
+  }
+
+  private ambientVariable(value: AmbientValue, hidden: ReadonlySet<string>): ArgValue | undefined {
+    const operation = this.operation;
+    const at = { file: value.file, start: value.start, end: value.end };
+    for (const binding of value.bindings) {
+      if (binding.file === undefined || binding.file === operation.file || binding.export !== undefined) continue;
+      this.problem(codes.ambientNotExported,
+        `"${value.text}" is computed again where ${operation.name} starts (${this.host.position(operation.file, operation.start)}), which imports ` +
+        `"${binding.local}" from ${basename(binding.file)} for it, but that module does not export it. Export it: export const ${binding.local} = ...`,
+        at, [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }]);
+      return undefined;
+    }
+    const key = ambientKey(value);
+    const existing = this.variables.find((v) => v.ambient && ambientKey({ ...v.ambient, type: v.type }) === key && !hidden.has(v.name));
+    if (existing) return variable(existing.name);
+    const base = graphqlName(value.hint);
+    let name = base;
+    for (let suffix = 2; this.variables.some((v) => v.name === name) || hidden.has(name); suffix++) name = `${base}_${suffix}`;
+    const { template, bindings, contexts, contextKeys, file, start, end } = value;
+    this.variables.push({ name, type: value.type, expr: value.expr, ambient: { template, bindings, contexts, contextKeys, file, start, end } });
+    return variable(name);
+  }
+
+  /**
+   * NOGQL1137: a fragment reads a context in an ambient value (computed where the query
+   * starts), and a component on the way there renders the spread inside a provider of
+   * that context, which gives the reader another value. Only providers in sight count.
+   */
+  private checkProviders(set: SelectionSet, root: RootIR, providers: readonly (ProviderSite & { file: string })[], stack: readonly string[]): void {
+    const spreads: SpreadNode[] = [];
+    walkSelectionSets(set, (inner) => spreads.push(...bySite(inner)));
+    for (const spread of spreads) {
+      if (stack.includes(spread.name)) continue;
+      const child = this.host.fragmentOf(spread);
+      if (!child) continue;
+      const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: root.file }))];
+      if (!around.length) continue;
+      const reported = new Set<number>();
+      for (const value of child.ambient ?? []) {
+        const provider = around.find((each) => value.contextKeys.includes(each.context));
+        if (!provider || reported.has(provider.start)) continue;
+        reported.add(provider.start);
+        this.problem(codes.ambientProvider,
+          `"${value.text}" reads ${provider.name}, which ${this.operation.name} reads where its query starts (${this.host.position(this.operation.file, this.operation.start)}), ` +
+          `but a provider of ${provider.name} at ${this.host.position(provider.file, provider.start)} is between them and gives this component another value. ` +
+          `Provide ${provider.name} above the component that starts the query, or pass the value as a prop.`,
+          { file: value.file, start: value.start, end: value.end },
+          [{ file: provider.file, start: provider.start, end: provider.end, message: `the provider of ${provider.name}` }]);
+      }
+      this.checkProviders(child.set, child, around, [...stack, spread.name]);
+    }
+  }
+
   private addVariable(hint: string, type: string, expr: string, fallback?: string): string {
-    const existing = this.variables.find((v) => v.expr === expr && v.type === type && v.default === fallback);
+    const existing = this.variables.find((v) => !v.ambient && v.expr === expr && v.type === type && v.default === fallback);
     if (existing) return existing.name;
     const base = graphqlName(hint);
     let name = base;
@@ -940,7 +1030,9 @@ class OperationLink {
         this.mergedNames.add(child.name);
         const roots = this.mergedRoots.get(child.name) ?? new Set<string>();
         this.mergedRoots.set(child.name, roots.add(root.name));
-        this.inline(child.set, child, new Map(), [...stack, child.name], out, seen, true);
+        const ambient = this.ambientEnv(child);
+        if (ambient.size && !this.envs.has(child.name)) this.envs.set(child.name, { signature: '', env: ambient });
+        this.inline(child.set, child, ambient, [...stack, child.name], out, seen, true);
         continue;
       }
       this.printedNames.add(child.name);
@@ -951,6 +1043,8 @@ class OperationLink {
         const bound = bindings.get(arg.name);
         childEnv.set(arg.name, (bound && substitute(bound, env)) ?? arg.default);
       }
+      // Ambient values are the operation's own variables, whoever spreads the fragment.
+      for (const [name, value] of this.ambientEnv(child)) childEnv.set(name, value);
       this.checkConflict(seen, spread, child, childEnv, root);
 
       const include = resolveInclude(spread.include, env);
@@ -1162,7 +1256,11 @@ class OperationLink {
    * by `widenNative`, once guards that cannot be passed as they are have widened.
    */
   private native(set: SelectionSet, root: RootIR, stack: readonly string[], out = createSelectionSet(set.type), merged = false): SelectionSet {
-    for (const [key, field] of set.fields) {
+    // Ambient values are operation variables, never fragment arguments.
+    const ambient = root.kind === 'fragment' && root.ambient?.length ? this.ambientEnv(root) : undefined;
+    for (const [key, original] of set.fields) {
+      const include = resolveInclude(original.include, ambient);
+      const field = ambient ? { ...original, args: substituteArguments(original.args, ambient), include: include === false ? undefined : include } : original;
       const existing = out.fields.get(key);
       if (existing) {
         this.mergeField(existing, field, root);
@@ -1190,7 +1288,8 @@ class OperationLink {
         const value = bindings.get(arg.name);
         if (value) args.push({ name: arg.name, value });
       }
-      const node: SpreadNode = { ...spread, bindings: args };
+      const include = resolveInclude(spread.include, ambient);
+      const node: SpreadNode = { ...spread, include: include === false ? undefined : include, bindings: args };
       this.spreadRoots.set(node, root);
       this.nativeOrigins.set(node, { spread, child });
       out.spreads.set(`${spreadKey(node)} ${out.spreads.size}`, node);

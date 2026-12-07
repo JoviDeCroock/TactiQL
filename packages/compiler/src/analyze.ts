@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, relative } from 'node:path';
 import {
   getNamedType,
   getNullableType,
@@ -43,6 +43,11 @@ import {
   type SlotDefault,
   type SlotDefaults,
   type VariableDef,
+  type AmbientBinding,
+  type AmbientSource,
+  type ProviderSite,
+  ambientBindingKey,
+  ambientKey,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
@@ -566,6 +571,34 @@ interface Guard {
   label: string;
   /** The slot's defaults; `undefined` once two reads disagree on them. */
   defaults: SlotDefaults | undefined;
+  /** A guard on an ambient value (see `ambientOf`) rather than on a slot. */
+  ambient?: { read: AmbientValueRead; node: Ast.Node; positive: boolean } | undefined;
+}
+
+/** Why an expression reads a context the compiler cannot name (NOGQL1136). */
+interface AmbientFail {
+  node: Ast.Node;
+  message: string;
+}
+
+/** An ambient value (see `ModuleAnalysis.ambientOf`): how an operation computes it. */
+export interface AmbientValueRead {
+  template: readonly (string | number)[];
+  bindings: AmbientBinding[];
+  contexts: string[];
+  contextKeys: string[];
+}
+
+export type AmbientRead = AmbientValueRead | { fail: AmbientFail };
+
+/** Adjacent text parts of a template, joined. */
+function joinParts(parts: readonly (string | number)[]): (string | number)[] {
+  const out: (string | number)[] = [];
+  for (const part of parts) {
+    if (typeof part === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += part;
+    else out.push(part);
+  }
+  return out;
 }
 
 /** Where the fields of one read ended up, or which hop could not be followed: for `nogql why`. */
@@ -599,6 +632,11 @@ export interface ArgumentSite {
   variable?: { name: string; type: string; expr: string };
   /** The literal it is printed as, when it is a constant. */
   literal?: string;
+  /**
+   * A value of a fragment that every operation computes for itself where its query starts
+   * (a module-level const or signal, a context): the fragment's variable and the expression.
+   */
+  ambient?: { name: string; type: string; expr: string };
 }
 
 export interface ReadProvenance {
@@ -1005,6 +1043,10 @@ export class ModuleAnalysis {
   private consumers = new Map<FragmentIR, string>();
   /** Consumer fragments of what a definition returns. */
   private definitionConsumers = new Set<FragmentIR>();
+  /** `ambientOf` by expression. */
+  private ambientReads = new Map<string, AmbientRead | undefined>();
+  /** The imports compiled code adds for ambient values, by binding (see `ambientName`). */
+  private ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
   private wholeResults = new Set<FragmentIR>();
   /** Modules whose queries spread this module's consumer fragments. */
@@ -2523,6 +2565,7 @@ export class ModuleAnalysis {
     }
     const operation = this.createOperation(call, 'query', 'Query', this.schema.queryType!, undefined, name ?? this.ownerName(call));
     operation.definition = name ?? DEFINE_QUERY;
+    operation.outsideRender = `the definition "${operation.definition}" runs outside components (api.preload, api.fetch, a route loader)`;
     this.operationMeta.get(operation)!.pages = { kind: 'definition', page: callback, next: undefined, param: callback.parameters[1], name };
     return operation;
   }
@@ -2575,6 +2618,7 @@ export class ModuleAnalysis {
     const declaration = holder.parent?.kind === k.VariableDeclaration ? (holder.parent as Ast.VariableDeclaration) : undefined;
     const binding = declaration?.name.kind === k.Identifier ? `_${graphqlName((declaration.name as Ast.Identifier).text)}` : '';
     const operation = this.createOperation(call, 'query', `${binding}Query`, this.schema.queryType!);
+    operation.outsideRender = 'api.query() computes its variables when it is called, outside rendering';
     this.operationMeta.get(operation)!.pages = { kind: 'adhoc', page: callback, next: undefined, param: undefined };
     return operation;
   }
@@ -2755,6 +2799,7 @@ export class ModuleAnalysis {
       target: childType ? createSelectionSet(childType) : undefined,
     };
     const operation = this.createOperation(call, kind, suffix, rootType, executor);
+    operation.outsideRender = `a ${kind} is sent where it is called, which may be outside rendering (an event handler)`;
     const spread = call.arguments.find((arg) => arg.kind === this.kind.SpreadElement);
     if (spread) {
       // The compiled call puts the artifact first and the variables in their own
@@ -5999,7 +6044,7 @@ export class ModuleAnalysis {
       return undefined;
     }
     const param = this.slotOf(node, fn);
-    if (!param) return undefined;
+    if (!param) return this.ambientGuard(fragment, node, positive);
     const defaults = this.defaultsOf(node, param);
     if (defaults.at(-1)!.kind === 'dynamic') return undefined;
     const use: ArgUse = positive ? 'guard' : 'not';
@@ -6010,6 +6055,24 @@ export class ModuleAnalysis {
     const existing = guards.get(key);
     if (!existing) guards.set(key, { slot, use, label: this.slotLabel(param), defaults });
     else if (existing.defaults && defaultsKey(existing.defaults) !== defaultsKey(defaults)) existing.defaults = undefined;
+    return key;
+  }
+
+  /**
+   * A guard on an ambient value (`currency.value === 'EUR' && ...`): an `@include` every
+   * operation computes for itself. Undefined (which widens) for anything else, and for a
+   * context read of a definition's data, which cannot read one.
+   */
+  private ambientGuard(fragment: FragmentIR, node: Ast.Node, positive: boolean): string | undefined {
+    const read = this.ambientOf(node);
+    if (!read || 'fail' in read) return undefined;
+    if (read.contexts.length && this.definitionConsumers.has(fragment)) return undefined;
+    const key = `ambient:${positive}:${ambientKey({ ...read, type: 'Boolean!' })}`;
+    let guards = this.guards.get(fragment);
+    if (!guards) this.guards.set(fragment, (guards = new Map()));
+    if (!guards.has(key)) {
+      guards.set(key, { slot: { index: -1, path: [] }, use: positive ? 'guard' : 'not', label: '', defaults: [], ambient: { read, node, positive } });
+    }
     return key;
   }
 
@@ -6034,6 +6097,12 @@ export class ModuleAnalysis {
       // A field carries one guard argument; reads behind different guards widen.
       if (!cond || cond.size !== 1 || !guards) return undefined;
       const guard = guards.get([...cond][0]!);
+      if (guard?.ambient) {
+        const { read, node, positive } = guard.ambient;
+        const template = joinParts([positive ? '!!(' : '!(', ...read.template, ')']);
+        const text = `${positive ? '!!' : '!'}(${this.text(node)})`;
+        return this.ambientArgument(fragment, { ...read, template }, node, 'Boolean!', (positive ? '' : 'not_') + (this.nameOfValue(node) ?? 'shown'), text);
+      }
       if (!guard || !guard.defaults) return undefined;
       return this.guardArgument(fragment, guard, guard.defaults);
     };
@@ -6574,6 +6643,21 @@ export class ModuleAnalysis {
     }
     if (root.kind !== 'operation') {
       const hook = this.consumers.get(root);
+      // A value every operation computes for itself needs no argument: see `ambientOf`.
+      const ambient = this.ambientOf(expression);
+      if (ambient && 'fail' in ambient) {
+        this.report('error', codes.ambientContext, ambient.fail.node, ambient.fail.message);
+        return undefined;
+      }
+      if (ambient) {
+        if (hook !== undefined && this.definitionConsumers.has(root) && ambient.contexts.length) {
+          this.ambientContextOutside(expression, ambient, hook);
+          return undefined;
+        }
+        const name = this.ambientArgument(root, ambient, expression, String(type), this.variableHint(expression, path));
+        this.recordAmbientArgument(expression, root, path, name);
+        return { kind: 'variable', name };
+      }
       if (hook !== undefined && this.definitionConsumers.has(root)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is not a constant, and the definition "${hook}" starts its query before it is known: reads of ` +
@@ -6584,7 +6668,8 @@ export class ModuleAnalysis {
       if (hook !== undefined) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is not a constant, and "${hook}" starts the query this data comes from before it is known. ` +
-          `Move the argument into "${hook}" (read the field there, with the value passed to it as a parameter) and return the result.`);
+          `Move the argument into "${hook}" (read the field there, with the value passed to it as a parameter) and return the result. ` +
+          'A value every query can compute for itself is fine here: a module-level const, a module-level signal\'s value, useContext() of a module-level context.');
         return undefined;
       }
       const fn = this.fragmentFns.get(root);
@@ -6601,7 +6686,9 @@ export class ModuleAnalysis {
       }
       this.report('error', codes.dynamicInFragment, expression,
         `"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
-        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result.`);
+        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. A value every query can ` +
+        'compute for itself needs no prop: a module-level const, a module-level signal (currency.value), useContext(Ctx) of a ' +
+        'module-level context, and operators over them, without other calls.');
       return undefined;
     }
     if (!this.canHoist(expression, root)) {
@@ -6690,6 +6777,15 @@ export class ModuleAnalysis {
     this.argumentSites.push(site);
   }
 
+  /** `nogql why` on an ambient value: the fragment's variable, and where every operation computes it. */
+  private recordAmbientArgument(expression: Ast.Node, root: FragmentIR, path: readonly string[], name: string): void {
+    const node = this.skipOuter(expression);
+    const start = node.getStart(this.sourceFile), end = node.end;
+    if (this.argumentSites.some((site) => site.start === start && site.end === end && site.root.name === root.name)) return;
+    const value = root.ambient!.find((each) => each.name === name)!;
+    this.argumentSites.push({ start, end, root: { kind: root.kind, name: root.name }, argument: path.join('.'), ambient: { name, type: value.type, expr: value.expr } });
+  }
+
   /** The argument expressions within a range, innermost first. */
   argumentsIn(start: number, end: number): ArgumentSite[] {
     return this.argumentSites.filter((site) => site.start <= end && site.end >= start).sort((a, b) => a.end - a.start - (b.end - b.start));
@@ -6722,6 +6818,377 @@ export class ModuleAnalysis {
       (named ? `, and "${named}" is neither` : '') + '. A definition runs outside components, so state, signals and stores are not ' +
       `there to read: pass the value as the argument, (query, { ${key} }) => ..., and give it where the ` +
       `definition is run: startQuery(definition, { ${key} }), api.preload(definition, { ${key} }). Without function calls.`);
+  }
+
+  /**
+   * An ambient value used in a fragment's field arguments or guards: a variable of the
+   * fragment that each operation including it binds to one of its own (see `link.ts`).
+   */
+  private ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr = this.text(expression)): string {
+    const ambient = (root.ambient ??= []);
+    const key = ambientKey({ template: read.template, bindings: read.bindings, type });
+    const existing = ambient.find((value) => ambientKey(value) === key);
+    if (existing) return existing.name;
+    const base = `ambient_${graphqlName(hint)}`;
+    let name = base;
+    for (let suffix = 2; ambient.some((value) => value.name === name); suffix++) name = `${base}_${suffix}`;
+    const node = this.skipOuter(expression);
+    ambient.push({
+      name,
+      type,
+      text: this.text(expression),
+      expr,
+      hint,
+      template: read.template,
+      bindings: read.bindings,
+      contexts: read.contexts,
+      contextKeys: read.contextKeys,
+      file: this.file,
+      start: node.getStart(this.sourceFile),
+      end: node.end,
+    });
+    return name;
+  }
+
+  /**
+   * The context providers a call or JSX element is rendered inside, in the function it is
+   * written in (callbacks included): `<Ctx.Provider value>` and `<Ctx value>` of a
+   * module-level context (see `checkProviders` in link.ts).
+   */
+  private providersAround(site: Ast.Node): ProviderSite[] {
+    const k = this.kind;
+    const out: ProviderSite[] = [];
+    for (let node = site.parent, child: Ast.Node = site; node; child = node, node = node.parent) {
+      if (node.kind === k.FunctionDeclaration || node.kind === k.MethodDeclaration || node.kind === k.SourceFile) break;
+      // A function literal is a callback rendered where it is written (`items.map(...)`, a render prop); a `const` holding one is a component.
+      if ((node.kind === k.ArrowFunction || node.kind === k.FunctionExpression) && node.parent?.kind === k.VariableDeclaration) break;
+      if (node.kind !== k.JsxElement || same(child, (node as Ast.JsxElement).openingElement)) continue;
+      const opening = (node as Ast.JsxElement).openingElement;
+      const hasValue = opening.attributes.properties.some((attribute) =>
+        attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier && ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text === 'value');
+      if (!hasValue) continue;
+      let tag = this.skipOuter(opening.tagName);
+      if (tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider') tag = (tag as Ast.PropertyAccessExpression).expression;
+      const context = this.contextBinding(tag);
+      if (context) out.push({ context: ambientBindingKey(context), name: context.local, start: opening.getStart(this.sourceFile), end: opening.end });
+    }
+    return out;
+  }
+
+  /** NOGQL1138 at analysis: a read of a definition's data whose argument reads a context, which a definition cannot. */
+  private ambientContextOutside(expression: Ast.Node, read: AmbientValueRead, definition: string): void {
+    this.report('error', codes.ambientContextOutsideRender, expression,
+      `"${this.text(expression)}" reads ${read.contexts.join(', ')}, and the definition "${definition}" starts its query outside components, ` +
+      'where no context can be read. Make the value part of the definition\'s argument, (query, { value }) => ..., read the field with it ' +
+      `there, and pass it where the definition runs: startQuery(${definition}, { value }).`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Ambient values: what every operation can compute for itself
+  // ---------------------------------------------------------------------------
+
+  /**
+   * A value in a fragment (or a read merged into a hook's or definition's query) that
+   * every operation including it can compute where its query starts, the same as at the
+   * read: a module-level `const`, a read of a module-level signal (`currency.value`,
+   * `currency.peek()`), a context read (`useContext(Ctx)`, `use(Ctx)`, with `Ctx` a
+   * module-level `const`), member reads of those, `const` locals holding them, and
+   * operators over them and literals, without other calls. Undefined when it is anything
+   * else; `fail` when it reads a context the compiler cannot name (NOGQL1136).
+   */
+  ambientOf(expression: Ast.Node): AmbientRead | undefined {
+    const key = keyOf(expression);
+    if (this.ambientReads.has(key)) return this.ambientReads.get(key);
+    const bindings: AmbientBinding[] = [];
+    const contexts: string[] = [];
+    const contextKeys: string[] = [];
+    let fail: AmbientFail | undefined;
+    const bind = (binding: AmbientBinding): number => {
+      const id = ambientBindingKey(binding);
+      const index = bindings.findIndex((other) => ambientBindingKey(other) === id);
+      if (index >= 0) return index;
+      bindings.push(binding);
+      return bindings.length - 1;
+    };
+    const build = (node: Ast.Node, depth: number): (string | number)[] | undefined => (fail || depth > 32 ? undefined : this.ambientParts(node, depth, bind, (context) => {
+      if (!contextKeys.includes(context.key)) {
+        contextKeys.push(context.key);
+        contexts.push(context.name);
+      }
+    }, (problem) => void (fail ??= problem), build));
+    const parts = build(expression, 0);
+    let result: AmbientRead | undefined;
+    if (fail) result = { fail };
+    // Literals alone are constants, folded before this is asked.
+    else if (parts && bindings.length) result = { template: joinParts(parts), bindings, contexts, contextKeys };
+    this.ambientReads.set(key, result);
+    return result;
+  }
+
+  /** The template of one node of an ambient value (see `ambientOf`). */
+  private ambientParts(
+    node: Ast.Node,
+    depth: number,
+    bind: (binding: AmbientBinding) => number,
+    context: (context: { key: string; name: string }) => void,
+    fail: (problem: AmbientFail) => void,
+    build: (node: Ast.Node, depth: number) => (string | number)[] | undefined,
+  ): (string | number)[] | undefined {
+    const k = this.kind;
+    const sub = (child: Ast.Node) => build(child, depth + 1);
+    const source = (from: Ast.Node) => from.getSourceFile().text.slice(from.getStart(from.getSourceFile()), from.end);
+    switch (node.kind) {
+      case k.ParenthesizedExpression:
+      case k.NonNullExpression:
+      case k.AsExpression:
+      case k.SatisfiesExpression:
+      case k.TypeAssertionExpression: {
+        const inner = sub((node as Ast.ParenthesizedExpression).expression);
+        return inner && ['(', ...inner, ')'];
+      }
+      case k.NumericLiteral:
+      case k.BigIntLiteral:
+      case k.StringLiteral:
+      case k.NoSubstitutionTemplateLiteral:
+      case k.TrueKeyword:
+      case k.FalseKeyword:
+      case k.NullKeyword:
+        return [source(node)];
+      case k.Identifier:
+        return this.ambientName(node as Ast.Identifier, depth, bind, build);
+      case k.PropertyAccessExpression: {
+        const access = node as Ast.PropertyAccessExpression;
+        if (access.name.kind !== k.Identifier) return undefined;
+        const base = sub(access.expression);
+        return base && [...base, access.questionDotToken ? '?.' : '.', (access.name as Ast.Identifier).text];
+      }
+      case k.ElementAccessExpression: {
+        const access = node as Ast.ElementAccessExpression;
+        const argument = this.skipOuter(access.argumentExpression);
+        if (argument.kind !== k.StringLiteral && argument.kind !== k.NumericLiteral && argument.kind !== k.NoSubstitutionTemplateLiteral) return undefined;
+        const base = sub(access.expression);
+        return base && [...base, access.questionDotToken ? '?.[' : '[', source(argument), ']'];
+      }
+      case k.CallExpression: {
+        const call = node as Ast.CallExpression;
+        if (this.signalRead(call)) {
+          const callee = this.skipOuter(call.expression) as Ast.PropertyAccessExpression;
+          const base = sub(callee.expression);
+          return base && [...base, '.peek()'];
+        }
+        const hook = this.contextHook(call);
+        if (!hook) return undefined;
+        const argument = call.arguments[0]!;
+        const target = this.contextBinding(argument);
+        if (!target) {
+          fail({
+            node: argument,
+            message:
+              `"${this.text(argument)}" is not a module-level const made with createContext(), so the query cannot read the same context where ` +
+              `it starts. Declare it once at the top of a module, export const ${/^[A-Za-z_$][\w$]*$/.test(this.text(argument)) ? this.text(argument) : 'MyContext'} = createContext(...), ` +
+              `and read it with ${hook.name}() of that const.`,
+          });
+          return undefined;
+        }
+        context({ key: ambientBindingKey(target), name: target.local });
+        return [bind(hook.binding), '(', bind(target), ')'];
+      }
+      case k.PrefixUnaryExpression: {
+        const unary = node as Ast.PrefixUnaryExpression;
+        if (unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) return undefined;
+        const operand = sub(unary.operand);
+        const operator = unary.operator === k.ExclamationToken ? '!' : unary.operator === k.MinusToken ? '-' : unary.operator === k.PlusToken ? '+' : unary.operator === k.TildeToken ? '~' : undefined;
+        return operand && operator !== undefined ? [operator, ...operand] : undefined;
+      }
+      case k.TypeOfExpression: {
+        const operand = sub((node as Ast.TypeOfExpression).expression);
+        return operand && ['typeof ', ...operand];
+      }
+      case k.BinaryExpression: {
+        const binary = node as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        // Assignments and commas have effects; `in` and `instanceof` can throw.
+        if ((operator >= k.FirstAssignment && operator <= k.LastAssignment) || operator === k.CommaToken ||
+            operator === k.InKeyword || operator === k.InstanceOfKeyword) return undefined;
+        const left = sub(binary.left);
+        const right = left && sub(binary.right);
+        return left && right && [...left, ` ${source(binary.operatorToken)} `, ...right];
+      }
+      case k.ConditionalExpression: {
+        const conditional = node as Ast.ConditionalExpression;
+        const condition = sub(conditional.condition);
+        const whenTrue = condition && sub(conditional.whenTrue);
+        const whenFalse = whenTrue && sub(conditional.whenFalse);
+        return condition && whenTrue && whenFalse && [...condition, ' ? ', ...whenTrue, ' : ', ...whenFalse];
+      }
+      case k.TemplateExpression: {
+        const template = node as Ast.TemplateExpression;
+        const file = node.getSourceFile();
+        const out: (string | number)[] = [];
+        let at = template.getStart(file);
+        for (const span of template.templateSpans) {
+          out.push(file.text.slice(at, span.expression.getStart(file)));
+          const part = sub(span.expression);
+          if (!part) return undefined;
+          out.push(...part);
+          at = span.expression.end;
+        }
+        out.push(file.text.slice(at, template.end));
+        return out;
+      }
+    }
+    return undefined;
+  }
+
+  /** A name in an ambient value: a module-level binding, or a `const` local holding an ambient value (inlined). */
+  private ambientName(
+    name: Ast.Identifier,
+    depth: number,
+    bind: (binding: AmbientBinding) => number,
+    build: (node: Ast.Node, depth: number) => (string | number)[] | undefined,
+  ): (string | number)[] | undefined {
+    const k = this.kind;
+    const declaration = this.declarationOf(name);
+    if (!declaration) return name.text === 'undefined' ? ['undefined'] : undefined;
+    if (declaration.kind === k.VariableDeclaration) {
+      const variable = declaration as Ast.VariableDeclaration;
+      if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name)) return undefined;
+      if (this.isModuleLevel(variable) || isExternalPath(declaration.getSourceFile().fileName)) {
+        const binding = this.moduleBinding(name, variable);
+        return binding ? [bind(binding)] : undefined;
+      }
+      // A local `const` holding an ambient value is that value, wherever it is computed.
+      const inner = variable.initializer && build(variable.initializer, depth + 1);
+      return inner && ['(', ...inner, ')'];
+    }
+    if (declaration.kind === k.BindingElement) {
+      // `const { currency } = useContext(ShopContext)`: the property of the value.
+      const path: string[] = [];
+      let element: Ast.Node = declaration;
+      while (element.kind === k.BindingElement) {
+        const binding = element as Ast.BindingElement;
+        const pattern = binding.parent;
+        if (pattern.kind !== k.ObjectBindingPattern || binding.dotDotDotToken || binding.initializer) return undefined;
+        const property = this.nameOfProperty(binding.propertyName ?? binding.name);
+        if (property === undefined) return undefined;
+        path.unshift(property);
+        element = pattern.parent;
+      }
+      if (element.kind !== k.VariableDeclaration || !this.isConstName((declaration as Ast.BindingElement).name!)) return undefined;
+      const initializer = (element as Ast.VariableDeclaration).initializer;
+      const inner = initializer && build(initializer, depth + 1);
+      return inner && ['(', ...inner, ')', ...path.map((property) => (/^[A-Za-z_$][\w$]*$/.test(property) ? `.${property}` : `[${JSON.stringify(property)}]`))];
+    }
+    return undefined;
+  }
+
+  /**
+   * A module-level `const` as another module imports it: by the module of the project
+   * declaring it and the name it exports it under, or by the library module the reader
+   * imports it from.
+   */
+  private moduleBinding(name: Ast.Identifier, variable: Ast.VariableDeclaration): AmbientBinding | undefined {
+    const file = variable.getSourceFile().fileName;
+    const local = (variable.name as Ast.Identifier).text;
+    if (!isExternalPath(file)) return { file, export: this.exportedAs(variable), local };
+    const imported = this.importOf(name);
+    return imported && { module: imported.module, export: imported.name, local };
+  }
+
+  /** The name a module exports a top-level `const` under (`export const`, `export { x as y }`, `export default x`). */
+  private exportedAs(variable: Ast.VariableDeclaration): string | undefined {
+    const k = this.kind;
+    const local = (variable.name as Ast.Identifier).text;
+    const statement = variable.parent?.parent;
+    if (statement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return local;
+    for (const other of variable.getSourceFile().statements) {
+      if (other.kind === k.ExportAssignment) {
+        const expression = (other as Ast.ExportAssignment).expression;
+        if (expression.kind === k.Identifier && (expression as Ast.Identifier).text === local && !(other as Ast.ExportAssignment).isExportEquals) return 'default';
+        continue;
+      }
+      if (other.kind !== k.ExportDeclaration) continue;
+      const declaration = other as Ast.ExportDeclaration;
+      if (declaration.moduleSpecifier || declaration.isTypeOnly || declaration.exportClause?.kind !== k.NamedExports) continue;
+      for (const element of (declaration.exportClause as Ast.NamedExports).elements) {
+        if (element.isTypeOnly) continue;
+        const from = (element.propertyName ?? element.name) as Ast.Node;
+        if (from.kind === k.Identifier && (from as Ast.Identifier).text === local) return this.nameOfProperty(element.name);
+      }
+    }
+    return undefined;
+  }
+
+  /** The library module and exported name an imported name comes from, as this module imports it. */
+  private importOf(name: Ast.Node): { module: string; name: string } | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(name);
+    if (node.kind === k.PropertyAccessExpression) {
+      // `React.useContext`: a namespace or default import of the library.
+      const access = node as Ast.PropertyAccessExpression;
+      const base = this.importOf(access.expression);
+      return base && base.name === '*' ? { module: base.module, name: access.name.text } : undefined;
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.symbolAt(node)?.declarations[0]?.resolve();
+    if (!declaration) return undefined;
+    let statement: Ast.Node | undefined = declaration;
+    while (statement && statement.kind !== k.ImportDeclaration) statement = statement.parent;
+    if (!statement) return undefined;
+    const specifier = (statement as Ast.ImportDeclaration).moduleSpecifier;
+    if (specifier.kind !== k.StringLiteral) return undefined;
+    const module = (specifier as Ast.StringLiteral).text;
+    if (declaration.kind === k.ImportSpecifier) {
+      const element = declaration as Ast.ImportSpecifier;
+      const imported = this.nameOfProperty((element.propertyName ?? element.name) as Ast.Node);
+      return imported === undefined ? undefined : { module, name: imported };
+    }
+    // `import * as React` and `import React`: members are read off the namespace.
+    if (declaration.kind === k.NamespaceImport || declaration.kind === k.ImportClause) return { module, name: '*' };
+    return undefined;
+  }
+
+  /**
+   * `useContext(x)` or `use(x)` of React or Preact (a library function, not one of the
+   * project): the hook, as the module starting the query calls it.
+   */
+  private contextHook(call: Ast.CallExpression): { name: string; binding: AmbientBinding } | undefined {
+    if (call.arguments.length !== 1 || call.questionDotToken || call.arguments[0]!.kind === this.kind.SpreadElement) return undefined;
+    const target = this.calleeTarget(call.expression, 'literal');
+    const name = target?.symbol?.name ?? target?.text;
+    if (name !== 'useContext' && name !== 'use') return undefined;
+    const declarations = target?.symbol?.declarations ?? [];
+    if (!declarations.length || !declarations.every((handle) => isExternalPath(handle.path))) return undefined;
+    const callee = this.skipOuter(call.expression);
+    const imported = this.importOf(callee);
+    if (imported) return { name, binding: { module: imported.module, export: imported.name, local: name } };
+    // A global declaration (`declare function useContext`): called by its name.
+    return callee.kind === this.kind.Identifier && !this.symbolAt(callee)?.declarations.some((handle) => !isExternalPath(handle.path))
+      ? { name, binding: { export: undefined, local: (callee as Ast.Identifier).text } }
+      : undefined;
+  }
+
+  /** The context a hook reads, when it is a module-level `const` made with `createContext()`. */
+  private contextBinding(argument: Ast.Node): AmbientBinding | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(argument);
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name)) return undefined;
+    if (isExternalPath(variable.getSourceFile().fileName)) return this.moduleBinding(node as Ast.Identifier, variable);
+    if (!this.isModuleLevel(variable) || !this.isContextCreation(variable.initializer)) return undefined;
+    return this.moduleBinding(node as Ast.Identifier, variable);
+  }
+
+  /** `createContext(...)` of React or Preact (`React.createContext`, `createContext<T>()`). */
+  private isContextCreation(initializer: Ast.Node | undefined): boolean {
+    const node = initializer && this.skipOuter(initializer);
+    if (!node || node.kind !== this.kind.CallExpression) return false;
+    const target = this.calleeTarget((node as Ast.CallExpression).expression, 'literal');
+    const declarations = target?.symbol?.declarations ?? [];
+    return (target?.symbol?.name ?? target?.text) === 'createContext' && declarations.length > 0 && declarations.every((handle) => isExternalPath(handle.path));
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
@@ -9627,10 +10094,17 @@ export class ModuleAnalysis {
       const id = `${entry.file}#${slot.fragment}`;
       const key = passedId ? `${id}(${passedId})` : id;
       const existing = target.set.spreads.get(key);
-      if (existing) existing.cond = mergeCondition(existing.cond, cond);
-      else {
+      const providers = this.providersAround(site);
+      if (existing) {
+        existing.cond = mergeCondition(existing.cond, cond);
+        const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
+        if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
+      } else {
         const start = site.getStart(this.sourceFile);
-        target.set.spreads.set(key, { name: slot.fragment, file: entry.file, cond, passed, start, end: site.end, ...(merge ? { merge: true as const } : {}) });
+        target.set.spreads.set(key, {
+          name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
+          ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}),
+        });
       }
     }
   }
@@ -11447,7 +11921,13 @@ export class ModuleAnalysis {
     const meta = this.operationMeta.get(operation)!;
     const binding = this.artifactBinding(operation);
     const paramName = this.binding(PAGE_PARAM);
-    const object = variables.length ? `{ ${variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }` : undefined;
+    // A page is requested later (loadMore): ambient values (a context, a signal) are read as
+    // the component renders, and each page gets what the first one was requested with.
+    const captured = meta.pages?.kind === 'pages' ? variables.filter((variable) => variable.ambient) : [];
+    const capturedName = (variable: VariableDef) => this.binding(`$nogql_ambient_${variable.name}`);
+    const object = variables.length
+      ? `{ ${variables.map((variable) => `${variable.name}: ${captured.includes(variable) ? capturedName(variable) : variable.expr}`).join(', ')} }`
+      : undefined;
     const next = meta.pages ? meta.call.arguments[0] : meta.options;
     if (!next) return [{ start: operation.argsStart, end: operation.end, text: `(${binding}${object ? `, ${object}` : ''})` }];
     let text = object ?? 'undefined';
@@ -11493,8 +11973,62 @@ export class ModuleAnalysis {
         { start: next.end, end: meta.call.end, text: ' }' },
       ];
     }
-    const captured = meta.pages?.kind === 'adhoc' ? this.capturesEdit(meta.pages.page) : undefined;
-    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }, ...(captured ? [captured] : [])];
+    if (captured.length) text = `((${captured.map(capturedName).join(', ')}) => ${text})(${captured.map((variable) => variable.expr).join(', ')})`;
+    const adhoc = meta.pages?.kind === 'adhoc' ? this.capturesEdit(meta.pages.page) : undefined;
+    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }, ...(adhoc ? [adhoc] : [])];
+  }
+
+  /**
+   * An operation's variables as this module computes them: an ambient value (see
+   * `AmbientValue`) reads its bindings under the names this module has for them, adding
+   * the imports `ambientImports` declares. A page of `startPages()` computes its variables
+   * when it is requested: there, ambient values are computed as the component renders.
+   */
+  ambientVariables(variables: readonly VariableDef[]): VariableDef[] {
+    return variables.map((variable) => (variable.ambient ? { ...variable, expr: this.ambientText(variable.ambient) } : variable));
+  }
+
+  private ambientText(source: AmbientSource): string {
+    const names = source.bindings.map((binding) => this.ambientLocal(binding));
+    return source.template.map((part) => (typeof part === 'number' ? names[part]! : part)).join('');
+  }
+
+  /** The name a binding of an ambient value has here: its own in its module, a global's, or an import's. */
+  private ambientLocal(binding: AmbientBinding): string {
+    if (binding.file === this.file || (binding.file === undefined && binding.module === undefined)) return binding.local;
+    const key = ambientBindingKey(binding);
+    const known = this.ambientImported.get(key);
+    // `this.binding` reserves a name per base: two bindings named alike get their own.
+    if (known) return known.name;
+    let base = `$nogql_${graphqlName(binding.local)}`;
+    for (let suffix = 2; this.bindings.has(base); suffix++) base = `$nogql_${graphqlName(binding.local)}_${suffix}`;
+    const name = this.binding(base);
+    const from = binding.module ?? this.relativeSpecifier(binding.file!);
+    this.ambientImported.set(key, { name, from, specifier: `${binding.export} as ${name}` });
+    return name;
+  }
+
+  /** The imports `ambientVariables` needs, for the top of the compiled module. */
+  ambientImports(): string {
+    const byModule = new Map<string, string[]>();
+    for (const { from, specifier } of this.ambientImported.values()) byModule.set(from, [...(byModule.get(from) ?? []), specifier]);
+    return [...byModule].map(([from, specifiers]) => `import { ${specifiers.join(', ')} } from ${JSON.stringify(from)};`).join('');
+  }
+
+  /**
+   * How this module imports another module of the project: relative, with the file's
+   * extension when the module writes its own relative imports with one, else without.
+   */
+  private relativeSpecifier(file: string): string {
+    const k = this.kind;
+    const withExtension = this.sourceFile.statements.some((statement) => {
+      if (statement.kind !== k.ImportDeclaration && statement.kind !== k.ExportDeclaration) return false;
+      const specifier = (statement as Ast.ImportDeclaration).moduleSpecifier;
+      return !!specifier && specifier.kind === k.StringLiteral && /^\.\.?\/.*\.[cm]?[jt]sx?$/.test((specifier as Ast.StringLiteral).text);
+    });
+    let path = relative(dirname(this.file), file).split('\\').join('/');
+    if (!withExtension) path = path.replace(/\.(?:d\.)?[cm]?[jt]sx?$/, '');
+    return path.startsWith('.') ? path : `./${path}`;
   }
 
   /**

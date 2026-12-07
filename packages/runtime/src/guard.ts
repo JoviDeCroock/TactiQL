@@ -282,6 +282,16 @@ function verify(check: Check, origin: Origin): void {
     const field = check.key.replace(/_[0-9a-f]{8}$/, '');
     const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';
     const sent = expected.variable === undefined ? show(expected.value) : `$${expected.variable} = ${show(expected.value)}`;
+    const contexts = expected.variable === undefined ? undefined : artifact.verify?.contexts?.[expected.variable];
+    if (contexts?.length) {
+      // A value every query computes for itself from a context: the reader is under another provider.
+      const names = contexts.join(', ');
+      throw new Error(
+        `nogql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
+          `with ${sent} for it, read from ${names} where the query starts: a provider of ${names} between that component and this one ` +
+          `gives this read another value. Provide ${names} above the component that starts the query, or pass the value as a prop.`,
+      );
+    }
     throw new Error(
       `nogql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
         `with ${sent} for it: the value changed after that, so the response holds "${field}" for the old value. ` +

@@ -888,7 +888,9 @@ export class Compiler implements AnalysisHost {
       if (linked.typenames.length) artifact.typenames = linked.typenames;
       if (verify) {
         const bound = this.linkBindings.get(linked);
-        const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized);
+        const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>
+          (variable.ambient?.contexts.length ? [[variable.name, [...variable.ambient.contexts]] as const] : [])));
+        const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized, contexts);
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
@@ -900,9 +902,11 @@ export class Compiler implements AnalysisHost {
       }
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
-    const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
+    // Ambient values are computed here with this module's names for what they read.
+    const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify);
     edits.push(...imports);
     if (verify) declarations = analysis.verifyDeclarations(this.config.runtime) + declarations;
+    declarations = analysis.ambientImports() + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);

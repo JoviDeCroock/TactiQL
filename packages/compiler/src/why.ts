@@ -36,6 +36,11 @@ export interface WhyArgument {
   variable?: { name: string; type: string; expr: string };
   /** The literal it is folded into, when it is a constant. */
   literal?: string;
+  /**
+   * A value of a fragment every operation including it computes for itself where its
+   * query starts (a module-level const or signal, a context): the fragment's variable.
+   */
+  ambient?: { name: string; type: string; expr: string };
 }
 
 export interface WhyLanding {
@@ -228,6 +233,7 @@ class Why {
       argument: site.argument,
       ...(site.variable ? { variable: site.variable } : {}),
       ...(site.literal !== undefined ? { literal: site.literal } : {}),
+      ...(site.ambient ? { ambient: site.ambient } : {}),
     }));
   }
 

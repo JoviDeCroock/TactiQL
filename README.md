@@ -1649,6 +1649,11 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1102 | `startQuery()` is called in a function that is neither a component nor a hook (warning) | Name the function `use...` and call it while rendering; outside of rendering use `defineQuery()` and `connect()` |
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
+| NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal or context from its module |
+| NOGQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)` |
+| NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop |
+| NOGQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
+| NOGQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

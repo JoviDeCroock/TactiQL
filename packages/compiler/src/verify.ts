@@ -32,6 +32,8 @@ export interface VerifyInfo {
   spreads?: Record<string, { path: string[]; args: Record<string, Bound> }[]>;
   defaults?: Record<string, unknown>;
   conditions?: Record<string, string[]>;
+  /** Variables computed from a context where the query starts, with the contexts they read. */
+  contexts?: Record<string, string[]>;
 }
 
 /** A fragment argument's value as the runtime compares it; undefined when it holds variables inside. */
@@ -75,8 +77,11 @@ export function verifyInfo(
   document: string,
   bindings: ReadonlyMap<string, ReadonlyMap<string, ArgValue | undefined>>,
   specialized: ReadonlyMap<string, { fragment: string; env: ReadonlyMap<string, ArgValue | undefined> }> = new Map(),
+  contexts: Readonly<Record<string, readonly string[]>> = {},
 ): VerifyInfo | undefined {
   const info: VerifyInfo = {};
+  // A read that differs from such a variable is most likely under another provider: the check says which context.
+  if (Object.keys(contexts).length) info.contexts = Object.fromEntries(Object.entries(contexts).map(([name, list]) => [name, [...list]]));
   const ast = parse(document, { noLocation: true });
   const definitions = new Map<string, FragmentDefinitionNode>();
   for (const definition of ast.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) definitions.set(definition.name.value, definition);
@@ -156,5 +161,5 @@ export function verifyInfo(
   for (const definition of ast.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) visit(definition.selectionSet, [], new Set());
   if (conditions.size) info.conditions = Object.fromEntries([...conditions].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, names]) => [key, [...names].sort()]));
 
-  return info.fragments || info.spreads || info.defaults || info.conditions ? info : undefined;
+  return info.fragments || info.spreads || info.defaults || info.conditions || info.contexts ? info : undefined;
 }
