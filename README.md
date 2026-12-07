@@ -174,7 +174,7 @@ part in each cache, nothing to configure:
 | `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files; a module that starts reading a definition recompiles it |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
-| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project. Each Turbopack worker compares the files' modification times before it compiles |
+| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
 
 `nogql transform --json` lists each module's `dependencies` and `dependents` for a
 pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
