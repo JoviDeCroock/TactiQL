@@ -3339,6 +3339,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('takes an object whose type is the field\'s arguments as those arguments, one variable per member, and shows the call to write otherwise', () => {
+      const { code, diagnostics, operations } = compiler.transform(file('definitions/argumentObjects.tsx'), undefined, { verify: true })!;
+      expect(diagnostics).toEqual([]);
+      const document = (part: string) => operations.find((operation) => operation.name.includes(part))!.document.split('\n')[0];
+      expect(document('byId')).toBe('query argumentObjects_byIdQuery($id: ID!) {');
+      expect(document('page')).toBe('query argumentObjects_pageQuery($first: Int!, $after: String) {');
+      expect(document('someTodos')).toBe('query argumentObjects_someTodosQuery($limit: Int, $status: Status) {');
+      // Each variable is read from the member where the query starts, and the check compares each member at the read.
+      expect(code).toContain('variables: ($nogql_param: { id: string }) => [{ id: $nogql_param.id }, $nogql_param]');
+      expect(code).toContain('startQuery($nogql_argumentObjects_RowsQuery, { limit: filter.limit, offset: filter.offset })');
+      expect(code).toContain('["limit","limit","offset","offset"], filter)');
+      // In a fragment, a member of a parameter is a fragment argument, bound where the caller passes the object.
+      expect(operations.find((operation) => operation.name.includes('ListQuery'))!.document).toContain('comments_656db218: comments(first: 1)');
+      const errors = compiler.transform(file('definitions/argumentObjectErrors.ts'))!.diagnostics;
+      expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['4 NOGQL1003', '5 NOGQL1003', '6 NOGQL1003']);
+      expect(errors[0]!.message).toBe('Arguments of "todo" must be an object literal, or a value whose type has only the arguments of "todo" as properties (id: ID!), ' +
+        'the required ones not optional, so the compiler can see each argument. "args" is { id: string; locale: string; }. Write them out: query.todo({ id: args.id }).');
+      expect(errors[1]!.message).toContain('"args" is { id?: string | undefined; }. Write them out: query.todo({ id: args.id }).');
+      expect(errors[2]!.message).toContain('"args" is Record<string, string>.');
+    });
+
     it('reports an operation started by a function the callback of api.query() calls, and a method taken off by a string key', async () => {
       const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
       const path = file('definitions/bypasses.ts');

@@ -6214,7 +6214,9 @@ export class ModuleAnalysis {
 
   /** `slotDefaults`, or a default nobody can know where the way cannot be followed. */
   private defaultsOf(expression: Ast.Node, param: ParamPath): SlotDefaults {
-    const defaults = this.slotDefaults(expression);
+    // A member of an arguments object (`todo.comments(options)` for `options.first`): one level deeper, without a default of its own.
+    const written = this.slotDefaults(expression);
+    const defaults = written && written.length === param.path.length ? [...written, NO_DEFAULT] : written;
     if (defaults && defaults.length === param.path.length + 1) return defaults;
     const unknown: SlotDefault = { kind: 'dynamic', text: this.text(expression) };
     return Array.from({ length: param.path.length + 1 }, () => unknown);
@@ -6971,10 +6973,11 @@ export class ModuleAnalysis {
     return undefined;
   }
 
-  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, path: readonly string[], root: RootIR): ArgValue | undefined {
+  private dynamicValue(expression: Ast.Node, type: GraphQLInputType, path: readonly string[], root: RootIR, member?: string): ArgValue | undefined {
     const hint = path[path.length - 1]!;
     // Inlining drops the expression, so only one that cannot have effects (`next()` typed 'fixed' can).
-    const constant = (this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined) ?? this.foldedValue(expression, type);
+    // (A member of an arguments object, `member`, is a variable read from it: see `argumentsOfObject`.)
+    const constant = member !== undefined ? undefined : (this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined) ?? this.foldedValue(expression, type);
     if (constant !== undefined) {
       if (constant.kind === 'constant') this.recordArgument(expression, root, path, { literal: constant.text });
       return constant;
@@ -6982,7 +6985,7 @@ export class ModuleAnalysis {
     if (root.kind !== 'operation') {
       const hook = this.consumers.get(root);
       // A value every operation computes for itself needs no argument: see `ambientOf`.
-      const ambient = this.ambientOf(expression);
+      const ambient = member === undefined ? this.ambientOf(expression) : undefined;
       if (ambient && 'fail' in ambient) {
         this.report('error', codes.ambientContext, ambient.fail.node, ambient.fail.message);
         return undefined;
@@ -7021,7 +7024,7 @@ export class ModuleAnalysis {
       }
       const fn = this.fragmentFns.get(root);
       const param = fn && this.slotOf(expression, fn);
-      if (param) return this.valueArgument(root, param, expression, type);
+      if (param) return this.valueArgument(root, member === undefined ? param : { ...param, path: [...param.path, member] }, expression, type);
       const owner = (fn && this.functionName(fn)) ?? 'this function';
       const reference = this.skipOuter(expression);
       if (fn && (reference.kind === this.kind.Identifier || reference.kind === this.kind.PropertyAccessExpression) &&
@@ -7077,10 +7080,12 @@ export class ModuleAnalysis {
       }
       return undefined;
     }
-    const hoisted = this.hoistedText(expression, root, true);
-    if (!hoisted) return undefined;
+    const whole = this.hoistedText(expression, root, true);
+    if (!whole) return undefined;
+    const hoisted = member === undefined ? whole : { ...whole, text: `${/^[\w$.]+$/.test(whole.text) ? whole.text : `(${whole.text})`}.${member}` };
+    const named = member ?? this.variableHint(expression, path);
     if (!hoisted.guarded || !isNonNullType(type)) {
-      const name = this.addVariable(root, this.variableHint(expression, path), String(type), hoisted.text, expression);
+      const name = this.addVariable(root, named, String(type), hoisted.text, expression);
       this.recordArgument(expression, root, path, { variable: name });
       return { kind: 'variable', name };
     }
@@ -7097,7 +7102,7 @@ export class ModuleAnalysis {
     }
     // `null` would be sent as is (and rejected); `undefined` leaves the variable out.
     const text = `${/^[\w$.]+$/.test(hoisted.text) ? hoisted.text : `(${hoisted.text})`} ?? undefined`;
-    const name = this.addVariable(root, this.variableHint(expression, path), String(type.ofType), text, expression, placeholder);
+    const name = this.addVariable(root, named, String(type.ofType), text, expression, placeholder);
     this.recordArgument(expression, root, path, { variable: name });
     return { kind: 'variable', name };
   }
@@ -8128,11 +8133,7 @@ export class ModuleAnalysis {
     const k = this.kind;
     const first = call.arguments[0] && this.skipOuter(call.arguments[0]);
     if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return [];
-    if (first.kind !== k.ObjectLiteralExpression) {
-      this.report('error', codes.argsNotLiteral, first,
-        `Arguments of "${field.name}" must be written as an object literal, so the compiler can see each argument.`);
-      return undefined;
-    }
+    if (first.kind !== k.ObjectLiteralExpression) return this.argumentsOfObject(field, call, first, root);
     const pairs: Argument[] = [];
     for (const property of (first as Ast.ObjectLiteralExpression).properties) {
       const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
@@ -8150,6 +8151,47 @@ export class ModuleAnalysis {
       if (printed !== undefined) pairs.push({ name, value: printed });
     }
     // Sorted as printed, so the alias does not depend on the order they are written in.
+    const sortKey = (arg: Argument) => printArguments([arg]);
+    return pairs.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
+  }
+
+  /**
+   * The arguments of a field called with an object that is not a literal
+   * (`query.repository(repo)`): when its type has only the field's arguments as
+   * properties, each required one among them and not optional, each property is the
+   * argument of its name, as if written `{ owner: repo.owner, name: repo.name }`. Else
+   * an error that shows that call.
+   */
+  private argumentsOfObject(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, value: Ast.Node, root: RootIR): Argument[] | undefined {
+    const k = this.kind;
+    const { SymbolFlags, TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(value);
+    const required = field.args.filter((arg) => isNonNullType(arg.type) && arg.defaultValue === undefined);
+    const plain = !(type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter)) &&
+      !!(type.flags & TypeFlags.Object) && !this.checker.getIndexInfosOfType(type).length && !this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length;
+    const properties = plain ? this.checker.getPropertiesOfType(type) : [];
+    const names = new Set(field.args.map((arg) => arg.name));
+    const fits = plain && (value.kind === k.Identifier || value.kind === k.PropertyAccessExpression) &&
+      properties.every((property) => names.has(property.name)) &&
+      required.every((arg) => properties.some((property) => property.name === arg.name && !(property.flags & SymbolFlags.Optional)));
+    if (!fits) {
+      const text = this.text(value);
+      const member = /^[\w$.]+$/.test(text) ? text : `(${text})`;
+      const shown = (properties.length && plain ? properties.map((property) => property.name).filter((name) => names.has(name)) : required.map((arg) => arg.name));
+      const written = `${this.text(call.expression)}({ ${(shown.length ? shown : field.args.slice(0, 2).map((arg) => arg.name)).map((name) => `${name}: ${member}.${name}`).join(', ')} })`;
+      this.report('error', codes.argsNotLiteral, value,
+        `Arguments of "${field.name}" must be an object literal, or a value whose type has only the arguments of "${field.name}" as properties ` +
+        `(${field.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ')}), the required ones not optional, so the compiler can see each argument. ` +
+        `"${text}" is ${this.checker.typeToString(type)}. Write them out: ${written}.`);
+      return undefined;
+    }
+    const pairs: Argument[] = [];
+    for (const property of properties) {
+      const definition = field.args.find((arg) => arg.name === property.name)!;
+      const printed = this.dynamicValue(value, definition.type, [property.name], root, property.name);
+      if (printed === undefined) return undefined;
+      pairs.push({ name: property.name, value: printed });
+    }
     const sortKey = (arg: Argument) => printArguments([arg]);
     return pairs.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
   }

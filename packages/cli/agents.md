@@ -332,9 +332,9 @@ passed as a value (NOGQL1120: call methods on the object).
 
 - Read schema data only from `startQuery()`, an executor result, a parameter of the function you are in, or a
   context (pattern 9); casts, `any` and module variables cannot be traced (NOGQL1001).
-- Write field arguments as an object literal, at the call (NOGQL1002, NOGQL1003). Call mutation and subscription
-  fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback written inline or by name, and
-  call it, not a copy kept for later (NOGQL1055).
+- Write field arguments as an object literal, or a value typed with only those arguments (NOGQL1002, NOGQL1003).
+  Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback
+  written inline or by name, and call it, not a copy kept for later (NOGQL1055).
 
 ## Workflow
 

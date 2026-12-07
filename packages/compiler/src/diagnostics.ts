@@ -175,12 +175,13 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL1003: {
     title: 'Arguments are not an object literal',
     explanation:
-      'The compiler writes each argument into the document, so it has to see them one by one. A variable holding the ' +
-      'whole arguments object hides which arguments are passed.',
+      'The compiler writes each argument into the document, so it has to see them one by one. A value whose type has only ' +
+      'the field\'s arguments as properties, the required ones not optional, is read member by member (`query.todo(args)` ' +
+      'with `args: { id: string }`); any other value hides which arguments are passed.',
     recipes: [
       {
-        title: 'Write the arguments as an object literal',
-        before: 'const args = { limit: 10 };\nquery.todos(args);',
+        title: 'Write the arguments as an object literal, or type the value with only the field\'s arguments',
+        before: 'const args: Record<string, unknown> = { limit: 10 };\nquery.todos(args);',
         after: 'query.todos({ limit: 10 });',
       },
     ],
