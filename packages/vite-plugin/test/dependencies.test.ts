@@ -58,32 +58,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
 
   it('the dev server serves the new document, and keeps modules whose output did not change', { timeout: 180_000 }, async () => {
     const root = depsProject(`dev-${backend}`);
-    /** How often each module was compiled. */
-    const transforms = new Map<string, number>();
+    /** The modules the plugin tells the dev server to update, for each changed file. */
+    const updates = new Map<string, Set<string>>();
     const server = await createServer({
       root,
       configFile: false,
       logLevel: 'silent',
       appType: 'custom',
-      plugins: [nogql({ config }), { name: 'count', transform: (_, id) => void transforms.set(id, (transforms.get(id) ?? 0) + 1) }],
+      plugins: [nogql({ config }), {
+        name: 'updates',
+        hotUpdate({ file, modules }) {
+          const named = updates.get(file) ?? new Set();
+          for (const module of modules) if (module.file) named.add(module.file);
+          updates.set(file, named);
+        },
+      }],
       server: { middlewareMode: true, ws: false },
       optimizeDeps: { noDiscovery: true, include: [] },
     });
     const documents = async (step: Step) => documentsIn((await server.transformRequest(`/src/${owners[step.operation]}`))!.code);
-    const compiled = (file: string) => transforms.get(join(root, 'src', file)) ?? 0;
     try {
       for (const file of loaded) await server.transformRequest(`/src/${file}`);
       for (const step of steps) {
-        const badge = compiled('badge.ts');
         step.apply(root);
         let last = await documents(step);
         const ok = await eventually(async () => holds(step, (last = await documents(step))));
         expect(ok, describeFailure(step, last)).toBe(true);
         // The interface only the declaration of the helper it calls imports: the reader's
-        // own output is what it was, and the dev server serves it without compiling it again.
+        // own output is what it was, and the plugin does not have the dev server compile it again.
         if (step === typeSteps[2]) {
-          await server.transformRequest('/src/badge.ts');
-          expect(compiled('badge.ts')).toBe(badge);
+          expect([...(updates.get(join(root, 'src', 'shown.ts')) ?? [])]).toEqual([join(root, 'src', 'queries.ts')]);
         }
       }
     } finally {
