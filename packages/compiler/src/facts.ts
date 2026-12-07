@@ -40,6 +40,7 @@ export class TypeFacts {
   private objectNames = new Map<number, string | null>();
   private directNames = new Map<number, readonly string[]>();
   private carriedNames = new Map<number, readonly string[]>();
+  private held = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
   private lists = new Map<number, boolean>();
   private aliases = new Map<number, Sync.Symbol>();
@@ -237,8 +238,13 @@ export class TypeFacts {
           // A context names the type of its value, but holds none: its readers read through it (see `dataContext`).
           !this.isContext(type)
         ) {
-          for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) {
-            for (const name of this.carried(argument, depth + 1)) set.add(name);
+          if (this.isProjectGeneric(type)) {
+            // A generic type of the project holds what its structure holds (see `heldTypes`).
+            for (const held of this.heldTypes(type)) for (const name of this.carried(held, depth + 1)) set.add(name);
+          } else {
+            for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) {
+              for (const name of this.carried(argument, depth + 1)) set.add(name);
+            }
           }
         }
       }
@@ -247,6 +253,42 @@ export class TypeFacts {
       if (depth === 0) this.carriedNames.set(type.id, names);
     }
     return names;
+  }
+
+  /**
+   * Whether a type is an instance of a generic interface, class or type alias declared in
+   * the project (not a list, and not one of a library, whose containers `Promise<T>`,
+   * `Map<K, V>` or `ReadonlySignal<T>` are taken to hold their type arguments).
+   */
+  private isProjectGeneric(type: Sync.Type): boolean {
+    if (this.isList(type)) return false;
+    if (!this.checker.getTypeArguments(type as Sync.TypeReference).length) return false;
+    const declarations = type.getSymbol()?.declarations ?? [];
+    return declarations.length > 0 && declarations.every((declaration) =>
+      !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
+  }
+
+  /**
+   * The types an instance of a project generic holds: those of its properties and index
+   * signatures, and what its methods and function-typed properties return. A type
+   * argument that only appears where a function takes it (`cell: (row: Row) => string`
+   * of `Column<Row>`) is consumed, not held. One round trip for the property types.
+   */
+  private heldTypes(type: Sync.Type): readonly Sync.Type[] {
+    const known = this.held.get(type.id);
+    if (known) return known;
+    const out: Sync.Type[] = [];
+    const properties = this.checker.getPropertiesOfType(type);
+    const types: (Sync.Type | undefined)[] = properties.length ? [...this.checker.getTypeOfSymbol(properties)] : [];
+    for (const info of this.checker.getIndexInfosOfType(type)) types.push(info.valueType);
+    for (const member of types) {
+      if (!member) continue;
+      const signatures = this.checker.getSignaturesOfType(member, this.backend.sync.SignatureKind.Call);
+      if (signatures.length) for (const signature of signatures) out.push(this.checker.getReturnTypeOfSignature(signature));
+      else out.push(member);
+    }
+    this.held.set(type.id, out);
+    return out;
   }
 
   /**

@@ -40,6 +40,9 @@ import {
 import { START_QUERY } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import {
+  atomicText,
+  computedKey,
+  computedText,
   createSelectionSet,
   defaultsKey,
   passedValueKey,
@@ -48,6 +51,7 @@ import {
   type Argument,
   type ArgSlot,
   type ArgValue,
+  type ComputedArgument,
   type FieldNode,
   type FragmentArgument,
   type FragmentIR,
@@ -207,7 +211,7 @@ const graphqlName = (text: string): string => {
 };
 const printed = (value: ArgValue | undefined): string => (value ? printValue(value) : '');
 /** The prop a fragment argument is passed as, for messages. */
-const propOf = (arg: FragmentArgument): string => arg.slot.path.at(-1) ?? arg.name;
+const propOf = (arg: FragmentArgument): string => (arg.computed ? computedText(arg.computed) : arg.slot.path.at(-1) ?? arg.name);
 
 const byKey = <T>(map: ReadonlyMap<string, T>): T[] =>
   [...map.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value);
@@ -385,6 +389,9 @@ function follow(spread: SpreadNode, arg: FragmentArgument, level: number, value:
       const label = rest.length ? graphqlName(slot.path.join('_')) : value.label;
       return { ...value, slot, label, defaults };
     }
+    case 'computed':
+      // A primitive: nothing below it.
+      return rest.length ? { kind: 'unknown', reason: 'local', text: computedText(value.computed), start: spread.start, end: spread.end } : value;
     case 'unknown':
       return value;
   }
@@ -394,12 +401,12 @@ function follow(spread: SpreadNode, arg: FragmentArgument, level: number, value:
 const MAX_PASSED_THROUGH = 32;
 
 /** Identifies an argument by what it stands for: one per slot, use, type and defaults. */
-const argumentKey = (arg: Pick<FragmentArgument, 'use' | 'type' | 'slot' | 'defaults'>): string =>
-  JSON.stringify([arg.use, arg.type, slotKey(arg.slot), defaultsKey(arg.defaults)]);
+const argumentKey = (arg: Pick<FragmentArgument, 'use' | 'type' | 'slot' | 'defaults' | 'computed'>): string =>
+  JSON.stringify([arg.use, arg.type, slotKey(arg.slot), defaultsKey(arg.defaults), ...(arg.computed ? [computedKey(arg.computed)] : [])]);
 
 /** Whether `arg` is the argument a caller's slot passed on as `passed` becomes. */
 function sameArgument(arg: FragmentArgument, use: FragmentArgument['use'], type: string, passed: { slot: ArgSlot; defaults: readonly SlotDefault[] }): boolean {
-  return arg.use === use && arg.type === type && slotKey(arg.slot) === slotKey(passed.slot) &&
+  return !arg.computed && arg.use === use && arg.type === type && slotKey(arg.slot) === slotKey(passed.slot) &&
     defaultsKey(arg.defaults) === defaultsKey(passed.defaults);
 }
 
@@ -423,6 +430,78 @@ function lookup(spread: SpreadNode, arg: FragmentArgument): PassedValue | undefi
   // JSX props as a whole are an object the compiler never sees as one value.
   if (!whole && first === undefined && passed.literal.has(slot.index)) return unknown('opaque');
   return whole ? follow(spread, arg, 0, whole) : fromLevel(spread, arg, 0, undefined);
+}
+
+/** One leaf of a computed argument, as the plain argument of its slot. */
+const leafArgument = (arg: FragmentArgument, leaf: ComputedArgument['leaves'][number]): FragmentArgument =>
+  ({ name: arg.name, slot: leaf.slot, use: 'value', type: arg.type, default: undefined, defaults: leaf.defaults });
+
+/**
+ * A computed argument in the terms of a spread's root, when what the spread passes for
+ * its leaves is literals and the root's own slots: the same computation over those
+ * slots, which the root takes as an argument of its own; with one slot passed as it is,
+ * that slot (`passed`). Undefined when a leaf is passed anything else, or no slot at all.
+ */
+function composed(spread: SpreadNode, arg: FragmentArgument):
+  | { computed: ComputedArgument; passed?: undefined }
+  | { passed: { slot: ArgSlot; label: string; defaults: readonly SlotDefault[] }; computed?: undefined }
+  | undefined {
+  const computed = arg.computed!;
+  const leaves: { slot: ArgSlot; defaults: readonly SlotDefault[]; label: string }[] = [];
+  const add = (leaf: { slot: ArgSlot; defaults: readonly SlotDefault[]; label: string }) => {
+    const index = leaves.findIndex((other) => slotKey(other.slot) === slotKey(leaf.slot) && defaultsKey(other.defaults) === defaultsKey(leaf.defaults));
+    return index < 0 ? leaves.push({ slot: leaf.slot, defaults: leaf.defaults, label: leaf.label }) - 1 : index;
+  };
+  const texts: (string | number)[][] = [];
+  for (const leaf of computed.leaves) {
+    const passed = lookup(spread, leafArgument(arg, leaf));
+    const text = leafText(passed, leaf);
+    if (text !== undefined) {
+      texts.push([text]);
+      continue;
+    }
+    if (passed?.kind === 'computed') {
+      // The caller's computation over its own slots, with the leaf's default where it is undefined.
+      const parts = passed.computed.template.map((part) => (typeof part === 'number' ? add(passed.computed.leaves[part]!) : part));
+      const fallback = leaf.defaults.at(-1)!;
+      const atomic = parts.length === 1 && typeof parts[0] === 'number';
+      texts.push(fallback.kind === 'literal'
+        ? ['((', ...parts, `) === undefined ? ${atomicText(JSON.stringify(fallback.value))} : (`, ...parts, '))']
+        : atomic ? parts : ['(', ...parts, ')']);
+      continue;
+    }
+    if (passed?.kind !== 'slot' || passed.defaults.at(-1)!.kind === 'dynamic') return undefined;
+    texts.push([add(passed)]);
+  }
+  if (!leaves.length) return undefined;
+  const template: (string | number)[] = [];
+  for (const part of computed.template.flatMap((part) => (typeof part === 'number' ? texts[part]! : [part]))) {
+    if (typeof part === 'string' && typeof template.at(-1) === 'string') template[template.length - 1] += part;
+    else template.push(part);
+  }
+  // `n` passed on as `size` itself: an argument like any prop passed through.
+  if (template.length === 1 && template[0] === 0) return { passed: leaves[0]! };
+  return { computed: { template, leaves } };
+}
+
+/** A plain value argument as a computation of its one slot, for a caller that computes what it passes. */
+const asComputed = (arg: FragmentArgument): FragmentArgument =>
+  ({ ...arg, computed: { template: [0], leaves: [{ slot: arg.slot, defaults: arg.defaults, label: propOf(arg) }] } });
+
+/** A leaf's value as JavaScript text, when it is a literal or left to a literal default. */
+function leafText(passed: PassedValue | undefined, leaf: ComputedArgument['leaves'][number]): string | undefined {
+  if (passed?.kind === 'literal') return atomicText(JSON.stringify(passed.value));
+  if (passed !== undefined) return undefined;
+  const fallback = leaf.defaults.at(-1)!;
+  return fallback.kind === 'literal' ? atomicText(JSON.stringify(fallback.value)) : fallback.kind === 'none' ? 'undefined' : undefined;
+}
+
+/**
+ * The value of a computation of literals. Its text is the compiler's own: literals and
+ * operators that run no code of the program (see `ComputedArgument`).
+ */
+function evaluate(text: string): unknown {
+  return new Function(`"use strict"; return (${text});`)() as unknown;
 }
 
 function substitute(value: ArgValue, env: Env | undefined): ArgValue | undefined {
@@ -536,8 +615,28 @@ export class Linker {
     for (const spread of spreads) {
       const child = this.host.fragmentOf(spread);
       if (!child) continue;
-      for (const arg of this.argumentsOf(child)) {
-        const passed = lookup(spread, arg);
+      for (const original of this.argumentsOf(child)) {
+        // A plain value the spread computes from this fragment's slots is computed like one.
+        const plain = original.computed ? undefined : lookup(spread, original);
+        const arg = original.use === 'value' && plain?.kind === 'computed' ? asComputed(original) : original;
+        if (arg.computed) {
+          // Computed from slots this fragment passes on: computed from its own slots.
+          const passedOn = composed(spread, arg);
+          if (!passedOn?.computed) {
+            if (!passedOn) continue;
+          } else {
+            const key = argumentKey({ use: 'value', type: arg.type, slot: passedOn.computed.leaves[0]!.slot, defaults: passedOn.computed.leaves[0]!.defaults, computed: passedOn.computed });
+            if (keys.has(key)) continue;
+            keys.add(key);
+            let name = arg.name;
+            for (let suffix = 2; names.has(name); suffix++) name = `${arg.name}_${suffix}`;
+            names.add(name);
+            const [first] = passedOn.computed.leaves;
+            args.push({ name, slot: first!.slot, use: 'value', type: arg.type, default: undefined, defaults: first!.defaults, computed: passedOn.computed });
+            continue;
+          }
+        }
+        const passed = arg.computed ? { kind: 'slot' as const, timely: true, ...composed(spread, arg)!.passed! } : plain;
         // Anything else is bound to a constant, or is an error at the spread site.
         if (passed?.kind !== 'slot') continue;
         const leaf = passed.defaults.at(-1)!;
@@ -1140,7 +1239,15 @@ class OperationLink {
     this.bindings.set(spread, out);
     const rootArgs = root.kind === 'fragment' ? this.linker.argumentsOf(root) : [];
     for (const arg of this.linker.argumentsOf(child)) {
+      if (arg.computed) {
+        out.set(arg.name, this.computedBinding(arg, rootArgs, spread, child, root));
+        continue;
+      }
       const passed = lookup(spread, arg);
+      if (arg.use === 'value' && passed?.kind === 'computed') {
+        out.set(arg.name, this.computedBinding(asComputed(arg), rootArgs, spread, child, root));
+        continue;
+      }
       out.set(arg.name, arg.use === 'value'
         ? this.valueBinding(arg, passed, rootArgs, spread, child, root)
         : this.guardBinding(arg, passed, rootArgs));
@@ -1172,9 +1279,88 @@ class OperationLink {
         const own = rootArgs.find((other) => sameArgument(other, arg.use, arg.type, passed));
         return own ? variable(own.name) : TRUE;
       }
+      case 'computed':
       case 'unknown':
         return TRUE;
     }
+  }
+
+  /**
+   * A value the child computes from its props (`size: n * 2`), computed from what this
+   * spread passes for them: folded when they are literals, the root's own argument for
+   * the same computation over its slots in a fragment, and in an operation a variable
+   * computed where the query starts from the expressions passed (`count * 2`).
+   */
+  private computedBinding(arg: FragmentArgument, rootArgs: readonly FragmentArgument[], spread: SpreadNode, child: FragmentIR, root: RootIR): ArgValue | undefined {
+    const computed = arg.computed!;
+    const site = { file: root.file, start: spread.start, end: spread.end };
+    const leaves = computed.leaves.map((leaf) => ({ leaf, plain: leafArgument(arg, leaf), passed: lookup(spread, leafArgument(arg, leaf)) }));
+    // What cannot be passed is reported as for the prop alone.
+    const unknown = leaves.filter(({ passed }) => passed?.kind === 'unknown' || (passed?.kind === 'slot' && passed.defaults.at(-1)!.kind === 'dynamic'));
+    if (unknown.length) {
+      for (const { plain, passed } of unknown) this.valueBinding(plain, passed, rootArgs, spread, child, root);
+      return undefined;
+    }
+    if (leaves.some(({ passed }) => passed?.kind === 'slot' || passed?.kind === 'computed')) {
+      const passedOn = composed(spread, arg)!;
+      const own = passedOn.computed
+        ? rootArgs.find((other) => other.computed && other.type === arg.type && computedKey(other.computed) === computedKey(passedOn.computed))
+        : rootArgs.find((other) => sameArgument(other, 'value', arg.type, passedOn.passed));
+      if (own) return variable(own.name);
+      this.problem(codes.tooManyPassedThrough,
+        `"${computedText(computed)}" of ${child.name} is computed from props ${root.name} passes on, but ${root.name} passes more than ${MAX_PASSED_THROUGH} ` +
+        'props on to the components it renders, which the query does not follow. Pass fewer parts of its props on, or compute the value in the component that starts the query.',
+        site);
+      return undefined;
+    }
+    const texts: string[] = [];
+    const whens: string[] = [];
+    for (const { leaf, plain, passed } of leaves) {
+      const text = leafText(passed, leaf);
+      if (text !== undefined) {
+        texts.push(text);
+        continue;
+      }
+      if (passed?.kind !== 'hoist') return undefined;
+      // A required argument with no value where the call does not run: reported as for the prop alone.
+      if (passed.unsure && arg.type.endsWith('!')) return this.valueBinding(plain, passed, rootArgs, spread, child, root);
+      if (passed.when && !whens.includes(passed.when)) whens.push(passed.when);
+      // The leaf's default applies where the value passed is undefined, as when the prop is destructured.
+      const fallback = leaf.defaults.at(-1)!;
+      const value = atomicText(passed.expr);
+      texts.push(fallback.kind === 'literal' ? `(${value} === undefined ? ${atomicText(JSON.stringify(fallback.value))} : ${value})` : value);
+    }
+    const text = computed.template.map((part) => (typeof part === 'number' ? texts[part]! : part)).join('');
+    const type = this.linker.inputType(arg.type);
+    if (texts.length === leaves.length && leaves.every(({ passed }) => passed?.kind !== 'hoist')) {
+      let value: unknown;
+      try {
+        value = evaluate(text);
+      } catch {
+        value = undefined;
+      }
+      const printed = value === undefined ? undefined : literalToValue(value as JsLiteral, type);
+      if (printed) return printed;
+      if (value === undefined && !arg.type.endsWith('!')) return undefined;
+      this.problem(codes.unknownArgument,
+        `"${computedText(computed)}" of ${child.name} is ${value === undefined ? 'undefined' : JSON.stringify(value) ?? String(value)} with the values passed here, ` +
+        `which is not a valid ${arg.type}. Pass values it computes a valid ${arg.type} from.`,
+        site);
+      return undefined;
+    }
+    let expr = text;
+    if (whens.length && arg.type.endsWith('!')) {
+      const placeholder = placeholderFor(type);
+      if (placeholder === undefined) {
+        this.problem(codes.unknownArgument,
+          `"${computedText(computed)}" of ${child.name} is a required field argument, but the call passing its props only runs behind a condition ` +
+          'the query cannot evaluate when it starts, so it may have no value then. Pass values that are always defined.',
+          site);
+        return undefined;
+      }
+      expr = `${whens.join(' && ')} ? ${expr} : ${JSON.stringify(placeholder)}`;
+    }
+    return variable(this.addVariable(arg.name, arg.type, expr));
   }
 
   /** Values change which data comes back, so one that is not known is an error. */

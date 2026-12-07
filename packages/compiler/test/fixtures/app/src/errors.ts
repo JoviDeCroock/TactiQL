@@ -14,5 +14,5 @@ export function lateVariable() {
 }
 
 export function dynamicFragment(todo: Todo, first: number) {
-  return todo.comments({ first: first * 2 }).length;
+  return todo.comments({ first: Math.round(first * 2) }).length;
 }

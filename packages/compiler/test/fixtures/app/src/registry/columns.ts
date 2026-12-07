@@ -10,3 +10,7 @@ export const todoColumns: Column<Todo>[] = [
   { title: 'Text', cell: (todo) => todo.text },
   { title: 'Author', cell: (todo) => todo.author?.name ?? '' },
 ];
+
+/** Registries another module adds to (`extend.ts`). */
+export const addedColumns: Column<Todo>[] = [{ title: 'Text', cell: (todo) => todo.text }];
+export const changedColumns: Column<Todo>[] = [{ title: 'Text', cell: (todo) => todo.text }];

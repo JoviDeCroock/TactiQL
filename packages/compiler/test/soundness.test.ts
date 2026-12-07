@@ -942,6 +942,55 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(Object.values(local.sent[0]!.variables)).toEqual([false]);
   });
 
+  it('keeps a guard nothing between the start and the read can change: a handler, a callback a constructor in sight runs, a library call a helper hands another object', () => {
+    for (const [name, document] of Object.entries(documents('guardNeedless.tsx'))) {
+      if (name.includes('_Wide')) expect(document, name).not.toContain('@include');
+      else expect(document, name).toContain('@include');
+    }
+  });
+
+  it('widens a guard that code run without a call written may change: coercion, built-ins that iterate, await of a thenable, instanceof', async () => {
+    const operations = documents('guardImplicit.ts');
+    for (const name of exported('guardImplicit.ts')) {
+      const document = operations[`guardImplicit_${name}Query`];
+      if (name.startsWith('Wide')) expect(document, name).not.toContain('@include');
+      else expect(document, name).toContain('@include');
+    }
+    // Each runs code that sets the guard after the query started: the field is there.
+    const flip = (p: { on: boolean }) => () => { p.on = true; return 1; };
+    const coerced = (p: { on: boolean }) => ({ valueOf: flip(p), toString: () => String(flip(p)()) });
+    const iterated = function* (p: { on: boolean }) { p.on = true; yield 1; };
+    const cases: [string, (p: { on: boolean }) => unknown[]][] = [
+      ['WideUnary', (p) => [coerced(p)]],
+      ['WideTemplate', (p) => [coerced(p)]],
+      ['WideLooseEquals', (p) => [coerced(p)]],
+      ['WidePlus', (p) => [coerced(p)]],
+      ['WideCompare', (p) => [coerced(p)]],
+      ['WideKey', (p) => [coerced(p)]],
+      ['WideStringCall', (p) => [coerced(p)]],
+      ['WideJson', (p) => [{ toJSON: () => String(flip(p)()) }]],
+      ['WideArrayFrom', (p) => [iterated(p)]],
+      ['WideNewSet', (p) => [iterated(p)]],
+      ['WideNewMap', (p) => [(function* () { p.on = true; yield [1, 1]; })()]],
+      ['WideDestructured', (p) => [iterated(p)]],
+      ['WideSpreadCall', (p) => [iterated(p)]],
+      ['WideFromEntries', (p) => [(function* () { p.on = true; yield ['a', 1]; })()]],
+      ['WidePromiseAll', (p) => [iterated(p)]],
+      ['WideForAwait', (p) => [(async function* () { p.on = true; yield 1; })()]],
+      ['WideAwaitThenable', (p) => [{ then: (resolve: (n: number) => void) => resolve(flip(p)()) }]],
+      ['WideInstanceof', (p) => [{}, Object.defineProperty(class {}, Symbol.hasInstance, { value: () => flip(p)() === 0 })]],
+      ['WideYieldStar', (p) => [iterated(p)]],
+      ['WideHasInstance', () => []],
+    ];
+    for (const [name, args] of cases) {
+      const p = { on: false };
+      expect([name, (await run('guardImplicit.ts', name, p, ...args(p))).value]).toEqual([name, 'user 0']);
+    }
+    // What runs is the language's own: the guard is sent, and holds.
+    expect((await run('guardImplicit.ts', 'KeepPrimitives', { on: false, n: 1, s: 'a', list: [1] })).value).toBeNull();
+    expect((await run('guardImplicit.ts', 'KeepAwaitPromise', { on: false }, Promise.resolve(1))).value).toBeNull();
+  });
+
   it.each(readFileSync(file('adhocCaptures.ts'), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []))(
     'reads what an ad-hoc query captures as of its own call when two are in flight: %s', async (name) => {
       const { code, diagnostics } = compile('adhocCaptures.ts', true);

@@ -3,15 +3,9 @@ import { startQuery, type User } from '../../graphql';
 export const CFG = { size: 32, big: 64 };
 const KEY = 'size' as const;
 
-// Over a prop: computed in the parent and passed (NOGQL1005 names the prop).
-function Doubled({ user, n }: { user: User; n: number }) {
-  return <i>{user.avatar({ size: n * 2 })}</i>;
-}
+// Over a prop and a module-level value (NOGQL1005 names both; props alone are fine, see computed/).
 function Added({ user, n }: { user: User; n: number }) {
   return <i>{user.avatar({ size: n + CFG.size })}</i>;
-}
-function Chosen({ user, big }: { user: User; big: boolean }) {
-  return <i>{user.avatar({ size: big ? 64 : 32 })}</i>;
 }
 function Mixed({ user, big }: { user: User; big: boolean }) {
   return <i>{user.avatar({ size: big ? CFG.size * 2 : CFG.size })}</i>;
@@ -35,9 +29,7 @@ export function Operators({ n }: { n: number }) {
   const viewer = startQuery().viewer;
   return viewer && (
     <div>
-      <Doubled user={viewer} n={n} />
       <Added user={viewer} n={n} />
-      <Chosen user={viewer} big />
       <Mixed user={viewer} big={false} />
       <Local user={viewer} />
       <Keyed user={viewer} />

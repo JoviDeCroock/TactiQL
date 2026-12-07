@@ -32,7 +32,7 @@ child that takes the id), and bindings reassigned later. Arguments and the condi
 where the query starts: keep them stable and free of effects, and do not change what they read before the read
 (change a copy); in development and tests nogql checks every argument at the read and throws if it changed (Vitest
 with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
-literals, its own props (literal defaults), or values every query computes (pattern 8). When an argument changes,
+literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8). When an argument changes,
 the query starts again: the component suspends and a `startPages()` list starts over; the option `keepPrevious:
 true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 
@@ -247,7 +247,7 @@ export function Avatar({ user }: { user: User }) {
 ```
 
 A query with `Avatar` in it computes `useContext(AvatarSize)` where it starts (`$size`, pattern 9); also a module const
-or signal's `.value`, and operators over these (`n * 2` of a prop: compute it in the parent). A prop is still the default.
+or signal's `.value`, and operators over these (not mixed with props: `n + CFG.size` is NOGQL1005). A prop is still the default.
 
 **9. Schema data through context**: a provider, and readers anywhere below it.
 
@@ -324,7 +324,7 @@ the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydr
 ## Rules that produce errors
 
 - Read schema data only from `startQuery()`, an executor result, a parameter of the function you are in, or a
-  context (pattern 9); casts, `any` and module variables cannot be traced (NOGQL1001, NOGQL1160).
+  context (pattern 9); casts, `any`, `unknown` cast back and module variables cannot be traced (NOGQL1001, NOGQL1160, NOGQL1215).
 - Write field arguments as an object literal, or a value typed with only those arguments (NOGQL1002, NOGQL1003).
   Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback
   written inline or by name, and call it, not a copy kept for later (NOGQL1055).

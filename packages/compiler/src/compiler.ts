@@ -276,6 +276,7 @@ export class Compiler implements AnalysisHost {
   private consumers = new Map<string, readonly Consumer[]>();
   /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
   private providers = new Map<string, readonly string[]>();
+  private listWriters = new Map<string, Ast.Node | undefined>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -374,6 +375,7 @@ export class Compiler implements AnalysisHost {
     this.callSites.clear();
     this.consumers.clear();
     this.providers.clear();
+    this.listWriters.clear();
     this.exportTables.clear();
     this.serverGraph = undefined;
     this.closures.clear();
@@ -555,6 +557,8 @@ export class Compiler implements AnalysisHost {
     let name: string | undefined;
     // A name that is not written (`[key]() {}`) may be any name: every module is a candidate.
     let anyName = false;
+    // A function literal handed to a call or a JSX attribute: only its own module can call it.
+    let ownModule = false;
     const nameOf = (named: Ast.Node | undefined) => {
       if (named && (named.kind === k.Identifier || named.kind === k.StringLiteral || named.kind === k.NumericLiteral)) name = (named as Ast.Identifier).text;
       // A private name (`#use`) is only called in its own class, an unnamed function is found through export tables.
@@ -590,6 +594,15 @@ export class Compiler implements AnalysisHost {
       } else if (node?.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.Identifier &&
         ((node as Ast.CallExpression).expression as Ast.Identifier).text === 'useAction') {
         // `const [run] = useAction(fn)`: called through `run`, in its own module.
+      } else if (
+        ((node?.kind === k.CallExpression || node?.kind === k.NewExpression) && (node as Ast.CallExpression).arguments?.some((argument) => same(argument, child))) ||
+        (node?.kind === k.JsxExpression && same((node as Ast.JsxExpression).expression, child))
+      ) {
+        // `todos.map((t) => ...)`, `<Row render={(t) => ...} />`: a call of another module
+        // runs a function only by a name that leads to its declaration, through `const`s
+        // and properties of object literals (`ModuleAnalysis.callsFunction`), and no name
+        // leads to a literal written as an argument: only its own module can call it.
+        ownModule = true;
       } else if (node?.kind !== k.ExportAssignment) {
         anyName = true;
       }
@@ -598,7 +611,7 @@ export class Compiler implements AnalysisHost {
     const cached = this.consumers.get(key);
     if (cached) return cached;
     const found = new Map<string, Consumer & { start: number }>();
-    const files = this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn));
+    const files = ownModule ? [fn.getSourceFile().fileName] : this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn));
     for (const file of files) {
       // The caller's module decides whether it reads through the call, and names it.
       const analysis = this.analysisOf(file);
@@ -924,8 +937,19 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
-  listMutated(variable: Ast.VariableDeclaration): boolean {
-    return this.analysisOf(variable.getSourceFile().fileName)?.mutatesList(variable) ?? true;
+  listWriter(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    const key = `${variable.getSourceFile().fileName}:${variable.pos}:${variable.end}`;
+    if (this.listWriters.has(key)) return this.listWriters.get(key);
+    const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+    let writer: Ast.Node | undefined;
+    // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
+    for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      // (The generated schema module has no analysis, and writes nothing of the project.)
+      writer = this.analysisOf(file)?.writesList(variable);
+      if (writer) break;
+    }
+    this.listWriters.set(key, writer);
+    return writer;
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {

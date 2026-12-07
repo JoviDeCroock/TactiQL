@@ -23,6 +23,8 @@
  *   and its top-level declarations play the part of exports.
  * A `.default` property read (`ns.default()`) is the one property name that is not a
  * declared name: files containing one are candidates for default-exported functions.
+ * A function literal written as an argument (`todos.map((t) => ...)`) or a JSX attribute
+ * is reached by none of these: only its own module is asked.
  *
  * A package file (under `node_modules`) that a project file imports can re-export a
  * project function too: those importing project files are searched like project files.
