@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { startPages, type Board, type User } from '../graphql';
 
 declare function start(): string | null;
-declare function pick(user: User): User;
+declare const current: User;
 
 // No way to read a Board again: no node(id:), no config entry, no refetchFrom.
 export function NoPath({ board }: { board: Board }) {
@@ -32,9 +32,8 @@ export function Computed({ user }: { user: User }) {
 }
 
 // Not data the function received.
-export function Picked({ user }: { user: User }) {
-  const other = pick(user);
-  const feed = startPages(other, (other, after: string | null = null) => other.todoPages({ first: 10, after }), (page) => page.pageInfo.endCursor);
+export function Picked() {
+  const feed = startPages(current, (other, after: string | null = null) => other.todoPages({ first: 10, after }), (page) => page.pageInfo.endCursor);
   return feed.pages.length;
 }
 

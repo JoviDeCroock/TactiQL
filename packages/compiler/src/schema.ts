@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs';
 import {
   buildSchema,
   getNamedType,
+  getNullableType,
   isAbstractType,
   isCompositeType,
   isEnumType,
   isInterfaceType,
+  isListType,
   isObjectType,
   isSpecifiedScalarType,
   type GraphQLField,
@@ -139,6 +141,8 @@ export function refetchProblem(model: SchemaModel, type: string, name: string): 
   if (returned !== type && !model.possibleTypes(returned).includes(type) && !model.possibleTypes(type).every((one) => model.possibleTypes(returned).includes(one))) {
     return `${query}.${name} returns ${String(field.type)}, not ${type}.`;
   }
+  if (isListType(getNullableType(field.type))) return `${query}.${name} returns a list, ${String(field.type)}, not one ${type}.`;
+  if (!field.args.length) return `${query}.${name} takes no arguments, so it cannot read the ${type} a list belongs to by its key.`;
   for (const arg of field.args) {
     const own = model.field(type, arg.name);
     if (!own || own.args.length) return `${query}.${name} takes "${arg.name}", and ${type} has no field "${arg.name}" to take it from.`;

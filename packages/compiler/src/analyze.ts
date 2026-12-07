@@ -7285,7 +7285,10 @@ export class ModuleAnalysis {
       if (param) return this.valueArgument(root, param, expression, type);
       const owner = (fn && this.functionName(fn)) ?? 'this function';
       const reference = this.skipOuter(expression);
-      if (this.nestedPageAround(expression)) {
+      const around = this.nestedPageAround(expression);
+      // Schema data from outside the page function is NOGQL1170, reported once by checkNested.
+      if (around && this.foreignDataIn(expression, around).length) return undefined;
+      if (around) {
         this.report('error', codes.nestedCapture, expression,
           `"${this.text(expression)}" is not something the parent can supply, and the first page of this list is part of the parent's ` +
           `query: values the page function captures are what a fragment argument may be, props of ${owner}, literals, or values every ` +
@@ -9360,7 +9363,6 @@ export class ModuleAnalysis {
    * parent's document with it). Builds the refetch path, which reports its own errors.
    */
   private checkNested(operation: OperationIR, meta: PagesMeta, nested: NestedMeta): void {
-    const k = this.kind;
     this.nestedPath(operation, meta);
     const param = meta.param;
     if (param && !this.constantDefault(param)) {
@@ -9371,21 +9373,30 @@ export class ModuleAnalysis {
     }
     const first = meta.page.parameters[0];
     const reported = new Set<string>();
+    for (const node of meta.page.body ? this.foreignDataIn(meta.page.body, meta) : []) {
+      const name = node.text;
+      if (reported.has(name)) continue;
+      reported.add(name);
+      this.report('error', codes.pagesForeignData, node,
+        `The page function reads "${name}", data from outside its first parameter${first ? ` ("${this.text(first.name)}")` : ''}: page one is ` +
+        `read where the function reads ${this.text(nested.source)}, and later pages from ${this.text(nested.source)} read again, so "${name}" is in ` +
+        'neither. Read what you need of it outside the page function and pass the value in as a prop.');
+    }
+  }
+
+  /** References under `node` to schema data declared outside a nested feed's page function. */
+  private foreignDataIn(node: Ast.Node, meta: PagesMeta): Ast.Identifier[] {
+    const k = this.kind;
+    const out: Ast.Identifier[] = [];
     const visit = (node: Ast.Node) => {
       if (node.kind === k.Identifier && this.isValueReference(node)) {
         const declaration = this.declarationOf(node);
-        const name = (node as Ast.Identifier).text;
-        if (declaration && !within(declaration, meta.page) && !reported.has(name) && this.carriedAt(node).length) {
-          reported.add(name);
-          this.report('error', codes.pagesForeignData, node,
-            `The page function reads "${name}", data from outside its first parameter${first ? ` ("${this.text(first.name)}")` : ''}: page one is ` +
-            `read where the function reads ${this.text(nested.source)}, and later pages from ${this.text(nested.source)} read again, so "${name}" is in ` +
-            'neither. Read what you need of it outside the page function and pass the value in as a prop.');
-        }
+        if (declaration && !within(declaration, meta.page) && this.carriedAt(node).length) out.push(node as Ast.Identifier);
       }
       node.forEachChild(visit);
     };
-    if (meta.page.body) visit(meta.page.body);
+    visit(node);
+    return out;
   }
 
   /** Whether a page parameter's default is a literal, its own or its destructuring's. */
@@ -11030,6 +11041,8 @@ export class ModuleAnalysis {
         const source = this.resolve(nested.source);
         const path = this.nestedPath(pages.operation, pages.meta);
         const entity = path && path.entity !== pages.operation.set ? [{ set: path.entity, root: pages.operation }] : [];
+        // A source the compiler cannot read page one from is NOGQL1169 (see `buildNestedPath`): reads stay quiet.
+        if (!source.targets.length && !path) return { targets: EMPTY.targets, why: REPORTED };
         if (path?.via === 'root') return { targets: [...source.targets, { set: pages.operation.set, root: pages.operation }] };
         return { targets: [...source.targets, ...entity], why: source.why };
       }
