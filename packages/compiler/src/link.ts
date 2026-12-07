@@ -46,6 +46,7 @@ import {
   createSelectionSet,
   defaultsKey,
   passedValueKey,
+  mixedArgumentAdvice,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -1387,8 +1388,7 @@ class OperationLink {
         const label = own.kind === 'slot' ? own.label : own.kind === 'computed' ? computedText(own.computed) : '';
         this.problem(codes.unknownArgument,
           `"${computedText(computed)}" of ${child.name} is a field argument computed from "${label}", which ${root.name} gets as a prop, and from ` +
-          `"${first.value.text}", which every query computes where it starts: a field argument is computed from one or the other, not both. ` +
-          `Read "${first.value.text}" where ${root.name} is rendered and pass it to ${root.name} as a prop too, or compute the value in the component that starts the query.`,
+          `"${first.value.text}", a value every query computes for itself: ` + mixedArgumentAdvice(first.value.text, label),
           site);
         return undefined;
       }

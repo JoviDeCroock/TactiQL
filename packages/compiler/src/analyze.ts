@@ -25,6 +25,7 @@ import {
   createSelectionSet,
   mergeCondition,
   passedValueKey,
+  mixedArgumentAdvice,
   atomicText,
   computedKey,
   defaultsKey,
@@ -8845,8 +8846,7 @@ export class ModuleAnalysis {
         const call = failed.kind === this.kind.CallExpression || failed.kind === this.kind.NewExpression
           ? `the call ${this.text((failed as Ast.CallExpression).expression)}()` : undefined;
         const why = computed.ambient
-          ? `"${part}", a value every query computes for itself: a field argument in a fragment is computed from props and literals, or ` +
-            `from such values, not from both. Pass "${part}" in as a prop of ${owner} too, or compute the value in the parent and pass the result as a prop.`
+          ? `"${part}", a value every query computes for itself: ` + mixedArgumentAdvice(part, computed.prop)
           : `${isProp ? `"${part}", a prop holding an object or with a default that is not a literal` : call ?? `"${part}"`}, which the query cannot ` +
             'compute where the fragment is spread: a value computed from props may use primitive props (with literal defaults, if any), ' +
             'literals, constants, and the operators that run no code of the program (arithmetic, comparison, logical, ?:, ??, template ' +

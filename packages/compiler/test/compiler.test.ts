@@ -3027,7 +3027,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // One of the component's own props next to such a value, in one computation: named, with what to change.
     const errors = compiler.transform(file('computed/computedAmbientErrors.tsx'))!.diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:36 NOGQL1012']);
-    expect(errors[0]!.message).toContain('computed from "extra", which computedAmbientErrors_Mixed_todo gets as a prop, and from "SIZES.avatar", which every query computes where it starts');
+    expect(errors[0]!.message).toContain('computed from "extra", which computedAmbientErrors_Mixed_todo gets as a prop, and from "SIZES.avatar", a value every query computes for itself');
+    // The same advice, in the same words, as when the child computes it from a prop and such a value (ambient/operators, NOGQL1005).
+    const advice = 'not from both. Pass "SIZES.avatar" in as a prop too, from the component that starts the query as "extra" is, or compute the value there and pass the result as a prop.';
+    expect(errors[0]!.message).toContain(advice);
+    expect(compiler.transform(file('ambient/operators/operators.tsx'))!.diagnostics[0]!.message)
+      .toContain(advice.replace('SIZES.avatar', 'CFG.size').replace('"extra"', '"n"'));
+    // The advice applied.
+    const fine = compiler.transform(file('computed/computedAmbientFine.tsx'))!;
+    expect(fine.diagnostics).toEqual([]);
+    expect(fine.operations.map((operation) => operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`))).toEqual([
+      ['$size = 4 + SIZES.avatar'], ['$size = n + SIZES.avatar'],
+    ]);
   });
 
   it('computes a field argument a fragment computes from its props where the fragment is spread, through each level up to the query', () => {
@@ -3078,7 +3089,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     // Props alone are computed where the fragment is spread (see computed/); with a module-level value, the message names both.
     expect(result.diagnostics[0]!.message).toContain('computes a value from the prop "n" of Added with "CFG.size", a value every query computes for itself');
-    expect(result.diagnostics[0]!.message).toContain('Pass "CFG.size" in as a prop of Added too');
+    expect(result.diagnostics[0]!.message).toContain('Pass "CFG.size" in as a prop too, from the component that starts the query as "n" is');
     expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$size = CFG[KEY]', '$size_2 = n * 2']);
   });
 
