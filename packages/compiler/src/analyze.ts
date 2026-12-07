@@ -94,10 +94,12 @@ export interface Edit {
 /**
  * The names compiled code introduces, before `ModuleAnalysis.binding` makes them unique
  * in the module: the runtime's `verifyArguments` in development builds, and the
- * variable that holds the receiver of a checked read (see `verifyEdit`).
+ * variable that holds the receiver of a checked read (see `verifyEdit`), and the copy of
+ * `this` an ad-hoc query's read is handed (see `copiedThis`).
  */
 const VERIFY_BINDING = '$nogqlVerify';
 const RECEIVER_BINDING = '$nogqlReceiver';
+const THIS_BINDING = '$nogqlThis';
 
 /**
  * A field read with arguments whose values are hoisted into variables. In development
@@ -1210,6 +1212,8 @@ export class ModuleAnalysis {
   private captures = new Map<string, Capture[]>();
   /** The names an `api.query()` callback reads from around the call that it uses whole, which are not copied (see `adhocCaptures`). */
   private capturedWhole = new Map<string, Map<string, Ast.Node>>();
+  /** The `this` an `api.query()` callback reads that is copied at the call: the name of the copy, and each `this` to rename. */
+  private thisReads = new Map<string, { name: string; nodes: Ast.Node[] }>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   private serialized: { expression: Ast.Node; targets: readonly Target[] }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
@@ -3798,6 +3802,9 @@ export class ModuleAnalysis {
         while (settled.kind === k.BindingElement) settled = settled.parent.parent;
         return settled.end <= meta.callStart;
       }
+      case k.ThisKeyword:
+        // The instance or object the call is made in, copied at the call (see `copiedThis`).
+        return this.inAdhocCallback(node, meta) && this.copiedThis(meta.pages!.page) && this.thisOwner(node) === this.thisOwner(meta.pages!.page);
       case k.PropertyAccessExpression:
         // A property of an object an `api.query()` callback also uses whole is not copied at the call.
         if (this.readsWholeCapture(node, meta)) return false;
@@ -8881,10 +8888,20 @@ export class ModuleAnalysis {
       } else if (pages?.kind === 'adhoc' && this.thisIn(expression)) {
         const member = this.skipOuter(expression);
         const name = member.kind === this.kind.PropertyAccessExpression ? (member as Ast.PropertyAccessExpression).name.text : hint;
-        this.report('error', codes.notHoistable, expression,
-          `"${this.text(expression)}" must be known when api.query() is called, and it reads "this", which is not copied at the call ` +
-          `(the function would read the object as it is when the response is in). Read it into a const before api.query(): ` +
-          `const { ${name} } = this; and pass ${name}.`);
+        const local = `const { ${name} } = this; and pass ${name}.`;
+        const callback = pages.page;
+        if (callback.kind !== this.kind.ArrowFunction) {
+          // A `function` has its own `this`; an arrow sees the one around the call, which is copied in a class or an object literal.
+          const arrow = this.copiesThis(this.thisOwner(callback)) ? 'Write it as an arrow function, (query) => ..., whose "this" is the one around the call, or read' : 'Read';
+          this.report('error', codes.notHoistable, expression,
+            `"${this.text(expression)}" must be known when api.query() is called, and it reads the "this" of the function given to api.query(), ` +
+            `which is what api.query() calls it with, not the "this" around the call. ${arrow} it into a const before api.query(): ${local}`);
+        } else {
+          this.report('error', codes.notHoistable, expression,
+            `"${this.text(expression)}" must be known when api.query() is called, and it reads "this", which is copied at the call only in a ` +
+            `method, an accessor or a field of a class or an object literal: here it is what the caller of the function around it makes it. ` +
+            `Read it into a const before api.query(): ${local}`);
+        }
       } else if (pages?.kind === 'adhoc') {
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when api.query() is called: use values from around the call, and property reads ` +
@@ -18604,8 +18621,8 @@ export class ModuleAnalysis {
       ];
     }
     if (captured.length) text = `((${captured.map(capturedName).join(', ')}) => ${text})(${captured.map((variable) => variable.expr).join(', ')})`;
-    const adhoc = meta.pages?.kind === 'adhoc' ? this.capturesEdit(meta.pages.page) : undefined;
-    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }, ...(adhoc ? [adhoc] : [])];
+    const adhoc = meta.pages?.kind === 'adhoc' ? this.capturesEdit(meta.pages.page) : [];
+    return [{ start: operation.argsStart, end: next.getStart(this.sourceFile), text: `(${binding}, ${text}, ` }, ...adhoc];
   }
 
   /**
@@ -18870,12 +18887,17 @@ export class ModuleAnalysis {
       }
       return out.length ? out : this.patternPaths(variable.name);
     };
+    // `this` where it is the instance or the object the call is made in (see `copiedThis`): copied like a name.
+    const thisName = this.copiedThis(callback) ? this.binding(THIS_BINDING) : undefined;
+    const thisNodes: Ast.Node[] = [];
     const visit = (node: Ast.Node): void => {
-      if (node.kind === k.Identifier && this.isValueReference(node)) {
-        const declaration = this.declarationOf(node);
+      const own = node.kind === k.ThisKeyword && !!thisName && this.thisOwner(node) === this.thisOwner(callback);
+      if (own) thisNodes.push(node);
+      if (own || (node.kind === k.Identifier && this.isValueReference(node))) {
+        const declaration = own ? this.thisOwner(callback) : this.declarationOf(node);
         const kind = declaration?.kind;
-        if (declaration && !within(declaration, callback) && (kind === k.VariableDeclaration || kind === k.BindingElement || kind === k.Parameter)) {
-          const name = (node as Ast.Identifier).text;
+        if (declaration && (own || (!within(declaration, callback) && (kind === k.VariableDeclaration || kind === k.BindingElement || kind === k.Parameter)))) {
+          const name = own ? thisName! : (node as Ast.Identifier).text;
           let root = roots.get(name);
           if (!root) roots.set(name, (root = { declaration, whole: false, written: false, paths: [] }));
           // The longest chain of property reads from the name, with a name each: `settings.nested.size`,
@@ -18905,14 +18927,50 @@ export class ModuleAnalysis {
     const whole = new Map<string, Ast.Node>();
     for (const [name, root] of [...roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (root.written) continue;
-      if (!root.whole) out.push({ name, value: this.capturedCopy(name, root.paths) });
+      if (!root.whole) out.push({ name, value: this.capturedCopy(name === thisName ? 'this' : name, root.paths) });
       else if (this.isMutableBinding(root.declaration)) out.push({ name, value: name });
       // Used whole, its properties are the live object's when the read runs: not hoisted from (see `checkHoist`).
       if (root.whole) whole.set(keyOf(root.declaration), root.use ?? root.declaration);
     }
     this.captures.set(keyOf(callback), out);
     this.capturedWhole.set(keyOf(callback), whole);
+    // The read gets the copy under its own name: each `this` it reads becomes that name (see `capturesEdit`).
+    if (thisName && roots.has(thisName) && !roots.get(thisName)!.whole) this.thisReads.set(keyOf(callback), { name: thisName, nodes: thisNodes });
     return out;
+  }
+
+  /**
+   * The function or class member whose `this` a node sees: the nearest one around it
+   * that is not an arrow function (arrows see the `this` around them), or the module.
+   */
+  private thisOwner(node: Ast.Node): Ast.Node {
+    const k = this.kind;
+    let owner: Ast.Node = node.parent;
+    while (owner.parent && owner.kind !== k.FunctionExpression && owner.kind !== k.FunctionDeclaration && owner.kind !== k.MethodDeclaration &&
+      owner.kind !== k.Constructor && owner.kind !== k.GetAccessor && owner.kind !== k.SetAccessor && owner.kind !== k.PropertyDeclaration &&
+      owner.kind !== k.ClassStaticBlockDeclaration) owner = owner.parent;
+    return owner;
+  }
+
+  /**
+   * Whether the `this` an `api.query()` callback reads is the one where the call is made,
+   * and that is the instance of a class or an object literal: the callback is an arrow
+   * function, in a method, an accessor, a constructor or a field of a class, or a method
+   * or accessor of an object literal. Then what it reads of `this` is copied at the call,
+   * as for a name around it. A `function` callback has its own `this`, which is what
+   * api.query() calls it with; the `this` of a plain function or of the module is unknown.
+   */
+  private copiedThis(callback: FnNode): boolean {
+    return callback.kind === this.kind.ArrowFunction && this.copiesThis(this.thisOwner(callback));
+  }
+
+  /** Whether `this` in an arrow function given to api.query() in `owner` is copied at the call (see `copiedThis`). */
+  private copiesThis(owner: Ast.Node): boolean {
+    const k = this.kind;
+    if (owner.kind === k.PropertyDeclaration || owner.kind === k.Constructor || owner.kind === k.ClassStaticBlockDeclaration) return true;
+    if (owner.kind !== k.MethodDeclaration && owner.kind !== k.GetAccessor && owner.kind !== k.SetAccessor) return false;
+    const holder = owner.parent?.kind;
+    return holder === k.ClassDeclaration || holder === k.ClassExpression || holder === k.ObjectLiteralExpression;
   }
 
   /**
@@ -18953,8 +19011,8 @@ export class ModuleAnalysis {
     const k = this.kind;
     let base = this.skipOuter(node);
     while (base.kind === k.PropertyAccessExpression || base.kind === k.ElementAccessExpression) base = this.skipOuter((base as Ast.PropertyAccessExpression).expression);
-    if (base.kind !== k.Identifier) return undefined;
-    const declaration = this.declarationOf(base);
+    if (base.kind !== k.Identifier && base.kind !== k.ThisKeyword) return undefined;
+    const declaration = base.kind === k.ThisKeyword ? this.thisOwner(base) : this.declarationOf(base);
     const use = declaration && whole.get(keyOf(declaration));
     return use ? { name: base, use } : undefined;
   }
@@ -19087,15 +19145,18 @@ export class ModuleAnalysis {
   }
 
   /** Hands an ad-hoc query's read the values its call captured: `(query) =>` becomes `(query, { limit }) =>`. */
-  private capturesEdit(callback: FnNode): Edit | undefined {
+  private capturesEdit(callback: FnNode): Edit[] {
     const captured = this.adhocCaptures(callback);
     const first = callback.parameters[0];
-    if (!captured.length || !first) return undefined;
+    if (!captured.length || !first) return [];
     const object = `{ ${captured.map(({ name }) => name).join(', ')} }`;
+    // `this.limit` reads the copy: `$nogqlThis.limit`.
+    const copied = this.thisReads.get(keyOf(callback));
+    const renamed = (copied?.nodes ?? []).map((node) => ({ start: node.getStart(this.sourceFile), end: node.end, text: copied!.name }));
     const before = this.sourceFile.text.slice(callback.getStart(this.sourceFile), first.getStart(this.sourceFile));
     // `query => ...`, without parentheses.
-    if (!before.includes('(')) return { start: first.getStart(this.sourceFile), end: first.end, text: `(${this.text(first)}, ${object})` };
-    return { start: first.end, end: first.end, text: `, ${object}` };
+    if (!before.includes('(')) return [{ start: first.getStart(this.sourceFile), end: first.end, text: `(${this.text(first)}, ${object})` }, ...renamed];
+    return [{ start: first.end, end: first.end, text: `, ${object}` }, ...renamed];
   }
 
   // ---------------------------------------------------------------------------

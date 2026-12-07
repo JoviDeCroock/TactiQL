@@ -1220,10 +1220,41 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(errors('adhocGuardErrors.ts')).toEqual(['7:52 NOGQL1004']);
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("Object.keys(settings)")');
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('(const limit = settings.limit;)');
-    // `this` is not copied: the message names it and what to write, which compiles.
-    expect(errors('adhocThis.ts')).toEqual(['8:59 NOGQL1004']);
-    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('it reads "this", which is not copied at the call');
-    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('const { limit } = this;');
+    // `this` that is not the object the call is made in, or used whole: the message names it and what to write, which compiles.
+    expect(errors('adhocThis.ts')).toEqual(['10:35 NOGQL1004', '22:64 NOGQL1004', '38:66 NOGQL1004']);
+    const [rebound, loose, whole] = compile('adhocThis.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(rebound).toContain('it reads the "this" of the function given to api.query(), which is what api.query() calls it with');
+    expect(rebound).toContain('Write it as an arrow function, (query) => ...');
+    expect(loose).toContain('here it is what the caller of the function around it makes it');
+    expect(loose).toContain('const { limit } = this; and pass limit.');
+    expect(whole).toContain('also uses whole ("this.describe()")');
+    expect(whole).toContain('(const limit = this.limit;)');
+  });
+
+  it('copies what an ad-hoc query reads of "this" at the call, where it is the instance or the object literal the call is made in', async () => {
+    const { code, diagnostics } = compile('adhocThisFine.ts', true);
+    expect(failures(diagnostics)).toEqual([]);
+    expect(code).toContain('$nogqlThis: this == null ? this : { limit: this.limit, wide: this.wide }');
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function|class)/g, ''));
+    const sent: Record<string, unknown>[] = [];
+    // The response comes in after the method changed the object.
+    const connect = () => ({
+      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+        const [variableValues, captured] = variables();
+        sent.push(variableValues);
+        await Promise.resolve();
+        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+        expect(result.errors).toBeUndefined();
+        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+      },
+    });
+    const call = (name: string) => new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined);
+    // One todo, as the limit was at the call, and its text, as the guard was.
+    for (const name of ['load', 'run', 'pending', 'literal']) {
+      expect([name, await call(name)]).toEqual([name, ['todo 1']]);
+      expect(sent.at(-1)!.limit).toBe(1);
+    }
   });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
