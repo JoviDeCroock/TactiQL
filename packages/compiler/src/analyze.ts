@@ -946,6 +946,8 @@ export class ModuleAnalysis {
   private operationMeta = new Map<OperationIR, OperationMeta>();
   /** Variables of mutation/subscription arguments, evaluated where they are written. */
   private inPlace = new Map<VariableDef, Ast.Node>();
+  /** The expression a variable was first computed from, where there was one (see `variableOrigin`). */
+  private variableNodes = new Map<VariableDef, Ast.Node>();
   private hoistable = new Map<string, boolean>();
   /** `startPages()` calls whose second function's destructured page parameter a variable reads (see `pageParamText`). */
   private nextBound = new Set<PagesMeta>();
@@ -2870,7 +2872,7 @@ export class ModuleAnalysis {
     executor.passthrough = new Map();
     const args: Argument[] = [];
     for (const arg of field.args) {
-      const name = this.addVariable(operation, arg.name, String(arg.type), `(${this.text(value)}).${arg.name}`);
+      const name = this.addVariable(operation, arg.name, String(arg.type), `(${this.text(value)}).${arg.name}`, value);
       executor.passthrough.set(operation.variables.find((variable) => variable.name === name)!, arg.name);
       args.push({ name: arg.name, value: { kind: 'variable', name } });
     }
@@ -3288,6 +3290,7 @@ export class ModuleAnalysis {
     }
     const variable: VariableDef = fallback === undefined ? { name, type, expr } : { name, type, expr, default: fallback };
     operation.variables.push(variable);
+    if (node) this.variableNodes.set(variable, node);
     if (inPlace) this.inPlace.set(variable, node!);
     return name;
   }
@@ -7702,6 +7705,16 @@ export class ModuleAnalysis {
           this.report('error', codes.startInDefinition, node,
             `${name}() cannot run inside ${owner}: its body is the body of one operation, read from the query it is given, and ` +
             `runs again for every response. Read what it needs from that query, or run ${name}() on its own, before or after.`);
+        } else {
+          // A function of this module called here that starts one: `const load = () => api.fetch(def)`.
+          const started = this.startedThrough(node as Ast.CallExpression, starts, meta.kind !== 'pages');
+          if (started) {
+            const name = this.text((node as Ast.CallExpression).expression).replace(/\s+/g, '');
+            const inner = started.entry ?? this.text(started.call.expression).replace(/\s+/g, '');
+            this.report('error', meta.kind === 'pages' ? codes.startInPages : codes.startInDefinition, node,
+              `${name}() cannot run inside ${owner}: it runs ${inner}(), which starts another operation, every time this runs. ` +
+              `Read what it needs from the query it is given, or call ${name}() on its own, before or after.`);
+          }
         }
       }
       if (root && node.kind === k.Identifier && (node as Ast.Identifier).text === (root.name as Ast.Identifier).text &&
@@ -7777,6 +7790,46 @@ export class ModuleAnalysis {
    * A call that starts an operation other than through the generated entries: `api.fetch`,
    * `api.preload`, `api.watch`, `api.query` and the executors of `connect(client)`.
    */
+  /**
+   * The call that starts an operation in the body of a function of this module that
+   * `call` calls, or in one that function calls in turn (a few hops): the entries in
+   * `starts`, and with `connected`, connect(client)'s ways of running one. Functions
+   * defined in those bodies (run later, or never) are not followed.
+   */
+  private startedThrough(
+    call: Ast.CallExpression,
+    starts: ReadonlySet<string>,
+    connected: boolean,
+    depth = 0,
+    seen = new Set<string>(),
+  ): { call: Ast.CallExpression; entry?: string } | undefined {
+    if (depth >= 4) return undefined;
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind !== k.Identifier && callee.kind !== k.PropertyAccessExpression) return undefined;
+    const fn = this.functionFromExpression(callee);
+    if (!fn?.body || seen.has(keyOf(fn))) return undefined;
+    let file: Ast.Node | undefined = fn;
+    while (file && file.kind !== k.SourceFile) file = file.parent;
+    if (!same(file, this.sourceFile)) return undefined;
+    seen.add(keyOf(fn));
+    let found: { call: Ast.CallExpression; entry?: string } | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found || this.isFnNode(node)) return;
+      if (node.kind === k.CallExpression) {
+        const inner = node as Ast.CallExpression;
+        const entry = this.generatedEntry(inner);
+        if (entry && starts.has(entry)) found = { call: inner, entry };
+        else if (connected && this.startsOperation(inner)) found = { call: inner };
+        else found = this.startedThrough(inner, starts, connected, depth + 1, seen);
+        if (found) return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(fn.body);
+    return found;
+  }
+
   private startsOperation(call: Ast.CallExpression): boolean {
     if (this.definitionUse(call)) return true;
     const operation = this.operationFor(call);
@@ -11844,6 +11897,41 @@ export class ModuleAnalysis {
    * function literal handed to a project function that calls it, that function and the
    * parameter it is passed as (`calledBy`), and the named function it is written in.
    */
+  /**
+   * What a definition's variable is computed from besides its argument: the declarations
+   * (file and position) of the names its expression reads that are declared outside the
+   * definition's function, module constants and imports. Two definitions whose
+   * expressions read alike are the same query only when these are the same too: `size`
+   * in two modules is two constants. A variable whose expression is not at hand (a
+   * condition) and names anything but the function's parameters is told apart by module.
+   */
+  variableOrigin(operation: OperationIR, variable: VariableDef): string {
+    const k = this.kind;
+    const fn = this.operationMeta.get(operation)?.pages?.page;
+    const node = this.variableNodes.get(variable);
+    if (!fn) return operation.file;
+    if (!node) {
+      const params = new Set(fn.parameters.flatMap((parameter) => this.namesBound(parameter.name).map((name) => name.text)));
+      const names = variable.expr.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '').match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) ?? [];
+      return names.every((name) => params.has(name) || name === 'null' || name === 'undefined' || name === 'true' || name === 'false') ? '' : operation.file;
+    }
+    const origins = new Set<string>();
+    const visit = (child: Ast.Node) => {
+      if (child.kind === k.Identifier && this.isValueReference(child)) {
+        const declaration = this.declarationOf(child);
+        if (!declaration) origins.add(`?${this.text(child)}`);
+        else if (!within(declaration, fn)) {
+          let file: Ast.Node | undefined = declaration;
+          while (file && file.kind !== k.SourceFile) file = file.parent;
+          origins.add(`${(file as Ast.SourceFile | undefined)?.fileName ?? '?'}:${declaration.pos}`);
+        }
+      }
+      child.forEachChild(visit);
+    };
+    visit(node);
+    return [...origins].sort().join(',');
+  }
+
   ownerOf(fragment: FragmentIR): {
     function: string | undefined;
     readsFrom: string | undefined;
@@ -11988,9 +12076,13 @@ export class ModuleAnalysis {
       `Call ${name}() on what connect(client) returned, api.${name}(...), instead of taking it off the object: the compiler ` +
       `finds what api.${name}() runs at that call, and what is read from its result would not be fetched otherwise.`;
     for (const access of accesses) {
-      if (access.kind !== k.PropertyAccessExpression) continue;
-      const name = (access as Ast.PropertyAccessExpression).name.text;
-      if (!methods.has(name)) continue;
+      // `api.fetch`, or `api['fetch']`: the same method.
+      const name = access.kind === k.PropertyAccessExpression
+        ? (access as Ast.PropertyAccessExpression).name.text
+        : access.kind === k.ElementAccessExpression
+          ? this.stringKey((access as Ast.ElementAccessExpression).argumentExpression)
+          : undefined;
+      if (!name || !methods.has(name)) continue;
       let callee: Ast.Node = access;
       while (callee.parent && this.isWrapper(callee.parent)) callee = callee.parent;
       if (callee.parent?.kind === k.CallExpression && same((callee.parent as Ast.CallExpression).expression, callee)) continue;
@@ -12006,6 +12098,12 @@ export class ModuleAnalysis {
       this.report('error', codes.apiMethodNotCalled, binding, message(name));
       this.takenMethods.add(keyOf(binding));
     }
+  }
+
+  /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined. */
+  private stringKey(key: Ast.Node): string | undefined {
+    const node = this.skipOuter(key);
+    return node.kind === this.kind.StringLiteral || node.kind === this.kind.NoSubstitutionTemplateLiteral ? (node as Ast.StringLiteral).text : undefined;
   }
 
   /** Whether a callee names a method reported as taken off `connect(client)` (see `checkApiMethods`). */

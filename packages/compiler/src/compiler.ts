@@ -1053,20 +1053,42 @@ export class Compiler implements AnalysisHost {
         ...[...set.spreads.values()].filter((spread) => !this.isDefinitionReader(spread))
           .map((spread) => `...${spread.name}${spread.include ? `@${spread.include}` : ''}`)].sort().join(' ');
     // How each variable is computed from the argument: printed arguments name variables only.
-    const computed = (operation: OperationIR) =>
-      operation.variables.map((variable) => `${variable.name}:${variable.type}=${variable.expr}${variable.default ? `=${variable.default}` : ''}`).sort().join(';');
+    // Module constants are told apart by declaration: `size` in two modules is two values.
+    const computed = (operation: OperationIR, analysis: ModuleAnalysis) =>
+      operation.variables.map((variable) =>
+        `${variable.name}:${variable.type}=${variable.expr}${variable.default ? `=${variable.default}` : ''}@${analysis.variableOrigin(operation, variable)}`).sort().join(';');
+    // Fragments the readers of both bind to other values: one operation could not hold both.
+    const compatible = (a: LinkedOperation, b: LinkedOperation) => {
+      const one = this.linkBindings.get(a);
+      const two = this.linkBindings.get(b);
+      if (!one || !two) return false;
+      const bound = (env: ReadonlyMap<string, unknown>) => JSON.stringify([...env].sort(([x], [y]) => (x < y ? -1 : 1)));
+      const fragmentsOf = (link: NonNullable<typeof one>) =>
+        new Set([...link.bindings.keys(), ...[...link.specialized.values()].map((entry) => entry.fragment)]);
+      for (const fragment of fragmentsOf(one)) {
+        if (!fragmentsOf(two).has(fragment)) continue;
+        const left = one.bindings.get(fragment);
+        const right = two.bindings.get(fragment);
+        if (!left || !right || bound(left) !== bound(right)) return false;
+      }
+      return true;
+    };
+    const linkedOf = new Map<OperationIR, LinkedOperation>();
     for (const linked of operations) {
       const operation = this.analyze(linked.file)?.operations.find((candidate) => candidate.name === linked.name);
       if (!operation?.definition || !operation.set.fields.size) continue;
       const analysis = this.analyze(operation.file)!;
       // A definition with an error is reported for that first.
       if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= operation.start && diagnostic.end <= operation.end)) continue;
-      const key = `${shape(operation.set)}|${computed(operation)}`;
+      linkedOf.set(operation, linked);
+      const key = `${shape(operation.set)}|${computed(operation, analysis)}`;
       const other = seen.get(key);
       if (!other) {
         seen.set(key, operation);
         continue;
       }
+      // Combining them would change what is fetched, or not compile: not the same query.
+      if (!compatible(linkedOf.get(other)!, linked)) continue;
       // Two definitions of one name in different modules are told apart by their module.
       const same = operation.definition === other.definition;
       const self = `"${operation.definition}"${same ? ` of ${basename(operation.file)}` : ''}`;
