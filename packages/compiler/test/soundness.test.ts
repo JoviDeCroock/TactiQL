@@ -942,6 +942,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(Object.values(local.sent[0]!.variables)).toEqual([false]);
   });
 
+  it('keeps a guard nothing between the start and the read can change: a handler, a callback a constructor in sight runs, a library call a helper hands another object', () => {
+    for (const [name, document] of Object.entries(documents('guardNeedless.tsx'))) {
+      if (name.includes('_Wide')) expect(document, name).not.toContain('@include');
+      else expect(document, name).toContain('@include');
+    }
+  });
+
   it('widens a guard that code run without a call written may change: coercion, built-ins that iterate, await of a thenable, instanceof', async () => {
     const operations = documents('guardImplicit.ts');
     for (const name of exported('guardImplicit.ts')) {
