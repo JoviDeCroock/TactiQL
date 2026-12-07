@@ -1273,6 +1273,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(fragments).toContain('actions_RenamedToo_rename_todo');
   });
 
+  it('reads what either of two things a hook returns holds: one of two actions, an early return, own ?? fallback, one of two parameters, its own fields under @include', async () => {
+    expect(compile('hookBranches.ts').diagnostics).toEqual([]);
+    const sent = async (fn: string, ...args: unknown[]) => {
+      const { value, sent } = await run('hookBranches.ts', fn, ...args);
+      return [value, sent.at(-1)!.variables];
+    };
+    // Without `done` and `text` selected on the todo the guard throws at the read.
+    expect(await sent('EitherAction', false)).toEqual([true, { id: '2' }]);
+    expect(await sent('EitherAction', true)).toEqual([true, { text: 'todo 2' }]);
+    expect(await sent('EarlyAction', false)).toEqual([true, { id: '2' }]);
+    expect(await sent('EarlyAction', true)).toEqual([true, { text: 'todo 2' }]);
+    expect(await sent('FallbackAction')).toEqual([true, { id: '2' }]);
+    expect((await run('hookBranches.ts', 'PickParameter', true)).value).toBe('todo 1');
+    expect((await run('hookBranches.ts', 'PickParameter', false)).value).toBe('todo 2');
+    expect((await run('hookBranches.ts', 'OrParameter')).value).toBe('todo 9');
+    const person = await run('hookBranches.ts', 'OwnQuery', false);
+    expect([person.value, person.sent[0]!.variables]).toEqual(['user 2', { mine: false, not_mine: true }]);
+    expect((await run('hookBranches.ts', 'EarlyEmpty', true)).value).toEqual(['todo 1', 'todo 2']);
+    expect((await run('hookBranches.ts', 'EarlyEmpty', false)).value).toEqual([]);
+  });
+
   it("selects what the caller of an action's run reads of the mutation result the action returns", async () => {
     expect((await run('actions.ts', 'ReturnsInline')).value).toBe('inline');
     expect((await run('actions.ts', 'ReturnsFromBlock')).value).toBe('user 9');

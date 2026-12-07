@@ -1117,9 +1117,13 @@ with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback
 `run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
 whole (`action[0](todo)`, `const [run] = action`), and from a hook of the project that
 returns it alone, in an object (`return { run, pending }`), in a tuple, or returns the
-`useAction(fn)` call itself. Called with schema data through anything else (a ref, `useMemo`,
-one of two functions), it is a compile error that says to destructure `run` where
-`useAction` is called, or to pass the id.
+`useAction(fn)` call itself, also one of several (`return byText ? rename : remove`, an
+early `return` of another, `own ?? fallback` with what its caller passes for `own`): what
+each may run reads is selected. A hook that returns one of two values of schema data is
+read the same way: callers select on both, and fields of its own query under a condition
+it can compute get `@include`. Called with schema data through anything else (a ref,
+`useMemo`), it is a compile error that says to destructure `run` where `useAction` is
+called, or to pass the id.
 
 ### Optimistic updates
 
