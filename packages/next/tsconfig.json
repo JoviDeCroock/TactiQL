@@ -1,6 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist", "types": ["node"] },
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "types": ["node"],
+    // `next` has no exports map; the bundlers must see the specifier Next.js aliases, as written.
+    "paths": { "next/navigation": ["./node_modules/next/navigation.d.ts"] }
+  },
   "include": ["src"],
   "references": [{ "path": "../compiler" }, { "path": "../unplugin" }]
 }

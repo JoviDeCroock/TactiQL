@@ -24,7 +24,7 @@ export interface NogqlNextOptions extends BuildOptions {
 /** The parts of a Next.js config this touches; the rest is passed through as it is. */
 export interface NextConfigLike {
   webpack?: ((config: WebpackConfigLike, context: WebpackContextLike) => WebpackConfigLike) | null;
-  turbopack?: { rules?: Record<string, unknown>; [key: string]: unknown };
+  turbopack?: { rules?: Record<string, unknown>; resolveAlias?: Record<string, unknown>; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -66,6 +66,7 @@ function watchProject(session: () => BuildSession) {
 
 interface WebpackConfigLike {
   plugins?: unknown[];
+  resolve?: { alias?: Record<string, unknown> | unknown[]; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -74,6 +75,13 @@ interface WebpackContextLike {
   isServer: boolean;
   [key: string]: unknown;
 }
+
+/**
+ * `<Hydrate>`'s way to add HTML while a server renders (see `@nogql/runtime/insert-html`):
+ * Next's `useServerInsertedHTML`, so the results of queries client components fetched
+ * during the server's HTML pass reach the browser with the HTML instead of being asked again.
+ */
+const INSERT_HTML = '@nogql/runtime/insert-html';
 
 /** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
@@ -99,6 +107,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     ...nextConfig,
     turbopack: {
       ...nextConfig.turbopack,
+      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html' },
       rules: {
         ...nextConfig.turbopack?.rules,
         [SOURCES]: {
@@ -109,6 +118,10 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     },
     webpack(config: WebpackConfigLike, context: WebpackContextLike) {
       config.plugins ??= [];
+      config.resolve ??= {};
+      const insertHtml = fileURLToPath(new URL('./insert-html.js', import.meta.url));
+      if (Array.isArray(config.resolve.alias)) config.resolve.alias.push({ name: INSERT_HTML, alias: insertHtml, onlyModule: true });
+      else config.resolve.alias = { ...config.resolve.alias, [`${INSERT_HTML}$`]: insertHtml };
       const current = shared(context.dev);
       config.plugins.push(nogqlWebpack({ ...options, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;
