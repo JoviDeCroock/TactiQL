@@ -7631,8 +7631,10 @@ export class ModuleAnalysis {
     const k = this.kind;
     const sites = new Map<string, SignalSite>();
     this.signalSiteMap = sites;
-    // Names a reference to one can have here: imported ones, and this module's own live queries.
+    // Names a reference to one can have here: imported ones, and this module's own live queries;
+    // and namespace imports, whose members (`queries.todo`) can be one.
     const names = new Set<string>();
+    const namespaces = new Set<string>();
     for (const statement of this.sourceFile.statements) {
       if (statement.kind === k.ImportDeclaration) {
         const clause = (statement as Ast.ImportDeclaration).importClause;
@@ -7640,16 +7642,21 @@ export class ModuleAnalysis {
         if (clause.name) names.add(clause.name.text);
         const bindings = clause.namedBindings;
         if (bindings?.kind === k.NamedImports) for (const element of (bindings as Ast.NamedImports).elements) if (!element.isTypeOnly) names.add(element.name.text);
+        if (bindings?.kind === k.NamespaceImport) namespaces.add((bindings as Ast.NamespaceImport).name.text);
       } else if (statement.kind === k.VariableStatement) {
         for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
           if (this.looksLive(declaration) && declaration.name.kind === k.Identifier) names.add((declaration.name as Ast.Identifier).text);
         }
       }
     }
-    if (!names.size) return sites;
+    if (!names.size && !namespaces.size) return sites;
     const references: Ast.Identifier[] = [];
     const visit = (node: Ast.Node) => {
       if (node.kind === k.Identifier && names.has((node as Ast.Identifier).text) && this.isReference(node)) references.push(node as Ast.Identifier);
+      if (node.kind === k.PropertyAccessExpression) {
+        const { expression, name } = node as Ast.PropertyAccessExpression;
+        if (expression.kind === k.Identifier && namespaces.has((expression as Ast.Identifier).text) && name.kind === k.Identifier) references.push(name as Ast.Identifier);
+      }
       node.forEachChild(visit);
     };
     this.sourceFile.forEachChild(visit);
@@ -7969,7 +7976,10 @@ export class ModuleAnalysis {
     const reported = new Set<string>();
     for (const site of this.signalSites().values()) {
       if (!site.live) continue;
-      const at = this.liveHandoff(site.node, 'live', 0);
+      // `queries.todo` for a member of a namespace import.
+      const parent = site.node.parent;
+      const start = parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, site.node) ? parent : site.node;
+      const at = this.liveHandoff(start, 'live', 0);
       if (!at || reported.has(keyOf(at.node))) continue;
       reported.add(keyOf(at.node));
       this.report('error', codes.liveHandoff, at.node,
@@ -9145,6 +9155,9 @@ export class ModuleAnalysis {
       }
       case k.PropertyAccessExpression: {
         const access = node as Ast.PropertyAccessExpression;
+        // A live query or a computed signal of another module, as a member of a namespace import.
+        const site = access.name.kind === k.Identifier ? this.signalSites().get(keyOf(access.name)) : undefined;
+        if (site) return site.live ? this.liveValue(access.name) : (this.foreignComputedValue(access.name) ?? EMPTY);
         return this.resolveMember(access, access.expression, access.name.text);
       }
       case k.ElementAccessExpression: {

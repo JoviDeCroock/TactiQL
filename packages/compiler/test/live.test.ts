@@ -85,13 +85,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       query queries_viewerQueryQuery {
         viewer {
           __typename
+          avatar_8c8cda03: avatar(size: 6)
           name
         }
       }
       "
     `);
     // Each reader, by function and name: a hook, a component (through destructuring and a
-    // const of the data), an effect, computed signals (useComputed's is named for its const), a re-export.
+    // const of the data), an effect, computed signals (useComputed's is named for its const), a re-export, a namespace import.
     expect(operation('queries_todoQueryQuery').fragments.map((fragment) => fragment.name).sort()).toEqual([
       'Detail_Author_user',
       'Detail_Comments_data',
@@ -103,6 +104,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       'flows_Flows_todo',
       'flows_count_todo',
       'liveErrors_todo',
+      'namespaced_todo',
       'queries_author_todo',
       'queries_title_todo',
       'soundness_authorName_todo',
@@ -132,7 +134,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
 
   it('recompiles the module of a live query when a module reads it, through a computed of another module too', () => {
     expect(compiler.transform(file('queries.ts'))!.dependencies).toEqual(
-      ['Detail.tsx', 'Header.tsx', 'derived.ts', 'flows.tsx', 'liveErrors.tsx', 'soundness.ts'].map(file),
+      ['Detail.tsx', 'Header.tsx', 'derived.ts', 'flows.tsx', 'liveErrors.tsx', 'namespaced.ts', 'soundness.ts'].map(file),
     );
     expect(compiler.dependentsOf(file('Detail.tsx'))).toEqual([file('queries.ts')]);
     expect(compiler.dependentsOf(file('flows.tsx'))).toEqual([file('derived.ts'), file('queries.ts')]);
@@ -178,6 +180,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(message(23)).toContain('"changing" is a variable that can be changed');
     // Each suggests what to hand on instead.
     expect(message(20)).toContain('computed(() => ({ text: todo.data.value?.text }))');
+    // Through a namespace import too.
+    expect(compiler.transform(file('namespaced.ts'))!.diagnostics.map(at)).toEqual(['12:24 NOGQL1148']);
   });
 
   it('fetches every field its readers read: compiled readers run on what the document fetched, with the development guard on', () => {
