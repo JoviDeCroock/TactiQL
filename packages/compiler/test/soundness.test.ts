@@ -827,7 +827,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('guardWrites.ts', 'GuardThroughOther', p, p)).value).toBe('todo 1');
   });
 
-  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, another element, a handler not run', async () => {
+  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, a break past it, another element, a handler not run', async () => {
     const rows = () => ({ rows: [{ limit: 1 }, { limit: 2 }, { limit: 3 }] });
     expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: false })).value).toBe(2);
     expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: true })).value).toBe(0);
@@ -841,7 +841,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     await expect(run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).resolves.toBeDefined();
     await expect(run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).resolves.toBeDefined();
     // Where a path does lead from the write to the read, it is still an error.
-    expect(staleReads('pathWriteErrors.ts')).toEqual(['14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004']);
+    // A `break` that leaves what the read is in, from a block, a switch or a loop the read is in, and on.
+    expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, true)).value).toBe(0);
+    expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, false)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'SwitchBreak', { limit: 2 }, 'a')).value).toBe(0);
+    expect((await run('pathWrites.ts', 'SwitchBreak', { limit: 2 }, 'b')).value).toBe(2);
+    expect((await run('pathWrites.ts', 'LoopBreak', { limit: 2 }, 3)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'DoWhileBreak', { limit: 2 }, false)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'SwitchBreakReturn', { limit: 2 }, 'b')).value).toBe(2);
+    // Where a path does lead from the write to the read, it is still an error: falling
+    // through, a loop around what is left, `continue`, a `finally` that reads, a block left to the read.
+    expect(staleReads('pathWriteErrors.ts')).toEqual([
+      '14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004', '47:31 NOGQL1004', '56:31 NOGQL1004',
+      '74:35 NOGQL1004', '88:31 NOGQL1004', '97:46 NOGQL1004', '111:46 NOGQL1004', '129:32 NOGQL1004', '144:27 NOGQL1004',
+    ]);
   });
 
   it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {

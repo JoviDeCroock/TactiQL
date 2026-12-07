@@ -57,3 +57,67 @@ export function EventTiming(p: { limit: number }, el: HTMLElement) {
   };
   return q.todos({ limit: p.limit }).length;
 }
+
+// A `break` after the write that leaves what the read is in: no way leads back to it.
+export function LabelBreak(p: { limit: number }, leave: boolean) {
+  const q = startQuery();
+  block: {
+    if (leave) {
+      p.limit++;
+      break block;
+    }
+    return q.todos({ limit: p.limit }).length;
+  }
+  return 0;
+}
+
+export function SwitchBreak(p: { limit: number }, branch: 'a' | 'b') {
+  const q = startQuery();
+  switch (branch) {
+    case 'a':
+      p.limit++;
+      break;
+    case 'b':
+      return q.todos({ limit: p.limit }).length;
+  }
+  return 0;
+}
+
+export function LoopBreak(p: { limit: number }, rounds: number) {
+  const q = startQuery();
+  let total = 0;
+  for (let round = 0; round < rounds; round++) {
+    if (round > 0) {
+      p.limit++;
+      break;
+    }
+    total += q.todos({ limit: p.limit }).length;
+  }
+  return total;
+}
+
+export function DoWhileBreak(p: { limit: number }, leave: boolean) {
+  const q = startQuery();
+  do {
+    if (leave) {
+      p.limit++;
+      break;
+    }
+    return q.todos({ limit: p.limit }).length;
+  } while (false);
+  return 0;
+}
+
+// Out of the switch, then on out of the function.
+export function SwitchBreakReturn(p: { limit: number }, branch: 'a' | 'b') {
+  const q = startQuery();
+  if (branch === 'a') {
+    switch (branch) {
+      case 'a':
+        p.limit++;
+        break;
+    }
+    return 0;
+  }
+  return q.todos({ limit: p.limit }).length;
+}

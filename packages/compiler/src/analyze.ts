@@ -4726,7 +4726,9 @@ export class ModuleAnalysis {
     const inside = owner ? same(owner, boundary) : !boundary;
     if (inside && !site.later) {
       if (site.site.pos < meta.callStart) return false;
-      if (once && (site.site.pos >= reference.end || this.leavesBefore(site.site, reference, boundary!) || this.exclusive(site.site, reference, boundary!))) return false;
+      if (once && (site.site.pos >= reference.end || this.exclusive(site.site, reference, boundary!))) return false;
+      // Leaving what the read is in, and every loop around it, holds on any round of a loop.
+      if (boundary && same(this.functionOf(reference), boundary) && this.leavesBefore(site.site, reference, boundary)) return false;
     }
     // A signal written in an event handler or an effect: that runs after rendering, and
     // renders the component again, which starts the query again with the new value.
@@ -4802,7 +4804,10 @@ export class ModuleAnalysis {
   /**
    * Whether every way on from `site` leaves the function before `reference`: `site` is
    * in a block that `reference` is not in, and a `return` or `throw` follows it at the
-   * block's own level. Not inside a `try`, whose `finally` or `catch` may still read.
+   * block's own level, or a `break` out of a statement that holds `reference` and no
+   * loop around it (one out of a statement that does not hold it goes on after that
+   * statement, as if `site` were its last). Not past a `continue`, which goes round
+   * again, nor inside a `try`, whose `finally` or `catch` may still read.
    */
   private leavesBefore(site: Ast.Node, reference: Ast.Node, boundary: Ast.Node): boolean {
     const k = this.kind;
@@ -4824,9 +4829,33 @@ export class ModuleAnalysis {
       if (parent.kind !== k.Block && parent.kind !== k.CaseClause && parent.kind !== k.DefaultClause) continue;
       const statements = (parent as Ast.Block).statements;
       const at = statements.findIndex((statement) => same(statement, child));
-      if (at >= 0 && statements.slice(at).some((statement) => statement.kind === k.ReturnStatement || statement.kind === k.ThrowStatement)) return true;
+      if (at < 0) continue;
+      const jump = statements.slice(at).find((statement) => statement.kind === k.ReturnStatement || statement.kind === k.ThrowStatement ||
+        statement.kind === k.BreakStatement || statement.kind === k.ContinueStatement);
+      if (!jump) continue;
+      if (jump.kind === k.ReturnStatement || jump.kind === k.ThrowStatement) return true;
+      const target = jump.kind === k.BreakStatement ? this.breakTarget(jump as Ast.BreakStatement) : undefined;
+      if (!target) return false;
+      if (within(reference, target)) return !this.inLoop(target, boundary);
+      // On after the statement it leaves, as if `site` were its last.
+      parent = target;
     }
     return false;
+  }
+
+  /** The statement a `break` leaves: the one with its label, or the innermost loop or `switch` around it. */
+  private breakTarget(jump: Ast.BreakStatement): Ast.Node | undefined {
+    const k = this.kind;
+    const label = jump.label?.text;
+    for (let node = jump.parent; node && !this.isFunctionBoundary(node); node = node.parent) {
+      if (label !== undefined) {
+        if (node.kind === k.LabeledStatement && (node as Ast.LabeledStatement).label.text === label) return node;
+      } else if (node.kind === k.ForStatement || node.kind === k.ForInStatement || node.kind === k.ForOfStatement ||
+        node.kind === k.WhileStatement || node.kind === k.DoStatement || node.kind === k.SwitchStatement) {
+        return node;
+      }
+    }
+    return undefined;
   }
 
   /** Where a write lands (see `placeOf`), or undefined: on an object the compiler cannot name. */
