@@ -2326,6 +2326,84 @@ are equal, so the native document uses the inline specializations there.
 
 ## Testing
 
+A screen, a component that starts queries there or in the components it renders, is
+rendered on a mock client. `mockClient()` from the generated `graphql.testing.ts` is a urql
+client that answers each operation by reading its document over a fixture of the schema's
+roots, written by field names: `{ query: { ... }, mutation: { ... }, subscription: { ... } }`.
+`nogql print --fixture Header` prints the call with the smallest fixture for every operation
+the screen starts and every one started below it (the mutations its handlers send included),
+to paste as it is:
+
+```tsx
+// src/Header.tsx
+import { startQuery } from './graphql';
+
+export function Header() {
+  const { viewer } = startQuery();
+  return <header>{`Hello, ${viewer.name}`}</header>;
+}
+```
+
+```tsx
+// src/Header.test.tsx
+import { Provider } from '@nogql/runtime/react';
+import { prerender } from 'react-dom/static';
+import { mockClient } from './graphql.testing';
+import { Header } from './Header';
+
+const client = mockClient({ query: { viewer: { id: '1', name: 'Ada' } } });
+const { prelude } = await prerender(<Provider value={client}><Header /></Provider>);
+export const html = await new Response(prelude).text(); // <header>Hello, Ada</header>
+```
+
+- The data is exactly what the operation selects. A field the fixture has and the operation
+  does not select is not in it, so reading it throws in development, as it would on a
+  server's response. A field the operation selects and the fixture lacks fails the request,
+  naming the operation, the path and the field.
+- A field with arguments is a plain value, which answers every argument, or a function of
+  the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
+  and every page `loadMore()` asks for; `toggleTodo: ({ id }) => ...` sees what a mutation
+  sends. A value of an interface or union says its `__typename`; elsewhere the schema gives it.
+- A field function that throws is a GraphQL error at that path, nulling up to the nearest
+  nullable field as a server does (the first load's error, or partial data with
+  `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
+  settles. `throw mockClient.networkError()` fails the whole request. A subscription field
+  is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
+- Mutations go through the real cache and the real optimistic code: urql's document cache
+  by default, Graphcache with `mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })`.
+  React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,
+  `live`, `mutation`) run on it unchanged. Documents must be kept: with persisted operations
+  only (a production build), it throws saying tests need a development build.
+
+A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
+sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
+With Vitest, mock the module that exports it:
+
+```tsx fragment
+// test/search.test.tsx
+let api = connect(mockClient({}));
+vi.mock('../src/api', () => ({ getApi: () => api }));
+
+it('renders the results for the query in the URL', async () => {
+  const texts: string[] = [];
+  api = connect(mockClient({ query: { search: ({ text }) => (texts.push(text), [{ __typename: 'User', id: 'u1', name: 'Ada' }]) } }));
+  const html = renderToString(await SearchPage({ searchParams: Promise.resolve({ q: 'ad' }) }));
+  expect(texts).toEqual(['ad']);
+});
+
+it('toggles the todo it is given', async () => {
+  api = connect(mockClient({ mutation: { toggleTodo: ({ id }) => ({ id, text: 'Write tests', status: 'DONE', author: { id: 'u1' } }) } }));
+  expect(await toggleOnServer('t1')).toEqual({ __typename: 'Todo', id: 't1', status: 'DONE' });
+});
+```
+
+A component that starts a query, a feed or a mutation with no Provider above it throws
+`nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
+`examples/next/test` has these tests: a server page, a server action, a live client component
+with an optimistic mutation, a feed.
+
+### Components given data
+
 A component that receives data can be rendered with a fixture: `mock<T>()` from
 `@nogql/runtime/testing` takes any part of a schema type. Data made in the code selects
 nothing, so the compiler lets it reach the component. A field with arguments is written
@@ -2334,7 +2412,8 @@ development builds, where tests run); the compiled read of its response key
 (`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
 it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
 children read, to paste as the prop it is printed for: a placeholder of its type for each
-field, and a list of one for a list prop (`[mock<Todo>({ ... })]`). A fixture selects nothing
+field, and a list of one for a list prop (`[mock<Todo>({ ... })]`, or `mock<Todo[]>([{ ... }])`:
+both compile in a test that is part of the TypeScript project). A fixture selects nothing
 however the test builds it: in a list (also spread), a `const`, a conditional, a signal, an
 object spread as props, or returned by a helper of the test (`makeTodo('x')`, also
 `Array.from({ length: 3 }, () => makeTodo())`). What a callback written
