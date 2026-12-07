@@ -499,19 +499,26 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
 
   it('re-renders only what the overlay changes, with stable identities', async () => {
     const server = createServer();
-    server.delay = (request) => (request.operation.endsWith('Mutation') ? 60 : 5);
+    // The replies wait until the identities are checked: the overlays are still pending then, however slow the machine.
+    const held = gate();
+    server.hold = (request) => (request.operation.endsWith('Mutation') ? held.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(One, { key: 'one' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:oone t2:o'));
     const renders = seen.renders.one;
     const done = [toggle('t1', true), toggle('t3', true)];
-    await until(() => expect(text()).toBe('t1:x t2:o t3:x t4:o t5:oone t2:o'));
-    await sleep(10);
-    expect(seen.renders.one).toBe(renders);
-    // Rendering again with the same overlays hands out the same object.
-    const before = seen.query;
-    view.render(app(client, [h(Todos, { key: 'todos' }), h(One, { key: 'one' }), h(Mutator, { key: 'mutator' })]));
-    await sleep(10);
-    expect(seen.query).toBe(before);
+    try {
+      await until(() => expect(text()).toBe('t1:x t2:o t3:x t4:o t5:oone t2:o'));
+      await sleep(10);
+      expect(seen.renders.one).toBe(renders);
+      // Rendering again with the same overlays hands out the same object.
+      const before = seen.query;
+      view.render(app(client, [h(Todos, { key: 'todos' }), h(One, { key: 'one' }), h(Mutator, { key: 'mutator' })]));
+      await sleep(10);
+      expect(server.answered).toBe(0);
+      expect(seen.query).toBe(before);
+    } finally {
+      held.release();
+    }
     await Promise.all(done);
     await until(() => expect(plain(client)).toBe(true));
   });
