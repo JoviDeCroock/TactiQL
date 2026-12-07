@@ -386,7 +386,6 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += 'type $Params = [] | [arg: unknown] | [arg?: unknown];\n';
     out += 'type $ParamsOf<F> = F extends (query: never, ...args: infer P) => unknown ? P : never;\n';
     out += 'type $Rest<P extends $Params, O> = P extends [] ? [options?: O] : [] extends P ? [arg?: P[0], options?: O] : [arg: P[0], options?: O];\n';
-    out += 'type $Arg<P extends $Params> = P extends [] ? [] : [] extends P ? [arg?: P[0]] : [arg: P[0]];\n';
     out += 'type $Listen<P extends $Params, L> = P extends [] ? [listener: L] : [arg: P[0], listener: L];\n';
     if (signals) {
       out += 'type $LiveArg<A> = A | $ReadonlySignal<A>;\n';
@@ -457,10 +456,11 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += '  readonly client: $Client;\n';
     out += '  /**\n';
     out += '   * Starts the definition\'s request unless the cache has it. Resolves when the result is\n';
-    out += '   * cached; never rejects. Call it from a loader or an event handler, not while rendering.\n';
+    out += '   * cached; rejects only when `signal` aborts. Call it from a loader or an event handler,\n';
+    out += '   * not while rendering.\n';
     out += '   */\n';
-    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...arg: $Arg<P>): globalThis.Promise<void>;\n`;
-    out += '  /** Runs the definition (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any error. */\n';
+    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;\n`;
+    out += '  /** Runs the definition (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any error, and with `signal`\'s reason when it aborts. */\n';
     out += `  fetch<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;\n`;
     out += '  /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */\n';
     out += `  query<R>(callback: (query: ${query}) => R, options?: $FetchOptions): globalThis.Promise<R>;\n`;

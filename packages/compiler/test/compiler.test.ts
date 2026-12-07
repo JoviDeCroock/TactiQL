@@ -3781,10 +3781,11 @@ describe('schema module', () => {
         readonly client: $Client;
         /**
          * Starts the definition's request unless the cache has it. Resolves when the result is
-         * cached; never rejects. Call it from a loader or an event handler, not while rendering.
+         * cached; rejects only when \`signal\` aborts. Call it from a loader or an event handler,
+         * not while rendering.
          */
-        preload<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...arg: $Arg<P>): globalThis.Promise<void>;
-        /** Runs the definition (\`network-only\` unless \`requestPolicy\` says otherwise); rejects with \`CombinedError\` on any error. */
+        preload<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;
+        /** Runs the definition (\`network-only\` unless \`requestPolicy\` says otherwise); rejects with \`CombinedError\` on any error, and with \`signal\`'s reason when it aborts. */
         fetch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;
         /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */
         query<R>(callback: (query: Query) => R, options?: $FetchOptions): globalThis.Promise<R>;

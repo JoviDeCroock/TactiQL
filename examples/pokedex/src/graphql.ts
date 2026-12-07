@@ -36243,7 +36243,6 @@ type $Field<T, Args> = T & ((args?: Args) => T);
 type $Params = [] | [arg: unknown] | [arg?: unknown];
 type $ParamsOf<F> = F extends (query: never, ...args: infer P) => unknown ? P : never;
 type $Rest<P extends $Params, O> = P extends [] ? [options?: O] : [] extends P ? [arg?: P[0], options?: O] : [arg: P[0], options?: O];
-type $Arg<P extends $Params> = P extends [] ? [] : [] extends P ? [arg?: P[0]] : [arg: P[0]];
 type $Listen<P extends $Params, L> = P extends [] ? [listener: L] : [arg: P[0], listener: L];
 
 /**
@@ -36308,10 +36307,11 @@ export interface $Api {
   readonly client: $Client;
   /**
    * Starts the definition's request unless the cache has it. Resolves when the result is
-   * cached; never rejects. Call it from a loader or an event handler, not while rendering.
+   * cached; rejects only when `signal` aborts. Call it from a loader or an event handler,
+   * not while rendering.
    */
-  preload<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...arg: $Arg<P>): globalThis.Promise<void>;
-  /** Runs the definition (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any error. */
+  preload<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;
+  /** Runs the definition (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any error, and with `signal`'s reason when it aborts. */
   fetch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;
   /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */
   query<R>(callback: (query: query_root) => R, options?: $FetchOptions): globalThis.Promise<R>;
