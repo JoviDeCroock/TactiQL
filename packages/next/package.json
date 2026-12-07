@@ -12,6 +12,10 @@
     "./loader": {
       "types": "./dist/loader.d.ts",
       "default": "./dist/loader.js"
+    },
+    "./insert-html": {
+      "types": "./dist/insert-html.d.ts",
+      "default": "./dist/insert-html.js"
     }
   },
   "files": [
@@ -22,9 +26,11 @@
     "@nogql/unplugin": "workspace:*"
   },
   "peerDependencies": {
-    "next": ">=15.3"
+    "next": ">=15.3",
+    "react": ">=19"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0"
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0"
   }
 }

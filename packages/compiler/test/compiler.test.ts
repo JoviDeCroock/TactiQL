@@ -172,7 +172,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos {
           __typename
         }
-        todos_957bc19d: todos(filter: {done: $done, authorIds: $authors}, limit: 5, status: DONE) {
+        todos_957bc19d: todos(
+          filter: {done: $done, authorIds: $authors}
+          limit: 5
+          status: DONE
+        ) {
           __typename
           comments_253c1bf9: comments(first: 3) {
             __typename
@@ -4204,7 +4208,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
-    for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
+    // The manifest holds the text urql sends (see persisted-wire.test.ts in the runtime), which hashes to the id.
+    for (const operation of all) {
+      expect(manifest[operation.id]).toBe(operation.sent);
+      expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
+    }
     // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/ and src/registry/ are covered by their own tests.
     const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([

@@ -11,3 +11,6 @@ export const slowOpenTodos = defineQuery((query) => query.todos({ status: 'OPEN'
 
 /** The home page's list. */
 export const allTodos = defineQuery((query) => query.todos({ limit: 10 }));
+
+/** Todos and people matching a text: a list of union members, which a client component narrows. */
+export const searchFor = defineQuery((query, text: string) => query.search({ text }));

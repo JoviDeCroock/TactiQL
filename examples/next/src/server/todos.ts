@@ -39,9 +39,20 @@ const rootValue = {
     const page = todos.slice(start, start + first);
     return { edges: page.map((todo) => ({ cursor: todo.id, node: todo })), pageInfo: { hasNextPage: start + first < todos.length, endCursor: page.at(-1)?.id ?? null } };
   },
-  search: ({ text }: { text: string }) => todos.filter((todo) => todo.text.toLowerCase().includes(text.toLowerCase())),
-  todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
-  viewer: () => users[0],
+  search: ({ text }: { text: string }) => [
+    ...todos.filter((todo) => todo.text.toLowerCase().includes(text.toLowerCase())),
+    ...users.filter((user) => user.name.toLowerCase().includes(text.toLowerCase())),
+  ],
+  todo: ({ id }: { id: string }) => {
+    // A service that fails, for the error boundaries of the end-to-end test.
+    if (id === 'boom') throw new Error('The todo service is down');
+    return todos.find((todo) => todo.id === id) ?? null;
+  },
+  // A caller who says who they are (`Bearer user:<name>`) is that user: what one request may never show another.
+  viewer: (_: unknown, context: { authorization: string | null }) => {
+    const name = /^Bearer user:(\w+)$/.exec(context.authorization ?? '')?.[1];
+    return name ? { __typename: 'User', id: `user-${name}`, name, avatar: () => '' } : users[0];
+  },
   addTodo: ({ text }: { text: string }) => {
     const todo = createTodo(text, created++, users[0]);
     todo.status = 'OPEN';
@@ -61,11 +72,16 @@ const rootValue = {
   },
 };
 
-/** An operation the server answered: its name, variables, and whether it came as an id of the persisted manifest. */
+/** An operation the server answered: its name, variables, whether it came as an id of the persisted manifest, and what was sent. */
 export interface Logged {
   operation: string;
   variables: Record<string, unknown>;
   persisted: boolean;
+  /** The document text, when the request had one. */
+  query?: string;
+  documentId?: string;
+  /** Whether it carried the server's credentials: a server component's api sent it, not the browser or the server's HTML pass. */
+  credentials: boolean;
 }
 
 // Kept on globalThis: Next can load this module once per route bundle.
@@ -90,13 +106,17 @@ interface Body {
  * Answers one GraphQL request: its text, or an id of the manifest the build wrote (production
  * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary.
  */
-export async function execute(body: Body): Promise<unknown> {
+export async function execute(body: Body, authorization: string | null = null): Promise<unknown> {
   const source = body.query ?? (body.documentId ? manifest()[body.documentId] : undefined);
   if (!source) return { errors: [{ message: `No document for the id ${body.documentId}`, extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } }] };
   const operation = body.operationName ?? /^(?:query|mutation|subscription) (\w+)/.exec(source)?.[1] ?? '';
-  state.log.push({ operation, variables: body.variables ?? {}, persisted: body.query === undefined });
+  const credentials = authorization === `Bearer ${process.env.API_TOKEN ?? 'server-token'}`;
+  const entry: Logged = { operation, variables: body.variables ?? {}, persisted: body.query === undefined, credentials };
+  if (body.query !== undefined) entry.query = body.query;
+  if (body.documentId !== undefined) entry.documentId = body.documentId;
+  state.log.push(entry);
   if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
-  return graphql({ schema, source, rootValue, variableValues: body.variables });
+  return graphql({ schema, source, rootValue, variableValues: body.variables, contextValue: { authorization } });
 }
 
 export function log(): Logged[] {

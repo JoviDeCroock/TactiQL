@@ -76,8 +76,12 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
 
   for (const [key, field] of byKey(fields)) {
     let line = indent;
-    if (key !== field.name) line += `${key}: `;
-    line += field.name + printArguments(field.args);
+    const head = (key !== field.name ? `${key}: ` : '') + field.name;
+    const args = field.args.map((arg) => `${arg.name}: ${printValue(arg.value)}`);
+    // Past 80 characters (the field without its indentation), one argument per line, as
+    // GraphQL's printer does, and urql's, which prints the document again before sending it.
+    if (args.length && head.length + args.join(', ').length + 2 > 80) line += `${head}(\n${args.map((arg) => `${indent}  ${arg}`).join('\n')}\n${indent})`;
+    else line += head + printArguments(field.args);
     // A parent that is already guarded by the same variable makes this directive redundant.
     const guarded = field.include !== undefined && field.include !== options.include;
     if (guarded) line += ` @include(if: $${field.include})`;

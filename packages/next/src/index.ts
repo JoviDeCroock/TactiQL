@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { BuildSession, type BuildOptions } from '@nogql/compiler';
 import nogqlWebpack from '@nogql/unplugin/webpack';
 import type { LoaderOptions } from './loader.ts';
+import { projectFiles } from './project.ts';
 
 export interface NogqlNextOptions extends BuildOptions {
   /** Where the config is looked up, and what paths resolve against: the directory `next` runs in by default. */
@@ -23,12 +24,49 @@ export interface NogqlNextOptions extends BuildOptions {
 /** The parts of a Next.js config this touches; the rest is passed through as it is. */
 export interface NextConfigLike {
   webpack?: ((config: WebpackConfigLike, context: WebpackContextLike) => WebpackConfigLike) | null;
-  turbopack?: { rules?: Record<string, unknown>; [key: string]: unknown };
+  turbopack?: { rules?: Record<string, unknown>; resolveAlias?: Record<string, unknown>; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** What a webpack compiler is to the plugin below. */
+interface WebpackCompilerLike {
+  hooks: {
+    thisCompilation: { tap(name: string, fn: (compilation: WebpackCompilationLike) => void): void };
+  };
+}
+
+interface WebpackCompilationLike {
+  contextDependencies: { add(path: string): void };
+  hooks: { finishModules: { tap(name: string, fn: () => void): void } };
+}
+
+/**
+ * Files created in or deleted from the project are changes of other modules' output (a new
+ * reader of a definition is part of its document), which webpack's watcher does not report:
+ * it watches the files a build read. Each compilation first brings the session up to date
+ * with them, and watches the project's directories for the next one.
+ */
+function watchProject(session: () => BuildSession) {
+  return {
+    apply(compiler: WebpackCompilerLike) {
+      compiler.hooks.thisCompilation.tap('nogql', (compilation) => {
+        const current = session();
+        if (current.compiler) {
+          const changes = projectFiles(current).changes();
+          if (changes.length) current.changed(changes);
+        }
+        compilation.hooks.finishModules.tap('nogql', () => {
+          if (!current.compiler) return;
+          for (const directory of projectFiles(current).roots) compilation.contextDependencies.add(directory);
+        });
+      });
+    },
+  };
 }
 
 interface WebpackConfigLike {
   plugins?: unknown[];
+  resolve?: { alias?: Record<string, unknown> | unknown[]; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -38,6 +76,13 @@ interface WebpackContextLike {
   [key: string]: unknown;
 }
 
+/**
+ * `<Hydrate>`'s way to add HTML while a server renders (see `@nogql/runtime/insert-html`):
+ * Next's `useServerInsertedHTML`, so the results of queries client components fetched
+ * during the server's HTML pass reach the browser with the HTML instead of being asked again.
+ */
+const INSERT_HTML = '@nogql/runtime/insert-html';
+
 /** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
@@ -45,9 +90,11 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
   const root = options.root ?? process.cwd();
   // One session for every webpack compiler of this process: the same documents on both sides.
   let session: BuildSession | undefined;
-  const shared = () => {
+  const shared = (dev: boolean) => {
     if (!session) {
-      session = new BuildSession(options);
+      // The session compiles, so it decides about the development checks: on in `next dev`
+      // (webpack's compilers start it as a build, which would leave them out).
+      session = new BuildSession({ ...options, verify: options.verify ?? dev });
       const opened = session;
       process.once('exit', () => opened.close());
     }
@@ -60,6 +107,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     ...nextConfig,
     turbopack: {
       ...nextConfig.turbopack,
+      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html' },
       rules: {
         ...nextConfig.turbopack?.rules,
         [SOURCES]: {
@@ -70,7 +118,12 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     },
     webpack(config: WebpackConfigLike, context: WebpackContextLike) {
       config.plugins ??= [];
-      config.plugins.push(nogqlWebpack({ ...options, root, session: shared(), production: !context.dev, verify: options.verify ?? context.dev }));
+      config.resolve ??= {};
+      const insertHtml = fileURLToPath(new URL('./insert-html.js', import.meta.url));
+      if (Array.isArray(config.resolve.alias)) config.resolve.alias.push({ name: INSERT_HTML, alias: insertHtml, onlyModule: true });
+      else config.resolve.alias = { ...config.resolve.alias, [`${INSERT_HTML}$`]: insertHtml };
+      const current = shared(context.dev);
+      config.plugins.push(nogqlWebpack({ ...options, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;
     },
   };

@@ -559,12 +559,22 @@ importers:
       next:
         specifier: '>=15.3'
         version: 16.5.0(@babel/core@7.29.17(supports-color@8.1.1))(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: '>=19'
+        version: 19.3.1
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.3
 
   packages/runtime:
+    dependencies:
+      wonka:
+        specifier: ^6.3.2
+        version: 6.3.6
     devDependencies:
       '@preact/signals':
         specifier: ^2.11.4
@@ -581,6 +591,9 @@ importers:
       '@urql/exchange-graphcache':
         specifier: ^9.0.3
         version: 9.0.3(@urql/core@6.0.4(graphql@17.1.0))(graphql@17.1.0)
+      '@urql/exchange-persisted':
+        specifier: ^5.0.1
+        version: 5.0.1(@urql/core@6.0.4(graphql@17.1.0))
       '@urql/preact':
         specifier: ^5.0.0
         version: 5.0.0(@urql/core@6.0.4(graphql@17.1.0))(preact@11.3.0)
@@ -1723,6 +1736,11 @@ packages:
 
   '@urql/exchange-graphcache@9.0.3':
     resolution: {integrity: sha512-TbkE8ng0A+eQq+W8XD2B+7O3Kvtdi1UrSc7QqeL6uyb5O3MlbSalK2lkBgnAaBsFw9Uonz9enN8l9ceJg37Epw==}
+    peerDependencies:
+      '@urql/core': ^6.0.0
+
+  '@urql/exchange-persisted@5.0.1':
+    resolution: {integrity: sha512-tV8gR2ZdYBocZH6FMGp9vFjXA6lz3yVQfYuBSzmPwaKU38yMNJd+HOxa8u4GFg1cCS6mfhdhkR51HuSaDZFblQ==}
     peerDependencies:
       '@urql/core': ^6.0.0
 
@@ -3335,6 +3353,11 @@ snapshots:
       wonka: 6.3.6
     transitivePeerDependencies:
       - graphql
+
+  '@urql/exchange-persisted@5.0.1(@urql/core@6.0.4(graphql@17.1.0))':
+    dependencies:
+      '@urql/core': 6.0.4(graphql@17.1.0)
+      wonka: 6.3.6
 
   '@urql/preact@5.0.0(@urql/core@6.0.4(graphql@17.1.0))(preact@11.3.0)':
     dependencies:

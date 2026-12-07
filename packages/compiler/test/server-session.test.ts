@@ -48,12 +48,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       expect(affected()).toContain(inner);
       expect(errorsOf(inner)).toEqual([]);
 
-      // A server module starts importing it: it was not among the module's importers before.
-      edit(page, (text) => `import '../island/Inner';\n${text}`);
+      // A server module starts rendering it: it was not among the module's importers before.
+      const extra = "import { Inner } from '../island/Inner';\nexport function Extra() { return <Inner id=\"1\" />; }\n";
+      edit(page, (text) => `${text}${extra}`);
       expect(affected()).toContain(inner);
       expect(errorsOf(inner)).toEqual(['NOGQL1185']);
 
-      edit(page, (text) => text.replace("import '../island/Inner';\n", ''));
+      edit(page, (text) => text.replace(extra, ''));
       expect(affected()).toContain(inner);
       expect(errorsOf(inner)).toEqual([]);
     } finally {

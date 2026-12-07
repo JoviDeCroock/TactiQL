@@ -42,6 +42,7 @@ import {
   warnPreloadMismatch,
   type CompiledDefinition,
 } from './client.ts';
+import { isRestored } from './hydration.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import * as optimism from './optimistic.ts';
@@ -81,6 +82,8 @@ export interface UrqlHooks {
   useLayoutEffect?(effect: () => () => void, deps: readonly unknown[]): void;
   /** Whether a component is rendering right now, for the development check in `refetch`. */
   isRendering?(): boolean;
+  /** Whether this render hydrates HTML a server rendered (React tells by `useSyncExternalStore`'s server snapshot). */
+  useHydrating?(): boolean;
   /**
    * Whether `useQuery` runs in urql's Suspense mode and suspends until its result is
    * there (the default). When false it does not suspend, and `startQuery` suspends
@@ -768,6 +771,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const requested = createRequest(query, variables);
     const { key } = requested;
     const [, setVersion] = hooks.useState(() => 0);
+    const hydratingHTML = hooks.useHydrating?.() ?? false;
     const [owner] = hooks.useState<QueryOwner>(() => ({ byClient: new Map(), current: undefined }));
     let created = owner.byClient.get(client);
     if (!created) {
@@ -782,7 +786,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         empty: undefined,
         last: undefined,
         loading: false,
-        hydrating: mounting && !committed.has(client) ? key : undefined,
+        // Hydrating: no query committed on the client yet, or a <Hydrate> restored this one's result.
+        hydrating: mounting && (!committed.has(client) || isRestored(client, key, hydratingHTML)) ? key : undefined,
         handed: undefined,
         update: () => setVersion((version) => version + 1),
         heard: undefined,

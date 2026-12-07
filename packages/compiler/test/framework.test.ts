@@ -1,7 +1,7 @@
 /**
  * A module of definitions is plain data plus `connect`, the framework-free core's: run under
  * plain node (a worker, a server, a test) it must not load the view library the project's hooks
- * are bound to. The project here has `@nogql/runtime` (its built `dist`) and `@urql/core`
+ * are bound to. The project here has `@nogql/runtime` (its built `dist`), `@urql/core` and `wonka`
  * installed, and no `react`, so importing `@nogql/runtime/react` fails.
  */
 import { execFileSync } from 'node:child_process';
@@ -59,6 +59,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
     copyFileSync(join(runtime, 'package.json'), join(modules, '@nogql', 'runtime', 'package.json'));
     cpSync(join(runtime, 'dist'), join(modules, '@nogql', 'runtime', 'dist'), { recursive: true });
     symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
+    // The stream library urql's exchanges are made of (hydration's exchange is one).
+    symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
@@ -114,6 +116,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     copyFileSync(join(runtime, 'package.json'), join(modules, '@nogql', 'runtime', 'package.json'));
     cpSync(join(runtime, 'dist'), join(modules, '@nogql', 'runtime', 'dist'), { recursive: true });
     symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
+    // The stream library urql's exchanges are made of (hydration's exchange is one).
+    symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
     symlinkSync(realpathSync(join(runtime, 'node_modules', '@preact', 'signals-core')), join(modules, '@preact', 'signals-core'));
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));

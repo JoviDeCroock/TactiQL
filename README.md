@@ -101,7 +101,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](#queries-as-signals) |
-| `serverComponents` | `false` | React server components: a hook in a module only server components import is an error (NOGQL1185), see [Server components](#server-components) |
+| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components) |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 
@@ -192,7 +192,7 @@ old document. The plugins take part in each cache, nothing to configure:
 | `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files, and so are the project's directories: a module created there, even one the bundle does not import, recompiles the definitions and providers it reads |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
-| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project. Each Turbopack worker compares the files' modification times before it compiles |
+| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
 
 `nogql transform --json` lists each module's `dependencies` (the files above) and
 `dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
@@ -2076,31 +2076,44 @@ fragment Author_todo on Todo { author { id name } id }
 
 - **Props from a server component are a snapshot.** The fields a client component reads
   of them (`Author` above) are in the server's operation, as a component's fragment is,
-  through `async` components, `await`ed promises (`params`, `Promise.all`), and server
-  components rendered inside `Suspense`. They do not change after the page is rendered:
+  through `async` components, `await`ed promises (`params`, `Promise.all`), server
+  components rendered inside `Suspense`, and a promise started and not awaited
+  (`api.fetch(definition, arg)` passed as a prop, read with `use()`, `await` or `.then()`). They do not change after the page is rendered:
   for data that should, run the definition in the client component.
 - **Live data is `startQuery(definition, arg)` in a client component** under `<Hydrate api={api}>`.
   `<Hydrate>` sends the results of the definitions the request's api fetched and
   preloaded (`void api.preload(definition, arg)` for one only the client components read);
   the tab's client takes them before its children render, so they render with no request
-  and do not suspend. It works nested and inside a `Suspense` boundary that streams in
-  later: each `<Hydrate>` sends what the ones before it did not. Results of `api.query()`
+  and do not suspend, whatever the request policy (the policy applies from then on). The
+  rule: a `<Hydrate>` gives its children the newest result its request has for each query,
+  and a result newer than what the tab's client holds replaces it for every reader. So a
+  `<Hydrate>` nested or inside a `Suspense` boundary that streams later sends what the ones
+  before it did not, or fetched again since; `router.refresh()` and a navigation update the
+  mounted readers without a request; and a result fetched before a mutation or an
+  `optimistic` value the tab already has does not overwrite it. Results of `api.query()`
   and failed results are not sent. A query no server component fetched is requested where
-  the client component renders (in Next.js: during the server's HTML pass, then in the browser).
+  the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
+  fetched streams in the HTML, so the browser does not request it again.
   `<Hydrate url="/graphql">` gives the browser another address than the server's.
-- **Server components have no hooks**: `startQuery()` and the other hooks in a module
-  that only server components import is an error (NOGQL1185), naming the server module
-  that imports it. Put `'use client'` at the top of the module that calls the hook.
+- **Server components have no hooks**: `startQuery()` and the other hooks in a function
+  the server runs are an error (NOGQL1185): a function a route exports, or one a server
+  component calls or renders (through the project's functions and components), with no
+  `'use client'` module on the way; the error names where it is called or rendered. A
+  module may export both a helper the server calls and a component only client components
+  render. Put `'use client'` at the top of the module that calls the hook.
 - **One client per request**: `connect({ url })` at the top of a module a server imports
   serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
   `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or
-  the `exchanges` you pass), with the `ssrExchange` that `<Hydrate>` reads before the last one.
+  the `exchanges` you pass), with the exchange that hands out what `<Hydrate>` sent before the last one.
   The browser's client gets the `url`, `preferGetMethod` and `requestPolicy`; `fetchOptions`
   (a server's credentials) stay on the server.
 - **Snapshots stay plain data**: the data a server component reads crosses into client
   components as plain objects. In development builds, the exported components of
   `'use client'` modules check what they read of their props again, so a field the server
   did not select throws, naming it, as in a client-only app.
+- **Route files are named by their route**: the fragments and operations of a `page.tsx`,
+  `layout.tsx`, `route.ts` (and Next.js's other route files) under `app/` take its route
+  (`app/todos/[id]/page.tsx`: `todos_id_page_...`), so every route can call its component `Page`.
 - **Mutations**: in a client component, `startMutation()` with `useAction()` and
   `optimistic` updates what is on screen at once. A server action runs
   `getApi().mutation.field(args)`; `revalidatePath()` (or `router.refresh()` in the
@@ -2332,7 +2345,13 @@ Every operation has a stable id (SHA-256 of its document), sent to urql as
 `__typename` in every selection set below the root, inline fragments included, as urql
 adds it there: urql's formatting leaves them as they are, so a server gets the text that
 the manifest has. (Adding it to inline fragments changed the ids of operations that have
-them, once.)
+them, once.) The compiled module holds the text urql sends, byte for byte, and the
+manifest's text and the id are of those bytes: urql prints a document again before sending
+it, with one line break between definitions and none at the end, a line break before each
+string value, and a field's arguments on lines of their own past 80 characters, so the
+compiler emits that form (`nogql print` shows the readable one). A server that checks that a
+text hashes to its id (automatic persisted queries) accepts it, by GET or POST, with the
+document cache or Graphcache. (This changed every id once.)
 
 While the documents are kept, urql sends the text and no id: its fetch body carries
 `documentId` only when the document has no text, and its development build rejects such a

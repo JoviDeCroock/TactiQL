@@ -11,7 +11,7 @@ import { createRequest } from '@urql/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
-import type { HydrationPayload } from '../src/hydration.ts';
+import { streamedScript, tabClient, type HydrationPayload, type SentResult } from '../src/hydration.ts';
 import { guardSnapshot } from '../src/snapshot.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { createServer } from './scenarios.ts';
@@ -45,6 +45,17 @@ const payloadOf = (element: unknown) => (element as { props: HydrationPayload & 
 
 const server = createServer();
 let sent: HydrationPayload | undefined;
+/** The script a server's inserted HTML sends with what a client component fetched (see `streamedScript`). */
+let streamed: string | undefined;
+
+/** A payload as a server sends it: each result fetched `age` milliseconds before it was sent. */
+function payload(results: Record<string, unknown>, config: HydrationPayload['config'], age = 0): HydrationPayload {
+  const sentAt = Date.now();
+  const sentResults: Record<string, SentResult> = {};
+  for (const [key, data] of Object.entries(results)) sentResults[key] = { data: JSON.stringify(data), at: sentAt - age };
+  return { results: sentResults, sentAt, config };
+}
+const todosOf = (...ids: string[]) => ({ todos_1: ids.map((id) => ({ __typename: 'Todo', id, text: id })) });
 
 describe('connect(options) and <Hydrate> on the server', () => {
   it('sends the results of the definitions fetched and preloaded, once each, and no ad-hoc query', async () => {
@@ -67,6 +78,41 @@ describe('connect(options) and <Hydrate> on the server', () => {
     sent = first;
   });
 
+  it('sends a result again when the request fetched it again since (a boundary that streams later)', async () => {
+    const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
+    await api.fetch(todos, 2);
+    const first = payloadOf(await Hydrate({ api, children: null }));
+    expect(Object.keys(first.results)).toEqual([keyOf(2)]);
+    expect(first.sentAt).toBeGreaterThanOrEqual(first.results[keyOf(2)]!.at);
+    // Nothing new: nothing sent.
+    expect(Object.keys(payloadOf(await Hydrate({ api, children: null })).results)).toEqual([]);
+    server.revise('-new');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    expect(texts(await api.fetch(todos, 2))).toBe('t1-new t2-new');
+    const again = payloadOf(await Hydrate({ api, children: null }));
+    expect(JSON.parse(again.results[keyOf(2)]!.data!)).toMatchObject({ todos_1: [{ text: 't1-new' }, { text: 't2-new' }] });
+    expect(again.results[keyOf(2)]!.at).toBeGreaterThan(first.results[keyOf(2)]!.at);
+    server.revise('');
+  });
+
+  it("records what the tab's client fetched while a server renders client components, for the HTML it streams", async () => {
+    const client = tabClient({ url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false });
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = server.fetch as typeof fetch;
+    try {
+      await client.query(toDocument(artifact), { limit: 1 }).toPromise();
+    } finally {
+      globalThis.fetch = fetchBefore;
+    }
+    streamed = streamedScript(client);
+    expect(streamed).toMatch(/^\(globalThis\[Symbol\.for\("nogql\.streamed"\)\]\?\?=\[\]\)\.push\(/);
+    // The browser's tab client is named by what the browser has: not the server's url.
+    expect(streamed).toContain('"tab":"{\\"url\\":\\"/graphql\\",\\"preferGetMethod\\":false}"');
+    expect(streamed).not.toContain('<');
+    // Sent once.
+    expect(streamedScript(client)).toBeUndefined();
+  });
+
   it('says what to do when the api was made from a client of its own', async () => {
     const api = connect(server.client());
     await expect(Hydrate({ api })).rejects.toThrow(/connect\(options\)/);
@@ -82,6 +128,19 @@ describe('guardSnapshot', () => {
     expect(() => todo.author.avatar).toThrow(/"avatar"/);
     expect(JSON.stringify(todo)).toBe('{"__typename":"Todo","id":"t1","text":"Hi","author":{"name":"Ada"}}');
     expect(guardSnapshot(null, 'Status_todo')).toBe(null);
+  });
+
+  it('checks what a promise prop resolves to (read with use()), and hands back one promise for one promise', async () => {
+    const sent = Promise.resolve({ __typename: 'Todo', id: 't1', text: 'Hi' });
+    const promise = guardSnapshot(sent, 'Reader_todo');
+    // React's use() tracks a promise by its identity: every render must get the same one.
+    expect(guardSnapshot(sent, 'Reader_todo')).toBe(promise);
+    const todo = (await promise) as Record<string, any>;
+    expect(todo.text).toBe('Hi');
+    expect(() => todo.done).toThrow(/"done" was read from the data of Reader_todo \(props from a server component\)/);
+    // A promise of a list, or of null, comes through.
+    expect(await guardSnapshot(Promise.resolve(null), 'Reader_todo')).toBe(null);
+    expect(() => ((guardSnapshot([{ __typename: 'Todo', id: 't1' }], 'Reader_todo') as any)[0].done)).toThrow(/"done"/);
   });
 });
 
@@ -150,6 +209,89 @@ describe('the tab client (React)', () => {
     });
   });
 
+  it('reads results the server streamed in its HTML (client components fetched them there) without asking again', async () => {
+    expect(streamed).toBeDefined();
+    new Function(streamed!)();
+    const config = { url: '/graphql', preferGetMethod: false as const };
+    const before = requests.length;
+    const { container, root } = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { results: {}, sentAt: Date.now(), config }, createElement(Texts, { limit: 1 }))));
+    expect(container.textContent).toBe('t1');
+    expect(requests.length).toBe(before);
+    act(() => root.unmount());
+  });
+
+  it.each(['network-only', 'cache-and-network'] as const)('renders what was sent first under %s, then follows the policy', async (requestPolicy) => {
+    const config = { url: `http://localhost/${requestPolicy}`, preferGetMethod: false as const, requestPolicy };
+    const before = requests.length;
+    // Two queries: each one's first render uses what was sent.
+    const sentNow = payload({ [keyOf(2)]: todosOf('t1', 't2'), [keyOf(3)]: todosOf('t1', 't2', 't3') }, config);
+    const children = [createElement(Texts, { key: 2, limit: 2 }), ' | ', createElement(Texts, { key: 3, limit: 3 })];
+    const first = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { ...sentNow, children })));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(first.container.textContent).toBe('t1 t2 | t1 t2 t3');
+    expect(requests.length).toBe(before);
+    act(() => first.root.unmount());
+    // A later mount follows the policy: it asks the network (twice for network-only's first mount, see "Request policies").
+    const second = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { results: {}, sentAt: Date.now(), config, children: createElement(Texts, { limit: 2 }) })));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(requests.slice(before).length).toBeGreaterThan(0);
+    expect(new Set(requests.slice(before))).toEqual(new Set(['queries_todosQuery']));
+    act(() => second.root.unmount());
+  });
+
+  it.each(['network-only', 'cache-and-network'] as const)(
+    'hydrating server HTML under %s: a reader in a Suspense boundary React hydrates after the rest committed reads what was sent too',
+    async (requestPolicy) => {
+      const config = { url: `http://localhost/late-${requestPolicy}`, preferGetMethod: false as const, requestPolicy };
+      const before = requests.length;
+      // A boundary whose component loads after the page committed: React hydrates it then.
+      let loaded!: () => void;
+      const Late = React.lazy(() => new Promise<{ default: typeof Texts }>((resolve) => (loaded = () => resolve({ default: Texts }))));
+      const tree = createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, {
+        ...payload({ [keyOf(2)]: todosOf('t1', 't2') }, config),
+        children: [createElement(Texts, { key: 'first', limit: 2 }), ' | ', createElement(React.Suspense, { key: 'late', fallback: 'later' }, createElement(Late, { limit: 2 }))],
+      }));
+      // The server's HTML for it (the same text, rendered by React's server renderer).
+      const { renderToString } = await import('react-dom/server');
+      const container = document.createElement('div');
+      container.innerHTML = renderToString(createElement(React.Suspense, null, ['t1 t2', ' | ', createElement(React.Suspense, { key: 'late' }, 't1 t2')]));
+      let root!: import('react-dom/client').Root;
+      await act(async () => void (root = ReactDOM.hydrateRoot(container as unknown as Element, tree as never)));
+      expect(container.textContent).toBe('t1 t2 | t1 t2');
+      await act(async () => loaded());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(container.textContent).toBe('t1 t2 | t1 t2');
+      expect(requests.slice(before)).toEqual([]);
+      act(() => root.unmount());
+    },
+  );
+
+  it("a newer payload (router.refresh(), a navigation) updates what components show, without a request; an older one does not", async () => {
+    const config = { url: 'http://localhost/refresh', preferGetMethod: false as const };
+    const before = requests.length;
+    const tree = (sentNow: HydrationPayload) =>
+      createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { ...sentNow, children: createElement(Texts, { limit: 2 }) }));
+    const { container, root } = await render(tree(payload({ [keyOf(2)]: todosOf('t1', 't2') }, config)));
+    expect(container.textContent).toBe('t1 t2');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The server renders the page again: its <Hydrate> sends what it fetched now.
+    await act(async () => root.render(tree(payload({ [keyOf(2)]: todosOf('t1', 'fresh') }, config))));
+    expect(container.textContent).toBe('t1 fresh');
+    // One fetched before the tab got that one (a slow response of an earlier navigation) changes nothing.
+    await act(async () => root.render(tree(payload({ [keyOf(2)]: todosOf('t1', 'old') }, config, 1_000))));
+    expect(container.textContent).toBe('t1 fresh');
+    // A server action's result the tab accepted while a payload fetched before it was on its way: what the
+    // action changed stays (it answers a request from before), the rest of the payload is newer and shows.
+    const onItsWay = payload({ [keyOf(2)]: todosOf('t1', 'newer') }, config);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await act(async () => connect(tabClient(config)).accept({ __typename: 'Todo', id: 't1', text: 'accepted' }));
+    expect(container.textContent).toBe('accepted fresh');
+    await act(async () => root.render(tree(onItsWay)));
+    expect(container.textContent).toBe('accepted newer');
+    expect(requests.length).toBe(before);
+    act(() => root.unmount());
+  });
+
   it('accept(result) patches what is on screen with a mutation result the client did not send', async () => {
     const client = server.client();
     const { container, root } = await render(createElement(bindings.Provider, { value: client }, createElement(React.Suspense, { fallback: 'loading' }, createElement(Texts, { limit: 2 }))));
@@ -193,5 +335,36 @@ describe('the tab client (React)', () => {
     expect(Object.isFrozen(todo)).toBe(false);
     expect(() => Status({ todo, read: 'done' })).toThrow(/"done" was read from the data of Status_todo/);
     expect(() => (guardSnapshot(todo, 'Status_todo').author as Record<string, unknown>).avatar).toThrow(/"avatar"/);
+  });
+
+  it("lets React's development probes through: lists, nested lists, unions, null and a Date cross Flight as plain data", async () => {
+    const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+    // React's development builds read `_debugInfo` of every list they serialize: a guard that throws on it fails the page.
+    const payload = execFileSync(process.execPath, ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-shapes.mjs')], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'development' },
+    });
+    expect(payload).toContain(
+      '{"todo":{"__typename":"Todo","id":"t1","text":"t1"},"todos":[{"__typename":"Todo","id":"t1","text":"t1"},{"__typename":"Todo","id":"t2","text":"t2"}],' +
+        '"grid":[[{"__typename":"Todo","id":"t1"}],[],[{"__typename":"Todo","id":"t2"},{"__typename":"Todo","id":"t3"}]],' +
+        '"search":[{"__typename":"Todo","id":"t1","text":"t1"},{"__typename":"User","id":"u1","name":"Ada"}],"missing":null,"due":"$D2025-03-26T17:00:00.000Z"',
+    );
+    const modules: Record<string, unknown> = { [pathToFileURL(at('./flight/Shapes.mjs')).href]: await import('./flight/Shapes.mjs' as string) };
+    Object.assign(globalThis, { __webpack_require__: (id: string) => modules[id], __webpack_chunk_load__: () => Promise.resolve() });
+    const { createFromNodeStream } = (await import('react-server-dom-webpack/client.node' as string)) as {
+      createFromNodeStream(stream: Readable, manifest: object): Promise<unknown>;
+    };
+    const moduleMap = new Proxy({}, { get: (_, id) => new Proxy({}, { get: (_, name) => ({ id, chunks: [], name }) }) });
+    const tree = await createFromNodeStream(Readable.from([payload]), { moduleMap, serverModuleMap: null, moduleLoading: null });
+    const { container, root } = await render(tree);
+    expect(container.textContent).toBe('t1 | t1,t2 | 1,0,2 | t1:t1,u1:Ada | null | 2025-03-26T17:00:00.000Z | 2');
+    act(() => root.unmount());
+  });
+
+  it('renders a guarded list as children (react-dom reads `_debugInfo` of lists in development)', async () => {
+    const tags = guardSnapshot(['a', 'b'], 'Tags_todo');
+    const { container, root } = await render(createElement('p', null, tags as never));
+    expect(container.textContent).toBe('ab');
+    act(() => root.unmount());
   });
 });

@@ -1343,8 +1343,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
       "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
-      'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. A module that ' +
-      'server and client modules both import is checked as both.',
+      'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. The check is by ' +
+      'function: one a route exports, or one a server component calls or renders through the project\'s functions and ' +
+      'components. A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
     recipes: [
       {
         title: 'Await the definition in the server component, pass the data as props',

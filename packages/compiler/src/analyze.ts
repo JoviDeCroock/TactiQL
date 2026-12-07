@@ -1050,10 +1050,23 @@ const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
 };
 
 /** Module name used to prefix operation and fragment names, Relay style. */
+/** The files Next.js's app router gives a meaning by their name: every route has its own `page.tsx`. */
+const ROUTE_FILE = /^(page|layout|template|default|loading|error|global-error|not-found|forbidden|unauthorized|route)$/;
+
 export function moduleNameOf(file: string): string {
   let name = basename(file).replace(/\.[cm]?[jt]sx?$/, '');
   if (name === 'index') name = basename(dirname(file));
-  return graphqlName(name.replace(/\..*$/, ''));
+  name = name.replace(/\..*$/, '');
+  // A route file under `app/` is named by its route (`app/todos/[id]/page.tsx`: todos_id_page),
+  // without brackets and route groups' parentheses: the names of its fragments stay apart from
+  // every other route's. One directly in `app/` keeps its own name.
+  const segments = dirname(file).split(/[\\/]/);
+  const app = segments.lastIndexOf('app');
+  if (ROUTE_FILE.test(name) && app >= 0) {
+    const route = segments.slice(app + 1).map((segment) => segment.replace(/[^A-Za-z0-9_]/g, '')).filter(Boolean);
+    if (route.length) name = `${route.join('_')}_${name}`;
+  }
+  return graphqlName(name);
 }
 
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
@@ -8601,6 +8614,8 @@ export class ModuleAnalysis {
     if (name !== 'useContext' && name !== 'use') return undefined;
     const declarations = target?.symbol?.declarations ?? [];
     if (!declarations.length || !declarations.every((handle) => isExternalPath(handle.path))) return undefined;
+    // `use(promise)` reads no context (see `promiseUse`).
+    if (name === 'use' && this.isThenable(call.arguments[0]!)) return undefined;
     const callee = this.skipOuter(call.expression);
     const imported = this.importOf(callee);
     if (imported) return { name, binding: { module: imported.module, export: imported.name, local: name } };
@@ -8608,6 +8623,27 @@ export class ModuleAnalysis {
     return callee.kind === this.kind.Identifier && !this.symbolAt(callee)?.declarations.some((handle) => !isExternalPath(handle.path))
       ? { name, binding: { export: undefined, local: (callee as Ast.Identifier).text } }
       : undefined;
+  }
+
+  /**
+   * `use(promise)` of React (a library function): the promise it waits for. A server
+   * component may start `api.fetch(definition, arg)` without awaiting it and hand the
+   * promise to a client component, which reads it with `use()` under Suspense.
+   */
+  private promiseUse(call: Ast.CallExpression): Ast.Node | undefined {
+    if (call.arguments.length !== 1 || call.arguments[0]!.kind === this.kind.SpreadElement) return undefined;
+    const target = this.calleeTarget(call.expression, 'literal');
+    if ((target?.symbol?.name ?? target?.text) !== 'use') return undefined;
+    const declarations = target?.symbol?.declarations ?? [];
+    if (!declarations.length || !declarations.every((handle) => isExternalPath(handle.path))) return undefined;
+    return this.isThenable(call.arguments[0]!) ? call.arguments[0] : undefined;
+  }
+
+  /** Whether an expression's type is a promise (something `await` unwraps). */
+  private isThenable(node: Ast.Node): boolean {
+    const type = this.typeAt(node);
+    const awaited = this.checker.getAwaitedType(type);
+    return !!awaited && awaited.id !== type.id;
   }
 
   /** The context a hook reads, when it is a module-level `const` made with `createContext()`. */
@@ -11420,6 +11456,18 @@ export class ModuleAnalysis {
 
   private resolveCall(call: Ast.CallExpression): Value {
     const k = this.kind;
+    // React's `use(promise)` waits for the promise as `await` does: its value is the promise's.
+    const waited = this.promiseUse(call);
+    if (waited) {
+      const value = this.resolve(waited);
+      if (!value.why || value.targets.length || value.param) return value;
+      return {
+        ...value,
+        why: `use() waits for the promise "${this.text(waited)}", and the compiler cannot follow where it is made: ${value.why}. ` +
+          'A promise is followed from api.fetch(definition, arg) (awaited or not, .then() with a callback written there) through ' +
+          'props and the variables it is kept in: start it in a server component and pass it as a prop',
+      };
+    }
     // `signal.peek()`: what `.value` reads.
     const peeked = this.signalRead(call);
     if (peeked) return this.resolveMember(call, peeked, 'value');
