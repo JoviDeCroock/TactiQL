@@ -15,3 +15,13 @@ export function launch(client: Client) {
   limit = 2;
   return [first, start(), calls];
 }
+
+/** Two ad-hoc queries in flight capturing an object: each reads the properties as of its own call. */
+export function launchObject(client: Client, settings: { limit: number; nested: { size: number } }) {
+  const api = connect(client);
+  const start = () => api.query((query) => ({ count: query.todos({ limit: settings.limit }).length, limit: settings.limit, size: settings.nested.size }));
+  const first = start();
+  settings.limit = 2;
+  settings.nested.size = 4;
+  return [first, start()];
+}

@@ -2998,6 +2998,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(variables).toEqual({ limit: calls + 1 });
       expect(module.counted.read({ todos_10fafee0: [] }, param).limit).toBe(calls + 1);
       expect(module.launch(undefined)[2]).toBe(calls + 1);
+
+      // An object it captures: the properties the callback reads, copied at the call.
+      expect(code).toContain('() => [{ limit: settings.limit }, { settings: settings == null ? settings : { limit: settings.limit, nested: (settings.nested == null ? settings.nested : { size: settings.nested.size }) } }]');
+      sent.length = 0;
+      const [one, two] = module.launchObject(undefined, { limit: 1, nested: { size: 3 } }) as [() => unknown, () => unknown];
+      expect([one(), two()]).toEqual([{ count: 1, limit: 1, size: 3 }, { count: 2, limit: 2, size: 4 }]);
+      expect(sent).toEqual([{ limit: 1 }, { limit: 2 }]);
     });
 
     it('returns scalars through locals and destructured roots, and takes locals computed from the argument as the argument', async () => {
@@ -3285,6 +3292,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'errors_lateVariableQuery',
       'evaluated_countedQuery',
       'evaluated_startQuery',
+      'evaluated_startQuery2',
       'executorErrors_addAndCount_addTodoMutation',
       'fragmentHook_useFragmentTodoQuery',
       'kinds_AddButton_addTodoMutation',
@@ -3384,7 +3392,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([167, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([168, 10, 6]);
   });
 });
 

@@ -513,6 +513,12 @@ interface OperationMeta {
  * `page` reads it from the query root, given the page parameter, and the variables
  * are computed per page from that parameter and the values `page` captures.
  */
+/** What an ad-hoc query's read is handed of a name its callback captures: the name, and what it is evaluated as at the call. */
+interface Capture {
+  name: string;
+  value: string;
+}
+
 interface PagesMeta {
   /**
    * `pages` for `startPages(page, next)`; `definition` for `defineQuery((query, arg) => ...)`,
@@ -934,7 +940,7 @@ export class ModuleAnalysis {
   /** Declarations holding a method taken off `connect(client)`, reported as NOGQL1120. */
   private takenMethods = new Set<string>();
   /** What each ad-hoc query's callback captures (see `adhocCaptures`). */
-  private captures = new Map<string, string[]>();
+  private captures = new Map<string, Capture[]>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   private serialized: { expression: Ast.Node; targets: readonly Target[] }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
@@ -11474,7 +11480,8 @@ export class ModuleAnalysis {
       if (!param) {
         // An ad-hoc query's read gets what its callback captures as of the call (see `adhocCaptures`).
         const captured = meta.pages.kind === 'adhoc' ? this.adhocCaptures(meta.pages.page) : [];
-        text = `() => [${entries}, ${captured.length ? `{ ${captured.join(', ')} }` : 'undefined'}]`;
+        const values = captured.map(({ name, value }) => (value === name ? name : `${name}: ${value}`));
+        text = `() => [${entries}, ${captured.length ? `{ ${values.join(', ')} }` : 'undefined'}]`;
       } else {
         const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}`;
         text = bindings.length
@@ -11574,38 +11581,89 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The names an ad-hoc query's callback reads from around the call that a statement
-   * could change before the response is in: bindings declared with `let` or `var`, and
-   * parameters. Their values as of the call are handed to the read (see `capturesEdit`),
-   * so two calls in flight each read their own. A name the callback assigns stays live.
+   * What an ad-hoc query's callback reads from around the call that a statement could
+   * change before the response is in, evaluated when the call is made and handed to the
+   * read (see `capturesEdit`), so two calls in flight each read their own:
+   * - a variable or parameter the callback reads only through property chains
+   *   (`settings.limit`, `p.filter.done`): a copy of exactly those properties, as of the
+   *   call (a property changed in place afterwards does not reach this call's read);
+   * - one it uses otherwise (whole, through brackets, calling a method on it), declared
+   *   with `let` or `var` or a parameter: its value as of the call, the object itself;
+   * - a name the callback assigns, or a property it writes, stays live.
    */
-  private adhocCaptures(callback: FnNode): string[] {
+  private adhocCaptures(callback: FnNode): Capture[] {
     const known = this.captures.get(keyOf(callback));
     if (known) return known;
     const k = this.kind;
-    const assigned = new Set<string>();
-    const names = new Set<string>();
+    const roots = new Map<string, { declaration: Ast.Node; whole: boolean; written: boolean; paths: string[][] }>();
+    const written = (node: Ast.Node): boolean => {
+      const parent = node.parent;
+      if (!parent) return false;
+      if (parent.kind === k.BinaryExpression) {
+        const binary = parent as Ast.BinaryExpression;
+        return same(this.skipOuter(binary.left), node) && binary.operatorToken.kind >= k.FirstAssignment && binary.operatorToken.kind <= k.LastAssignment;
+      }
+      if (parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression) {
+        const operator = (parent as Ast.PrefixUnaryExpression).operator;
+        return operator === k.PlusPlusToken || operator === k.MinusMinusToken;
+      }
+      return parent.kind === k.DeleteExpression;
+    };
     const visit = (node: Ast.Node): void => {
-      if (node.kind === k.BinaryExpression) {
-        const binary = node as Ast.BinaryExpression;
-        const target = this.skipOuter(binary.left);
-        if (binary.operatorToken.kind >= k.FirstAssignment && binary.operatorToken.kind <= k.LastAssignment && target.kind === k.Identifier) {
-          assigned.add((target as Ast.Identifier).text);
-        }
-      } else if (node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression) {
-        const unary = node as Ast.PrefixUnaryExpression;
-        const target = this.skipOuter(unary.operand);
-        if ((unary.operator === k.PlusPlusToken || unary.operator === k.MinusMinusToken) && target.kind === k.Identifier) assigned.add((target as Ast.Identifier).text);
-      } else if (node.kind === k.Identifier && this.isValueReference(node)) {
+      if (node.kind === k.Identifier && this.isValueReference(node)) {
         const declaration = this.declarationOf(node);
-        if (declaration && !within(declaration, callback) && this.isMutableBinding(declaration)) names.add((node as Ast.Identifier).text);
+        const kind = declaration?.kind;
+        if (declaration && !within(declaration, callback) && (kind === k.VariableDeclaration || kind === k.BindingElement || kind === k.Parameter)) {
+          const name = (node as Ast.Identifier).text;
+          let root = roots.get(name);
+          if (!root) roots.set(name, (root = { declaration, whole: false, written: false, paths: [] }));
+          // The longest chain of plain property reads from the name: `settings.nested.size`.
+          let top: Ast.Node = node;
+          const path: string[] = [];
+          while (top.parent?.kind === k.PropertyAccessExpression && same((top.parent as Ast.PropertyAccessExpression).expression, top) &&
+            !(top.parent as Ast.PropertyAccessExpression).questionDotToken) {
+            top = top.parent;
+            path.push((top as Ast.PropertyAccessExpression).name.text);
+          }
+          // A method called on the chain gets the object it is called on: the chain stops before it.
+          if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
+          if (written(top) || (top !== node && written(node))) {
+            if (top === node) root.written = true;
+            else root.whole = true;
+          } else if (!path.length) root.whole = true;
+          else root.paths.push(path);
+        }
       }
       node.forEachChild(visit);
     };
     callback.body && visit(callback.body);
-    const out = [...names].filter((name) => !assigned.has(name)).sort();
+    const out: Capture[] = [];
+    for (const [name, root] of [...roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      if (root.written) continue;
+      if (!root.whole) out.push({ name, value: this.capturedCopy(name, root.paths) });
+      else if (this.isMutableBinding(root.declaration)) out.push({ name, value: name });
+    }
     this.captures.set(keyOf(callback), out);
     return out;
+  }
+
+  /**
+   * An expression that copies the properties at `paths` of `base` as they are now, in the
+   * same nesting: `{ limit: settings.limit, nested: { size: settings.nested.size } }`. A
+   * value that is null or undefined on the way is kept as it is (the read finds it so).
+   */
+  private capturedCopy(base: string, paths: readonly (readonly string[])[]): string {
+    const ends = new Set(paths.filter((path) => path.length === 1).map((path) => path[0]!));
+    const deeper = new Map<string, string[][]>();
+    for (const [head, ...rest] of paths) {
+      if (!rest.length || ends.has(head!)) continue;
+      if (!deeper.has(head!)) deeper.set(head!, []);
+      deeper.get(head!)!.push(rest);
+    }
+    const entries = [...new Set(paths.map((path) => path[0]!))].map((head) =>
+      `${head}: ${ends.has(head) ? `${base}.${head}` : this.capturedCopy(`${base}.${head}`, deeper.get(head)!)}`);
+    const copy = `${base} == null ? ${base} : { ${entries.join(', ')} }`;
+    return base.includes('.') ? `(${copy})` : copy;
   }
 
   /** An identifier that names a value where it stands: not a property name, a key or a label. */
@@ -11641,7 +11699,7 @@ export class ModuleAnalysis {
     const captured = this.adhocCaptures(callback);
     const first = callback.parameters[0];
     if (!captured.length || !first) return undefined;
-    const object = `{ ${captured.join(', ')} }`;
+    const object = `{ ${captured.map(({ name }) => name).join(', ')} }`;
     const before = this.sourceFile.text.slice(callback.getStart(this.sourceFile), first.getStart(this.sourceFile));
     // `query => ...`, without parentheses.
     if (!before.includes('(')) return { start: first.getStart(this.sourceFile), end: first.end, text: `(${this.text(first)}, ${object})` };
