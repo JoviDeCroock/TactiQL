@@ -3630,7 +3630,13 @@ export class ModuleAnalysis {
         // reads, anything around it will do. What code reads from the result afterwards
         // follows the rules below: `page.pageInfo.hasNextPage ? ... : ...` on its own result
         // is not known when the call runs.
-        if (this.inAdhocCallback(node, meta)) return !within(declaration, meta.pages!.page);
+        if (this.inAdhocCallback(node, meta)) {
+          if (!within(declaration, meta.pages!.page)) return true;
+          // A const local destructured or read from a value around the call (`const { page: { limit } } = settings`):
+          // evaluated in its place where the call is made (see `pageParamEdits`), as its copy is.
+          const local = this.adhocLocal(declaration, meta.pages!.page);
+          return !!local && !this.readsWholeCapture(local.initializer, meta) && this.checkHoist(local.initializer, meta);
+        }
         // A binding that is assigned again may not hold, where the query starts, what
         // the code reads later.
         const name = (declaration as Ast.VariableDeclaration).name;
@@ -3792,6 +3798,40 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /**
+   * A const local of an `api.query()` callback that holds a property path of a value from
+   * around the call: `const n = settings.limit`, `const { limit } = settings.page`, `const {
+   * page: { limit } } = settings`, `const { page } = settings` (then `page.limit`). Its value
+   * is that path of the initializer, which is known where the call is made: `text` is how
+   * to compute it there. Patterns with defaults, rest elements, computed keys or array
+   * patterns are not followed.
+   */
+  private adhocLocal(declaration: Ast.Node, callback: FnNode): { initializer: Ast.Expression; text: string } | undefined {
+    const k = this.kind;
+    const path: string[] = [];
+    let node: Ast.Node = declaration;
+    while (node.kind === k.BindingElement) {
+      const element = node as Ast.BindingElement;
+      if (element.dotDotDotToken || element.initializer || element.parent?.kind !== k.ObjectBindingPattern) return undefined;
+      const key = this.nameOfProperty(element.propertyName ?? element.name);
+      if (key === undefined || (element.propertyName && element.propertyName.kind === k.ComputedPropertyName)) return undefined;
+      path.unshift(key);
+      node = element.parent.parent!;
+    }
+    if (node.kind !== k.VariableDeclaration || !within(node, callback)) return undefined;
+    const variable = node as Ast.VariableDeclaration;
+    if (!variable.initializer || !this.isConstName(variable.name)) return undefined;
+    // Declared in the callback itself, not in a function inside it, which may run at any time.
+    let owner: Ast.Node | undefined = variable.parent;
+    while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
+    if (!owner || !same(owner, callback)) return undefined;
+    const initializer = variable.initializer;
+    const inner = this.hoistText(initializer);
+    const base = /^[\w$.]+$/.test(inner) ? inner : `(${inner})`;
+    const plain = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name);
+    return { initializer, text: base + path.map((key) => (plain(key) ? `.${key}` : `[${JSON.stringify(key)}]`)).join('') };
+  }
+
   /** Whether a parameter has a default value, its own or one inside its destructuring. */
   private hasDefaults(parameter: Ast.ParameterDeclaration): boolean {
     const k = this.kind;
@@ -3839,10 +3879,14 @@ export class ModuleAnalysis {
         let renamed = this.pageParamText(node);
         if (renamed === undefined) {
           // A const local of a definition, computed from its argument: evaluated in its place.
-          const declaration = parent?.kind === k.VariableDeclaration ? undefined : this.declarationOf(node);
+          const declaration = parent?.kind === k.VariableDeclaration || parent?.kind === k.BindingElement && same((parent as Ast.BindingElement).name, node)
+            ? undefined : this.declarationOf(node);
           const initializer = declaration && !within(declaration, root) ? this.argumentLocal(declaration) : undefined;
-          if (!initializer) return;
-          renamed = `(${this.hoistText(initializer)})`;
+          // A const local of an `api.query()` callback read from a value around the call: the same, as a path of it.
+          const callback = !initializer && declaration && !within(declaration, root) ? this.adhocCallbackAround(declaration) : undefined;
+          const local = callback && this.adhocLocal(declaration!, callback);
+          if (!initializer && !local) return;
+          renamed = initializer ? `(${this.hoistText(initializer)})` : /^[\w$.]+$/.test(local!.text) ? local!.text : `(${local!.text})`;
         }
         const start = node.getStart(this.sourceFile);
         const text = (node as Ast.Identifier).text;
@@ -3857,6 +3901,32 @@ export class ModuleAnalysis {
     };
     visit(root);
     return edits;
+  }
+
+  /** Whether an expression reads `this` (outside functions in it that have their own). */
+  private thisIn(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (node: Ast.Node) => {
+      if (found) return;
+      if (node.kind === k.ThisKeyword) found = true;
+      else if (node.kind !== k.FunctionExpression && node.kind !== k.FunctionDeclaration && node.kind !== k.ClassDeclaration && node.kind !== k.ClassExpression) node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** The `api.query()` callback a node is declared in, directly. */
+  private adhocCallbackAround(node: Ast.Node): FnNode | undefined {
+    let owner: Ast.Node | undefined = node.parent;
+    while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
+    if (!owner || !this.isFunctionLiteral(owner)) return undefined;
+    let call: Ast.Node = owner;
+    while (call.parent && this.isWrapper(call.parent)) call = call.parent;
+    if (call.parent?.kind !== this.kind.CallExpression) return undefined;
+    const operation = this.operationFor(call.parent as Ast.CallExpression);
+    const pages = operation && this.operationMeta.get(operation)?.pages;
+    return pages?.kind === 'adhoc' && same(pages.page, owner) ? (owner as FnNode) : undefined;
   }
 
   /** Source text of an expression evaluated where a page's variables are computed. */
@@ -7961,6 +8031,13 @@ export class ModuleAnalysis {
           `api.query() also uses whole ("${this.text(use).split('\n')[0]}"), so the properties it reads are not copied when the call is made: ` +
           `the read would see "${label}" as it is when the response is in. Read the value into a const before api.query() ` +
           `(const ${hint} = ${this.text(expression)};) and pass that.`);
+      } else if (pages?.kind === 'adhoc' && this.thisIn(expression)) {
+        const member = this.skipOuter(expression);
+        const name = member.kind === this.kind.PropertyAccessExpression ? (member as Ast.PropertyAccessExpression).name.text : hint;
+        this.report('error', codes.notHoistable, expression,
+          `"${this.text(expression)}" must be known when api.query() is called, and it reads "this", which is not copied at the call ` +
+          `(the function would read the object as it is when the response is in). Read it into a const before api.query(): ` +
+          `const { ${name} } = this; and pass ${name}.`);
       } else if (pages?.kind === 'adhoc') {
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when api.query() is called: use values from around the call, and property reads ` +
@@ -16454,6 +16531,58 @@ export class ModuleAnalysis {
       }
       return parent.kind === k.DeleteExpression;
     };
+    const chain = (node: Ast.Node): { top: Ast.Node; path: string[] } => {
+      let top: Ast.Node = node;
+      const path: string[] = [];
+      for (let parent = top.parent; parent; parent = top.parent) {
+        if (this.isWrapper(parent)) top = parent;
+        else if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, top)) {
+          path.push((parent as Ast.PropertyAccessExpression).name.text);
+          top = parent;
+        } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, top)) {
+          const argument = (parent as Ast.ElementAccessExpression).argumentExpression;
+          const key = this.literalKey(argument) ?? this.capturedKey(argument, callback);
+          if (key === undefined) break;
+          path.push(key);
+          top = parent;
+        } else break;
+      }
+      // A method called on the chain gets the object it is called on: the chain stops before it.
+      if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
+      // `'wide' in flags`, `key in flags`: whether the key is there, as of the call.
+      const test = top.parent;
+      if (test?.kind === k.BinaryExpression && (test as Ast.BinaryExpression).operatorToken.kind === k.InKeyword && same((test as Ast.BinaryExpression).right, top)) {
+        const left = (test as Ast.BinaryExpression).left;
+        const key = this.literalKey(left) ?? this.capturedKey(left, callback);
+        if (key !== undefined) path.push(PRESENCE + key);
+      }
+      return { top, path };
+    };
+    // The paths read from the end of a chain: `[[]]` for the value itself, and through a const
+    // the callback declares with it (`const { page } = settings; page.limit`) what is read of
+    // the names it binds. Undefined when one of them is written or used in a way not followed.
+    const declaredReads = (top: Ast.Node, depth: number): string[][] | undefined => {
+      const declaration = top.parent;
+      if (declaration?.kind !== k.VariableDeclaration || !same((declaration as Ast.VariableDeclaration).initializer, top)) return [[]];
+      const variable = declaration as Ast.VariableDeclaration;
+      const bound = this.patternBindings(variable.name);
+      if (!bound || !this.isConstName(variable.name) || depth > 4) return this.patternPaths(variable.name);
+      const out: string[][] = [];
+      for (const { name, path } of bound) {
+        const uses = this.usesOf(name).filter((use) => within(use, callback));
+        // Not read at all: the copy needs nothing of it.
+        for (const use of uses) {
+          const inner = chain(use);
+          if (written(inner.top) || (inner.top !== use && written(use))) return undefined;
+          const deeper = declaredReads(inner.top, depth + 1);
+          if (!deeper) return undefined;
+          // Read whole: a value that is not an object is copied as is; an object would be the live one.
+          if (!inner.path.length && deeper.some((names) => !names.length) && !this.isPrimitiveValue(use)) return undefined;
+          out.push(...deeper.map((names) => [...path, ...inner.path, ...names]));
+        }
+      }
+      return out.length ? out : this.patternPaths(variable.name);
+    };
     const visit = (node: Ast.Node): void => {
       if (node.kind === k.Identifier && this.isValueReference(node)) {
         const declaration = this.declarationOf(node);
@@ -16465,42 +16594,17 @@ export class ModuleAnalysis {
           // The longest chain of property reads from the name, with a name each: `settings.nested.size`,
           // `settings?.size`, `settings['size']`, `settings!.size`, `(settings as S).size`. The copy
           // keeps a null or undefined on the way, so an optional read stops where it stopped.
-          let top: Ast.Node = node;
-          const path: string[] = [];
-          for (let parent = top.parent; parent; parent = top.parent) {
-            if (this.isWrapper(parent)) top = parent;
-            else if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, top)) {
-              path.push((parent as Ast.PropertyAccessExpression).name.text);
-              top = parent;
-            } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, top)) {
-              const argument = (parent as Ast.ElementAccessExpression).argumentExpression;
-              const key = this.literalKey(argument) ?? this.capturedKey(argument, callback);
-              if (key === undefined) break;
-              path.push(key);
-              top = parent;
-            } else break;
-          }
-          // A method called on the chain gets the object it is called on: the chain stops before it.
-          if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
-          // `'wide' in flags`, `key in flags`: whether the key is there, as of the call.
-          const test = top.parent;
-          if (test?.kind === k.BinaryExpression && (test as Ast.BinaryExpression).operatorToken.kind === k.InKeyword && same((test as Ast.BinaryExpression).right, top)) {
-            const left = (test as Ast.BinaryExpression).left;
-            const key = this.literalKey(left) ?? this.capturedKey(left, callback);
-            if (key !== undefined) path.push(PRESENCE + key);
-          }
-          // `const { limit, nested: { size } } = settings`: the names the pattern reads.
-          const declared = top.parent?.kind === k.VariableDeclaration && same((top.parent as Ast.VariableDeclaration).initializer, top)
-            ? this.patternPaths((top.parent as Ast.VariableDeclaration).name)
-            : undefined;
+          const { top, path } = chain(node);
           if (written(top) || (top !== node && written(node))) {
             if (top === node) root.written = true;
             else root.whole = true;
             root.use ??= top;
           } else {
-            const read = declared ? declared.map((names) => [...path, ...names]) : [path];
+            // `const { limit, nested: { size } } = settings`, `const page = settings.page`: what the
+            // callback reads of the names it declares.
+            const read = declaredReads(top, 0)?.map((names) => [...path, ...names]);
             // `const copy = settings`: the object itself.
-            if (read.some((names) => !names.length)) {
+            if (!read || read.some((names) => !names.length)) {
               root.whole = true;
               root.use ??= top.parent ?? top;
             } else root.paths.push(...read);
@@ -16540,7 +16644,7 @@ export class ModuleAnalysis {
     const name = (declaration as Ast.VariableDeclaration).name;
     if (name.kind !== k.Identifier) return undefined;
     // Assigned in the callback, it is another key there than where the call is made.
-    if (this.writesOf(name).some((write) => within(write, callback))) return undefined;
+    if (this.writesOf(name).some((write) => within('node' in write ? write.node : 'at' in write ? write.at : write.source, callback))) return undefined;
     return COMPUTED_KEY + (node as Ast.Identifier).text;
   }
 
@@ -16580,6 +16684,32 @@ export class ModuleAnalysis {
     };
     visit(expression);
     return found;
+  }
+
+  /** The names an object binding pattern (or a name) binds, each with the property path it reads. */
+  private patternBindings(pattern: Ast.Node): { name: Ast.Identifier; path: string[] }[] | undefined {
+    const k = this.kind;
+    if (pattern.kind === k.Identifier) return [{ name: pattern as Ast.Identifier, path: [] }];
+    if (pattern.kind !== k.ObjectBindingPattern) return undefined;
+    const out: { name: Ast.Identifier; path: string[] }[] = [];
+    for (const element of (pattern as Ast.ObjectBindingPattern).elements) {
+      if (element.dotDotDotToken || element.initializer || !element.name) return undefined;
+      const key = element.propertyName ? this.nameOfProperty(element.propertyName) : element.name.kind === k.Identifier ? (element.name as Ast.Identifier).text : undefined;
+      const inner = key === undefined ? undefined : this.patternBindings(element.name);
+      if (!inner) return undefined;
+      out.push(...inner.map(({ name, path }) => ({ name, path: [key!, ...path] })));
+    }
+    return out;
+  }
+
+  /** Whether a value is a string, a number, a boolean, a bigint, a symbol, null or undefined: copying it copies all of it. */
+  private isPrimitiveValue(node: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(node);
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const primitive = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike |
+      TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void | TypeFlags.EnumLike;
+    return members.every((member) => !!(member.flags & primitive));
   }
 
   /**

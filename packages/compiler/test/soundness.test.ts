@@ -1007,6 +1007,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(errors('adhocGuardErrors.ts')).toEqual(['7:52 NOGQL1004']);
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("Object.keys(settings)")');
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('(const limit = settings.limit;)');
+    // `this` is not copied: the message names it and what to write, which compiles.
+    expect(errors('adhocThis.ts')).toEqual(['8:59 NOGQL1004']);
+    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('it reads "this", which is not copied at the call');
+    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('const { limit } = this;');
   });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {

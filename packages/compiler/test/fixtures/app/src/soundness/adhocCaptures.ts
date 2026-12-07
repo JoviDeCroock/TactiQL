@@ -166,3 +166,48 @@ export function wrapped(client: Client, settings: Settings | undefined) {
   settings!.nested.limit = 2;
   return [first, call()];
 }
+
+// Locals of the callback destructured or read from a captured object, as arguments.
+export function destructuredArgument(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    const { nested: { limit } } = settings;
+    return { count: query.todos({ limit }).length, requested: limit };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}
+
+export function destructuredMember(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    const { limit } = settings.nested;
+    return { count: query.todos({ limit }).length, requested: limit };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}
+
+export function destructuredThenRead(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    const { nested } = settings;
+    return { count: query.todos({ limit: nested.limit }).length, requested: nested.limit };
+  });
+  const first = call();
+  settings.nested.limit = 2;
+  return [first, call()];
+}
+
+export function readIntoLocal(client: Client, settings: Settings) {
+  const api = connect(client);
+  const call = () => api.query((query) => {
+    const size = settings.limit;
+    return { count: query.todos({ limit: size }).length, requested: size };
+  });
+  const first = call();
+  settings.limit = 2;
+  return [first, call()];
+}
