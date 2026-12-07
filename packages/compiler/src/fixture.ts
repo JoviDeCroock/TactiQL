@@ -452,7 +452,7 @@ function print(value: Value, indent: string): string {
 export interface ScreenFixture {
   component: string;
   file: string;
-  /** `mockClient({ query: { ... } })`, from the generated `graphql.testing.ts`. */
+  /** `mockClient({ query: { ... }, mutation: { ... }, subscription: { ... } })`, from the generated `graphql.testing.ts`. */
   code: string;
   /** The operations the fixture answers: the function's and those started below it. */
   operations: string[];
@@ -462,21 +462,22 @@ export interface ScreenFixture {
   others?: string[];
 }
 
-/**
- * The fixture of a screen: the smallest roots that answer every query the function starts
- * and every query started below it, in the functions it renders or calls (components,
- * hooks, definitions it runs), as one `mockClient({ ... })` call. Read off the documents
- * the operations send, so it has what the mock client will select: each field by its name
- * (a plain value answers every alias and argument), lists of one, the placeholders of
- * `mock()` fixtures; an interface or union as one of its types, with `__typename` and a
- * comment naming the others. A subscription's field yields one event. Undefined when the
- * function starts no query, there or below.
- */
 export interface ScreenFixtureOptions extends FixtureOptions {
   /** The modules to look for the function in (another module's function of the same name is a different screen); every module when absent. */
   files?: readonly string[] | undefined;
 }
 
+/**
+ * The fixture of a screen: the smallest roots that answer every operation the function
+ * starts and every one started below it, in the functions it renders or calls (components,
+ * hooks, definitions it runs, mutations its handlers send), as one `mockClient({ ... })`
+ * call. Read off the documents the operations send, so it has what the mock client will
+ * select: each field by its name
+ * (a plain value answers every alias and argument), lists of one, the placeholders of
+ * `mock()` fixtures; an interface or union as one of its types, with `__typename` and a
+ * comment naming the others. A subscription's field yields one event. Undefined when the
+ * function starts nothing, there or below.
+ */
 export function screenFixtureOf(compiler: Compiler, name: string, options: ScreenFixtureOptions = {}): ScreenFixture | undefined {
   if (options.files?.length) return screenFrom(compiler, name, options.files, options);
   // Each module's function of this name is a screen of its own: the first that starts a query, the others named.
@@ -513,8 +514,8 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
       if (operation) operations.set(operation.name, operation);
     }
   }
-  // Queries, and subscriptions; a nested feed's later pages are not asked for by rendering (page one rides in its parent).
-  const started = [...operations.values()].filter((operation) => (operation.operation === 'query' && !operation.feed) || operation.operation === 'subscription');
+  // Queries, mutations and subscriptions; a nested feed's later pages are not asked for by rendering (page one rides in its parent).
+  const started = [...operations.values()].filter((operation) => operation.operation !== 'query' || !operation.feed);
   if (!file || !started.length) return undefined;
   const roots = new Map<string, Map<string, Value>>();
   const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap(), types: new Set(), needs: [] };
@@ -522,7 +523,7 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
     const document = parse(compiler.link(operation).document);
     const fragments = new Map(document.definitions.filter((definition) => definition.kind === Kind.FRAGMENT_DEFINITION).map((definition) => [definition.name.value, definition]));
     const definition = document.definitions.find((candidate) => candidate.kind === Kind.OPERATION_DEFINITION);
-    const rootType = operation.operation === 'query' ? compiler.schema.queryType : compiler.schema.subscriptionType;
+    const rootType = { query: compiler.schema.queryType, mutation: compiler.schema.mutationType, subscription: compiler.schema.subscriptionType }[operation.operation];
     if (!definition || !rootType) continue;
     const root = roots.get(operation.operation) ?? new Map<string, Value>();
     roots.set(operation.operation, root);
@@ -531,6 +532,8 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
   const top = new Map<string, Value>();
   const query = roots.get('query');
   if (query) top.set('query', { kind: 'object', fields: query, list: 0 });
+  const mutation = roots.get('mutation');
+  if (mutation) top.set('mutation', { kind: 'object', fields: mutation, list: 0 });
   const subscription = roots.get('subscription');
   if (subscription) {
     // Each subscription field yields one event, then waits: what a screen shows once one came in.

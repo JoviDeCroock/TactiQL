@@ -683,7 +683,8 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
   if (screen) {
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
     parts.push(
-      `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: <Provider value={...}><${component} /></Provider>\n` +
+      `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
+        `${/^[A-Z]/.test(component) ? `<Provider value={...}><${component} /></Provider>, or ` : ''}connect(...) where it gets its api\n` +
         (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
         `// ${importOfTesting(context, compiler, screen.file)}\n${screen.code}${needs}`,
     );

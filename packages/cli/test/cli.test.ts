@@ -343,7 +343,7 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
   it('print --fixture: a screen that starts queries, there and in what it renders, as the mockClient() call that answers them', () => {
     const { stdout } = nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
     expect(stdout).toMatchInlineSnapshot(`
-      "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={...}><App /></Provider>
+      "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={...}><App /></Provider>, or connect(...) where it gets its api
       // import { mockClient } from '../../graphql.testing';
       mockClient({ query: { viewer: { avatar: 'avatar', id: '1', todos: [{ id: '1' }], name: 'name' } } })
       "
