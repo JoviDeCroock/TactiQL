@@ -8,6 +8,7 @@
  * page ahead of it.
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
+import { carried } from './client.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { markStale, sentVariables } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
@@ -316,7 +317,9 @@ export function createPages(host: PagesHost) {
     if (!page.good) page.running ??= clock;
     const request = createRequest(feed.query, page.variables);
     const context = feed.failedKeys.delete(page.key) ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context;
-    const subscription = feed.client.executeQuery(request, context).subscribe((result) => {
+    const subscription = feed.client.executeQuery(request, context).subscribe((answer) => {
+      // A cache that kept the data of a result with errors hands them out again (see `carried`).
+      const result = carried(feed.client, answer);
       // Late results of a page that was replaced, or of a feed that is no longer on screen.
       if (!feed.active || !feed.pages.includes(page)) return;
       receive(feed, page, result);

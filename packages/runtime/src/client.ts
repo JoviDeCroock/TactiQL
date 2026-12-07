@@ -180,6 +180,90 @@ function recordPreload(client: Client, key: number, outcome: number | 'failed'):
   byKey.set(key, outcome);
 }
 
+/**
+ * Whether a result answers a request sent to the network, rather than being read from a
+ * cache: urql's document cache and Graphcache mark what they hand out of the cache.
+ */
+export const fromNetwork = (result: OperationResult): boolean => {
+  const outcome = result.operation?.context.meta?.cacheOutcome;
+  return outcome !== 'hit' && outcome !== 'partial';
+};
+
+/** Whether each client has no cache exchange, once known (see `cacheless` in the bindings). */
+const cachelessClients = new WeakMap<Client, boolean>();
+
+/** Whether a client has no cache exchange, as far as known; with `known`, records it. */
+export function cachelessFrom(client: Client, known?: boolean): boolean | undefined {
+  if (known !== undefined) cachelessClients.set(client, known);
+  return cachelessClients.get(client);
+}
+
+/** Who hears of each answer from the network, by client and request key (see `onAnswer`). */
+const listeners = new WeakMap<Client, Map<number, Set<(result: OperationResult) => void>>>();
+
+/**
+ * Calls `listener` with every answer from the network for this request that reaches the
+ * runtime (a refetch, a poll, the first load), until the returned function is called. A
+ * call site whose urql hook does not subscribe (see `cacheless` in the bindings) learns of
+ * new results this way.
+ */
+export function onAnswer(client: Client, key: number, listener: (result: OperationResult) => void): () => void {
+  let byKey = listeners.get(client);
+  if (!byKey) listeners.set(client, (byKey = new Map()));
+  let set = byKey.get(key);
+  if (!set) byKey.set(key, (set = new Set()));
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (!set.size && byKey.get(key) === set) byKey.delete(key);
+  };
+}
+
+/**
+ * The errors of the latest answer from the network, by client and request key, while it
+ * had any. A normalized cache (Graphcache) keeps the data of a result with errors and not
+ * its errors: what it hands out of the cache later (another mount, a cache-first read)
+ * looks clean, so a strict query would show data the server sent with errors, and
+ * `errorsOf` would be empty. urql's document cache keeps the whole result, errors included.
+ * An error is never dropped because a cache answered: those answers carry them again,
+ * until an answer from the network without errors replaces them.
+ */
+const networkErrors = new WeakMap<Client, Map<number, CombinedError>>();
+/** Results already counted, so a result handed out again (a hook renders again) does not count twice. */
+const noted = new WeakSet<OperationResult>();
+/** Results with the errors they carry again, so a result keeps one identity across renders. */
+const carriedFor = new WeakMap<OperationResult, { error: CombinedError; result: OperationResult }>();
+
+/**
+ * A result for a query reached the runtime: an answer from the network sets or clears the
+ * errors of its key, and an answer of a cache that lost them gets them back (see `networkErrors`).
+ */
+export function carried<R extends OperationResult | null | undefined>(client: Client, result: R): R {
+  if (!result || !result.operation || result.operation.kind !== 'query') return result;
+  const { key } = result.operation;
+  if (fromNetwork(result)) {
+    if (!result.stale && !result.hasNext && !noted.has(result)) {
+      noted.add(result);
+      // A cache exchange marks what it passes on to the network (`miss`); nothing marks it without one.
+      if (!cachelessClients.has(client)) cachelessClients.set(client, result.operation.context.meta?.cacheOutcome === undefined);
+      let byKey = networkErrors.get(client);
+      if (result.error) {
+        if (!byKey) networkErrors.set(client, (byKey = new Map()));
+        byKey.set(key, result.error);
+      } else if (result.data != null) byKey?.delete(key);
+      for (const listener of [...(listeners.get(client)?.get(key) ?? [])]) listener(result);
+    }
+    return result;
+  }
+  const error = result.error ? undefined : networkErrors.get(client)?.get(key);
+  if (!error) return result;
+  const known = carriedFor.get(result);
+  if (known?.error === error) return known.result as R;
+  const withError = { ...result, error } as OperationResult;
+  carriedFor.set(result, { error, result: withError });
+  return withError as R;
+}
+
 /** The request policy a query of this client gets when the call names none: the client's default. */
 export function requestPolicyOf(client: Client, request: GraphQLRequest, policy: RequestPolicy | undefined): RequestPolicy {
   return policy ?? client.createRequestOperation('query', request).context.requestPolicy;
@@ -399,7 +483,7 @@ export function connect(client: Client): Api {
     if (skippedBy(artifact, variables)) return guardData(emptyRoot(artifact), artifact, variables);
     const context = withTypenames(artifact, { ...options?.context, requestPolicy: options?.requestPolicy ?? 'network-only' });
     const sent = sentVariables(variables);
-    const result = await client.query(toDocument(artifact), variables, context).toPromise();
+    const result = carried(client, await client.query(toDocument(artifact), variables, context).toPromise());
     if (result.error) throw result.error;
     return guardData(result.data, artifact, sent);
   };
@@ -423,7 +507,7 @@ export function connect(client: Client): Api {
       const query = toDocument(compiled.artifact);
       const context = withTypenames(compiled.artifact, undefined);
       const { key } = createRequest(query, variables);
-      const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
+      const cached = carried(client, client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' }));
       if (cached && cached.data != null && !cached.error) {
         // Found: the next render reads it, even one whose policy asks the network.
         recordPreload(client, key, Date.now());
@@ -439,7 +523,8 @@ export function connect(client: Client): Api {
           // its policy, and follows the first-load rule (a failure throws to its boundary).
           // The cache may hold a failure with data, or an older one when this one had none;
           // when it holds nothing, the render asks as its policy says.
-          (result) => {
+          (answer) => {
+            const result = carried(client, answer);
             optimism.fetched(client, key, result);
             const kept = result.data != null || client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' })?.data != null;
             if (!result.error) recordPreload(client, key, Date.now());
@@ -476,7 +561,9 @@ export function connect(client: Client): Api {
       let stopped = false;
       let current: { key: number; param: unknown; variables: Record<string, unknown>; raw: unknown; shown: unknown; stop: () => void } | undefined;
 
+      let emitted = false;
       const emit = (next: WatchState<unknown>) => {
+        emitted = true;
         state = next;
         (listener as (state: WatchState<unknown>) => void)(state);
       };
@@ -499,7 +586,8 @@ export function connect(client: Client): Api {
           emit({ data: compiled.read(guardData(emptyRoot(artifact), artifact, watched.variables), param), loading: false, error: undefined });
           return;
         }
-        if (state.loading === false || state.error) {
+        // Loading: said first, when it starts, and again for each argument after one was in.
+        if (!emitted || state.loading === false || state.error) {
           emit({ data: state.data, loading: true, error: undefined });
           // The listener stopped the watch, or watches another argument now: nothing to ask for.
           if (stopped || current !== watched) return;
@@ -519,7 +607,8 @@ export function connect(client: Client): Api {
             return true;
           },
         });
-        const subscription = client.query(query, variables, context).subscribe((result) => {
+        const subscription = client.query(query, variables, context).subscribe((answer) => {
+          const result = carried(client, answer);
           if (stopped || current !== watched) return;
           optimism.received(client, key, result);
           loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
@@ -543,9 +632,8 @@ export function connect(client: Client): Api {
       stop.update = (arg) => {
         if (!stopped) start(arg);
       };
-      emit(state);
-      // Unless the listener stopped it, or watches another argument already.
-      if (!stopped && !current) start(first);
+      // The first state is what `start` finds: loading, or the value of an argument that sends nothing.
+      start(first);
       return stop;
     },
 

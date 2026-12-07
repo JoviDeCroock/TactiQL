@@ -23,11 +23,15 @@ import {
 } from './index.ts';
 import {
   addRenderCheck,
+  carried,
   completes,
   consumePreload,
+  fromNetwork,
   guardUncompiled,
+  cachelessFrom,
   isDefinition,
   mutationExecutor,
+  onAnswer,
   preloaded,
   requestPolicyOf,
   skippedBy,
@@ -121,7 +125,7 @@ export interface Bindings {
    * returns what its callback reads from the data. Source code calls it this way; it is
    * not compiled, the definition carries its operation.
    */
-  startQuery(definition: CompiledDefinition, argOrOptions?: unknown, options?: QueryOptions): unknown;
+  startQuery(definition: CompiledDefinition, argOrOptions?: unknown, options?: QueryOptions, handle?: object): unknown;
   /**
    * The runtime behind the generated `startPages`. Source code passes the two
    * callbacks; the compiler puts the operation and a function computing each page's
@@ -159,15 +163,6 @@ interface Moment {
   moment: number;
   at: number;
 }
-
-/**
- * Whether a result answers a request sent to the network, rather than being read from a
- * cache: urql's document cache and Graphcache mark what they hand out of the cache.
- */
-const fromNetwork = (result: OperationResult): boolean => {
-  const outcome = result.operation.context.meta?.cacheOutcome;
-  return outcome !== 'hit' && outcome !== 'partial';
-};
 
 /**
  * One context per artifact, request policy and Suspense mode: urql restarts a query
@@ -227,14 +222,18 @@ interface QuerySite {
   loading: boolean;
   /**
    * The request the call site mounted with while its client was hydrating (no query on it
-   * had committed yet): `cache-and-network` reads it as `cache-first`. Cleared when the
-   * variables change.
+   * had committed yet): `cache-and-network` and `network-only`, the call's or the client's,
+   * read it as `cache-first`. Cleared when the variables or the client change.
    */
   hydrating: number | undefined;
+  /** The client `hydrating` was on: under another one the call site is not hydrating. */
+  hydratingOn: Client;
   /** What was handed out of `good`: the data with any optimistic overlays applied. */
   handed: unknown;
   /** Renders the call site again, when overlays change what it shows. */
   update(): void;
+  /** The latest answer from the network a held call site heard of (see `held` in `query`). */
+  heard?: OperationResult | undefined;
 }
 
 /** Data a call site received: the request it belongs to, and the errors of the result it came with. */
@@ -304,6 +303,32 @@ interface CallSite {
 
 const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
 
+/** The policies that ask the network whatever the cache has. */
+const NETWORK_POLICIES: ReadonlySet<string> = new Set(['network-only', 'cache-and-network']);
+
+/** What urql's hook hands out while paused. */
+const PAUSED = Object.freeze({ fetching: false, stale: false }) as { operation?: undefined; fetching: boolean; stale: boolean };
+
+/**
+ * Whether a client has no cache exchange. Known from the first answer from the network
+ * (a cache exchange marks the requests it passes on, see `cachelessFrom`), or else asked: a
+ * cache exchange (urql's document cache, Graphcache) answers a `cache-only` read at once, a
+ * miss included; without one, the read goes on to the fetch exchange, which it leaves before
+ * anything is sent (urql's fetch waits a tick first), and nothing answers. A read that finds
+ * data says nothing (`ssrExchange` answers what the server rendered, with or without a
+ * cache): then it is asked with variables nothing is kept for.
+ */
+function cacheless(client: Client, query: DocumentInput, variables: Record<string, unknown>): boolean {
+  let known = cachelessFrom(client);
+  if (known !== undefined) return known;
+  const read = (values: Record<string, unknown>) => client.readQuery(query, values, { requestPolicy: 'cache-only' });
+  let answer = read(variables);
+  if (answer && answer.operation.context.meta?.cacheOutcome === 'hit') answer = read({ ...variables, $nogqlProbe: true });
+  known = answer === null;
+  cachelessFrom(client, known);
+  return known;
+}
+
 /**
  * A failed first load is held: every render that asks for its request gets the same
  * failure, and nothing is sent, until something happens after it was first handed out
@@ -319,9 +344,11 @@ const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: 
  *   click, a key or pointer press, a form submit, a history navigation: what resets a
  *   hand-written error boundary or mounts the component again); with Preact, by the
  *   commit that follows the render that threw (Preact renders without yielding, so the
- *   next render is a new one); and otherwise a second after it was first handed out (a
- *   reset or a remount done by code alone, in React, which tells a library nothing when it
- *   commits).
+ *   next render is a new one); and otherwise a second after the render pass that first
+ *   handed it out finished (a reset or a remount done by code alone, in React, which tells a
+ *   library nothing when it commits). The second counts from the first task after that pass,
+ *   not from the failure: a render that takes longer than that (a slow component, a busy
+ *   CPU) must not let go of a failure the boundary has not shown yet.
  */
 let moment = 0;
 
@@ -341,6 +368,17 @@ export function holdFailures(ms: number): void {
 /** Whether a failure first handed out then is let go now (see `moment`). */
 function released(failed: Moment): boolean {
   return failed.moment < moment || Date.now() - failed.at > failureHeld;
+}
+
+/**
+ * A failure handed out now: held for this moment, and for a second from the first task
+ * after the render pass handing it out (a render pass runs in one task; one that yields
+ * renders again in the next, and that one counts as its end).
+ */
+function failedNow(): Moment {
+  const failed: Moment = { moment, at: Infinity };
+  setTimeout(() => void (failed.at = Date.now()), 0);
+  return failed;
 }
 
 /** What the user does that starts a new moment: what resets an error boundary or navigates. */
@@ -365,16 +403,43 @@ export function renderCommitted(): void {
   nextMoment();
 }
 
+/**
+ * What an action threw, as an `Error`. Anything can be thrown: a value without a string
+ * conversion (`Object.create(null)`), or a revoked proxy that throws on every look.
+ */
+function asError(thrown: unknown): Error {
+  try {
+    if (thrown instanceof Error) return thrown;
+  } catch {
+    // A proxy whose prototype cannot be read.
+  }
+  let text: string;
+  try {
+    text = String(thrown);
+  } catch {
+    try {
+      text = Object.prototype.toString.call(thrown);
+    } catch {
+      text = 'a value that is not an Error';
+    }
+  }
+  const error = new Error(text);
+  (error as { cause?: unknown }).cause = thrown;
+  return error;
+}
+
 export function createBindings(hooks: UrqlHooks): Bindings {
   if (hooks.isRendering) addRenderCheck(hooks.isRendering);
   const awaited = new WeakMap<Client, Map<number, Awaited>>();
 
   const roots = new WeakMap<object, Root>();
+  /** Held call sites mounted, by client and request key (see `held` in `query`). */
+  const holders = new WeakMap<Client, Map<number, number>>();
   const handed = new WeakMap<object, Handed>();
 
   /** A result for exactly this request in urql's cache, read without sending anything. */
   const readCached = (client: Client, query: DocumentInput, variables: Record<string, unknown>, context: Partial<OperationContext>) => {
-    const cached = client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' });
+    const cached = carried(client, client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' }));
     return cached && cached.data != null && !cached.error ? cached : undefined;
   };
 
@@ -389,7 +454,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     listenForInput();
     let byKey = thrownFor.get(client);
     if (!byKey) thrownFor.set(client, (byKey = new Map()));
-    if (!byKey.has(key)) byKey.set(key, { moment, at: Date.now() });
+    if (!byKey.has(key)) byKey.set(key, failedNow());
   };
 
   /**
@@ -428,7 +493,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         .then((result: OperationResult | undefined) => {
           // Ended without a result: another reader of the request (urql's hook, unmounting or
           // suspending) tore it down, which ends every source of it. The next render asks again.
-          if (result) started.result = result;
+          if (result) started.result = carried(client, result);
           else if (requests!.get(key) === started) requests!.delete(key);
         });
       requests.set(key, (entry = started));
@@ -444,9 +509,22 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // render after it asks again (see `moment`).
     if (entry.result.error && !entry.failed) {
       listenForInput();
-      entry.failed = { moment, at: Date.now() };
+      entry.failed = failedNow();
     }
     return entry.result;
+  };
+
+  /**
+   * Starts the request for a held call site's new variables without suspending, and renders
+   * the call site again once it is in (see `held` in `query`).
+   */
+  const load = (client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, site: QuerySite) => {
+    try {
+      awaitResult(client, query, variables, key, context);
+    } catch (thrown) {
+      if (!(thrown instanceof Promise)) throw thrown;
+      void thrown.then(site.update, site.update);
+    }
   };
 
   /**
@@ -520,6 +598,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const subscription = request.client
         .query(request.query, request.variables, { ...request.context, requestPolicy })
         .subscribe((result) => {
+          carried(request.client, result);
           if (done || result.stale || result.hasNext || !fromNetwork(result)) return;
           done = true;
           resolve(result);
@@ -646,7 +725,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * (suspending until it is in), and the data handed out. `read` is a definition's
    * callback, given the data: its result is what the call returns.
    */
-  const query = (artifact: OperationArtifact, variables: Record<string, unknown>, options: QueryOptions | undefined, read?: (data: unknown) => unknown): unknown => {
+  const query = (
+    artifact: OperationArtifact,
+    variables: Record<string, unknown>,
+    options: QueryOptions | undefined,
+    read?: (data: unknown) => unknown,
+    handle?: object,
+  ): unknown => {
     const client = hooks.useClient();
     const query = toDocument(artifact);
     const partial = !!options?.partial;
@@ -664,10 +749,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       last: undefined,
       loading: false,
       hydrating: committed.has(client) ? undefined : key,
+      hydratingOn: client,
       handed: undefined,
       update: () => setVersion((version) => version + 1),
+      heard: undefined,
     }));
-    if (site.hydrating !== key) site.hydrating = undefined;
+    if (site.hydrating !== key || site.hydratingOn !== client) site.hydrating = undefined;
     // The first render after a preload of this request on this client reads what the
     // preload brought, whatever the policy (the call's or the client's): requesting it again
     // would wait for the network a second time. After a preload that failed it asks again,
@@ -689,11 +776,16 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         if (policy === 'network-only' || policy === 'cache-and-network') override = 'cache-first';
       }
     }
-    // Hydrating, the data the server rendered with is not fetched again: `cache-and-network`
-    // reads the cache first. Without server rendering the cache is empty at that point, so
-    // the query is sent either way.
+    // Hydrating, the data the server rendered with is used as it is: whatever the policy, the
+    // call's or the client's default, the first render reads the cache first. Without server
+    // rendering the cache is empty at that point, so the query is sent either way. The policy
+    // applies to the next request of the call site: new variables, a remount, a refetch.
     let policy = override ?? options?.requestPolicy;
-    if (policy === 'cache-and-network' && site.hydrating !== undefined) policy = 'cache-first';
+    if (!override && site.hydrating !== undefined && !skipped && NETWORK_POLICIES.has(policy ?? requestPolicyOf(client, requested, undefined))) policy = 'cache-first';
+    // Without a cache, urql sends a request each time something subscribes to it: the hook,
+    // subscribing as the render commits, would ask again for what the render just received.
+    // The call site holds the result itself instead, and hears of later ones (see `held`).
+    const held = !skipped && (policy ?? requestPolicyOf(client, requested, undefined)) === 'cache-first' && cacheless(client, query, variables);
     // With `keepPrevious` urql's hook must not suspend for new variables: the call site
     // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
     const context = queryContext(artifact, policy, keep ? false : (hooks.suspense ?? true));
@@ -705,7 +797,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       return () => {};
     }, [client, key, override, preload]);
     // A skipped query keeps its hook, paused: hooks are called in the same order every render.
-    const [result] = hooks.useQuery({ query, variables, context, pause: skipped });
+    const [hooked] = hooks.useQuery({ query, variables, context, pause: skipped || held });
+    // Held: what the call site heard of last, or what the request it sent brought.
+    const own = held ? (site.heard?.operation.key === key ? site.heard : (awaited.get(client)?.get(key)?.result ?? PAUSED)) : hooked;
+    // A cache that kept the data of a result with errors hands them out again (see `carried`).
+    const result = (own.operation ? carried(client, own as OperationResult) : own) as typeof hooked;
     const request: Fetch | undefined = skipped ? undefined : { artifact, client, query, variables, key, context };
     // `refetch` acts on what is on screen: the request is registered when the render commits.
     useLayoutEffect(() => {
@@ -732,14 +828,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             void request.client
               .query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' })
               .toPromise()
-              .then((result) => optimism.answered(request.client, request.key, result));
+              .then((result) => optimism.answered(request.client, request.key, carried(request.client, result)));
             return true;
           },
         }),
       [site, client],
     );
     useLayoutEffect(() => {
-      if (result.operation?.key === key && !result.stale && !result.fetching) release(client, key);
+      // Held, the result is not the hook's: it is let go with the last held call site (see above).
+      if (!held && result.operation?.key === key && !result.stale && !result.fetching) release(client, key);
       return () => {};
     }, [result]);
     poll(site, options?.pollInterval, [client, key, skipped]);
@@ -759,6 +856,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         site.shown = undefined;
         return () => {};
       }, [site, empty]);
+      // In place of the hold of a call site that is sent (below): the same hooks in the same order.
+      useLayoutEffect(() => () => {}, [site, client, key, held]);
       const value = handOut(empty, artifact, variables);
       handed.set(value as object, NOT_STALE);
       rememberSkipped(value);
@@ -766,6 +865,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // A definition reads the empty root: its reads are under the conditions that excluded them.
       const returned = read(value);
       rememberSkipped(returned);
+      if (handle) {
+        handed.set(handle, NOT_STALE);
+        rememberSkipped(handle);
+      }
       return returned;
     }
 
@@ -801,6 +904,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (keep && previous && !cached && sameShape(artifact, previous.variables, variables)) {
         // `keepPrevious`: the data of the previous variables stays while urql's hook loads
         // these. It has the same shape (no condition differs), so the reads find their fields.
+        // A held call site has no hook loading them: it sends the request itself.
+        if (held) load(client, query, variables, key, context, site);
         good = previous;
         stale = true;
       } else {
@@ -834,6 +939,33 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       site.shown = good;
       return () => {};
     }, [site, good]);
+    useLayoutEffect(() => {
+      if (!held) return () => {};
+      // The result the request brought stays shared while a held call site shows it: another
+      // reader that mounts meanwhile (under another Suspense boundary, a sibling that mounts
+      // later) reads it, as it would read a cache. The last one to let go lets it go: mounting
+      // after that asks again, as a client without a cache does. Registered once the render
+      // has its data: Preact runs the effects of a render that suspended, and never cleans them up.
+      let byKey = holders.get(client);
+      if (!byKey) holders.set(client, (byKey = new Map()));
+      byKey.set(key, (byKey.get(key) ?? 0) + 1);
+      const stop = onAnswer(client, key, (answer) => {
+        site.heard = answer;
+        // A later answer is what a reader that mounts now reads; a failure keeps what it had.
+        const entry = awaited.get(client)?.get(key);
+        if (entry?.result && !answer.error) entry.result = answer;
+        site.update();
+      });
+      return () => {
+        stop();
+        const left = (byKey.get(key) ?? 1) - 1;
+        if (left) byKey.set(key, left);
+        else {
+          byKey.delete(key);
+          release(client, key);
+        }
+      };
+    }, [site, client, key, held]);
     const patched = optimism.patch(client, good.key, good.data, artifact.nullable);
     site.handed = patched;
     // Stale data was fetched with the earlier variables: the guard compares reads with those, and
@@ -844,19 +976,29 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     handed.set(value as object, state);
     remember(value, patched, site, request!);
     if (!read) return value;
-    // A definition hands out what its callback reads; `refetch`, `errorsOf` and `isStale` take that too.
+    // A definition hands out what its callback reads; `refetch`, `errorsOf` and `isStale` take that too,
+    // as of this render: the same object is stale while `keepPrevious` keeps it for new arguments.
     const returned = read(value);
-    if (typeof returned === 'object' && returned !== null && returned !== value && !handed.has(returned)) handed.set(returned, state);
+    if (typeof returned === 'object' && returned !== null && returned !== value) handed.set(returned, state);
     remember(returned, patched, site, request!);
+    // The handle compiled code declares with the result (see `startQuery`): what the helpers take
+    // when the result is a string, a number or null, which have no identity of their own.
+    if (handle) {
+      handed.set(handle, state);
+      remember(handle, patched, site, request!);
+    }
     return returned;
   };
 
   return {
-    startQuery(first?: OperationArtifact | CompiledDefinition, second?: unknown, third?: QueryOptions) {
+    startQuery(first?: OperationArtifact | CompiledDefinition, second?: unknown, third?: QueryOptions, handle?: object) {
       if (!first) notCompiled();
       if (!isDefinition(first)) return query(first, (second as Record<string, unknown> | undefined) ?? NO_VARIABLES, third);
       const [variables, param] = first.variables(first.arity ? second : undefined);
-      return query(first.artifact, variables, (first.arity ? third : second) as QueryOptions | undefined, (data) => first.read(data, param));
+      // `handle`: compiled code passes one when `errorsOf`, `isStale` or `refetch` is called on
+      // the result, a fresh object each render that the helpers are given in its place.
+      const options = (first.arity ? third : second) as QueryOptions | undefined;
+      return query(first.artifact, variables, options, (data) => first.read(data, param), typeof handle === 'object' && handle !== null ? handle : undefined);
     },
 
     errorsOf(target) {
@@ -933,9 +1075,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       site.run ??= (...args: never[]) => {
         site.running++;
         if (site.mounted) setState(() => ({ pending: true, error: undefined }));
-        const settle = (error: Error | undefined) => {
+        // The call is over before anything else happens: describing what it threw may throw too.
+        const settle = (thrown?: { value: unknown }) => {
           site.running--;
           if (!site.mounted) return;
+          const error = thrown && asError(thrown.value);
           setState((previous) => ({ pending: site.running > 0, error: error ?? previous.error }));
         };
         let promise: Promise<unknown>;
@@ -946,11 +1090,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         }
         return promise.then(
           (value) => {
-            settle(undefined);
+            settle();
             return value;
           },
           (thrown: unknown) => {
-            settle(thrown instanceof Error ? thrown : new Error(String(thrown)));
+            settle({ value: thrown });
             return undefined;
           },
         );
