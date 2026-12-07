@@ -125,6 +125,13 @@ interface Inserted {
    * nested feed the list of its parent's object.
    */
   readonly feed: unknown;
+  /**
+   * `into: feed`: the list the feed showed when the mutation was called, which is where the
+   * item goes whatever the call site shows later (another issue, other arguments): its first
+   * page's key, and for a nested feed whose page one its parent handed over, the parent's
+   * object and the list's response key in it (see `feedTargetOf`).
+   */
+  readonly origin?: FeedOrigin | undefined;
   /** The key fields of the type a nested feed belongs to, when no overlay names that type (its page one is its parent's). */
   readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
   /** The connection's edge typename, when the list is a connection's `edges`. */
@@ -888,9 +895,39 @@ function apply(
  * Looked up when the overlay applies, so the item appears when the last page loads.
  */
 function pageOf(inserted: Inserted): number | undefined {
-  const feed = feedOf(inserted.feed);
-  if (!feed) return undefined;
+  const feed = feedNow(inserted);
+  if (!feed) return inserted.at === 'end' ? undefined : inserted.origin?.first;
   return inserted.at === 'end' ? (feed.hasMore ? undefined : feed.keys.at(-1)) : feed.keys[0];
+}
+
+/**
+ * The feed an insert names as its call site shows it now, when that is still the list it
+ * showed when the mutation was called (the same first page); undefined once it shows another.
+ */
+function feedNow(inserted: Inserted): FeedInfo | undefined {
+  const feed = feedOf(inserted.feed);
+  return feed && (!inserted.origin || feed.keys[0] === inserted.origin.first) ? feed : undefined;
+}
+
+/** What an insert into a feed keeps of the list the feed showed when the mutation was called. */
+interface FeedOrigin {
+  readonly first: number;
+  readonly within: string | undefined;
+  readonly list: string | undefined;
+  /** Page one handed over by the parent: the parent's object (`null`: the root), as an entity key. */
+  readonly given: { readonly parent: string | null; readonly key: string; readonly except: (key: number) => boolean } | undefined;
+}
+
+/** The list a feed shows, as an insert's destination: decided when the mutation is called. */
+function originOf(feed: FeedInfo): FeedOrigin {
+  return { first: feed.keys[0]!, within: feed.within, list: feed.list, given: feed.given && givenTarget(feed.given) };
+}
+
+/** Page one handed over by a parent with key fields (or the root): its object as an entity key. */
+function givenTarget(given: GivenPage): FeedOrigin['given'] {
+  const owner = given.owner;
+  const parent = given.parent === null ? null : owner && keyOf(given.parent, { [owner.typename]: { keys: owner.keys, fields: [] } }, owner.typename)?.key;
+  return parent === undefined ? undefined : { parent, key: given.key, except: given.except };
 }
 
 /** Where an insert into a feed shows: a page of the feed, or the list of the object page one of a nested feed came with. */
@@ -904,15 +941,14 @@ type FeedTarget =
  * parent's query shows it, and not into the feed's own later pages (`except`).
  */
 function feedTargetOf(inserted: Inserted, page: number | undefined): FeedTarget | undefined {
-  const feed = feedOf(inserted.feed);
-  if (!feed || page === undefined) return undefined;
-  const given = feed.given;
-  if (given && page === feed.keys[0]) {
-    const owner = given.owner;
-    const parent = given.parent === null ? null : owner && keyOf(given.parent, { [owner.typename]: { keys: owner.keys, fields: [] } }, owner.typename)?.key;
-    return parent === undefined ? undefined : { parent, key: given.key, except: given.except };
-  }
-  return { page, within: feed.within, list: feed.list };
+  if (page === undefined) return undefined;
+  const feed = feedNow(inserted);
+  // The call site shows another list now: the item stays where it was put, at the start of
+  // the list the feed showed then (its parent's object, or its first page wherever it shows).
+  const origin = feed ? originOf(feed) : inserted.origin;
+  if (!origin) return undefined;
+  if (origin.given && page === origin.first) return origin.given;
+  return { page, within: origin.within, list: origin.list };
 }
 
 /**
@@ -920,7 +956,7 @@ function feedTargetOf(inserted: Inserted, page: number | undefined): FeedTarget 
  * end is not loaded (the feed starts over from there).
  */
 function refetchedPageOf(inserted: Inserted): number | undefined {
-  return pageOf(inserted) ?? feedOf(inserted.feed)?.keys[0];
+  return pageOf(inserted) ?? inserted.origin?.first;
 }
 
 /** Whether a query's variables are those the insert's list was read with. */
@@ -1487,7 +1523,15 @@ export interface GivenPage {
   readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
   readonly except: (key: number) => boolean;
 }
-let feedOf: (pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string; list?: string; given?: GivenPage } | undefined = () => undefined;
+/** What `startPages()` knows of the feed behind a `Pages` object, as its call site shows it now. */
+export interface FeedInfo {
+  readonly keys: readonly number[];
+  readonly hasMore: boolean;
+  readonly within?: string;
+  readonly list?: string;
+  readonly given?: GivenPage;
+}
+let feedOf: (pages: unknown) => FeedInfo | undefined = () => undefined;
 export function setFeedLookup(lookup: typeof feedOf): void {
   feedOf = lookup;
 }
@@ -1537,7 +1581,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     const found = keyOf(value, artifact.entities, into.type);
     const feed = 'feed' in into ? into.feed : undefined;
     const parent = feed !== undefined ? undefined : into.parent === null ? null : keyOf(into.parent, artifact.entities);
-    if (found && (feed !== undefined ? feedOf(feed) : parent !== undefined)) {
+    const shows = feed !== undefined ? feedOf(feed) : undefined;
+    if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined)) {
       inserts.push({
         seq,
         parent: parent === null ? null : parent?.key,
@@ -1545,13 +1590,14 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         key: typeof into.key === 'string' ? into.key : undefined,
         variables: variablesOf(into),
         feed,
-        owner: feed === undefined ? undefined : feedOf(feed)?.given?.owner,
+        origin: shows && originOf(shows),
+        owner: shows?.given?.owner,
         edge: typeof into.edge === 'string' ? into.edge : undefined,
         type: into.type,
         value,
         entity: found.key,
         at,
-        page: feed === undefined ? undefined : pageOf({ feed, at } as Inserted),
+        page: shows && (at === 'end' ? (shows.hasMore ? undefined : shows.keys.at(-1)) : shows.keys[0]),
       });
     }
   }

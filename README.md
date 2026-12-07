@@ -1205,7 +1205,11 @@ export function TodoLines({ limit }: { limit: number }) {
   response key: arguments are literals, constants, or read like the query that shows
   the list reads them (`{ limit }` above, without function calls: NOGQL1128). With values
   read like that, the list is the one whose query has the same values: two mounted
-  `TodoLines` with different limits each show only their own inserts. A list made in the
+  `TodoLines` with different limits each show only their own inserts. The list is decided
+  when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
+  and the object a [list that belongs to something](#a-list-that-belongs-to-something)
+  belongs to), and the item stays there while the call site shows another list (another
+  issue's comments), and shows again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and shows only in lists whose items it has every selected field

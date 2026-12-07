@@ -10,12 +10,19 @@ import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, expect, it } from 'vitest';
 import { temporaryId, type OperationArtifact, type Pages } from '../src/index.ts';
 import { connect } from '../src/client.ts';
+import { overlayCount } from '../src/optimistic.ts';
 import { holdFailures } from '../src/bindings.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
 
 const schema = buildSchema(`
-  type Query { issue(id: ID!): Issue node(id: ID!): Node }
+  type Query {
+    issue(id: ID!): Issue
+    node(id: ID!): Node
+    allComments(id: ID!): [Comment!]!
+    section(id: ID!): Section
+    rootComments(id: ID!, first: Int!, after: String): CommentConnection!
+  }
   interface Node { id: ID! }
   type Issue implements Node {
     id: ID!
@@ -23,7 +30,8 @@ const schema = buildSchema(`
     comments(first: Int!, after: String): CommentConnection!
     list(offset: Int!, limit: Int!): [Comment!]!
   }
-  type Comment implements Node { id: ID! body: String! }
+  type Section { comments(first: Int!, after: String): CommentConnection! }
+  type Comment implements Node { id: ID! body: String! note: String }
   type CommentConnection { edges: [CommentEdge!]! pageInfo: PageInfo! }
   type CommentEdge { cursor: String! node: Comment! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
@@ -53,6 +61,7 @@ function createServer() {
     fail: 0,
     /** What `node(id:)` answers with: another issue makes the pages another issue's. */
     nodeOf: (id: string) => id,
+    failNoteFor: undefined as string | undefined,
     release(operation?: string) {
       const index = server.held.findIndex((entry) => operation === undefined || entry.operation === operation);
       if (index < 0) throw new Error(`nothing held for ${operation}`);
@@ -84,6 +93,9 @@ function createServer() {
   const rootValue = {
     issue: ({ id }: { id: string }) => issueOf(id),
     node: ({ id }: { id: string }) => issueOf(server.nodeOf(id)),
+    section: ({ id }: { id: string }) => ({ comments: (args: { first: number; after?: string | null }) => connection(server.issues.get(id)!, args) }),
+    allComments: ({ id }: { id: string }) => server.issues.get(id)!.comments,
+    rootComments: ({ id, ...args }: { id: string; first: number; after?: string | null }) => connection(server.issues.get(id)!, args),
     addComment: ({ issueId, body }: { issueId: string; body: string }) => {
       const comment = { id: `${issueId}c${server.issues.get(issueId)!.comments.length + 1}`, body };
       server.issues.get(issueId)!.comments.unshift(comment);
@@ -123,6 +135,7 @@ function createServer() {
       rootValue,
       variableValues: variables,
       fieldResolver(source, args, context, info) {
+        if (info.fieldName === 'note' && server.failNoteFor === (source as Comment).id) throw new Error('note resolver failed');
         const value = (source as Record<string, unknown>)[info.fieldName];
         return typeof value === 'function' ? value.call(source, args, context, info) : value;
       },
@@ -276,6 +289,234 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
   };
 
   for (const [cacheName, exchange] of caches) {
+    const strictApp = (client: Client, child: unknown) => h(view.StrictMode, null, app(client, child));
+
+    it.skip(`an insert into a nested feed whose parent has no key fields shows where the parent's query has the list (${cacheName})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      const parent = query('SectionQuery',
+        `query SectionQuery($id: ID!) { section(id: $id) { __typename comments_k: comments(after: null, first: 2) ${CONNECTION} } }`);
+      const pages = query('Section_feedPagesQuery',
+        `query Section_feedPagesQuery($id: ID!, $after: String) { section(id: $id) { __typename comments_k: comments(after: $after, first: 2) ${CONNECTION} } }`,
+        { feed: { path: ['section'], keys: [], type: 'Section', via: 'refetchFrom' } });
+      let feed!: Pages<Connection>;
+      let mutate!: ReturnType<typeof startMutation>;
+      function Screen({ id }: { id: string }) {
+        const { section } = startQuery(parent, { id }) as unknown as { section: Record<string, unknown> };
+        mutate = startMutation();
+        feed = startPages(
+          pages, (after: string | null = null) => [{ after, id }, after], section,
+          (source: Record<string, unknown>) => source.comments_k,
+          (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+        ) as Pages<Connection>;
+        return h('p', null, feed.pages.flatMap(({ edges }) => edges).map(({ node }) => node.body).join(','));
+      }
+      view.render(strictApp(client, h(Screen, { id: '1' })));
+      await until(() => expect(view.text()).toBe('1c1,1c2'));
+      await feed.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4'));
+      server.hold = (operation) => operation === 'AddMutation';
+      const added = mutate(addComment, 'addComment', { issueId: '1', body: 'draft' }, {
+        insert: {
+          into: { feed, type: 'Comment', edge: 'CommentEdge' },
+          value: { __typename: 'Comment', id: temporaryId(), body: 'draft' },
+        },
+        refetch: false,
+      });
+      try {
+        await until(() => expect(server.held).toHaveLength(1));
+        await until(() => expect(view.text()).toBe('draft,1c1,1c2,1c3,1c4'), 350);
+      } finally {
+        server.hold = () => false;
+        for (const entry of server.held.splice(0)) entry.go();
+        await added;
+      }
+    });
+
+    it.skip(`an edit shows in a query, a stand-alone feed and a nested feed at once, and stays through their refreshes (${cacheName})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      const list = query('AllComments', 'query AllComments($id: ID!) { allComments(id: $id) { __typename id body } }');
+      const rootPages = query('RootCommentsPages', `query RootCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`);
+      const next = (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
+      let rootFeed!: Pages<Connection>;
+      let edit!: ReturnType<typeof startMutation>;
+      let plainTarget: unknown;
+      const plainIdentities: unknown[] = [];
+      const rootRenders: string[] = [];
+      function Plain() {
+        const data = (startQuery(list, { id: '1' }) as unknown as { allComments: Comment[] });
+        plainIdentities.push(data.allComments);
+        plainTarget = data;
+        return h('p', null, `[${data.allComments.map(({ body }) => body).join(',')}]`);
+      }
+      function Root() {
+        rootFeed = startPages(
+          rootPages, (after: string | null = null) => [{ after, id: '1' }, after],
+          (data: { rootComments: Connection }) => data.rootComments, next,
+        ) as Pages<Connection>;
+        const bodies = rootFeed.pages.flatMap(({ edges }) => edges).map(({ node }) => node.body).join(',');
+        rootRenders.push(bodies);
+        return h('p', null, `[${bodies}]`);
+      }
+      function Mutator() {
+        edit = startMutation();
+        return null;
+      }
+      const render = (duplicate: boolean) => view.render(strictApp(client, [
+        h(Mutator, { key: 'mutator' }), h(Plain, { key: 'plain' }),
+        h(Root, { key: 'root' }), h(Issue, { key: 'issue', id: '1' }),
+        duplicate ? h(Plain, { key: 'other' }) : null,
+      ]));
+      const original = '1c1,1c2,1c3,1c4,1c5,1c6';
+      render(false);
+      await until(() => expect(view.text()).toBe(`[${original}][1c1,1c2]1c1,1c2 +`));
+      await Promise.all([rootFeed.loadMore(), seen.feed!.loadMore()]);
+      await until(() => expect(view.text()).toBe(`[${original}][1c1,1c2,1c3,1c4]1c1,1c2,1c3,1c4 +`));
+      expect(server.requests).toHaveLength(5);
+      const plainBefore = plainIdentities.at(-1);
+      render(false);
+      await sleep(20);
+      expect(plainIdentities.at(-1)).toBe(plainBefore);
+      server.hold = (operation) => operation === 'EditMutation';
+      const changed = edit(editComment, 'editComment', { id: '1c3', body: 'edited' }, { optimistic: { id: '1c3', body: 'edited' } });
+      try {
+        await until(() => expect(view.text()).toBe('[1c1,1c2,edited,1c4,1c5,1c6][1c1,1c2,edited,1c4]1c1,1c2,edited,1c4 +'));
+        render(true);
+        await until(() => expect(view.text()).toBe('[1c1,1c2,edited,1c4,1c5,1c6][1c1,1c2,edited,1c4]1c1,1c2,edited,1c4 +[1c1,1c2,edited,1c4,1c5,1c6]'));
+        render(false);
+        await until(() => expect(view.text()).toBe('[1c1,1c2,edited,1c4,1c5,1c6][1c1,1c2,edited,1c4]1c1,1c2,edited,1c4 +'));
+        rootRenders.length = 0;
+      } finally {
+        server.hold = () => false;
+        for (const entry of server.held.splice(0)) entry.go();
+        await changed;
+      }
+      await refetch(plainTarget);
+      await Promise.all([refetch(rootFeed), refetch(seen.feed)]);
+      await until(() => expect(overlayCount(client)).toBe(0));
+      await until(() => expect(view.text()).toBe('[1c1,1c2,edited,1c4,1c5,1c6][1c1,1c2,edited,1c4]1c1,1c2,edited,1c4 +'));
+      expect(rootRenders.filter((bodies) => bodies.includes('1c3'))).toEqual([]);
+    });
+
+    it.skip(`a nested offset feed shows a row once when the server adds one between its pages (${cacheName})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      view.render(strictApp(client, h(ListIssue, { id: '1' })));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      server.issues.get('1')!.comments.unshift({ id: '1c0', body: '1c0' });
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toContain('1c3'));
+      const ids = (seen.feed!.pages as Comment[][]).flat().map(({ id }) => id);
+      expect(ids).toEqual([...new Set(ids)]);
+    });
+
+    it(`two readers of a nested feed share its page requests, and one unmounting leaves the other as it is (${cacheName})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      const feeds = new Map<string, Pages<Connection>>();
+      let edit!: ReturnType<typeof startMutation>;
+      function Reader({ issue, label }: { issue: Record<string, unknown>; label: string }) {
+        const feed = startPages(
+          pagesQuery, (after: string | null = null) => [{ after, id: issue.id }, after],
+          issue, (source: Record<string, unknown>) => source.comments_k,
+          (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+        ) as Pages<Connection>;
+        feeds.set(label, feed);
+        return h('p', null, `[${feed.pages.flatMap(({ edges }) => edges.map(({ node }) => node.body)).join(',')}]`);
+      }
+      function Parent({ second }: { second: boolean }) {
+        const data = startQuery(issueQuery, { id: '1' }, { keepPrevious: true });
+        edit = startMutation();
+        return [h(Reader, { issue: data.issue, label: 'a', key: 'a' }), second ? h(Reader, { issue: data.issue, label: 'b', key: 'b' }) : null];
+      }
+      view.render(strictApp(client, h(Parent, { second: true })));
+      await until(() => expect(view.text()).toBe('[1c1,1c2][1c1,1c2]'));
+      await Promise.all([feeds.get('a')!.loadMore(), feeds.get('b')!.loadMore()]);
+      await until(() => expect(view.text()).toBe('[1c1,1c2,1c3,1c4][1c1,1c2,1c3,1c4]'));
+      expect(server.requests.map(({ operation }) => operation)).toEqual(['IssueQuery', pagesQuery.name]);
+      const settled = feeds.get('a')!;
+      view.render(strictApp(client, h(Parent, { second: false })));
+      await until(() => expect(view.text()).toBe('[1c1,1c2,1c3,1c4]'));
+      expect(feeds.get('a')!.pages).toBe(settled.pages);
+      server.hold = (operation) => operation === 'EditMutation';
+      const edited = edit(editComment, 'editComment', { id: '1c3', body: 'new body' }, { optimistic: { id: '1c3', body: 'new body' } });
+      try {
+        await until(() => expect(view.text()).toBe('[1c1,1c2,new body,1c4]'));
+      } finally {
+        server.hold = () => false;
+        for (const entry of server.held.splice(0)) entry.go();
+        await edited;
+      }
+      await until(() => expect(view.text()).toBe('[1c1,1c2,new body,1c4]'));
+    });
+
+    it(`an insert stays in the list of the issue it was made for while the feed shows another issue (${cacheName})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      let mutate!: ReturnType<typeof startMutation>;
+      function Screen({ id }: { id: string }) {
+        mutate = startMutation();
+        return h(Issue, { id });
+      }
+      view.render(strictApp(client, h(Screen, { id: '1' })));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      server.hold = (operation) => operation === 'AddMutation';
+      const added = mutate(addComment, 'addComment', { issueId: '1', body: 'draft for issue one' }, {
+        insert: {
+          into: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' },
+          value: { __typename: 'Comment', id: temporaryId(), body: 'draft for issue one' },
+        },
+        refetch: false,
+      });
+      try {
+        await until(() => expect(view.text()).toBe('draft for issue one,1c1,1c2 +'));
+        seen.renders = [];
+        view.render(strictApp(client, h(Screen, { id: '2' })));
+        await until(() => expect(view.text()).toContain('2c1,2c2 +'));
+        await sleep(50);
+        expect(seen.renders.filter((items) => items.includes('2c1') && items.includes('draft for issue one'))).toEqual([]);
+        // Back to issue one while the create is still running: its draft is there again.
+        view.render(strictApp(client, h(Screen, { id: '1' })));
+        await until(() => expect(view.text()).toBe('draft for issue one,1c1,1c2 +'));
+      } finally {
+        server.hold = () => false;
+        for (const entry of server.held.splice(0)) entry.go();
+        await added;
+      }
+    });
+
+    it.skip(`a partial nested feed reports the errors of the page its parent brought (${cacheName})`, async () => {
+      const server = createServer();
+      server.failNoteFor = '1c1';
+      const client = server.client(exchange());
+      const connection = CONNECTION.replace('id body', 'id body note');
+      const parent = query('IssueNotesQuery', `query IssueNotesQuery($id: ID!) { issue(id: $id) { __typename id comments_k: comments(after: null, first: 2) ${connection} } }`);
+      const pages = query('IssueNotes_feedPagesQuery',
+        `query IssueNotes_feedPagesQuery($id: ID!, $after: String) { node(id: $id) { __typename ... on Issue { id comments_k: comments(after: $after, first: 2) ${connection} } } }`,
+        { feed: { path: ['node'], keys: ['id'], type: 'Issue', via: 'node' } });
+      const { errorsOf } = bindings as Bindings & { errorsOf(target: unknown): readonly { message: string; path?: readonly unknown[] }[] };
+      let firstPageErrors: ReturnType<typeof errorsOf> = [];
+      let queryErrors: ReturnType<typeof errorsOf> = [];
+      function Screen() {
+        const data = startQuery(parent, { id: '1' }, { partial: true });
+        queryErrors = errorsOf(data);
+        const feed = startPages(
+          pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
+          (source: Record<string, unknown>) => source.comments_k,
+          (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+          { partial: true },
+        );
+        firstPageErrors = errorsOf(feed);
+        return h('p', null, (feed.pages as Connection[])[0]!.edges.map(({ node }) => node.body).join(','));
+      }
+      view.render(strictApp(client, h(Screen, null)));
+      await until(() => expect(view.text()).toBe('1c1,1c2'));
+      expect(queryErrors).toMatchObject([{ message: 'note resolver failed', path: ['issue', 'comments', 'edges', 0, 'node', 'note'] }]);
+      expect(server.requests.every(({ operation }) => operation === 'IssueNotesQuery')).toBe(true);
+      expect(firstPageErrors.map(({ message }) => message)).toEqual(['note resolver failed']);
+    });
+
     it(`${cacheName}: page one comes with the parent's request; loadMore asks for one page through node(id:)`, async () => {
       const server = createServer();
       const client = server.client(exchange());

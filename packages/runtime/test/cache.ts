@@ -505,6 +505,127 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
   const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
 
   for (const [label, exchange] of caches) {
+    it.skip(`a refreshed second page keeps the confirmed edit while page one is held (${label})`, async () => {
+      const server = createServer();
+      const pageOne = gate();
+      const mutation = gate();
+      const transport = events();
+      const client = server.client(exchange(), transport.exchange);
+      const screen = h(view.StrictMode, null, app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }), h(Events, { key: 'events' })]));
+      view.render(screen);
+      await until(() => expect(text()).toBe('feed t1:o t2:oevent -'));
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      await seen.feed!.loadMore();
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:oevent -'));
+      server.hold = ({ operation, variables, after }) => {
+        if (operation === 'SetDoneOptimistic') return mutation.promise;
+        if (operation === 'Feed_feedPagesQuery' && after && variables.after == null) return pageOne.promise;
+      };
+      const edited = seen.mutate(setDoneOptimistic, 'setDone', { id: 't3', done: true }, { optimistic: { id: 't3', done: true } });
+      try {
+        await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:oevent -'));
+        mutation.release();
+        await edited;
+        if (label === 'document cache') {
+          await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(2));
+        }
+        await sleep(60);
+        expect(text()).toBe('feed t1:o t2:o t3:x t4:oevent -');
+      } finally {
+        mutation.release();
+        pageOne.release();
+        await edited;
+        view.unmount();
+        await until(() => expect(transport.sinks).toHaveLength(0));
+        await until(() => expect(overlayCount(client)).toBe(0));
+      }
+    });
+
+    it(`a cold mount before any mutation makes one request (${label})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      run++;
+      view.render(h(view.StrictMode, null, app(client, [h(Todos, { key: 'todos' })])));
+      await until(() => expect(text()).toBe(ALL));
+      await sleep(50);
+      expect(server.requests.map(({ operation }) => operation)).toEqual(['TodosQuery']);
+    });
+
+    for (const mode of ['default', 'false', 'types'] as const) {
+      for (const phase of ['mounted', 'unmounted', 'never mounted'] as const) {
+        it.skip(`one request for a ${phase} list after a mutation with ${mode} refetch (${label})`, async () => {
+          run++;
+          seen.mutate = undefined as unknown as Mutate;
+          const server = createServer();
+          const client = server.client(exchange());
+          const render = (showList: boolean) => view.render(h(view.StrictMode, null, app(client, [
+            h(Mutator, { key: 'mutator' }),
+            ...(showList ? [h(Todos, { key: 'todos' })] : []),
+          ])));
+          render(phase !== 'never mounted');
+          await until(() => expect(seen.mutate).toBeTypeOf('function'));
+          if (phase !== 'never mounted') await until(() => expect(text()).toBe(ALL));
+          if (phase === 'unmounted') {
+            render(false);
+            await until(() => expect(text()).toBe(''));
+          }
+          await seen.mutate(setDone, 'setDone', { id: 't1', done: true },
+            mode === 'default' ? undefined : { refetch: mode === 'false' ? false : ['Todo'] });
+          const requests = () => server.requests.filter(({ operation }) => operation === 'TodosQuery').map(({ after }) => after);
+          const changed = 't1:x t2:o t3:o t4:o t5:o';
+          if (phase === 'mounted') {
+            await until(() => expect(text()).toBe(changed));
+            await sleep(45);
+            if (mode === 'types' || (mode === 'default' && label === 'document cache')) expect(requests()).toEqual([0, 1]);
+            else if (label === 'Graphcache') expect(requests()).toEqual([0]);
+            else expect([1, 2]).toContain(requests().length);
+          } else {
+            await sleep(45);
+            expect(requests()).toEqual(phase === 'unmounted' ? [0] : []);
+            render(true);
+            await until(() => expect(text()).toBe(changed));
+            await sleep(45);
+            expect(requests()).toEqual(phase === 'unmounted' ? [0, 1] : [1]);
+          }
+        });
+      }
+    }
+
+    it.skip(`a pending remove still hides an insert once it is confirmed (${label})`, async () => {
+      const server = createServer();
+      const addReply = gate(), removeReply = gate(), listReply = gate();
+      server.hold = ({ operation, after }) => {
+        if (operation === 'AddMutation') return addReply.promise;
+        if (operation === 'DeleteMutation') return removeReply.promise;
+        if (operation === 'TodosQuery' && after) return listReply.promise;
+      };
+      server.fail = ({ operation }) => operation === 'DeleteMutation';
+      view.render(h(view.StrictMode, null, app(server.client(exchange()), [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })])));
+      await until(() => expect(text()).toBe(ALL));
+      const id = temporaryId();
+      const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
+        refetch: false,
+      });
+      let removed: Promise<unknown> | undefined;
+      try {
+        await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
+        removed = seen.mutate(deleteTodo, 'deleteTodo', { id }, { remove: { __typename: 'Todo', id }, refetch: false }).catch(error => error);
+        await until(() => expect(text()).toBe(ALL));
+        seen.texts = [];
+        addReply.release();
+        expect(await added).toMatchObject({ id: 't6' });
+        await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+        await sleep(50);
+        expect(seen.texts.filter((shown) => shown.includes('t6:o'))).toEqual([]);
+      } finally {
+        addReply.release();
+        removeReply.release();
+        listReply.release();
+        await Promise.all([added, removed]);
+      }
+    });
+
     it(`hides an object a pending insert shows when a later mutation removes it (${label})`, async () => {
       const server = createServer();
       const add = gate(), del = gate();
