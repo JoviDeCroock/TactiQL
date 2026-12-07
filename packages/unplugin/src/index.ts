@@ -48,6 +48,12 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
   let production = options.production;
   /** Modules to compile again although their own file did not change (see `changed`). */
   const stale = new Set<string>();
+  /**
+   * Modules this session compiled. Rollup's `cache` option hands a new build the modules
+   * an earlier one transformed, reused when their own text is the same: what changed in
+   * the modules their output depends on in between, nothing told this session.
+   */
+  const compiled = new Set<string>();
 
   /** A diagnostic as the bundler prints it best: Rollup shows a frame, the others only a message. */
   const report = (context: UnpluginContext, diagnostic: Diagnostic, id: string, code: string) => {
@@ -93,6 +99,7 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
         return;
       }
       await session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
+      compiled.clear();
       // esbuild only watches files from `transform` (below).
       if (framework !== 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
     },
@@ -103,6 +110,7 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
         stale.delete(id);
         const result = session.transform(id, code);
         if (!result) return;
+        compiled.add(id);
         for (const dependency of result.dependencies) this.addWatchFile(dependency);
         if (framework === 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
         for (const diagnostic of result.diagnostics) report(this, diagnostic, id, code);
@@ -121,8 +129,9 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
     },
 
     rollup: {
-      // A module whose reads land in a changed module's query is compiled again.
-      shouldTransformCachedModule: ({ id }: { id: string }) => stale.has(id),
+      // A module whose reads land in a changed module's query is compiled again, and so is
+      // one from the cache of an earlier build.
+      shouldTransformCachedModule: ({ id }: { id: string }) => stale.has(id) || (session.accepts(id) && !compiled.has(id)),
       generateBundle,
       closeWatcher: () => session.close(),
     },
