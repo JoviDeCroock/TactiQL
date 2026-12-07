@@ -39,7 +39,12 @@ type Mutation {
   """Adds a todo, written by the viewer."""
   addTodo(text: String!): Todo!
   """Marks an open todo done, or a done one open again."""
-  toggleTodo(id: ID!): Todo!
+  toggleTodo(id: ID!): ToggleTodoPayload!
+}
+
+"""What toggleTodo changed: a payload wrapper, as many schemas have for each mutation."""
+type ToggleTodoPayload {
+  todo: Todo!
 }
 
 type Subscription {

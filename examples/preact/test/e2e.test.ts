@@ -46,7 +46,8 @@ it('shows an optimistic toggle before the server answers, then the server value'
   expect(result.viewerRequests).toBe('1');
   expect(result.loaded).toContain('<p>Hello, Ada.</p>');
   expect(result.loaded).not.toContain('<s>Write the compiler</s>');
-  // Checked while the mutation's response was still held back.
+  // Checked while the mutation's response was still held back: toggleTodo returns a
+  // payload wrapper, and the optimistic value is the path to the todo inside it.
   expect(result.optimistic).toContain('<s>Write the compiler</s>');
   expect(result.heldWhileShown).toBe('1');
   // The server agreed, and the refetched list shows the same.

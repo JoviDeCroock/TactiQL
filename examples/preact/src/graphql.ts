@@ -7,6 +7,9 @@ import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching
 /** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */
 export { QueryBoundary } from "@nogql/runtime/preact";
 
+/** A key for an object that is being created, for `insert: { into, value: { id: temporaryId(), ... } }`. */
+export { temporaryId } from "@nogql/runtime/preact";
+
 /**
  * Runs an async function (a mutation, say) and tracks it: `const [run, pending, error] = useAction(fn)`.
  * `run` resolves to what `fn` returned, or `undefined` when it failed; it never rejects.
@@ -25,7 +28,7 @@ export interface Mutation {
   /** Adds a todo, written by the viewer. */
   addTodo(args: { text: string }): Todo;
   /** Marks an open todo done, or a done one open again. */
-  toggleTodo(args: { id: string }): Todo;
+  toggleTodo(args: { id: string }): ToggleTodoPayload;
 }
 
 export type Node = Comment | Todo | User;
@@ -54,6 +57,12 @@ export interface Todo {
   readonly status: Status;
   readonly author: User;
   readonly comments: $Field<readonly Comment[], { first?: number | null }>;
+}
+
+/** What toggleTodo changed: a payload wrapper, as many schemas have for each mutation. */
+export interface ToggleTodoPayload {
+  readonly __typename: 'ToggleTodoPayload';
+  readonly todo: Todo;
 }
 
 export interface User {
@@ -152,17 +161,21 @@ export type Api = $Api;
 /** Binds definitions and operations to a urql client; the same client gives the same object. */
 export const connect: (client: $Client) => $Api = $connect as never;
 
+/** The object types of the schema, as mutation and subscription options name them. */
+type $Typename = 'Comment' | 'Todo' | 'ToggleTodoPayload' | 'User';
+
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a todo, written by the viewer. */
-  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
+  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
   /** Marks an open todo done, or a done one open again. */
-  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticTodo>): globalThis.Promise<Todo>;
+  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticToggleTodoPayload, $Typename>): globalThis.Promise<ToggleTodoPayload>;
 }
 
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
 type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string };
 type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string; readonly text?: string; readonly status?: Status; readonly author?: $OptimisticUser };
+type $OptimisticToggleTodoPayload = { readonly __typename?: 'ToggleTodoPayload'; readonly todo?: $OptimisticTodo };
 
 /**
  * Returns the mutation executor. Call it while rendering and run mutations with it
@@ -176,9 +189,9 @@ export const startMutation: () => $Mutation = $startMutation as never;
  */
 export interface $Subscription {
   /** Every todo that is added, as it is added. */
-  todoAdded<$R>(reducer: (previous: $R | undefined, event: Todo) => $R, options?: $SubscriptionOptions): $R | undefined;
+  todoAdded<$R>(reducer: (previous: $R | undefined, event: Todo) => $R, options?: $SubscriptionOptions<$Typename>): $R | undefined;
   /** Every todo that is added, as it is added. */
-  todoAdded(options?: $SubscriptionOptions): Todo | undefined;
+  todoAdded(options?: $SubscriptionOptions<$Typename>): Todo | undefined;
 }
 
 /** Returns the subscription executor; every call site is one GraphQL subscription. */
@@ -190,5 +203,5 @@ export const startSubscription: () => $Subscription = $startSubscription as neve
  */
 export interface $SubscriptionStream {
   /** Every todo that is added, as it is added. */
-  todoAdded(options?: $StreamOptions): AsyncIterable<Todo>;
+  todoAdded(options?: $StreamOptions<$Typename>): AsyncIterable<Todo>;
 }
