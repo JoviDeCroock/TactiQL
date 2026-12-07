@@ -1,14 +1,33 @@
+import { statSync } from 'node:fs';
 import { BuildSession, type BuildOptions, type Diagnostic } from '@nogql/compiler';
-import type { EnvironmentModuleNode, Plugin, ResolvedConfig } from 'vite';
+import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig } from 'vite';
 
 export type NogqlPluginOptions = BuildOptions;
+
+type ChangeEvent = 'create' | 'update' | 'delete';
+
+/** What Vitest's `configureVitest` hook passes to this plugin (Vitest is not a dependency). */
+interface VitestContext {
+  vitest: { watcher: { onFileChange(file: string): void } };
+  project: { vite: { watcher: FSWatcher } };
+  defineCacheKeyGenerator?(generator: (context: { id: string; sourceCode: string }) => string | false | undefined): void;
+}
 
 export default function nogql(options: NogqlPluginOptions = {}): Plugin {
   const session = new BuildSession(options);
   let vite: ResolvedConfig;
-  let lastUpdate = '';
+  /** The last change of each file the compiler heard of: several hooks and watchers report the same one. */
+  const heard = new Map<string, string>();
 
-  return {
+  /** Tells the compiler about a change once; returns the modules whose output changes with it. */
+  function changed(file: string, event: ChangeEvent): string[] {
+    const stamp = `${event}@${event === 'delete' ? '' : mtime(file)}`;
+    if (heard.get(file) === stamp) return session.affected([file]);
+    heard.set(file, stamp);
+    return session.changed([{ file, event }]);
+  }
+
+  const plugin: Plugin & { configureVitest(context: VitestContext): void } = {
     name: 'nogql',
     enforce: 'pre',
 
@@ -20,6 +39,7 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       // Vite's `isProduction` is what its client builds define `NODE_ENV` as: stripping
       // documents follows the mode the runtime will see.
       await session.start(vite.root, { serve: vite.command === 'serve', production: vite.isProduction });
+      heard.clear();
       for (const file of session.schemaFiles) this.addWatchFile(file);
     },
 
@@ -38,12 +58,9 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       return { code: result.code, map: result.map as never };
     },
 
-    hotUpdate({ type, file, timestamp }) {
+    hotUpdate({ type, file }) {
       // The hook runs once per environment; the compiler only needs to hear it once.
-      const update = `${file}@${timestamp}`;
-      if (update !== lastUpdate) session.changed([{ file, event: type }]);
-      lastUpdate = update;
-      const affected = session.affected([file]);
+      const affected = changed(file, type);
       if (!affected.length) return;
       // A fragment change alters the query text embedded in the modules that spread it.
       const modules = new Set<EnvironmentModuleNode>(this.environment.moduleGraph.getModulesByFile(file));
@@ -51,6 +68,25 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
         for (const module of this.environment.moduleGraph.getModulesByFile(dependent) ?? []) modules.add(module);
       }
       return [...modules];
+    },
+
+    /**
+     * Vitest. Its module cache on disk (`fsModuleCache`) keys a module by its own text,
+     * but a definition's document holds what its readers read and a component's the
+     * fragments of its children: the compiled output is part of the key. Vitest runs Vite
+     * without HMR, so `hotUpdate` never runs there: in watch mode the plugin follows the
+     * files itself, and hands Vitest the modules whose output changed as changed files,
+     * which drops them from its module graph and memory and reruns the tests importing them.
+     */
+    configureVitest({ vitest, project, defineCacheKeyGenerator }) {
+      defineCacheKeyGenerator?.(({ id, sourceCode }) => session.cacheKey(id, sourceCode));
+      const follow = (event: ChangeEvent) => (file: string) => {
+        for (const module of changed(file, event)) vitest.watcher.onFileChange(module);
+      };
+      const watcher = project.vite.watcher;
+      watcher.on('change', follow('update'));
+      watcher.on('add', follow('create'));
+      watcher.on('unlink', follow('delete'));
     },
 
     // A manifest inside the output directory, or inside `public/` (copied into it before
@@ -76,6 +112,15 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       if (vite.command === 'build') session.close();
     },
   };
+  return plugin;
+}
+
+function mtime(file: string): number | undefined {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
 }
 
 export { nogql };
