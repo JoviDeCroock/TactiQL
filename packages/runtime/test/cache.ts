@@ -817,6 +817,60 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
 
+    // urql sends a request for a key that has one in flight once the cache handed out a result
+    // for it, as Graphcache does when a mutation's result changes the key's data. The document
+    // cache gives each answer the operation that asked for it.
+    it.skipIf(label === 'document cache')(`counts an answer as new as the request it answers when two requests for a query overlap a patch (${label})`, async () => {
+      const server = createServer();
+      const older = gate(), newer = gate();
+      const held: number[] = [];
+      let holding = false;
+      server.hold = ({ operation }, number) => {
+        if (operation !== 'TodosQuery' || held.length >= 2 || !holding) return undefined;
+        held.push(number);
+        return held.length === 1 ? older.promise : newer.promise;
+      };
+      // The newer request fails: only the older one's answer, from before the patch, is shown.
+      server.fail = ({ operation }) => operation === 'TodosQuery' && held.length === 2 && server.requests.length === held[1];
+      const client = server.client(exchange());
+      start(client, h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe(ALL));
+      // A first patch: from here on requests carry when they went out.
+      await seen.mutate(setDone, 'setDone', { id: 't5', done: false }, { refetch: false });
+      const limit = run;
+      holding = true;
+      const first = client.query(toDocument(todosQuery), { limit }, { requestPolicy: 'network-only' }).toPromise();
+      await until(() => expect(held).toHaveLength(1));
+      let second: Promise<unknown> | undefined;
+      try {
+        // The older request read t1 on the server before this mutation set it; the newer one goes out after.
+        await seen.mutate(setDone, 'setDone', { id: 't1', done: true }, { refetch: false });
+        const requests = server.requests.length;
+        second = client.query(toDocument(todosQuery), { limit }, { requestPolicy: 'network-only' }).toPromise();
+        await until(() => expect(held).toHaveLength(2));
+        expect(server.requests.length).toBe(requests + 1);
+        older.release();
+        await first;
+        await sleep(20);
+        // The older answer does not take back the mutation's result.
+        expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
+      } finally {
+        older.release();
+        newer.release();
+        await first;
+        await second;
+      }
+      holding = false;
+      await sleep(50);
+      // What is shown predates the patch: a view that mounts asks the network again.
+      const before = server.requests.filter(({ operation }) => operation === 'TodosQuery').length;
+      view.render(app(client, [h(Mutator, { key: 'mutator' })]));
+      await until(() => expect(text()).toBe(''));
+      view.render(app(client, [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })]));
+      await until(() => expect(server.requests.filter(({ operation }) => operation === 'TodosQuery')).toHaveLength(before + 1));
+      await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
+    });
+
     it(`keeps an event that came after the server ran a mutation over that mutation's late reply (${label})`, async () => {
       const server = createServer();
       const hold = gate();

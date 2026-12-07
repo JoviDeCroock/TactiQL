@@ -1310,7 +1310,10 @@ export function received(client: Client, key: number, result: Received): void {
     // A cache answers some requests while they are being sent, before they pass the
     // exchanges' listener: numbered here, as they are answered.
     if (stamp.at < 0) stamp.at = ++store.clock;
-    at = requestOf(state, stamp.at);
+    // Graphcache hands out an answer with the latest operation it saw for the key: when that
+    // one's request is still on its way, the answer is another request's, the oldest one.
+    const sent = result.operation?.context.nogqlSent as Sent | undefined;
+    at = sent && sent.at >= 0 && !sent.settled ? oldestBut(state, stamp.at) : requestOf(state, stamp.at);
     state.pending.delete(at);
     seen(state, at);
     if (!result.error && result.data != null) state.cached = Math.max(state.cached, at);
@@ -1384,10 +1387,12 @@ function fresh(store: Store, key: number, result: Received): void {
   const hit = (operation?.context?.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
   if (hit || result.stale) return;
   // A normalized cache (Graphcache) hands an answer out with the latest operation it saw
-  // for the key, which may not be the one that went to the network: then the answer is
-  // counted for the oldest request of the key that got its response.
+  // for the key, which may not be the one whose response it is: one that never went to the
+  // network, or one still on its way (sent after a patch the answer predates). The answer is
+  // then counted for the oldest request of the key that got its response, and for none
+  // when none did.
   const answers = [...(store.wire.get(key) ?? [])].filter((candidate) => candidate.settled);
-  if (sent && !answers.includes(sent) && sent.at < 0 && answers.length) sent = answers.reduce((a, b) => (b.at < a.at ? b : a));
+  if (sent && !answers.includes(sent)) sent = answers.length ? answers.reduce((a, b) => (b.at < a.at ? b : a)) : sent.at < 0 ? sent : undefined;
   for (const answer of answers) unwire(store, key, answer);
   if (!sent || sent.at < 0 || result.error || result.data == null) return;
   store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, sent.at));
@@ -1404,6 +1409,13 @@ function requestOf(state: KeyState, at: number): number {
   if (state.pending.has(at)) return at;
   let oldest = at;
   for (const pending of state.pending) if (pending < oldest) oldest = pending;
+  return oldest;
+}
+
+/** The oldest request on its way for the key other than `at`, or -1 (from before) when there is none. */
+function oldestBut(state: KeyState, at: number): number {
+  let oldest = -1;
+  for (const pending of state.pending) if (pending !== at && (oldest < 0 || pending < oldest)) oldest = pending;
   return oldest;
 }
 
