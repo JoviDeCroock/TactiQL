@@ -1143,7 +1143,11 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   running; when that one settles, what stays is the server's value from a request
   after it.
 - In a `startPages()` feed it changes what the pages show, not which pages are loaded:
-  the second callback reads the server's data.
+  the second callback reads the server's data. A feed that holds a page's new data back
+  (the pages before it are still on their way) keeps the values on the list it shows
+  until it shows the new data. With `keepPrevious`, the previous arguments' data keeps
+  them while the new arguments load, and so does the new arguments' data when its
+  request went out before the mutation returned, until it is asked for again.
 - Write it as an object literal in the call, with the fields one by one: the compiler
   has to see them. The options around it are read the same way: options in a variable,
   spread or under a computed name are an error when their type allows `optimistic`,

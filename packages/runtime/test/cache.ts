@@ -506,7 +506,7 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
   const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
 
   for (const [label, exchange] of caches) {
-    it.skip(`a refreshed second page keeps the confirmed edit while page one is held (${label})`, async () => {
+    it(`a refreshed second page keeps the confirmed edit while page one is held (${label})`, async () => {
       const server = createServer();
       const pageOne = gate();
       const mutation = gate();
@@ -539,6 +539,38 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
         view.unmount();
         await until(() => expect(transport.sinks).toHaveLength(0));
         await until(() => expect(overlayCount(client)).toBe(0));
+      }
+    });
+
+    it(`keepPrevious: a mutation's result stays on the previous argument's data while the new one loads (${label})`, async () => {
+      const server = createServer();
+      const next = gate();
+      server.hold = ({ operation, variables }) => (operation === 'TodosQuery' && variables.limit === 4 ? next.promise : undefined);
+      const texts: string[] = [];
+      function Kept({ limit }: { limit: number }) {
+        const data = (bindings.startQuery as (artifact: OperationArtifact, variables: object, options: object) => { todos: Todo[] })(todosQuery, { limit }, { keepPrevious: true });
+        texts.push(show(data.todos));
+        return h('p', null, show(data.todos));
+      }
+      const client = server.client(exchange());
+      const render = (limit: number) => view.render(app(client, [h(Kept, { key: 'kept', limit }), h(Mutator, { key: 'mutator' })]));
+      try {
+        render(3);
+        await until(() => expect(text()).toBe('t1:o t2:o t3:o'));
+        render(4);
+        await until(() => expect(server.requests.some(({ variables }) => variables.limit === 4)).toBe(true));
+        await seen.mutate(setDone, 'setDone', { id: 't1', done: true }, { refetch: false });
+        await until(() => expect(text()).toBe('t1:x t2:o t3:o'));
+        texts.length = 0;
+        await sleep(60);
+        next.release();
+        await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o'));
+        // Its answer predates the mutation: asked again (the staleness rule), and the overlay goes once that is in.
+        await until(() => expect(overlayCount(client)).toBe(0), 1000);
+        expect(text()).toBe('t1:x t2:o t3:o t4:o');
+        expect(texts.filter((shown) => shown.includes('t1:o'))).toEqual([]);
+      } finally {
+        next.release();
       }
     });
 

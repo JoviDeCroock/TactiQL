@@ -546,7 +546,7 @@ export function createPages(host: PagesHost) {
     if (feed.overlapped) return;
     feed.overlapped = true;
     // The list is consistent as it is, each object once: it shows while the pages are asked for again.
-    feed.shown = now;
+    show(feed, now);
     const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, overlap: true };
     // Nobody waits on it: a failure shows in `feed.error`.
     refresh.promise.catch(() => {});
@@ -672,9 +672,9 @@ export function createPages(host: PagesHost) {
   };
 
   const receive = (feed: Feed, page: Page, result: OperationResult) => {
-    // Optimistic overlays let go by which request a result answers, so they see each one.
-    optimism.received(feed.client, page.key, result);
     if (result.stale) {
+      // Optimistic overlays let go by which request a result answers, so they see each one.
+      optimism.received(feed.client, page.key, result);
       // urql hands out what a page has again, marked stale, when a request for it is
       // sent: a refetch, or the cache refreshing it after a mutation.
       page.running ??= clock;
@@ -711,6 +711,9 @@ export function createPages(host: PagesHost) {
       page.sent = stamp(result.data, sent);
       page.failed = undefined;
     }
+    // Optimistic overlays let go by which request a result answers, so they see each one; once
+    // the page has it, so that they stay over the list on screen while that holds it back.
+    optimism.received(feed.client, page.key, result);
     settleOutside(feed);
     site(feed)?.update();
   };
@@ -1016,6 +1019,17 @@ export function createPages(host: PagesHost) {
     return rest.every((page) => createRequest(query, callbacks.variables(page.param)[0]).key === page.key);
   };
 
+  /**
+   * The list on screen is now this one: overlays held over the pages it held back (see
+   * `holds` in `watch`) are reviewed against the results it shows now.
+   */
+  const show = (feed: Feed, shown: Shown) => {
+    const before = feed.shown;
+    feed.shown = shown;
+    if (before === shown || !before?.sources.some((source) => source.page.good !== source.good)) return;
+    optimism.displayed(feed.client, shown.sources.flatMap((source) => (source.page.given || source.good !== source.page.good ? [] : [[source.page.key, source.good.data] as const])));
+  };
+
   /** Registers a mounted feed for optimistic updates. */
   const watch = (feed: Feed) =>
     optimism.watch(feed.client, {
@@ -1023,6 +1037,8 @@ export function createPages(host: PagesHost) {
       // Page one handed over by the parent is the parent query's to show, patch and refresh.
       shown: () => feed.pages.flatMap((page) => (page.good && !page.given ? [[page.key, page.good.data] as const] : [])),
       loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
+      // A page's new result waits until the chain is consistent: the list on screen shows the one before.
+      holds: (key) => !!feed.shown?.sources.some((source) => source.page.key === key && !source.page.given && source.good !== source.page.good),
       changed: () => {
         const owner = site(feed);
         if (owner?.feed !== feed || !patchedAnew(feed)) return;
@@ -1167,7 +1183,7 @@ export function createPages(host: PagesHost) {
 
     host.useLayoutEffect(() => {
       current.callbacks = rendered.callbacks;
-      if (rendered.shown) current.shown = rendered.shown;
+      if (rendered.shown) show(current, rendered.shown);
       return () => {};
     }, [current, rendered]);
     // A nested feed's page one is the parent's data of the render committed last.

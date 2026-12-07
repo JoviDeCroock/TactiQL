@@ -237,6 +237,17 @@ export interface View {
    * False when the view cannot now (a feed that is not mounted yet).
    */
   reexecute(key: number): boolean;
+  /**
+   * Whether what the view shows for the key is an older result than the last it received:
+   * a feed holds a page's new result back until its chain of pages is consistent. The
+   * overlays stay over what it shows until it shows the new one (see `displayed`).
+   */
+  holds?(key: number): boolean;
+  /**
+   * Keys the view loads to show in place of what it shows (`keepPrevious`: new arguments):
+   * their answers may predate a mutation that settles meanwhile, so its overlay holds them too.
+   */
+  replacing?(): Iterable<number>;
 }
 
 interface Store {
@@ -1339,6 +1350,16 @@ export function answered(client: Client, key: number, result: Received): void {
   state.inCache.push(stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at) : -1);
 }
 
+/**
+ * A view now shows the results it held back (see `View.holds`): the overlays of their keys
+ * are reviewed against them.
+ */
+export function displayed(client: Client, shown: Iterable<readonly [key: number, data: unknown]>): void {
+  const store = stores.get(client);
+  if (!store?.overlays.length) return;
+  for (const [key, data] of shown) review(store, key, data);
+}
+
 /** A result fetched outside any view (a preload): as new as when its request went to the network. */
 export function fetched(client: Client, key: number, result: Received): void {
   const store = storeOf(client);
@@ -1403,6 +1424,8 @@ function seen(state: KeyState, answer: number): void {
  * knows the mutation's types), at the cost of one request.
  */
 function review(store: Store, key: number, data: unknown): void {
+  // A view still shows an older result of the key: the overlays apply to that until it shows this one.
+  for (const view of store.views) if (view.holds?.(key)) return;
   const state = keyState(store, key);
   let changed = false;
   for (const overlay of [...store.overlays].reverse()) {
@@ -1480,10 +1503,19 @@ function agrees(store: Store, overlay: Overlay, key: number, data: unknown): boo
 
 const bySeq = (a: Overlay, b: Overlay) => a.seq - b.seq;
 
+/** A view shows another key than before: keys no view shows any more are released, after the current task. */
+export function moved(client: Client): void {
+  const store = stores.get(client);
+  if (store?.overlays.length) setTimeout(() => sweep(store), 0);
+}
+
 /** Rule 3, and cleanup: keys no view shows are released; overlays that hold no key are dropped. */
 function sweep(store: Store): void {
   const live = new Set<number>();
-  for (const view of store.views) for (const [key] of view.shown()) live.add(key);
+  for (const view of store.views) {
+    for (const [key] of view.shown()) live.add(key);
+    for (const key of view.replacing?.() ?? []) live.add(key);
+  }
   let changed = false;
   for (const overlay of store.overlays) {
     if (!overlay.confirmed) continue;
@@ -1828,7 +1860,8 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
         if (!equal(apply(data, merge([...others, overlay].sort(bySeq)), typenames, shapes, [], key, variables), apply(data, merge(others), typenames, shapes, [], key, variables))) shows = true;
       }
     }
-    if (!shows) return;
+    // A key loading to replace what a view shows (`keepPrevious`) may answer with data from before.
+    if (!shows && !replacing(store, types).length) return;
     activate(store);
     store.overlays.push(overlay);
     store.overlays.sort(bySeq);
@@ -1837,6 +1870,7 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   rebuildTypenames(store);
   const shown = new Map<number, unknown>();
   for (const view of store.views) for (const [key, data] of view.shown()) shown.set(key, data);
+  for (const key of replacing(store, types)) if (!shown.has(key)) overlay.held.add(key);
   for (const [key, data] of shown) {
     // As pending, the overlay applied to the key; whether it still has to, is the question.
     overlay.held.add(key);
@@ -1848,6 +1882,16 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   for (const later of covered) resettle(store, later);
   update(store);
   recheck(store, overlay, shown);
+}
+
+/** The keys views load to show in place of what they show, of queries that can contain one of the types. */
+function replacing(store: Store, types: ReadonlySet<string>): number[] {
+  const keys: number[] = [];
+  for (const view of store.views) {
+    if (!view.replacing || !view.typenames?.some((typename) => types.has(typename))) continue;
+    keys.push(...view.replacing());
+  }
+  return keys;
 }
 
 /**

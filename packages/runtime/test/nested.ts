@@ -345,7 +345,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       }
     });
 
-    it.skip(`an edit shows in a query, a stand-alone feed and a nested feed at once, and stays through their refreshes (${cacheName})`, async () => {
+    it(`an edit shows in a query, a stand-alone feed and a nested feed at once, and stays through their refreshes (${cacheName})`, async () => {
       const server = createServer();
       const client = server.client(exchange());
       const list = query('AllComments', 'query AllComments($id: ID!) { allComments(id: $id) { __typename id body } }');

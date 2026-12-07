@@ -872,6 +872,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           shown: () => (site.shown ? [[site.shown.key, site.shown.data] as const] : []),
           // A refetch of ours is on its way even when the binding did not render its stale result.
           loading: (key) => site.loading || !!running.get(client)?.has(key),
+          // `keepPrevious`: the request on screen loads while the previous arguments' data shows.
+          replacing: () => (site.request && site.shown && site.request.key !== site.shown.key ? [site.request.key] : []),
           changed: () => {
             const shown = site.shown;
             if (shown && optimism.patch(client, shown.key, shown.data, artifact.nullable) !== site.handed) site.update();
@@ -990,7 +992,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }
     site.good = good;
     useLayoutEffect(() => {
+      const before = site.shown?.key;
       site.shown = good;
+      // The call site shows another request now: overlays held over the one before may go (rule 3).
+      if (before !== undefined && before !== good.key) optimism.moved(client);
       return () => {};
     }, [site, good]);
     useLayoutEffect(() => {
