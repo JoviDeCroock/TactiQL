@@ -117,8 +117,9 @@ function unanswered(compiler: Compiler): { checked: number; failures: Record<str
     const code = fixtureCode(compiler, fragment);
     let problems: string[];
     try {
-      // Unwrapped: the walk reads the object as written, not through the proxy of mock().
-      problems = missing(compiler, fragment, new Function('mock', `return ${stripTypeScriptTypes(code)}`)((data: unknown) => data));
+      // Unwrapped: the walk reads the object as written, not through the proxy of mock() or a signal around it.
+      const unwrapped = (data: unknown) => data;
+      problems = missing(compiler, fragment, new Function('mock', 'signal', `return ${stripTypeScriptTypes(code)}`)(unwrapped, unwrapped));
     } catch (error) {
       problems = [`does not evaluate: ${(error as Error).message}`];
     }
