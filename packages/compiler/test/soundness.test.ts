@@ -991,6 +991,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
   });
 
+  it('computes the members of an arguments object under the guards the call is under', async () => {
+    expect((await run('argumentObjects.ts', 'Conditional', undefined)).value).toBe('none');
+    expect((await run('argumentObjects.ts', 'Conditional', { limit: 2 })).value).toEqual(['1', '2']);
+    expect((await run('argumentObjects.ts', 'AfterReturn', null)).value).toBe('none');
+    expect((await run('argumentObjects.ts', 'AfterReturn', { id: '3' })).value).toBe('todo 3');
+    expect((await run('argumentObjects.ts', 'PropOfProps', {})).value).toBeUndefined();
+    expect((await run('argumentObjects.ts', 'PropOfProps', { paging: { limit: 1, offset: 1 } })).sent).toEqual([
+      { operation: 'argumentObjects_PropOfPropsQuery', variables: { limit: 1, offset: 1, paging: true } },
+    ]);
+    const variables = compile('argumentObjects.ts').operations.find((operation) => operation.name === 'argumentObjects_ConditionalQuery')!.variables;
+    expect(variables.map((variable) => `${variable.name} = ${variable.expr}`)).toEqual([
+      'limit = paging ? paging.limit : undefined', 'offset = paging ? paging.offset : undefined', 'paging = !!(paging)',
+    ]);
+  });
+
   it("follows an action's run however it is handed on: what the action reads of its argument is selected where run is called", async () => {
     // Without `done` selected the guard throws at the read; in production the mutation would be sent with id "".
     for (const form of ['Indexed', 'Later', 'InObject', 'Alone', 'Tuple', 'Whole', 'HandedOn']) {

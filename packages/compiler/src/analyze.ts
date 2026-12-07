@@ -7965,7 +7965,7 @@ export class ModuleAnalysis {
     }
     const whole = this.hoistedText(expression, root, true);
     if (!whole) return undefined;
-    const hoisted = member === undefined ? whole : { ...whole, text: `${/^[\w$.]+$/.test(whole.text) ? whole.text : `(${whole.text})`}.${member}` };
+    const hoisted = member === undefined ? whole : this.memberText(expression, root, whole, member);
     const named = member ?? this.variableHint(expression, path);
     if (!hoisted.guarded || !isNonNullType(type)) {
       const name = this.addVariable(root, named, String(type), hoisted.text, expression);
@@ -7988,6 +7988,37 @@ export class ModuleAnalysis {
     const name = this.addVariable(root, named, String(type.ofType), text, expression, placeholder);
     this.recordArgument(expression, root, path, { variable: name });
     return { kind: 'variable', name };
+  }
+
+  /**
+   * A member of an arguments object that is not a literal (`q.todos(paging)` for
+   * `paging.limit`), where the query starts. When the object may be missing there
+   * (`paging ? q.todos(paging) : ...`, after `if (!paging) return`), the member is
+   * computed under the guards the call is under, as a literal's members are (`paging ?
+   * paging.limit : undefined`), and with optional chaining where the guards do not
+   * prove the object present: an arguments object that is not there passes no argument.
+   */
+  private memberText(expression: Ast.Node, root: OperationIR, whole: { text: string; guarded: boolean }, member: string): { text: string; guarded: boolean } {
+    const object = /^[\w$.]+$/.test(whole.text) ? whole.text : `(${whole.text})`;
+    if (!whole.guarded) return { ...whole, text: `${object}.${member}` };
+    const guards = this.guardsOnPath(expression, root, true);
+    const usable = guards && !guards.unmodeled && !guards.blocked && guards.hoisted.length &&
+      guards.hoisted.every(({ expression: guard }) => this.guardText(guard) !== undefined);
+    if (!usable) return { ...whole, text: `${object}?.${member}` };
+    const proven = new Set<string>();
+    for (const { expression: guard, positive, nullish } of guards.hoisted) {
+      if (positive && !nullish) for (const ref of this.testedReferences(guard)) proven.add(ref);
+    }
+    const condition = guards.hoisted
+      .map(({ expression: guard, positive, nullish }) => {
+        const inner = this.guardText(guard)!;
+        const simple = /^[\w$.?]+$/.test(inner);
+        if (nullish) return `${simple ? inner : `(${inner})`} == null`;
+        return positive ? (simple ? inner : `(${inner})`) : `!${simple ? inner : `(${inner})`}`;
+      })
+      .join(' && ');
+    const read = proven.has(this.referenceText(this.skipOuter(expression))) ? `${object}.${member}` : `${object}?.${member}`;
+    return { text: `${condition} ? ${read} : undefined`, guarded: true };
   }
 
   /**
