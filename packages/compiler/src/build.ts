@@ -134,7 +134,12 @@ export class BuildSession {
     });
     if (!result) return undefined;
     this.remember(id);
-    for (const dependency of result.dependencies) {
+    // What the compiler made of a module also depends on the schema (the fields it has,
+    // its key fields, the types a response can contain), though it is no module.
+    const dependencies = result.code !== undefined || result.diagnostics.length
+      ? [...new Set([...result.dependencies, ...this.config.schema])]
+      : result.dependencies;
+    for (const dependency of dependencies) {
       this.remember(dependency);
       let modules = this.dependents.get(dependency);
       if (!modules) this.dependents.set(dependency, (modules = new Set()));
@@ -143,7 +148,7 @@ export class BuildSession {
     this.operations.set(id, result.operations);
     const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
     if (errors.length) this.failed = true;
-    return { ...result, errors, warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error') };
+    return { ...result, dependencies, errors, warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error') };
   }
 
   /**
