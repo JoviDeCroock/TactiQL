@@ -104,6 +104,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components) |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
+| `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
 pointed at it with `--config path/to/nogql.config.ts`.
@@ -1336,6 +1337,42 @@ updates them.
   the option says; a query that subscribes again (Preact's bindings do after a re-render)
   then requests once. Graphcache keeps its data and requests nothing.
 
+**Graphcache's options from the schema.** In a package that depends on
+`@urql/exchange-graphcache` (or with `graphcache: true` in the config), `nogql codegen`
+writes `graphql.cache.ts` next to the generated module, and keeps it current wherever the
+generated module is (the Vite plugin, `@nogql/unplugin`, `withNogql()`, `nogql check`;
+`nogql codegen --check` in CI fails when it is not):
+
+```ts fragment
+import { cacheExchange } from '@urql/exchange-graphcache';
+import { graphcache } from './graphql.cache';
+
+cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys }
+```
+
+- `possibleTypes`: each interface and union with its object types. Graphcache (8.1 and
+  newer: older ones ignore it, NOGQL1250) matches fragments by it instead of guessing, and
+  no longer warns "Heuristic Fragment Matching". It turns no partial results on.
+- `keys`: what nogql identifies objects by, from `keyFields`. `() => null` for each object
+  type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
+  parent rather than warning "Invalid key"), and a function for a type keyed by anything
+  else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value, of
+  several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
+  Graphcache and nogql's own matching of results, optimistic values and feed items take the
+  same objects for the same one. With `keyFields: false` there are no `keys`: Graphcache's
+  defaults. Your own `keys` entries go after the spread and win.
+- `graphcache: 'schema'` also adds `schema`, urql's minified introspection of the whole
+  schema (`/*#__PURE__*/ JSON.parse('…')`): Graphcache then answers a query from what it has
+  of it, partial results (shown with `partial: true`; a first load still waits for the
+  network), and stops saying "Invalid undefined" for the fields of a narrowed type an object
+  is not, which it says without the schema whether `possibleTypes` is there or not.
+- Not generated: `updates`, `optimistic` and `resolvers` are the app's, since what a
+  mutation changes besides the objects it returns is not in the schema, and nogql's own
+  `optimistic`, `insert` and `remove` are written per call. Never a `relayPagination()`
+  resolver on a field `startPages()` reads: it answers each page with every page merged (in
+  development, a page that comes back with all of the first page in it is a warning). It is
+  a file of its own so a project on the document cache never loads it.
+
 ## Refetching
 
 ```tsx
@@ -2393,8 +2430,9 @@ how the cache learns about a mutation.
 - **Key fields** are one list for every type: `keyFields: ['id']` by default. A type keyed
   by another field adds it to the list (`['id', 'slug']`: each type selects the names it
   has), and `keyFields: false` selects only what the code reads (Graphcache then warns
-  about objects without a key). There is no per-type setting yet; Graphcache's own `keys`
-  config still decides how it identifies objects.
+  about objects without a key). There is no per-type setting yet. The generated
+  `graphql.cache.ts` gives Graphcache the same `keys` ([the cache](#the-cache)): drop the
+  hand-written `() => null` lines.
 
 ## Coming from Relay
 
@@ -2479,7 +2517,8 @@ inline document under it.
 
 ```
 nogql init [--agents]            config + codegen; --agents writes the agent guide into AGENTS.md
-nogql codegen                    generate the schema module
+nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
+                                 when a generated file is out of date, writing nothing
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query)
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
@@ -2706,6 +2745,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1170 | A nested page function reads data other than its first parameter | Read it outside the page function and pass the value in as a prop |
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
+| NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
