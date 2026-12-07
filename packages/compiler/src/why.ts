@@ -11,7 +11,7 @@
 import type { ArgumentSite, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { CheckResult, Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
-import type { FragmentIR, RootIR, SelectionSet } from './ir.ts';
+import { ambientKey, type FragmentIR, type RootIR, type SelectionSet } from './ir.ts';
 import { Kind, parse, type DirectiveNode, type DocumentNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
@@ -476,6 +476,42 @@ class Why {
    * replaced with the operation's variable.
    */
   private guardSources(operation: LinkedOperation, condition: ConditionAt): WhyCondition['sources'] {
+    const own = this.ownGuardSources(operation, condition);
+    return own.length ? own : this.mergedGuardSources(operation, condition);
+  }
+
+  /**
+   * The guards of a value every query computes for itself (a module-level constant or
+   * signal, a context) that a merged fragment tests (what a hook's caller reads, what a
+   * callback reads): linking moved its fields into the selection it is spread on, where
+   * the operation's variable for the value guards them; the guards are in the fragment's
+   * module, at each read of the same value.
+   */
+  private mergedGuardSources(operation: LinkedOperation, condition: ConditionAt): WhyCondition['sources'] {
+    const variable = operation.variables.find((candidate) => candidate.name === condition.variable);
+    if (!variable?.ambient) return [];
+    const key = ambientKey({ ...variable.ambient, type: variable.type });
+    // Printed fragments are specialized for their arguments: `Name` or `Name_<hash>`.
+    const place = condition.fragment;
+    const holds = (into: string) => place === undefined ? into === operation.name : place === into || place.startsWith(`${into}_`);
+    const sources: WhyCondition['sources'] = [];
+    for (const fragment of operation.fragments) {
+      if (!fragment.merged || !fragment.into?.some(holds)) continue;
+      const analysis = this.compiler.analyze(fragment.file);
+      const ir = analysis?.fragments.get(fragment.name);
+      for (const value of ir?.ambient ?? []) {
+        if (ambientKey(value) !== key) continue;
+        for (const source of analysis!.guardSourcesOf(fragment.name, value.name)) {
+          if (!sources.some((other) => other.file === fragment.file && other.start === source.start)) {
+            sources.push({ file: fragment.file, ...source, ...this.position(source.start, analysis!) });
+          }
+        }
+      }
+    }
+    return sources;
+  }
+
+  private ownGuardSources(operation: LinkedOperation, condition: ConditionAt): WhyCondition['sources'] {
     let file = operation.file;
     let root = operation.name;
     let variable: string | undefined = condition.variable;

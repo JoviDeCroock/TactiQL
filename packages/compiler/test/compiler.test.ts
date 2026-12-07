@@ -2858,6 +2858,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     for (const name of ['guards_useTodoQuery', 'guards_ProviderQuery', 'guards_thirdQuery']) {
       expect([name, operation(name).document.match(/@include\(if: \$\w+\)/g)?.length]).toEqual([name, name === 'guards_thirdQuery' ? 2 : 3]);
     }
+    // `nogql why` names each guard where the hook's caller tests it, though its fields are merged into the hook's query.
+    const lines = readFileSync(file('ambient/guards/guards.tsx'), 'utf8').split('\n');
+    const conditions = (read: string) => {
+      const result = why(compiler, file('ambient/guards/guards.tsx'), 55, lines[54]!.indexOf(read) + read.length)!;
+      return result.operations.find((inclusion) => inclusion.operation.name === 'guards_useTodoQuery')!.conditions
+        .map((alternative) => alternative.map(({ variable, sources }) => [variable, sources.map((source) => `${source.line}:${source.column} ${source.text}`)]));
+    };
+    expect(conditions('todo?.text')).toEqual([[['detailed', ['55:14 CFG.detailed']]]]);
+    expect(conditions('todo?.done')).toEqual([[['show', ['55:43 show.value']]]]);
+    expect(conditions('todo?.tags')).toEqual([[['shown', ['55:78 useContext(Detailed)']]]]);
   });
 
   it('rejects a write to an ambient value while a component on the way renders, after the query starts, and before the read', () => {
