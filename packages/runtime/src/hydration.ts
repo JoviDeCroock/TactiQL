@@ -86,6 +86,8 @@ interface Hydration {
   pending: Set<Promise<unknown>>;
   /** Results a server sent, for the next request of their key. */
   restored: Map<number, Restored>;
+  /** Keys whose result from a server the client handed out: what React still hydrates of the page reads them too. */
+  used: Set<number>;
   /** When the client last got a result for each query, by this process's clock. */
   latest: Map<number, number>;
   /** When data last changed here by other means: a mutation's result, an accepted one. */
@@ -219,6 +221,7 @@ export function createClient(options: ConnectOptions, tab?: string): Client {
     sent: new Map(),
     pending: new Set(),
     restored: new Map(),
+    used: new Set(),
     latest: new Map(),
     changed: -Infinity,
     operations: new Map(),
@@ -294,6 +297,7 @@ function take(hydration: Hydration, key: number): SentResult | undefined {
   if (streamed && !holdsNewer(hydration, key, streamed.at) && (!restored || streamed.at > restored.at)) restored = streamed;
   if (!restored) return undefined;
   hydration.latest.set(key, restored.at);
+  hydration.used.add(key);
   return restored.result;
 }
 
@@ -361,15 +365,21 @@ function hand(hydration: Hydration, key: number): void {
   if (!operation || !restored || !hydration.push) return;
   hydration.restored.delete(key);
   hydration.latest.set(key, restored.at);
+  hydration.used.add(key);
   // `miss`: what a cache exchange marks on what it passes on; the runtime counts it as an answer.
   hydration.push(resultOf(operation, restored.result, 'miss'));
 }
 
-/** Whether a server sent a result for this request that the client has not handed out yet: its first render reads it. */
-export function isRestored(client: Client, key: number): boolean {
+/**
+ * Whether a call site's first render reads what a server sent for this request: a result the
+ * client has not handed out yet, or, while React hydrates the server's HTML (`hydrating`),
+ * one it handed out. React hydrates a `Suspense` boundary after the rest of the page has
+ * committed: a reader in it is part of the page the server rendered, not a later mount.
+ */
+export function isRestored(client: Client, key: number, hydrating = false): boolean {
   const hydration = hydrations.get(client);
   if (!hydration) return false;
-  return hydration.restored.has(key) || (hydration.tab !== undefined && hasStreamed(hydration.tab, key));
+  return hydration.restored.has(key) || (hydration.tab !== undefined && hasStreamed(hydration.tab, key)) || (hydrating && hydration.used.has(key));
 }
 
 /** The tab changed data itself (an accepted mutation result): results fetched before it are older. */

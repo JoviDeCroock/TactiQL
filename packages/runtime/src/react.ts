@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Component, Suspense, createElement, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { Component, Suspense, createElement, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useClient, useQuery } from 'urql';
 import { boundaryRetried, createBindings } from './bindings.ts';
 
@@ -49,6 +49,10 @@ function isRendering(): boolean {
   return !!dispatcher && dispatcher.useState !== dispatcher.useEffect;
 }
 
+const subscribeNever = () => () => {};
+const notHydrating = () => false;
+const hydratingHTML = () => true;
+
 export const { startQuery, startMutation, startSubscription, startPages, refetch, errorsOf, isStale, useAction } = createBindings({
   useQuery,
   useClient,
@@ -57,6 +61,8 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   // Layout effects never run on the server, where React 18 warns about them.
   useLayoutEffect: typeof document === 'undefined' ? useEffect : useLayoutEffect,
   isRendering,
+  // React reads the server snapshot while it hydrates the server's HTML, and on the server.
+  useHydrating: () => useSyncExternalStore(subscribeNever, notHydrating, hydratingHTML),
 });
 
 export interface QueryBoundaryProps {

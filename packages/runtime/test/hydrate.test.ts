@@ -223,10 +223,12 @@ describe('the tab client (React)', () => {
   it.each(['network-only', 'cache-and-network'] as const)('renders what was sent first under %s, then follows the policy', async (requestPolicy) => {
     const config = { url: `http://localhost/${requestPolicy}`, preferGetMethod: false as const, requestPolicy };
     const before = requests.length;
-    const sentNow = payload({ [keyOf(2)]: todosOf('t1', 't2') }, config);
-    const first = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { ...sentNow, children: createElement(Texts, { limit: 2 }) })));
+    // Two queries: each one's first render uses what was sent.
+    const sentNow = payload({ [keyOf(2)]: todosOf('t1', 't2'), [keyOf(3)]: todosOf('t1', 't2', 't3') }, config);
+    const children = [createElement(Texts, { key: 2, limit: 2 }), ' | ', createElement(Texts, { key: 3, limit: 3 })];
+    const first = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { ...sentNow, children })));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(first.container.textContent).toBe('t1 t2');
+    expect(first.container.textContent).toBe('t1 t2 | t1 t2 t3');
     expect(requests.length).toBe(before);
     act(() => first.root.unmount());
     // A later mount follows the policy: it asks the network (twice for network-only's first mount, see "Request policies").
@@ -236,6 +238,33 @@ describe('the tab client (React)', () => {
     expect(new Set(requests.slice(before))).toEqual(new Set(['queries_todosQuery']));
     act(() => second.root.unmount());
   });
+
+  it.each(['network-only', 'cache-and-network'] as const)(
+    'hydrating server HTML under %s: a reader in a Suspense boundary React hydrates after the rest committed reads what was sent too',
+    async (requestPolicy) => {
+      const config = { url: `http://localhost/late-${requestPolicy}`, preferGetMethod: false as const, requestPolicy };
+      const before = requests.length;
+      // A boundary whose component loads after the page committed: React hydrates it then.
+      let loaded!: () => void;
+      const Late = React.lazy(() => new Promise<{ default: typeof Texts }>((resolve) => (loaded = () => resolve({ default: Texts }))));
+      const tree = createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, {
+        ...payload({ [keyOf(2)]: todosOf('t1', 't2') }, config),
+        children: [createElement(Texts, { key: 'first', limit: 2 }), ' | ', createElement(React.Suspense, { key: 'late', fallback: 'later' }, createElement(Late, { limit: 2 }))],
+      }));
+      // The server's HTML for it (the same text, rendered by React's server renderer).
+      const { renderToString } = await import('react-dom/server');
+      const container = document.createElement('div');
+      container.innerHTML = renderToString(createElement(React.Suspense, null, ['t1 t2', ' | ', createElement(React.Suspense, { key: 'late' }, 't1 t2')]));
+      let root!: import('react-dom/client').Root;
+      await act(async () => void (root = ReactDOM.hydrateRoot(container as unknown as Element, tree as never)));
+      expect(container.textContent).toBe('t1 t2 | t1 t2');
+      await act(async () => loaded());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(container.textContent).toBe('t1 t2 | t1 t2');
+      expect(requests.slice(before)).toEqual([]);
+      act(() => root.unmount());
+    },
+  );
 
   it("a newer payload (router.refresh(), a navigation) updates what components show, without a request; an older one does not", async () => {
     const config = { url: 'http://localhost/refresh', preferGetMethod: false as const };

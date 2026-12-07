@@ -81,6 +81,8 @@ export interface UrqlHooks {
   useLayoutEffect?(effect: () => () => void, deps: readonly unknown[]): void;
   /** Whether a component is rendering right now, for the development check in `refetch`. */
   isRendering?(): boolean;
+  /** Whether this render hydrates HTML a server rendered (React tells by `useSyncExternalStore`'s server snapshot). */
+  useHydrating?(): boolean;
   /**
    * Whether `useQuery` runs in urql's Suspense mode and suspends until its result is
    * there (the default). When false it does not suspend, and `startQuery` suspends
@@ -741,6 +743,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const requested = createRequest(query, variables);
     const { key } = requested;
     const [, setVersion] = hooks.useState(() => 0);
+    const hydratingHTML = hooks.useHydrating?.() ?? false;
     const [site] = hooks.useState<QuerySite>(() => ({
       live: false,
       request: undefined,
@@ -750,7 +753,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       last: undefined,
       loading: false,
       // Hydrating: no query committed on the client yet, or a <Hydrate> restored this one's result.
-      hydrating: committed.has(client) && !isRestored(client, key) ? undefined : key,
+      hydrating: committed.has(client) && !isRestored(client, key, hydratingHTML) ? undefined : key,
       hydratingOn: client,
       handed: undefined,
       update: () => setVersion((version) => version + 1),
