@@ -330,6 +330,10 @@ add('c69', 'a module nothing imports that is no route file', 'never', [], {
 add('c70', 'a page of the pages router (client components, rendered on the server too)', 'renders', [], {
   'pages/legacy.tsx': direct('pages/legacy.tsx', 'Legacy'),
 });
+add('c76', "a page that re-exports a 'use client' component", 'renders', [], {
+  'app/c76/Client.tsx': `'use client';\n${hook('app/c76/Client.tsx', 'Client76')}`,
+  'app/c76/page.tsx': `export { default } from './Client';\n`,
+});
 add('c71', "a shared module: the server renders one component, a client component the other", 'error', ['app/c71/shared.tsx:4'], {
   'app/c71/shared.tsx': `${hook('app/c71/shared.tsx', 'Server71')}export function Browser71() {\n  return <p>{startQuery(allTodos).length}</p>;\n}\n`,
   'app/c71/Client.tsx': `'use client';\nimport { Browser71 } from './shared';\nexport function Client() { return <Browser71 />; }\n`,

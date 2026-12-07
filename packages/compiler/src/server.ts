@@ -68,6 +68,8 @@ interface ModuleInfo {
   directive: 'use client' | 'use server' | undefined;
   /** Resolved project modules this one imports, with the specifier node. */
   imports: { file: string; node: Ast.Node }[];
+  /** The modules it re-exports everything of (`export * from './handlers'`). */
+  stars: string[];
 }
 
 export class ServerGraph {
@@ -106,12 +108,12 @@ export class ServerGraph {
     // The build directory holds what the framework writes (Next.js's type file per route imports the page): no module of the app.
     const next = this.host.config.next;
     const files = this.host.sourceFiles().filter((file) => !next || !inBuildDirectory(next, file));
-    const specifiers: { file: string; node: Ast.Node }[] = [];
+    const specifiers: { file: string; node: Ast.Node; star?: boolean }[] = [];
     const modules = new Map<string, ModuleInfo>();
     for (const file of files) {
       const sourceFile = this.host.sourceFileOf(file);
       if (!sourceFile) continue;
-      modules.set(sourceFile.fileName, { directive: this.directiveOf(sourceFile), imports: [] });
+      modules.set(sourceFile.fileName, { directive: this.directiveOf(sourceFile), imports: [], stars: [] });
       const visit = (node: Ast.Node) => {
         if (node.kind === k.ImportDeclaration) {
           const declaration = node as Ast.ImportDeclaration;
@@ -120,7 +122,7 @@ export class ServerGraph {
         }
         if (node.kind === k.ExportDeclaration) {
           const declaration = node as Ast.ExportDeclaration;
-          if (declaration.moduleSpecifier && !declaration.isTypeOnly) specifiers.push({ file: sourceFile.fileName, node: declaration.moduleSpecifier });
+          if (declaration.moduleSpecifier && !declaration.isTypeOnly) specifiers.push({ file: sourceFile.fileName, node: declaration.moduleSpecifier, star: !declaration.exportClause });
           return;
         }
         // `import('./Chart')`: loaded from here, on this side.
@@ -135,7 +137,9 @@ export class ServerGraph {
     const symbols = specifiers.length ? this.host.checker.getSymbolAtLocation(specifiers.map((specifier) => specifier.node)) : [];
     specifiers.forEach((specifier, index) => {
       const target = symbols[index]?.declarations?.[0]?.resolve()?.getSourceFile().fileName;
-      if (target && modules.has(target)) modules.get(specifier.file)!.imports.push({ file: target, node: specifier.node });
+      if (!target || !modules.has(target)) return;
+      modules.get(specifier.file)!.imports.push({ file: target, node: specifier.node });
+      if (specifier.star) modules.get(specifier.file)!.stars.push(target);
     });
     this.modules = modules;
     return modules;
@@ -232,39 +236,45 @@ export class ServerGraph {
       run.set(key, how);
       next.push(unit);
     };
-    // References waiting to be resolved, with how they reach what they name.
-    let references: { node: Ast.Node; file: string; how: 'called' | 'rendered' }[] = [];
-    for (const [file, reached] of modules) {
+    // References waiting to be resolved, with how they reach what they name ('exported': a root's export, run by the framework).
+    let references: { node: Ast.Node; file: string; how: 'called' | 'rendered' | 'exported' }[] = [];
+    /**
+     * What a root exports runs: its exported declarations, what `export default memo(Page)`
+     * renders, and what it re-exports (`export { default } from './Impl'`, `export { GET as
+     * POST }`, `export * from './handlers'`, which leaves out `default`), through barrels.
+     */
+    const exported = new Set<string>();
+    const seed = (file: string, withDefault: boolean) => {
+      const key = `${file}:${withDefault}`;
       const sourceFile = this.host.sourceFileOf(file);
-      if (!sourceFile) continue;
-      const routes = reached === null || this.directiveOf(sourceFile) === 'use server';
-      const local = new Map<string, Unit>();
+      if (exported.has(key) || !sourceFile) return;
+      exported.add(key);
       for (const statement of sourceFile.statements) {
-        for (const unit of this.unitsOf(statement)) {
-          const name = this.nameOf(unit);
-          if (name) local.set(name, unit);
-          if (routes && this.isExported(statement)) reach(unit, null);
-        }
-        // `export default Page`, `export default memo(Page)`: what the framework renders.
-        if (routes && statement.kind === k.ExportAssignment) {
+        if (this.isExported(statement) && (withDefault || !this.isDefault(statement))) for (const unit of this.unitsOf(statement)) reach(unit, null);
+        if (statement.kind === k.ExportAssignment && withDefault) {
+          // `export default Page`, `export default memo(Page)`: what the framework renders.
           const expression = (statement as Ast.ExportAssignment).expression;
           const named = expression.kind === k.CallExpression ? (expression as Ast.CallExpression).arguments : [expression];
           for (const argument of named) if (argument.kind === k.Identifier) references.push({ node: argument, file, how: 'rendered' });
         }
-        // Top-level code runs when the server loads the module (function bodies only when called).
-        this.collect(statement, file, references, false);
-      }
-      if (!routes) continue;
-      // `export { Page as default }`
-      for (const statement of sourceFile.statements) {
-        if (statement.kind !== k.ExportDeclaration) continue;
-        const declaration = statement as Ast.ExportDeclaration;
-        if (declaration.moduleSpecifier || !declaration.exportClause || declaration.exportClause.kind !== k.NamedExports) continue;
-        for (const element of (declaration.exportClause as Ast.NamedExports).elements) {
-          const unit = local.get((element.propertyName ?? element.name).text);
-          if (unit) reach(unit, null);
+        if (statement.kind !== k.ExportDeclaration || (statement as Ast.ExportDeclaration).isTypeOnly) continue;
+        const clause = (statement as Ast.ExportDeclaration).exportClause;
+        if (clause && clause.kind === k.NamedExports) {
+          // The checker follows each name to its declaration, here or in the module it comes from.
+          for (const element of (clause as Ast.NamedExports).elements) {
+            if (element.isTypeOnly || (!withDefault && element.name.kind === k.Identifier && (element.name as Ast.Identifier).text === 'default')) continue;
+            references.push({ node: element.name, file, how: 'exported' });
+          }
         }
       }
+      for (const target of this.build().get(file)?.stars ?? []) seed(target, false);
+    };
+    for (const [file, reached] of modules) {
+      const sourceFile = this.host.sourceFileOf(file);
+      if (!sourceFile) continue;
+      if (reached === null || this.directiveOf(sourceFile) === 'use server') seed(file, true);
+      // Top-level code runs when the server loads the module (function bodies only when called).
+      for (const statement of sourceFile.statements) this.collect(statement, file, references, false);
     }
     const { SymbolFlags } = this.host.backend.sync;
     while (next.length || references.length) {
@@ -284,7 +294,7 @@ export class ServerGraph {
         const node = resolved && this.unitsOf(this.topOf(resolved)).find((unit) => unit.pos === resolved.pos && unit.end === resolved.end);
         if (!node) return;
         const at = reference.node;
-        reach(node, { how: reference.how, file: reference.file, start: at.getStart(), end: at.end, node: at });
+        reach(node, reference.how === 'exported' ? null : { how: reference.how, file: reference.file, start: at.getStart(), end: at.end, node: at });
       });
     }
     this.run = run;
@@ -350,6 +360,12 @@ export class ServerGraph {
   private nameOf(unit: Unit): string | undefined {
     const name = (unit as { name?: Ast.Node }).name;
     return name && name.kind === this.kind.Identifier ? (name as Ast.Identifier).text : undefined;
+  }
+
+  /** `export default function Page`, `export default memo(Page)`. */
+  private isDefault(statement: Ast.Node): boolean {
+    return statement.kind === this.kind.ExportAssignment ||
+      ((statement as { modifiers?: readonly Ast.Node[] }).modifiers ?? []).some((modifier) => modifier.kind === this.kind.DefaultKeyword);
   }
 
   private isExported(statement: Ast.Node): boolean {
