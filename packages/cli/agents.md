@@ -342,8 +342,8 @@ the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydr
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
    `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
-6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing` (`nogql print --fixture <Component>`
-   prints one, a list for a list prop; a plain object reading fields with arguments: NOGQL1110). Vitest: `@nogql/vite-plugin`.
+6. Tests: a screen on `<Provider value={mockClient({ ... })}>` (generated `graphql.testing.ts`; server code: `connect(mockClient(...))`),
+   a component given data on `mock<Todo>({ ... })`; `nogql print --fixture <Name>` prints either. Vitest: `@nogql/vite-plugin`.
 
 ## Commands
 
@@ -354,7 +354,7 @@ is listed below) and nothing on stderr unless it failed (exit code 2).
 check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in)
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
-                           fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Component> [--type <Name>]
+                           fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen
 why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path, conditions }],
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
 explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init
