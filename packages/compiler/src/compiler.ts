@@ -378,6 +378,7 @@ export class Compiler implements AnalysisHost {
     this.linker = new Linker({
       schema: this.schema.schema,
       fragmentOf: (spread) => this.analyze(spread.file)?.fragments.get(spread.name),
+      inProject: (file) => !!this.analyze(file),
       position: (file, offset) => {
         const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);

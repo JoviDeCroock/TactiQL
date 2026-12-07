@@ -1575,7 +1575,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Spread fragment was not found',
     explanation:
       'An operation spreads a fragment from another module that the analysis of that module did not produce, usually ' +
-      'because the module is not part of the TypeScript project.',
+      'because the module is not part of the TypeScript project. When it is (the message says so), it is a compiler bug: ' +
+      'report it with the document nogql print shows.',
     recipes: [
       {
         title: 'Include the module in tsconfig.json',

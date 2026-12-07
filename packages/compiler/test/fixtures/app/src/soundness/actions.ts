@@ -79,3 +79,40 @@ export async function RenamedToo() {
   const [rename] = useAction((todo: Todo) => mutation.updateTodo({ input: { id: todo.id, text: todo.author?.name } }));
   return (await rename(second()))?.id ?? null;
 }
+
+// Actions that return the mutation's result directly: what the caller of run reads of it is selected.
+export async function ReturnsInline() {
+  const mutation = startMutation();
+  const [add] = useAction((text: string, done: boolean) => mutation.addTodo({ text, done }));
+  return (await add('inline', false))?.text;
+}
+
+export async function ReturnsFromBlock() {
+  const mutation = startMutation();
+  const [add] = useAction((text: string) => {
+    return mutation.addTodo({ text });
+  });
+  return (await add('block'))?.author?.name;
+}
+
+export async function ReturnsNamed() {
+  const mutation = startMutation();
+  const make = (text: string) => mutation.addTodo({ text });
+  const [add] = useAction(make);
+  return (await add('named'))?.done;
+}
+
+// With schema data among the parameters, and a result nobody reads.
+export async function ReturnsUnread() {
+  const mutation = startMutation();
+  const [copy] = useAction((todo: Todo, suffix: string) => mutation.addTodo({ text: todo.text + suffix }));
+  await copy(second(), '!');
+  return 'sent';
+}
+
+export async function ReturnsWithData() {
+  const mutation = startMutation();
+  const [copy] = useAction((todo: Todo) => mutation.addTodo({ text: todo.text }));
+  const copied = await copy(second());
+  return copied ? [copied.text, copied.done] : null;
+}

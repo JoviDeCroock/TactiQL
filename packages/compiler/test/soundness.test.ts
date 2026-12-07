@@ -1005,6 +1005,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(fragments).toContain('actions_RenamedToo_rename_todo');
   });
 
+  it("selects what the caller of an action's run reads of the mutation result the action returns", async () => {
+    expect((await run('actions.ts', 'ReturnsInline')).value).toBe('inline');
+    expect((await run('actions.ts', 'ReturnsFromBlock')).value).toBe('user 9');
+    expect((await run('actions.ts', 'ReturnsNamed')).value).toBe(false);
+    expect((await run('actions.ts', 'ReturnsUnread')).value).toBe('sent');
+    expect((await run('actions.ts', 'ReturnsWithData')).value).toEqual(['todo 2', false]);
+    const document = (name: string) => compile('actions.ts').operations.find((operation) => operation.name === `actions_${name}_addTodoMutation`)!.document.replace(/\s+/g, ' ');
+    expect(document('ReturnsUnread')).toContain('addTodo(text: $text) { __typename }');
+  });
+
   it('merges what callers read from a hook\'s mutation or subscription result into its operation', async () => {
     // A returned function that performs the mutation, alone and in an object.
     expect((await run('executorHooks.ts', 'Add')).value).toBe('9');
