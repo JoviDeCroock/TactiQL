@@ -1,7 +1,9 @@
 import * as React from 'react';
 import { Component, Suspense, createElement, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useClient, useQuery } from 'urql';
+import type { Client } from '@urql/core';
+import { Context, useQuery } from 'urql';
 import { boundaryRetried, createBindings } from './bindings.ts';
+import { noClient } from './index.ts';
 
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
@@ -53,6 +55,13 @@ function isRendering(): boolean {
 const subscribeNever = () => () => {};
 const notHydrating = () => false;
 const hydratingHTML = () => true;
+
+/** The client of the Provider above, or a nogql error naming the fix (urql's own `useClient` throws only in development, and says less). */
+function useClient(entry: string): Client {
+  const client = React.useContext(Context) as Client | undefined;
+  if (typeof client?.executeRequestOperation !== 'function') throw noClient(entry, 'react');
+  return client;
+}
 
 export const { startQuery, startMutation, startSubscription, startPages, refetch, errorsOf, isStale, useAction } = createBindings({
   useQuery,

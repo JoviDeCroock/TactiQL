@@ -172,21 +172,22 @@ class Executor {
     }
   }
 
-  async object(run: Run, selections: readonly Selection[], source: object, typename: string, path: (string | number)[]): Promise<Record<string, unknown>> {
+  /** `path` is the response's (response keys and indexes, as errors carry it); `names` the fields', as messages say it. */
+  async object(run: Run, selections: readonly Selection[], source: object, typename: string, path: (string | number)[], names: readonly string[] = []): Promise<Record<string, unknown>> {
     const fields = new Map<string, Selection[]>();
     this.collect(run, selections, typename, fields, new Set());
     const out: Record<string, unknown> = {};
     // Fields run in turn, as a server runs a mutation's: a fixture's functions may count calls.
-    for (const [key, nodes] of fields) out[key] = await this.field(run, typename, source, nodes, [...path, key]);
+    for (const [key, nodes] of fields) out[key] = await this.field(run, typename, source, nodes, [...path, key], [...names, nodes[0]!.name!.value]);
     return out;
   }
 
-  private async field(run: Run, typename: string, source: object, nodes: Selection[], path: (string | number)[]): Promise<unknown> {
+  private async field(run: Run, typename: string, source: object, nodes: Selection[], path: (string | number)[], names: readonly string[]): Promise<unknown> {
     const name = nodes[0]!.name!.value;
     if (name === '__typename') return typename;
     const type = this.table.types[typename]?.[name];
     if (type === undefined) throw new FixtureError(`nogql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (nogql codegen).`);
-    const at = path.filter((part) => typeof part === 'string').join('.');
+    const at = names.join('.');
     if (!(name in source)) {
       throw new FixtureError(
         `nogql: ${run.name} selects ${at} (${typename}.${name}), and the mock client's fixture has no "${name}" there. ` +
@@ -204,24 +205,25 @@ class Executor {
       run.errors.push({ message: error instanceof Error ? error.message : String(error), path });
       value = null;
     }
-    return this.complete(run, type, nodes, value, path);
+    return this.complete(run, type, nodes, value, path, names);
   }
 
-  async complete(run: Run, type: string, nodes: Selection[], value: unknown, path: (string | number)[]): Promise<unknown> {
+  async complete(run: Run, type: string, nodes: Selection[], value: unknown, path: (string | number)[], names: readonly string[]): Promise<unknown> {
+    const at = names.join('.');
     if (type.endsWith('!')) {
-      const result = await this.complete(run, type.slice(0, -1), nodes, value, path);
+      const result = await this.complete(run, type.slice(0, -1), nodes, value, path, names);
       if (result === null) throw new Bubble();
       return result;
     }
     if (value === null || value === undefined) return null;
     if (type.startsWith('[')) {
       if (!Array.isArray(value)) {
-        throw new FixtureError(`nogql: ${run.name} reads a list at ${path.join('.')}, and the fixture has ${describe(value)} there: give it a list.`);
+        throw new FixtureError(`nogql: ${run.name} reads a list at ${at}, and the fixture has ${describe(value)} there: give it a list.`);
       }
       const item = type.slice(1, -1);
       try {
         const out: unknown[] = [];
-        for (const [index, entry] of value.entries()) out.push(await this.complete(run, item, nodes, entry, [...path, index]));
+        for (const [index, entry] of value.entries()) out.push(await this.complete(run, item, nodes, entry, [...path, index], names));
         return out;
       } catch (error) {
         if (error instanceof Bubble) return null;
@@ -232,12 +234,12 @@ class Executor {
     const composite = !!this.table.types[declared] || !!this.table.possibleTypes[declared];
     if (!composite) return value; // a scalar or an enum, custom scalars included: a leaf as it is given
     if (typeof value !== 'object' || Array.isArray(value)) {
-      throw new FixtureError(`nogql: ${run.name} reads a ${declared} at ${path.join('.')}, and the fixture has ${describe(value)} there: give it an object.`);
+      throw new FixtureError(`nogql: ${run.name} reads a ${declared} at ${at}, and the fixture has ${describe(value)} there: give it an object.`);
     }
-    const typename = this.typenameOf(run, declared, value, path);
+    const typename = this.typenameOf(run, declared, value, at);
     const selections = nodes.flatMap((node) => node.selectionSet?.selections ?? []);
     try {
-      return await this.object(run, selections, value, typename, path);
+      return await this.object(run, selections, value, typename, path, names);
     } catch (error) {
       if (error instanceof Bubble) return null;
       throw error;
@@ -245,18 +247,18 @@ class Executor {
   }
 
   /** The object type of a fixture's object: its `__typename`, or the declared type when it can be only one. */
-  private typenameOf(run: Run, declared: string, value: object, path: (string | number)[]): string {
+  private typenameOf(run: Run, declared: string, value: object, at: string): string {
     const given = (value as { __typename?: unknown }).__typename;
     const candidates = this.table.possibleTypes[declared] ?? [declared];
     if (typeof given === 'string') {
       if (!candidates.includes(given)) {
-        throw new FixtureError(`nogql: the fixture's object at ${path.join('.')} in ${run.name} says __typename: '${given}', but a ${declared} is one of ${candidates.join(', ')}.`);
+        throw new FixtureError(`nogql: the fixture's object at ${at} in ${run.name} says __typename: '${given}', but a ${declared} is one of ${candidates.join(', ')}.`);
       }
       return given;
     }
     if (candidates.length === 1) return candidates[0]!;
     throw new FixtureError(
-      `nogql: the fixture's object at ${path.join('.')} in ${run.name} is a ${declared}, which can be ${listed(candidates)}: ` +
+      `nogql: the fixture's object at ${at} in ${run.name} is a ${declared}, which can be ${listed(candidates)}: ` +
         `give it __typename ('${candidates[0]}', say).`,
     );
   }

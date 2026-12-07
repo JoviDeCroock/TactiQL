@@ -255,6 +255,19 @@ export interface Pages<T> {
   loadMore(): Promise<void>;
 }
 
+/**
+ * A query, feed, mutation or subscription started in a component with no urql Provider
+ * above it: what to render it in, in the app and in a test.
+ */
+export function noClient(entry: string, framework: 'react' | 'preact'): Error {
+  return new Error(
+    `nogql: ${entry}() needs a urql client, and no Provider above this component gives one. ` +
+      `Render it inside <Provider value={client}> (Provider from @nogql/runtime/${framework}). ` +
+      'In a test: <Provider value={mockClient({ query: { ... } })}>, mockClient from the generated graphql.testing.ts; ' +
+      '"nogql print --fixture <Component>" prints the fixture for a component and everything it renders.',
+  );
+}
+
 export function notCompiled(entry = 'startQuery'): never {
   throw new Error(
     `nogql: ${entry}() reached the runtime without being compiled. ` +

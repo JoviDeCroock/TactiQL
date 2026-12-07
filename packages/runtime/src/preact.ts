@@ -1,8 +1,10 @@
 import { Component, h, options, type ComponentChildren } from 'preact';
 import { Suspense } from 'preact/compat';
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
-import { useClient, useQuery } from '@urql/preact';
+import { useContext, useEffect, useLayoutEffect, useState } from 'preact/hooks';
+import type { Client } from '@urql/core';
+import { Context, useQuery } from '@urql/preact';
 import { boundaryRetried, createBindings, renderCommitted } from './bindings.ts';
+import { noClient } from './index.ts';
 
 export { Provider } from '@urql/preact';
 export { verifyArguments } from './guard.ts';
@@ -67,6 +69,13 @@ if (process.env.NODE_ENV !== 'production') {
     renderCommitted();
     commit?.(vnode, queue);
   };
+}
+
+/** The client of the Provider above, or a nogql error naming the fix (urql's own `useClient` throws only in development, and says less). */
+function useClient(entry: string): Client {
+  const client = useContext(Context) as Client | undefined;
+  if (typeof client?.executeRequestOperation !== 'function') throw noClient(entry, 'preact');
+  return client;
 }
 
 export const { startQuery, startMutation, startSubscription, startPages, refetch, errorsOf, isStale, useAction } = createBindings({

@@ -30,7 +30,7 @@ export interface PagesSource {
 
 /** What `startPages` needs from the bindings it is part of. */
 export interface PagesHost {
-  useClient(): Client;
+  useClient(entry: string): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** An effect that runs when React or Preact commits the render, before it paints (see `UrqlHooks.useLayoutEffect`). */
@@ -1206,7 +1206,7 @@ export function createPages(host: PagesHost) {
     options?: PagesOptions,
     source?: PagesSource,
   ): Pages<unknown> => {
-    const client = host.useClient();
+    const client = host.useClient('startPages');
     const [, setVersion] = host.useState(() => 0);
     const [site] = host.useState<Site>(() => {
       const created: Site = {

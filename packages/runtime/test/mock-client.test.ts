@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { mockClientOf, networkError, type SchemaTable } from '../src/testing.ts';
+import { until } from './scenarios.ts';
 
 export const SDL = `
   scalar DateTime
@@ -110,8 +111,9 @@ describe('mockClient', () => {
     const { data, error } = await run(client, screen, { id: 'p1', details: false });
     expect(data).toBeNull();
     expect(error!.graphQLErrors[0]!.message).toBe(
-      'nogql: ProjectScreenQuery selects viewer.project_a1.drafts_b2 (Project.drafts), and the mock client\'s fixture has no "drafts" there. ' +
-        'Add drafts to the Project at viewer.project_a1: `nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
+      // By field names, as the code reads them: not the response keys of the compiled document.
+      'nogql: ProjectScreenQuery selects viewer.project.drafts (Project.drafts), and the mock client\'s fixture has no "drafts" there. ' +
+        'Add drafts to the Project at viewer.project: `nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
     );
   });
 
@@ -242,5 +244,30 @@ describe('mockClient', () => {
     };
     const viewer = await api.fetch(definition as never);
     expect(viewer).toEqual({ __typename: 'User', id: 'u1', name: 'Viewer' });
+  });
+
+  it('answers a definition run live (api.live) and a mutation of connect(client), the fixture written by field names', async () => {
+    const { connect: connectLive } = await import('../src/signals.ts');
+    const { effect } = await import('@preact/signals-core');
+    const sent: string[] = [];
+    const api = connectLive(mockClientOf(table, {
+      query: { viewer: { id: 'u1', project: ({ id }: { id: string }) => ({ id, name: `project ${id}` }) } },
+      mutation: { approveDraft: ({ draftId }: { draftId: string }) => (sent.push(draftId), { id: draftId, status: 'POSTED' }) },
+    }));
+    // As the compiler writes a definition: response keys in the document, read back by the compiled callback.
+    const projectName: CompiledDefinition = {
+      artifact: { kind: 'query', name: 'ProjectName', id: 'ProjectName', document: 'query ProjectName($id: ID!) { viewer { __typename id project_a1: project(id: $id) { __typename id name } } }', typenames: ['Project', 'User'] },
+      arity: 1,
+      variables: (id) => [{ id }, id],
+      read: (data) => (data as { viewer: { project_a1: { name: string } } }).viewer.project_a1.name,
+    };
+    const live = api.live(projectName as never, 'p7');
+    const seen: unknown[] = [];
+    const stop = effect(() => void seen.push(live.data.value));
+    await until(() => expect(seen.at(-1)).toBe('project p7'));
+    stop();
+    const artifact = { kind: 'mutation', name: 'Approve', id: 'Approve', document: approve.loc!.source.body, typenames: ['Draft'] };
+    expect(await api.mutation(artifact as never, 'approveDraft', { draftId: 'd9' })).toEqual({ __typename: 'Draft', id: 'd9', status: 'POSTED' });
+    expect(sent).toEqual(['d9']);
   });
 });
