@@ -3088,6 +3088,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(stale).toContain('but "count" is assigned to after it is declared');
   });
 
+  it('reports one child spread twice on one object with different arguments, computed or not, and compiles the same values or other objects', () => {
+    // The child reads its field under one key (`user.avatar_8958ccf1`), which holds one value per object.
+    const { diagnostics, operations } = compiler.transform(file('computed/twice.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '15:64 NOGQL2005', '19:64 NOGQL2005', '23:68 NOGQL2005', '27:68 NOGQL2005',
+    ]);
+    expect(diagnostics.map((diagnostic) => diagnostic.message.match(/with (.*?), and here with (.*?)\./)!.slice(1).join(' / '))).toEqual([
+      'n: 2 / n: 3', 'n: $a / n: $b', 'n * 2: 4 / n * 2: 6', 'n * 2: $size / n * 2: 6',
+    ]);
+    const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document.replace(/\s+/g, ' ');
+    expect(document('DifferentObjects')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
+    expect(document('DifferentObjects')).toContain('avatar(size: 4)');
+    expect(document('DifferentObjects')).toContain('avatar(size: 6)');
+  });
+
   it('names the prop and the module-level value an operator in a fragment\'s argument mixes, and takes a module const indexed by one', () => {
     const result = compiler.transform(file('ambient/operators/operators.tsx'))!;
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/(from the prop "\w+"|"\w+" in )/)?.[1]}`)).toEqual([
