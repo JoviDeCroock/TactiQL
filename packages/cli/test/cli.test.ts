@@ -464,6 +464,21 @@ describe('config problems', () => {
     expect(stderr).toContain('No nogql config in');
   });
 
+  it('name the directories below that have a config: a monorepo root, where the app package has it', () => {
+    const workspace = mkdtempSync(join(scratch, 'workspace-'));
+    mkdirSync(join(workspace, 'apps', 'web'), { recursive: true });
+    writeFileSync(join(workspace, 'apps', 'web', 'nogql.config.ts'), 'export default { schema: "schema.graphql" };');
+    // Not in dependencies or build output.
+    mkdirSync(join(workspace, 'node_modules', 'some-package'), { recursive: true });
+    writeFileSync(join(workspace, 'node_modules', 'some-package', 'nogql.config.ts'), '');
+    const { status, json } = nogqlIn(workspace, 'check', '--json');
+    expect(status).toBe(2);
+    expect(json.diagnostics[0].message).toContain(
+      'The project below it is in apps/web: run nogql in that package, which has the config and depends on @nogql/cli ' +
+        '(cd apps/web && pnpm exec nogql check), or pass --cwd apps/web.',
+    );
+  });
+
   it('--config: paths in the config resolve against its directory', () => {
     const root = project('alternate');
     mkdirSync(join(root, '.nogql'));
