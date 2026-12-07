@@ -440,6 +440,35 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
   });
 
+  it("follows the calls of an action's run: a parameter of schema data selects what the action reads where run is called", () => {
+    // `toggle(todo)` gives the action a fragment; `save` handed to a child as a callback prop selects in the child's.
+    const result = compiler.transform(file('actionParams.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations.find((operation) => operation.name === 'actionParams_listQuery')!.document).toMatchInlineSnapshot(`
+      "query actionParams_listQuery {
+        todos {
+          __typename
+          ...actionParams_Row_todo
+          ...actionParams_toggle_todo
+        }
+      }
+
+      fragment actionParams_Row_todo on Todo {
+        __typename
+        done
+        id
+        text
+      }
+
+      fragment actionParams_toggle_todo on Todo {
+        __typename
+        id
+        text
+      }
+      "
+    `);
+  });
+
   it('reports reads it cannot attribute to a query', () => {
     const { diagnostics } = compiler.transform(file('errors.ts'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([

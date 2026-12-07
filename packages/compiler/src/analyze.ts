@@ -1941,6 +1941,8 @@ export class ModuleAnalysis {
   private callbackOfUncached(fn: Ast.ArrowFunction | Ast.FunctionExpression): Callback | undefined {
     // The functions of `startPages()` get their data from its operation (see `resolveParameter`).
     if (this.pagesOf(fn) || this.watchOf(fn)) return undefined;
+    // `const [run] = useAction(fn)`: `fn` is called through `run`, as a named function is.
+    if (this.actionName(fn)) return undefined;
     const found = this.callbackSite(fn);
     if (!found) return undefined;
     const callback = this.callbackAt(fn, found);
@@ -2203,7 +2205,7 @@ export class ModuleAnalysis {
     let prefix: string | undefined;
     const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
       if (prefix === undefined) {
-        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.functionName(fn);
+        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.functionName(fn) ?? this.actionName(fn);
         if (!name) return;
         prefix = callback?.bound ? name : this.qualifiedName(name);
       }
@@ -11154,6 +11156,26 @@ export class ModuleAnalysis {
       }
     }
     return undefined;
+  }
+
+  /**
+   * `run` in `const [run] = useAction(fn)`, for `fn`: the action is called through it, so its
+   * parameters get fragments as a named function's do, from what the calls of `run` pass.
+   */
+  private actionName(fn: FnNode): string | undefined {
+    const k = this.kind;
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    let node: Ast.Node = fn;
+    while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+    const call = node.parent;
+    if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], node)) return undefined;
+    let held: Ast.Node = call;
+    while (held.parent && (held.parent.kind === k.ParenthesizedExpression || held.parent.kind === k.AsExpression || held.parent.kind === k.SatisfiesExpression)) held = held.parent;
+    const declaration = held.parent;
+    if (declaration?.kind !== k.VariableDeclaration || (declaration as Ast.VariableDeclaration).name.kind !== k.ArrayBindingPattern) return undefined;
+    const run = ((declaration as Ast.VariableDeclaration).name as Ast.ArrayBindingPattern).elements[0];
+    if (run?.kind !== k.BindingElement || (run as Ast.BindingElement).name.kind !== k.Identifier) return undefined;
+    return this.isUseAction(call as Ast.CallExpression) ? ((run as Ast.BindingElement).name as Ast.Identifier).text : undefined;
   }
 
   /**

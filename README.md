@@ -972,7 +972,9 @@ resolves to what `fn` returns, or to `undefined` when it throws, and then `error
 it threw (cleared by the next call). `pending` is `true` while a call runs. `run` is the
 same function on every render, and calls the `fn` of the last render. The compiler follows
 it: what `fn` reads of a mutation's result, and what the caller reads of `await run(...)`,
-is selected, as when the mutation is called directly.
+is selected, as when the mutation is called directly. `fn` may take schema data
+(`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
+with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
 
 ### Optimistic updates
 
