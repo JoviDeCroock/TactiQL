@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumentedCodes } from '../src/index.ts';
 
@@ -255,6 +256,72 @@ describe('an invalid document', () => {
  * `mutationResults` modes: an abstract payload is selected per type it can be, and a field two
  * of those types return differently (`Todo.author: User`, `Comment.author: User!`) is left out.
  */
+/** The fields each inline fragment of `field` selects, by type condition. */
+const inlineFields = (document: string, field: string) => {
+  const found: Record<string, string[]> = {};
+  visit(parse(document), {
+    Field(node) {
+      if (node.name.value !== field) return;
+      for (const selection of node.selectionSet?.selections ?? []) {
+        if (selection.kind !== Kind.INLINE_FRAGMENT) continue;
+        found[selection.typeCondition!.name.value] = selection.selectionSet.selections.flatMap((each) => (each.kind === Kind.FIELD ? [each.name.value] : []));
+      }
+    },
+  });
+  return found;
+};
+
+describe.each(['typescript', 'tsrs'] as const)('abstract payloads on %s', (backend) => {
+  let project: string;
+  beforeAll(() => {
+    project = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-abstract-')));
+    cpSync(root, project, { recursive: true });
+    const schema = readFileSync(join(project, 'schema.graphql'), 'utf8') +
+      '\nextend type Mutation { saveAbstract(id: ID!): AbstractPayload! }\n' +
+      'type AbstractPayload { node: Node, result: SearchResult, nodes: [Node!]! }\n';
+    writeFileSync(join(project, 'schema.graphql'), schema);
+    writeFileSync(join(project, 'src', 'executors', 'abstractPayload.tsx'), `import { startMutation, startQuery } from '../graphql';
+
+// Nothing read from the payload: the keyed objects of its interface and union fields are selected.
+export function Payload({ id }: { id: string }) {
+  const mutation = startMutation();
+  return [startQuery().todo({ id })?.text, () => mutation.saveAbstract({ id })];
+}
+
+// Todo.author is User, Comment.author is User!: one response key cannot have both.
+export function Shared({ id }: { id: string }) {
+  const mutation = startMutation();
+  const todo = startQuery().todo({ id });
+  return [todo?.author?.id, todo?.comments({ first: 1 }).map((comment) => comment.author.id), async () => {
+    const result = await mutation.pin({ id });
+    if (result?.__typename === 'Todo') return result.done;
+    if (result?.__typename === 'Comment') return result.body;
+  }];
+}
+`);
+  });
+  afterAll(() => rmSync(project, { recursive: true, force: true }));
+
+  it.each(['shared', 'own'] as const)('compile with mutationResults: %s', async (mutationResults) => {
+    const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend, mutationResults }));
+    try {
+      const { diagnostics, operations } = compiler.check();
+      expect(diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2003')).toEqual([]);
+      expect(operations.filter((operation) => operation.kind === 'mutation').length).toBeGreaterThan(20);
+      const payload = operations.find((operation) => operation.name === 'abstractPayload_Payload_saveAbstractMutation')!.document;
+      // The union's members have no key fields in common: each is selected with its own.
+      expect(inlineFields(payload, 'result')).toMatchObject({ Todo: expect.arrayContaining(['id']), User: expect.arrayContaining(['id']) });
+      const pin = operations.find((operation) => operation.name === 'abstractPayload_Shared_pinMutation')!.document;
+      expect(pin).not.toContain('author');
+      // What queries read of each type the interface can be, there (only with shared results).
+      const shared = mutationResults === 'shared' ? expect.arrayContaining(['text']) : undefined;
+      for (const field of ['node', 'nodes']) expect(inlineFields(payload, field).Todo).toEqual(shared);
+    } finally {
+      compiler.close();
+    }
+  }, 60_000);
+});
+
 describe('README', () => {
   it('lists every documented code in its table of errors', () => {
     const readme = readFileSync(join(root, '..', '..', '..', '..', '..', 'README.md'), 'utf8');
