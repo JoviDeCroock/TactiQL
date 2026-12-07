@@ -674,7 +674,9 @@ function apply(
     return inner !== undefined && merged.removed.has(inner);
   };
 
-  const visit = (value: unknown, path: string): unknown => {
+  // Where in the data a pass is, for an insert into a list known by its place (see `placeOf`).
+  const placed = merged.inserts.some((inserted) => inserted.feed !== undefined);
+  const visit = (value: unknown, path: string, trail: readonly (string | number)[] | undefined = undefined): unknown => {
     if (Array.isArray(value)) {
       let out: unknown[] | undefined;
       for (let index = 0; index < value.length; index++) {
@@ -684,7 +686,7 @@ function apply(
           used.push('removed', path, index);
           continue;
         }
-        const next = visit(item, path);
+        const next = visit(item, path, trail && [...trail, index]);
         if (out) out.push(next);
         else if (next !== item) {
           out = value.slice(0, index);
@@ -702,7 +704,7 @@ function apply(
       const current = value[name];
       const field = fields?.get(name);
       let next: unknown;
-      if (!fields?.has(name)) next = visit(current, at(path, name));
+      if (!fields?.has(name)) next = visit(current, at(path, name), trail && [...trail, name]);
       else if (field instanceof Ref) next = point(field, current, at(path, name));
       else {
         used.push(own, name, field);
@@ -712,7 +714,7 @@ function apply(
       if (out === value) out = { ...value };
       out[name] = next;
     }
-    if (merged.inserts.length) out = insertInto(out, own, path);
+    if (merged.inserts.length) out = insertInto(out, own, path, trail);
     if (out !== value) originals.set(out, value);
     return out;
   };
@@ -721,7 +723,7 @@ function apply(
   const targets = new Map<Inserted, FeedTarget | undefined>();
 
   /** The lists of this object (or of the root, or of a feed's page) that inserts add to. */
-  const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string): Record<string, unknown> => {
+  const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined): Record<string, unknown> => {
     let out = object;
     for (const inserted of merged.inserts) {
       let name: string | undefined;
@@ -738,6 +740,10 @@ function apply(
           });
           if (lists.length !== 1) continue;
           name = lists[0]!;
+        } else if ('place' in target) {
+          // Page one of a nested feed whose parent has no key fields: the list at its place in the parent's query.
+          if (key !== target.place.key || !trail || trail.length !== target.place.path.length || trail.some((step, index) => step !== target.place.path[index])) continue;
+          name = target.key;
         } else {
           // Page one of a nested feed: the list of its parent's object, where the parent's query shows it.
           if (!(target.parent === null ? !path : own !== undefined && own === target.parent)) continue;
@@ -899,7 +905,7 @@ function apply(
     return out;
   };
 
-  return visit(data, '');
+  return visit(data, '', placed ? [] : undefined);
 }
 
 /**
@@ -927,9 +933,13 @@ interface FeedOrigin {
   readonly first: number;
   readonly within: string | undefined;
   readonly list: string | undefined;
-  /** Page one handed over by the parent: the parent's object (`null`: the root), as an entity key. */
-  readonly given: { readonly parent: string | null; readonly key: string; readonly except: (key: number) => boolean } | undefined;
+  /** Page one handed over by the parent: the parent's object (`null`: the root), as an entity key, or its place. */
+  readonly given: GivenTarget | undefined;
 }
+
+type GivenTarget =
+  | { readonly parent: string | null; readonly key: string; readonly except: (key: number) => boolean }
+  | { readonly place: Place; readonly key: string; readonly except: (key: number) => boolean };
 
 /** The list a feed shows, as an insert's destination: decided when the mutation is called. */
 function originOf(feed: FeedInfo): FeedOrigin {
@@ -938,15 +948,14 @@ function originOf(feed: FeedInfo): FeedOrigin {
 
 /** Page one handed over by a parent with key fields (or the root): its object as an entity key. */
 function givenTarget(given: GivenPage): FeedOrigin['given'] {
+  if (given.place) return { place: given.place, key: given.key, except: given.except };
   const owner = given.owner;
   const parent = given.parent === null ? null : owner && keyOf(given.parent, { [owner.typename]: { keys: owner.keys, fields: [] } }, owner.typename)?.key;
   return parent === undefined ? undefined : { parent, key: given.key, except: given.except };
 }
 
 /** Where an insert into a feed shows: a page of the feed, or the list of the object page one of a nested feed came with. */
-type FeedTarget =
-  | { readonly page: number; readonly within: string | undefined; readonly list: string | undefined }
-  | { readonly parent: string | null; readonly key: string; readonly except: (key: number) => boolean };
+type FeedTarget = { readonly page: number; readonly within: string | undefined; readonly list: string | undefined } | GivenTarget;
 
 /**
  * The list an insert into a feed goes to for a page of it. Page one of a nested feed is
@@ -987,6 +996,7 @@ function hasList(store: Store, inserted: Inserted, key: number, data: unknown): 
     if (!target) return false;
     if ('page' in target) return target.page === key;
     if (target.except(key)) return false;
+    if ('place' in target) return target.place.key === key;
     parent = target.parent;
     name = target.key;
   } else if (!sameVariables(inserted, store.variables.get(key))) return false;
@@ -1540,7 +1550,41 @@ export interface GivenPage {
   readonly parent: unknown;
   readonly key: string;
   readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
+  /** A parent without key fields: the query key whose data has it, and where (see `placeOf`). */
+  readonly place?: Place | undefined;
   readonly except: (key: number) => boolean;
+}
+
+/** A place in a query's response data: the query key, and the response keys and list indexes to it. */
+export interface Place {
+  readonly key: number;
+  readonly path: readonly (string | number)[];
+}
+
+/**
+ * Where a mounted view shows an object of response data: the first query key whose data
+ * has it, found by identity. What a list of a parent without key fields is known by.
+ */
+export function placeOf(client: Client, object: unknown): Place | undefined {
+  const store = stores.get(client);
+  if (!store || typeof object !== 'object' || object === null) return undefined;
+  for (const view of store.views) {
+    for (const [key, data] of view.shown()) {
+      const path = pathTo(data, object, []);
+      if (path) return { key, path };
+    }
+  }
+  return undefined;
+}
+
+function pathTo(value: unknown, target: object, at: (string | number)[]): (string | number)[] | undefined {
+  if (value === target) return at;
+  if (typeof value !== 'object' || value === null) return undefined;
+  for (const [name, child] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
+    const found = typeof child === 'object' && child !== null ? pathTo(child, target, [...at, name]) : undefined;
+    if (found) return found;
+  }
+  return undefined;
 }
 /** What `startPages()` knows of the feed behind a `Pages` object, as its call site shows it now. */
 export interface FeedInfo {

@@ -345,6 +345,9 @@ export function createPages(host: PagesHost) {
     return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(within ? { within } : {}), ...(list ? { list } : {}), ...(given ? { given } : {}) };
   });
 
+  /** Where the parent's query has the object page one of a nested feed without key fields came with. */
+  const places = new WeakMap<object, optimism.Place>();
+
   /** Page one of a nested feed, when the parent handed it over: where an item inserted at its start goes. */
   const givenPage = (feed: Feed, list: string): optimism.GivenPage | undefined => {
     const nested = feed.nested!;
@@ -355,7 +358,16 @@ export function createPages(host: PagesHost) {
     if (nested.via === 'root') return { parent: null, key: list, except };
     let entity: unknown = first.good.data;
     for (const key of nested.path) entity = typeof entity === 'object' && entity !== null ? (entity as Record<string, unknown>)[key] : undefined;
-    if (typeof entity !== 'object' || entity === null || !nested.keys.length) return undefined;
+    if (typeof entity !== 'object' || entity === null) return undefined;
+    // Without key fields the parent's object is known only by where the parent's query has it.
+    if (!nested.keys.length) {
+      let place = places.get(entity);
+      if (!place) {
+        place = optimism.placeOf(feed.client, entity);
+        if (place) places.set(entity, place);
+      }
+      return place && { parent: entity, key: list, place, except };
+    }
     const typename = (entity as Record<string, unknown>).__typename;
     return { parent: entity, key: list, owner: { typename: typeof typename === 'string' ? typename : nested.type, keys: nested.keys }, except };
   };

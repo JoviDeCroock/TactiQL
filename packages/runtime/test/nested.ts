@@ -303,7 +303,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
   for (const [cacheName, exchange] of caches) {
     const strictApp = (client: Client, child: unknown) => h(view.StrictMode, null, app(client, child));
 
-    it.skip(`an insert into a nested feed whose parent has no key fields shows where the parent's query has the list (${cacheName})`, async () => {
+    it(`an insert into a nested feed whose parent has no key fields shows where the parent's query has the list (${cacheName})`, async () => {
       const server = createServer();
       const client = server.client(exchange());
       const parent = query('SectionQuery',

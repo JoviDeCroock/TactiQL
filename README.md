@@ -1745,9 +1745,13 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   page one, which is already in the parent's data: nothing suspends.
 - Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds. Page one
   is the parent's: what is inserted at its start goes into the parent's list and shows until
-  the parent's query has the server's data.
+  the parent's query has the server's data. A parent without key fields (a `refetchFrom`
+  type) is found where the parent's query had it when the mutation was called: that
+  query, its variables and the path to the list.
 - In development, a later page whose entity is not the one page one came with (a
   `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
+  The check compares key fields: a parent without them cannot be told from another one,
+  and its later pages are not checked.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
   `useState`), and for top-level lists whose route does not render their parent.
 
