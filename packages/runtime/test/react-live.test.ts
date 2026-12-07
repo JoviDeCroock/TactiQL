@@ -68,3 +68,41 @@ it('renders a live query in a React component under StrictMode with one request'
   expect(server.requests.length).toBe(2);
   await act(() => root.unmount());
 });
+
+it('runs again when a signal only a variable reads changes, the data on screen meanwhile, stale (a reader\'s condition)', async () => {
+  const { isStale } = await import('../src/signals.ts');
+  const server = createServer();
+  const details = signal(false);
+  // A reader's `details.value && todo.text`: `text @include(if: $details)`, computed where the live query runs.
+  const guarded: CompiledDefinition = {
+    ...todos,
+    artifact: {
+      ...todos.artifact,
+      name: 'state_guardedQuery',
+      id: 'state_guardedQuery',
+      document: 'query state_guardedQuery($limit: Int, $details: Boolean!) { todos_1: todos(limit: $limit) { __typename id text @include(if: $details) } }',
+      guards: ['details'],
+    },
+    variables: (limit) => [{ limit, details: details.value }, limit],
+  };
+  const list = connect(server.client()).live(guarded, 2);
+  const shown: string[] = [];
+  function List() {
+    const data = useValue(list.data) as Todo[] | undefined;
+    const loading = useValue(list.loading);
+    const text = data ? data.map((todo) => (details.peek() ? todo.text ?? '?' : todo.id)).join(' ') : 'Loading';
+    shown.push(`${text}${loading ? ' (loading)' : ''}${isStale(list) ? ' (stale)' : ''}`);
+    return h('p', null, text);
+  }
+  const container = document.createElement('div');
+  const root = createRoot(container as never);
+  await act(() => root.render(h(StrictMode, null, h(List, null))));
+  await until(() => expect(container.textContent).toBe('t1 t2'));
+  await act(() => void (details.value = true));
+  await until(() => expect(container.textContent).toBe('t1 t2'));
+  await until(() => expect(shown.at(-1)).toBe('t1 t2'));
+  // While the new answer loads, the old data stays: the field it lacks reads undefined.
+  expect(shown).toContain('? ? (loading) (stale)');
+  expect(server.requests.map((request) => request.variables)).toEqual([{ limit: 2, details: false }, { limit: 2, details: true }]);
+  await act(() => root.unmount());
+});
