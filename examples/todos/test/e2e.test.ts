@@ -148,6 +148,7 @@ describe('example app, compiled by the vite plugin', () => {
       'query SearchQuery',
       'query TodoListQuery',
       'query details_todoDetailsQuery',
+      'query report_allTexts_pageQuery',
       'query useViewerQuery',
       'subscription LatestTodo_todoAddedSubscription',
       'subscription LatestTodo_todoAddedSubscription2',
@@ -214,6 +215,9 @@ describe('example app, compiled by the vite plugin', () => {
     expect(result.deleted).toContain('Signed in as Ada, 3 todos');
     expect(result.deleted).toContain('Write the compiler');
     expect(result.deletedItems).not.toContain('Try mutations');
+    // api.query in a loop (src/report.ts): every page, each after the cursor of the one before.
+    expect(result.report).toBe('Write the compiler | Wire up urql, twice | Ship persisted operations | Delete the .graphql files | Take a nap');
+    expect(requests.filter((request) => /query report_/.test(request.query ?? '')).map((request) => request.variables)).toEqual([{ after: null }, { after: 't2' }, { after: 't4' }]);
   });
 
   it('sends only ids when documents are stripped', async () => {

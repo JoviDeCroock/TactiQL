@@ -1595,6 +1595,22 @@ export async function openTexts(client: Client): Promise<string[]> {
   }
 }
 
+// Every page of a connection, each after the cursor of the one before (examples/todos/src/report.ts).
+export async function allTexts(client: Client): Promise<string[]> {
+  const api = connect(client);
+  const texts: string[] = [];
+  let after: string | null = null; // typed: the call's result depends on it
+  for (;;) {
+    const page = await api.query((query) => {
+      const { edges, pageInfo } = query.todoPages({ first: 50, after });
+      return { texts: edges.map((edge) => edge.node.text), more: pageInfo.hasNextPage, next: pageInfo.endCursor };
+    });
+    texts.push(...page.texts);
+    if (!page.more) return texts;
+    after = page.next;
+  }
+}
+
 export async function firstAdded(client: Client): Promise<string> {
   for await (const todo of connect(client).subscription.todoAdded()) return todo.text;
   return '';
