@@ -2912,13 +2912,55 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(result.code).toContain('useContext(Locale)');
   });
 
-  it('names the prop an operator in a fragment\'s argument is over, and takes a module const indexed by one', () => {
+  it('computes a field argument a fragment computes from its props where the fragment is spread, through each level up to the query', () => {
+    const result = compiler.transform(file('computed/computed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const operation = (name: string) => result.operations.find((each) => each.name === name)!;
+    // Literals fold: `big ? 10 : 2`, `${prefix}-${count ?? 1}` with count left to undefined, `n * 2`.
+    const literals = operation('computed_LiteralsQuery');
+    expect(literals.variables).toEqual([]);
+    expect(literals.document).toContain('comments(first: 10)');
+    expect(literals.document).toContain('note(locale: "en-1")');
+    expect(literals.document).toContain('avatar(size: 6)');
+    // A prop of the component that starts the query, through a wrapper that computes `count + 1`, and through a hook.
+    const variables = (name: string) => operation(name).variables.map((variable) => `$${variable.name} = ${variable.expr}`);
+    expect(variables('computed_LevelsQuery')).toEqual(['$size = (k + 1) * 2']);
+    expect(variables('computed_HookQuery')).toEqual(['$size = k * 16']);
+    expect(result.code).toContain('startQuery($nogql_computed_LevelsQuery, { size: (k + 1) * 2 })');
+    // Native fragment arguments: an ordinary fragment variable, computed at the spread from the query's.
+    const levels = native.transform(file('computed/computed.tsx'))!.operations.find((each) => each.name === 'computed_LevelsQuery')!;
+    expect(levels.persistedDocument).toContain('...computed_Wrapper_user(size: $size)');
+    expect(levels.persistedDocument).toContain('fragment computed_Wrapper_user($size: Int!) on User {\n  __typename\n  ...computed_Doubled_user(size: $size)');
+    expect(levels.variables.map((variable) => variable.expr)).toEqual(['(k + 1) * 2']);
+    // `nogql why` on the read: the value each query sends, and what it is computed as.
+    const lines = readFileSync(file('computed/computed.tsx'), 'utf8').split('\n');
+    const read = why(compiler, file('computed/computed.tsx'), 5, lines[4]!.indexOf('avatar') + 1)!;
+    expect(read.operations.map((inclusion) => [inclusion.operation.name, inclusion.sent])).toEqual([
+      ['computed_LiteralsQuery', ['size: 6']],
+      ['computed_LevelsQuery', ['size: $size = (k + 1) * 2']],
+    ]);
+  });
+
+  it('reports a computed field argument whose values differ, change after the query starts, or that is not computed from props alone', () => {
+    const { diagnostics } = compiler.transform(file('computed/computedErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '8:34 NOGQL1005', '11:34 NOGQL1005', '17:71 NOGQL2005', '25:46 NOGQL1012',
+    ]);
+    const [call, defaulted, twice, stale] = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(call).toContain('"Math.max(n, 2)" computes a value from the prop "n" of Called with the call Math.max()');
+    expect(defaulted).toContain('with "n", a prop holding an object or with a default that is not a literal');
+    expect(twice).toContain('with n * 2: $size, and here with n * 2: $size_2');
+    expect(stale).toContain('but "count" is assigned to after it is declared');
+  });
+
+  it('names the prop and the module-level value an operator in a fragment\'s argument mixes, and takes a module const indexed by one', () => {
     const result = compiler.transform(file('ambient/operators/operators.tsx'))!;
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/(from the prop "\w+"|"\w+" in )/)?.[1]}`)).toEqual([
-      '8 NOGQL1005 from the prop "n"', '11 NOGQL1005 from the prop "n"', '14 NOGQL1005 from the prop "big"', '17 NOGQL1005 from the prop "big"',
-      '23 NOGQL1005 "size" in ',
+      '8 NOGQL1005 from the prop "n"', '11 NOGQL1005 from the prop "big"', '17 NOGQL1005 "size" in ',
     ]);
-    expect(result.diagnostics[0]!.message).toContain('Compute the value in the parent and pass the result as a prop of Doubled.');
+    // Props alone are computed where the fragment is spread (see computed/); with a module-level value, the message names both.
+    expect(result.diagnostics[0]!.message).toContain('computes a value from the prop "n" of Added with "CFG.size", a value every query computes for itself');
+    expect(result.diagnostics[0]!.message).toContain('Pass "CFG.size" in as a prop of Added too');
     expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$size = CFG[KEY]', '$size_2 = n * 2']);
   });
 
@@ -4249,8 +4291,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/ and src/registry/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/ and src/computed/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -4282,6 +4324,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'anyErrors_CastQuery',
       'anyErrors_ParameterQuery',
       'anyErrors_SerializedQuery',
+      'anyOtherModule_OtherModuleQuery',
       'argBindingErrors_ComputedKeyQuery',
       'argBindingErrors_MutatedQuery',
       'argBindingErrors_OverflowQuery',
@@ -4481,7 +4524,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([208, 13, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([209, 13, 6]);
   });
 });
 

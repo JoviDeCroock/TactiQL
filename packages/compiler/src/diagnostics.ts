@@ -234,8 +234,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Value in a fragment is not a fragment argument',
     explanation:
       'A function that receives schema data is a fragment. Values it uses in field arguments become fragment arguments: ' +
-      'they must be literals or the function\'s own parameters (props), with literal defaults if any, so that whoever ' +
-      'spreads the fragment can bind them when the query starts.',
+      'they must be literals, the function\'s own parameters (props), with literal defaults if any, or operators over those ' +
+      '(n * 2, big ? 64 : 32) that run none of the program\'s code, so that whoever spreads the fragment can compute them when the query starts.',
     recipes: [
       {
         title: 'Take the value as a prop',

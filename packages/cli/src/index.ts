@@ -967,6 +967,7 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
     for (const inclusion of result.operations) {
       const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+      if (inclusion.sent) lines.push(`    sent with ${inclusion.sent.join(', ')}`);
       if (!inclusion.conditions.length) continue;
       lines.push(`    fetched only when ${formatConditions(inclusion.conditions)}`);
       for (const condition of new Map(inclusion.conditions.flat().map((condition) => [condition.variable, condition])).values()) {

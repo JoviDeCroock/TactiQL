@@ -25,6 +25,8 @@ import {
   createSelectionSet,
   mergeCondition,
   passedValueKey,
+  atomicText,
+  computedKey,
   defaultsKey,
   slotKey,
   walkSelectionSets,
@@ -32,6 +34,7 @@ import {
   type ArgSlot,
   type ArgUse,
   type ArgValue,
+  type ComputedArgument,
   type Condition,
   type FragmentIR,
   type JsLiteral,
@@ -1163,6 +1166,8 @@ export class ModuleAnalysis {
   private guardNames = new Map<string, string>();
   /** Where each guard is written (see `guardPart`), by its text. */
   private guardSites = new Map<string, { start: number; end: number }[]>();
+  /** See `binaryOperators`. */
+  private computedOperators: ReadonlyMap<number, string> | undefined;
   /** The guards each `@include` variable of an operation or argument of a fragment tests, where they are written (see `guardSourcesOf`). */
   private guardVariables = new Map<RootIR, Map<string, { start: number; end: number }[]>>();
   /** Where each guard of a fragment is written, by its key (see `guardOf`). */
@@ -7418,7 +7423,7 @@ export class ModuleAnalysis {
     const printedType = String(type);
     // One argument per slot and GraphQL type, so every use type-checks in GraphQL too.
     const existing = fragment.arguments.find(
-      (arg) => arg.use === 'value' && arg.type === printedType && slotKey(arg.slot) === key,
+      (arg) => arg.use === 'value' && !arg.computed && arg.type === printedType && slotKey(arg.slot) === key,
     );
     if (existing) {
       if (defaultsKey(existing.defaults) !== defaultsKey(defaults)) {
@@ -7431,6 +7436,175 @@ export class ModuleAnalysis {
     const name = this.argumentName(fragment, label);
     fragment.arguments.push({ name, slot, use: 'value', type: printedType, default: defaultValue, defaults });
     return { kind: 'variable', name };
+  }
+
+  /**
+   * A field argument computed from the function's props with operators that run none of
+   * the program's code (`size: n * 2`, `big ? 64 : 32`): a fragment argument whose value
+   * each spread computes from what it passes for those props (see `link.ts`). Undefined
+   * when the expression reads no prop; the first part that is something else otherwise.
+   */
+  private computedArgument(
+    fragment: FragmentIR, fn: FnNode, expression: Ast.Node, type: GraphQLInputType, path: readonly string[],
+  ): ArgValue | { fail: Ast.Node; prop: string; ambient?: true } | undefined {
+    const over = this.computedOver(fn, expression);
+    if (!over || !('computed' in over)) return over;
+    const { computed } = over;
+    const printedType = String(type);
+    const key = computedKey(computed);
+    const existing = fragment.arguments.find((arg) => arg.computed && arg.type === printedType && computedKey(arg.computed) === key);
+    if (existing) return { kind: 'variable', name: existing.name };
+    const name = this.argumentName(fragment, graphqlName(path[path.length - 1]!));
+    fragment.arguments.push({ name, slot: computed.leaves[0]!.slot, use: 'value', type: printedType, default: undefined, defaults: computed.leaves[0]!.defaults, computed });
+    return { kind: 'variable', name };
+  }
+
+  /**
+   * An expression as a computation over the props of `fn` (see `ComputedArgument`), or
+   * the first part of it that cannot be one; undefined when it reads no prop.
+   */
+  private computedOver(fn: FnNode, expression: Ast.Node): { computed: ComputedArgument } | { fail: Ast.Node; prop: string; ambient?: true } | undefined {
+    const leaves: { slot: ArgSlot; defaults: SlotDefaults; label: string; node: Ast.Node }[] = [];
+    const template: (string | number)[] = [];
+    let failed: { fail: Ast.Node; ambient?: true } | undefined;
+    const fail = (node: Ast.Node, ambient?: true): false => {
+      failed ??= ambient ? { fail: node, ambient } : { fail: node };
+      return false;
+    };
+    const k = this.kind;
+    // An operand that is itself an operation is written in parentheses; a name or literal is not.
+    const compound = (node: Ast.Node) => {
+      let inner = this.skipOuter(node);
+      while (inner.kind === k.ParenthesizedExpression) inner = this.skipOuter((inner as Ast.ParenthesizedExpression).expression);
+      return inner.kind === k.BinaryExpression || inner.kind === k.ConditionalExpression || inner.kind === k.PrefixUnaryExpression;
+    };
+    const operand = (node: Ast.Node, depth: number): boolean => {
+      if (!compound(node)) return visit(node, depth);
+      template.push('(');
+      if (!visit(node, depth)) return false;
+      template.push(')');
+      return true;
+    };
+    const visit = (expression: Ast.Node, depth: number): boolean => {
+      if (depth > 32) return fail(expression);
+      const node = this.skipOuter(expression);
+      if (node.kind === k.ParenthesizedExpression) return visit((node as Ast.ParenthesizedExpression).expression, depth + 1);
+      const literal = this.isLiteralish(node) || node.kind === k.PrefixUnaryExpression || node.kind === k.BinaryExpression || node.kind === k.TemplateExpression
+        ? undefined : this.fold(node, 0);
+      if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression) {
+        const param = this.slotOf(node, fn);
+        if (param) {
+          const defaults = this.defaultsOf(node, param);
+          // A prop holding an object converts with the program's code (`valueOf`, `toString`).
+          const leafType = this.typeAt(node);
+          if (defaults.some((each) => each.kind === 'dynamic') || this.mayBeObject(leafType)) return fail(node);
+          const slot: ArgSlot = { index: param.index, path: param.path };
+          let index = leaves.findIndex((leaf) => slotKey(leaf.slot) === slotKey(slot) && defaultsKey(leaf.defaults) === defaultsKey(defaults));
+          if (index < 0) index = leaves.push({ slot, defaults, label: this.referenceText(node), node }) - 1;
+          template.push(index);
+          return true;
+        }
+        if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined' && !this.declarationOf(node)) {
+          template.push('undefined');
+          return true;
+        }
+        if (literal !== undefined) {
+          template.push(atomicText(JSON.stringify(literal)));
+          return true;
+        }
+        const ambient = this.ambientOf(node);
+        return fail(node, ambient && !('fail' in ambient) ? true : undefined);
+      }
+      switch (node.kind) {
+        case k.NumericLiteral:
+          template.push(atomicText(String(Number((node as Ast.NumericLiteral).text))));
+          return true;
+        case k.StringLiteral:
+        case k.NoSubstitutionTemplateLiteral:
+          template.push(JSON.stringify((node as Ast.StringLiteral).text));
+          return true;
+        case k.TrueKeyword:
+          template.push('true');
+          return true;
+        case k.FalseKeyword:
+          template.push('false');
+          return true;
+        case k.NullKeyword:
+          template.push('null');
+          return true;
+        case k.PrefixUnaryExpression: {
+          const unary = node as Ast.PrefixUnaryExpression;
+          const operator = unary.operator === k.MinusToken ? '-' : unary.operator === k.PlusToken ? '+'
+            : unary.operator === k.ExclamationToken ? '!' : unary.operator === k.TildeToken ? '~' : undefined;
+          if (!operator) return fail(node);
+          template.push(operator);
+          return operand(unary.operand, depth + 1);
+        }
+        case k.BinaryExpression: {
+          const binary = node as Ast.BinaryExpression;
+          const operator = this.binaryOperators().get(binary.operatorToken.kind as number);
+          if (!operator) return fail(node);
+          if (!operand(binary.left, depth + 1)) return false;
+          template.push(` ${operator} `);
+          return operand(binary.right, depth + 1);
+        }
+        case k.ConditionalExpression: {
+          const conditional = node as Ast.ConditionalExpression;
+          if (!operand(conditional.condition, depth + 1)) return false;
+          template.push(' ? ');
+          if (!operand(conditional.whenTrue, depth + 1)) return false;
+          template.push(' : ');
+          return operand(conditional.whenFalse, depth + 1);
+        }
+        case k.TemplateExpression: {
+          // `${n}px` converts as "" + n does for the primitives leaves are.
+          const written = node as Ast.TemplateExpression;
+          template.push(`(${JSON.stringify(written.head.text)}`);
+          for (const span of written.templateSpans) {
+            template.push(' + ');
+            if (!operand(span.expression, depth + 1)) return false;
+            template.push(` + ${JSON.stringify(span.literal.text)}`);
+          }
+          template.push(')');
+          return true;
+        }
+      }
+      if (literal !== undefined) {
+        template.push(atomicText(JSON.stringify(literal)));
+        return true;
+      }
+      return fail(node);
+    };
+    const complete = visit(expression, 0);
+    // A prop after the part that failed: named all the same.
+    if (!complete && !leaves.length) {
+      const prop = this.referencesIn(expression).find((reference) => this.slotOf(reference, fn));
+      return prop && failed ? { ...failed, prop: this.referenceText(prop) } : undefined;
+    }
+    if (!leaves.length) return undefined;
+    if (!complete) return failed && { ...failed, prop: leaves[0]!.label };
+    // Adjacent texts joined, so the same computation is one key however it was visited.
+    const joined: (string | number)[] = [];
+    for (const part of template) {
+      if (typeof part === 'string' && typeof joined.at(-1) === 'string') joined[joined.length - 1] += part;
+      else joined.push(part);
+    }
+    return { computed: { template: joined, leaves: leaves.map(({ slot, defaults, label }) => ({ slot, defaults, label })) } };
+  }
+
+  /** The binary operators of a computed argument (see `computedArgument`), by token kind: none runs the program's code on primitives. */
+  private binaryOperators(): ReadonlyMap<number, string> {
+    if (this.computedOperators) return this.computedOperators;
+    const k = this.kind;
+    const pairs: [number, string][] = [
+      [k.PlusToken, '+'], [k.MinusToken, '-'], [k.AsteriskToken, '*'], [k.SlashToken, '/'], [k.PercentToken, '%'], [k.AsteriskAsteriskToken, '**'],
+      [k.LessThanToken, '<'], [k.GreaterThanToken, '>'], [k.LessThanEqualsToken, '<='], [k.GreaterThanEqualsToken, '>='],
+      [k.EqualsEqualsToken, '=='], [k.ExclamationEqualsToken, '!='], [k.EqualsEqualsEqualsToken, '==='], [k.ExclamationEqualsEqualsToken, '!=='],
+      [k.AmpersandAmpersandToken, '&&'], [k.BarBarToken, '||'], [k.QuestionQuestionToken, '??'],
+      [k.AmpersandToken, '&'], [k.BarToken, '|'], [k.CaretToken, '^'], [k.LessThanLessThanToken, '<<'], [k.GreaterThanGreaterThanToken, '>>'],
+      [k.GreaterThanGreaterThanGreaterThanToken, '>>>'],
+    ];
+    return (this.computedOperators = new Map(pairs));
   }
 
   /**
@@ -7864,6 +8038,9 @@ export class ModuleAnalysis {
     // Read from what a definition returns: its query starts with the definition's argument and nothing else.
     const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
     if (!param && definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
+    // Computed from this function's own props (`n={count + 1}`): computed again by whoever spreads it.
+    const over = !param && fn ? this.computedOver(fn, node) : undefined;
+    if (over && 'computed' in over) return { kind: 'computed', computed: over.computed, timely };
     if (!param) return this.unknownPassed('local', node);
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
@@ -8186,16 +8363,28 @@ export class ModuleAnalysis {
       }
       const values = 'A value every query can compute for itself needs no prop: a module-level const, a module-level signal ' +
         '(currency.value), useContext(Ctx) of a module-level context, and operators over them, without other calls.';
-      // Which part is the problem: a prop under an operator, or something else (a local, a call).
-      const leaf = this.unknownLeaf(expression, fn);
-      if (leaf?.prop && !same(this.skipOuter(leaf.node), this.skipOuter(expression))) {
-        this.report('error', codes.dynamicInFragment, expression,
-          `"${this.text(expression)}" computes a value from the prop "${this.text(leaf.node)}" of ${owner}, which the query cannot do where ` +
-          `it starts: a field argument in a fragment is a prop as the parent passes it, or a value every query can compute (a ` +
-          `module-level const or signal, useContext(Ctx)) and operators over those, not over a prop. Compute the value in the parent ` +
-          `and pass the result as a prop of ${owner}.`);
+      // Computed from props (`n * 2`): a fragment argument each spread computes.
+      const computed = fn && member === undefined ? this.computedArgument(root, fn, expression, type, path) : undefined;
+      if (computed && 'kind' in computed) return computed;
+      if (computed) {
+        const part = this.text(computed.fail);
+        const isProp = !!fn && !!this.slotOf(computed.fail, fn);
+        const failed = this.skipOuter(computed.fail);
+        const call = failed.kind === this.kind.CallExpression || failed.kind === this.kind.NewExpression
+          ? `the call ${this.text((failed as Ast.CallExpression).expression)}()` : undefined;
+        const why = computed.ambient
+          ? `"${part}", a value every query computes for itself: a field argument in a fragment is computed from props and literals, or ` +
+            `from such values, not from both. Pass "${part}" in as a prop of ${owner} too, or compute the value in the parent and pass the result as a prop.`
+          : `${isProp ? `"${part}", a prop holding an object or with a default that is not a literal` : call ?? `"${part}"`}, which the query cannot ` +
+            'compute where the fragment is spread: a value computed from props may use primitive props (with literal defaults, if any), ' +
+            'literals, constants, and the operators that run no code of the program (arithmetic, comparison, logical, ?:, ??, template ' +
+            `literals), not calls, locals or other values. Compute the value in the parent and pass the result as a prop of ${owner}.`;
+        this.report('error', codes.dynamicInFragment, computed.fail,
+          `"${this.text(expression)}" computes a value from the prop "${computed.prop}" of ${owner} with ${why}`);
         return undefined;
       }
+      // Which part is the problem: something other than a prop (a local, a call).
+      const leaf = this.unknownLeaf(expression, fn);
       const part = leaf && !same(this.skipOuter(leaf.node), this.skipOuter(expression)) ? `"${this.text(leaf.node)}" in ` : '';
       this.report('error', codes.dynamicInFragment, leaf && part ? leaf.node : expression,
         `${part}"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +

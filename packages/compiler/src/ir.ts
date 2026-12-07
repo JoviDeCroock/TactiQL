@@ -162,7 +162,34 @@ export interface FragmentArgument {
    * default take the child's (see `link.ts`).
    */
   readonly defaults: SlotDefaults;
+  /**
+   * A value computed from several slots and literals (`size: n * 2`, `big ? 64 : 32`):
+   * `slot` and `defaults` are its first leaf's. Whoever spreads the fragment computes it
+   * from what it passes for each leaf (see `link.ts`).
+   */
+  readonly computed?: ComputedArgument | undefined;
 }
+
+/**
+ * JavaScript over a fragment's slots, with side-effect-free operators only: `template`
+ * holds operator and literal text (made by the compiler, never copied from the source),
+ * and the index of a leaf in `leaves` where a slot's value goes.
+ */
+export interface ComputedArgument {
+  readonly template: readonly (string | number)[];
+  readonly leaves: readonly { readonly slot: ArgSlot; readonly defaults: SlotDefaults; readonly label: string }[];
+}
+
+/** JavaScript text as an operand: a name, number or string as it is, anything else in parentheses. */
+export const atomicText = (text: string): string => (/^(?:[\w$.]+|"(?:[^"\\]|\\.)*")$/.test(text) ? text : `(${text})`);
+
+/** Identifies a computed argument by what it computes. */
+export const computedKey = (computed: ComputedArgument): string =>
+  JSON.stringify([computed.template, computed.leaves.map((leaf) => [slotKey(leaf.slot), defaultsKey(leaf.defaults)])]);
+
+/** A computed argument as the source would write it, with each leaf by its label. */
+export const computedText = (computed: ComputedArgument): string =>
+  computed.template.map((part) => (typeof part === 'number' ? computed.leaves[part]!.label : part)).join('');
 
 /** A JavaScript value known at compile time. */
 export type JsLiteral = null | boolean | number | string | readonly JsLiteral[] | { readonly [key: string]: JsLiteral };
@@ -203,6 +230,8 @@ export type PassedValue =
       readonly unsure: boolean;
     }
   | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly defaults: SlotDefaults; readonly timely: boolean }
+  /** Computed from the calling fragment's own slots (`n={count + 1}`): see `ComputedArgument`. */
+  | { readonly kind: 'computed'; readonly computed: ComputedArgument; readonly timely: boolean }
   | {
       readonly kind: 'unknown';
       /**

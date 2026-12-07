@@ -469,10 +469,10 @@ reads after `startQuery()` (`const settings = useContext(Settings)`) is such a v
 prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
 src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
 `nogql why` on the argument names it. Nothing passes it on the way down: a render callback
-need not forward it. A field argument is a prop as the parent passes it, or such a value;
-operators combine these values and literals, not a prop: an expression over a prop (`n * 2`,
-`n + CFG.size`, `big ? 64 : 32`) is computed in the parent and passed as a prop (NOGQL1005
-names the prop).
+need not forward it. A field argument is computed from props and literals (see [Fragment
+arguments](#fragment-arguments)), or from such values and literals, not from both: `n + CFG.size`
+mixes a prop with a module-level value, and is NOGQL1005, which names both (pass `CFG.size` in
+as a prop too, or compute the value in the parent).
 
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
@@ -2121,6 +2121,19 @@ fragment TodoItem_todo_0dd82ab3 on Todo {
   caller passes a literal, something the query can compute when it starts, or one of
   its own props (which then becomes its own fragment argument). Anything else, like a
   value read from the query data, is a compile error at the place it is passed.
+- **Values computed from props** (`size: n * 2`, `first: big ? 10 : 2`,
+  `` locale: `${lang}-${region ?? 'US'}` ``) are a fragment argument too, one per distinct
+  expression, named after the field's argument: whoever spreads the fragment computes it
+  from what it passes for those props. Literals fold (`<Avatar n={3} />` gives `size: 6`);
+  values of the component that starts the query become a variable computed where it starts
+  (`<Avatar n={count} />` gives `$size = count * 2`); a parent that passes its own prop, or
+  an expression over its own props (`n={count + 1}`), takes the computation as its own
+  argument, up to the query (`$size = (k + 1) * 2`). A prop's literal default applies where
+  nothing (or `undefined`) is passed. The expression may use the component's props holding
+  primitives (with literal defaults, if any), literals, constants, and the operators that run
+  none of the program's code: arithmetic, comparison, logical, `?:`, `??`, unary and template
+  literals. A call, a local, a prop holding an object or with a default that is not a literal,
+  or a module-level value next to a prop is NOGQL1005, which names that part.
 - **Conditions** (`if`, `&&`, `||`, `?:`) on a prop become `@include`. If the condition
   can't be decided when the query starts (`showAuthor={todo.done}`, a spread
   `{...rest}` after the prop, a prop the component reassigns), the field is fetched

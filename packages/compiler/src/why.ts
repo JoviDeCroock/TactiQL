@@ -12,7 +12,7 @@ import type { ArgumentSite, LineCall, ModuleAnalysis, ReadProvenance, Structural
 import type { CheckResult, Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { ambientKey, type FragmentIR, type RootIR, type SelectionSet } from './ir.ts';
-import { Kind, parse, type DirectiveNode, type DocumentNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import { Kind, parse, print, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
  * - `read`: a read of schema data the compiler selected.
@@ -71,6 +71,12 @@ export interface WhyInclusion {
    * conditions). Empty: always.
    */
   conditions: WhyCondition[][];
+  /**
+   * The field's arguments as the operation sends them (`size: 6`), a variable with what
+   * it is computed as where the query starts (`size: $size = (k + 1) * 2`). Left out
+   * when the field has none.
+   */
+  sent?: string[];
 }
 
 /** An `@include` (or `@skip`) variable on the way to a field, and the code it is computed from. */
@@ -162,6 +168,45 @@ function conditionsAlong(document: string, path: readonly string[], cache: Map<s
     unique.set(JSON.stringify(distinct), distinct);
   }
   return [...unique.values()];
+}
+
+/** The fields at a response path of a printed document, through its fragments. */
+function fieldsAlong(document: string, path: readonly string[], cache: Map<string, DocumentNode | null>): FieldNode[] {
+  if (!cache.has(document)) {
+    try {
+      cache.set(document, parse(document, { noLocation: true }));
+    } catch {
+      cache.set(document, null);
+    }
+  }
+  const parsed = cache.get(document);
+  if (!parsed) return [];
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  let root: SelectionSetNode | undefined;
+  for (const definition of parsed.definitions) {
+    if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
+    else if (definition.kind === Kind.OPERATION_DEFINITION) root ??= definition.selectionSet;
+  }
+  let sets = root ? [root] : [];
+  let found: FieldNode[] = [];
+  for (const key of path) {
+    found = [];
+    const visit = (set: SelectionSetNode, seen: ReadonlySet<string>) => {
+      for (const selection of set.selections) {
+        if (selection.kind === Kind.FIELD) {
+          if ((selection.alias ?? selection.name).value === key) found.push(selection);
+        } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+          visit(selection.selectionSet, seen);
+        } else {
+          const fragment = fragments.get(selection.name.value);
+          if (fragment && !seen.has(fragment.name.value)) visit(fragment.selectionSet, new Set([...seen, fragment.name.value]));
+        }
+      }
+    };
+    for (const set of sets) visit(set, new Set());
+    sets = found.flatMap((field) => (field.selectionSet ? [field.selectionSet] : []));
+  }
+  return found;
 }
 
 /** A call site where schema data is passed to a structural type, and the field it selects there. */
@@ -457,6 +502,19 @@ class Why {
     return result;
   }
 
+  /** The arguments an operation sends a field at a response path with (see `WhyInclusion.sent`). */
+  private sent(operation: LinkedOperation, path: readonly string[]): { sent?: string[] } {
+    const sent = new Set<string>();
+    for (const field of fieldsAlong(operation.document, path, this.documents)) {
+      for (const argument of field.arguments ?? []) {
+        const value = print(argument.value);
+        const variable = argument.value.kind === Kind.VARIABLE ? operation.variables.find((each) => each.name === (argument.value as { name: { value: string } }).name.value) : undefined;
+        sent.add(`${argument.name.value}: ${value}${variable ? ` = ${variable.expr}` : ''}`);
+      }
+    }
+    return sent.size ? { sent: [...sent] } : {};
+  }
+
   /** When an operation fetches the field at a response path (see `WhyInclusion.conditions`). */
   private conditions(operation: LinkedOperation, path: readonly string[]): WhyCondition[][] {
     const found = conditionsAlong(operation.document, path, this.documents) ?? [];
@@ -537,7 +595,7 @@ class Why {
     const { operations } = this.checked;
     if (root.kind === 'operation') {
       const operation = operations.find((candidate) => candidate.name === root.name && candidate.file === root.file);
-      return operation ? [{ operation: describeOperation(operation), via: [], path, conditions: this.conditions(operation, path) }] : [];
+      return operation ? [{ operation: describeOperation(operation), via: [], path, conditions: this.conditions(operation, path), ...this.sent(operation, path) }] : [];
     }
     const out: WhyInclusion[] = [];
     for (const operation of operations) {
@@ -547,7 +605,7 @@ class Why {
       inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found);
       for (const inclusion of found) {
         const full = [...inclusion.path, ...path];
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full) });
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full) });
       }
     }
     return out;
