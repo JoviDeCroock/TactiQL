@@ -8,7 +8,7 @@
  * page ahead of it.
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import { carried, missedElsewhere, requestPolicyOf } from './client.ts';
+import { carried, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { markStale, sentVariables } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
@@ -313,8 +313,11 @@ export function createPages(host: PagesHost) {
 
   const open = (feed: Feed, page: Page) => {
     if (page.subscription || !feed.active) return;
+    // A page without data was asked for when it was made (the first page's request is sent
+    // while rendering, before its subscription opens): a `refetch(feed)` started in between
+    // must not take that request's answer for its own.
+    if (!page.good) page.running ??= page.opened;
     page.opened = clock;
-    if (!page.good) page.running ??= clock;
     const request = createRequest(feed.query, page.variables);
     const context = feed.failedKeys.delete(page.key) ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context;
     const subscription = feed.client.executeQuery(request, context).subscribe((answer) => {
@@ -368,10 +371,14 @@ export function createPages(host: PagesHost) {
       page.running ??= clock;
       return;
     }
-    // Whether it answers a request sent for the page, rather than handing out what the page has again.
-    const answers = page.running !== undefined;
-    const sent = page.running ?? page.opened;
-    page.running = undefined;
+    // Whether it answers a request sent for the page, rather than handing out what the page has
+    // again. Read from the cache, it answers only the opening read of a page without data: a
+    // page that has some was sent for no earlier than what the cache holds (Graphcache hands
+    // out the same data as a new object when the subscription opens, after a `refetch(feed)`
+    // started), and the request running for it is still on its way.
+    const answers = page.running !== undefined && (!page.good || fromNetwork(result));
+    const sent = answers ? page.running! : page.good ? page.sent : page.opened;
+    if (answers) page.running = undefined;
     clock++;
     if (page === feed.pages[0]) host.release(feed.client, page.key);
     if (result.error && feed.partial && result.data != null) {
@@ -799,7 +806,8 @@ export function createPages(host: PagesHost) {
       if (result.error && (result.data == null || !partial)) throw queryError(artifact, query, result.error);
       if (result.data == null) throw new Error(`nogql: ${artifact.name} returned no data.`);
       first.good = result;
-      first.sent = stamp(result.data, clock);
+      // Sent when the feed started: a `refetch(feed)` started since does not take it for its answer.
+      first.sent = stamp(result.data, first.opened);
     }
     site.previous = undefined;
     const now = consistent(feed, callbacks);
