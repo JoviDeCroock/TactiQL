@@ -990,6 +990,10 @@ export class ModuleAnalysis {
   /** Whether a binding's object (`deep`: or anything in it) is only reached through the binding (see `contained`). */
   private containedBindings = new Map<string, boolean>();
   private staleWrites = new Map<string, StaleWrite | null>();
+  /** The calls a function makes while it runs, by function (see `callsIn`). */
+  private windowCalls = new Map<string, readonly { call: Ast.CallExpression | Ast.NewExpression; site: Ast.Node }[]>();
+  /** Whether a local object never escaped, by declaration (see `neverEscaped`). */
+  private escapes = new Map<string, boolean>();
   /** Places of expressions, by node and path (see `placeOf`). */
   private places = new Map<string, Place | null>();
   /** Whether a property name (`value`, `peek`) is a member of a signal (see `isSignalMember`). */
@@ -4165,7 +4169,126 @@ export class ModuleAnalysis {
       if (site.receiver && this.differs(site.receiver, site.path ?? [], { roots, at: site.site, boundary: meta.boundary, start: meta.callStart })) continue;
       return { reference, site, name };
     }
+    return this.opaqueCall(reference, meta, roots, once);
+  }
+
+  /**
+   * A call in the window of a guard that the compiler cannot prove leaves what the guard
+   * reads alone, which widens it: one of a function it cannot see (a bound function, a
+   * function held in a prop or made by another call), unless every object the guard reads
+   * is a local that never escaped; or one of a library that is handed one of them. Calls
+   * of the project's functions are followed (their writes are sites); those of the
+   * language's built-ins, of hooks, and of the generated module are known.
+   */
+  private opaqueCall(reference: Ast.Node, meta: OperationMeta, roots: ReadonlySet<string>, once: boolean): StaleWrite | undefined {
+    const boundary = meta.boundary;
+    if (!boundary) return undefined;
+    const calls = this.windowCallsIn(boundary);
+    if (!calls.length) return undefined;
+    let local: boolean | undefined;
+    for (const { call, site } of calls) {
+      if (call.pos < meta.callStart || within(call, meta.call)) continue;
+      const pseudo: FieldSite = { names: ANY_NAMES, at: call, site };
+      if (!this.inWindow(pseudo, reference, meta, once)) continue;
+      const verdict = this.callLeaves(call, roots);
+      if (verdict === 'leaves') continue;
+      if (verdict === 'opaque') {
+        local ??= [...roots].every((root) => this.neverEscaped(this.rootDeclarations.get(root), boundary));
+        if (local) continue;
+      }
+      return { reference, site: pseudo, name: '*' };
+    }
     return undefined;
+  }
+
+  /** The calls `fn` makes while it runs, with where each runs: in it, or in a callback a call there runs right away (see `opaqueCall`). */
+  private windowCallsIn(fn: Ast.Node): readonly { call: Ast.CallExpression | Ast.NewExpression; site: Ast.Node }[] {
+    const key = keyOf(fn);
+    const known = this.windowCalls.get(key);
+    if (known) return known;
+    const k = this.kind;
+    const out: { call: Ast.CallExpression | Ast.NewExpression; site: Ast.Node }[] = [];
+    const visit = (node: Ast.Node, site: Ast.Node | undefined) => {
+      if (!same(node, fn)) {
+        if (this.isFunctionBoundary(node)) {
+          const now = this.runsNow(node);
+          if (!now || now === 'never') return;
+          node.forEachChild((child) => visit(child, site ?? now));
+          return;
+        }
+        if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
+      }
+      if (node.kind === k.CallExpression || node.kind === k.NewExpression) out.push({ call: node as Ast.CallExpression, site: site ?? node });
+      node.forEachChild((child) => visit(child, site));
+    };
+    visit(fn, undefined);
+    this.windowCalls.set(key, out);
+    return out;
+  }
+
+  /**
+   * What a call does to the objects of `roots`: `leaves` them alone (a function the
+   * compiler follows, a built-in of the language, a hook, the generated module, a library
+   * function not handed one), `touches` them (a library function handed one), or is
+   * `opaque` (a function it cannot see, which may hold any of them).
+   */
+  private callLeaves(call: Ast.CallExpression | Ast.NewExpression, roots: ReadonlySet<string>): 'leaves' | 'touches' | 'opaque' {
+    const k = this.kind;
+    if (call.kind === k.CallExpression && this.generatedEntry(call as Ast.CallExpression)) return 'leaves';
+    const target = this.calleeTarget(call.expression);
+    const handles = target?.symbol?.declarations ?? [];
+    if (handles.some((handle) => handle.path === this.host.generatedPath)) return 'leaves';
+    if (this.invokedBy(call) || this.calleeBodies(call).length) return 'leaves';
+    if (call.kind === k.NewExpression && this.classesOf(this.skipOuter(call.expression)).length) return 'leaves';
+    if (!handles.length || !handles.every((handle) => isExternalPath(handle.path))) return 'opaque';
+    if (handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return 'leaves';
+    if (/^use[A-Z]/.test(target!.symbol!.name)) return 'leaves';
+    // A library function sees what it is given: an object of `roots`, or something holding one.
+    const given = [...(call.arguments ?? []), ...(target?.receiver ? [target.receiver] : [])];
+    for (const value of given) {
+      for (const chain of this.referencesIn(value)) {
+        const root = this.rootOf(chain);
+        const declaration = root.kind === k.Identifier ? this.declarationOf(root) : undefined;
+        if (declaration && roots.has(keyOf(declaration)) && this.mayBeObject(this.typeAt(chain))) return 'touches';
+      }
+    }
+    return 'leaves';
+  }
+
+  /**
+   * Whether a local object (`const o = { ... }` in `boundary`) never escaped: every use is
+   * a property of it read or written there, never the object (or one inside it) handed on,
+   * stored, returned, or used in a function made there.
+   */
+  private neverEscaped(declaration: Ast.Node | undefined, boundary: Ast.Node): boolean {
+    const k = this.kind;
+    if (!declaration || declaration.kind !== k.VariableDeclaration) return false;
+    const key = keyOf(declaration);
+    const known = this.escapes.get(key);
+    if (known !== undefined) return !known;
+    const variable = declaration as Ast.VariableDeclaration;
+    const initializer = variable.initializer && this.skipOuter(variable.initializer);
+    let escaped = !initializer || (initializer.kind !== k.ObjectLiteralExpression && initializer.kind !== k.ArrayLiteralExpression) ||
+      variable.name.kind !== k.Identifier || !same(this.functionOf(declaration), boundary);
+    const symbol = escaped ? undefined : this.symbolAt(variable.name);
+    if (!escaped && !symbol) escaped = true;
+    if (!escaped) {
+      for (const handle of this.checker.getReferencesToSymbolInFile(this.file, symbol!)) {
+        const use = handle.resolve();
+        if (!use || same(use, variable.name)) continue;
+        if (!same(this.functionOf(use), boundary)) { escaped = true; break; }
+        let top: Ast.Node = use;
+        while (top.parent && (top.parent.kind === k.PropertyAccessExpression || top.parent.kind === k.ElementAccessExpression) &&
+          same((top.parent as Ast.PropertyAccessExpression).expression, top)) top = top.parent;
+        if (same(top, use)) { escaped = true; break; }
+        const parent = top.parent;
+        const written = parent && this.isAssignment(parent) && same(parent.left, top);
+        const called = parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, top);
+        if (called || (!written && this.mayBeObject(this.typeAt(top)))) { escaped = true; break; }
+      }
+    }
+    this.escapes.set(key, escaped);
+    return !escaped;
   }
 
   /** Whether a reference is read in the function that starts the query, once (not in a loop or a function made there). */
