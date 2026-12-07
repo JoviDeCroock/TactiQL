@@ -11626,10 +11626,23 @@ export class ModuleAnalysis {
     }
     const text = this.text(failed.node);
     const member = /^[\w$.]+$/.test(text) ? text : `(${text})`;
-    const properties = plain(failed.type) ? this.checker.getPropertiesOfType(failed.type) : [];
-    const shownNames = properties.length ? properties.map((property) => property.name).filter((name) => names.has(name)) : required.map((arg) => arg.name);
-    const listed = (shownNames.length ? shownNames : field.args.slice(0, 2).map((arg) => arg.name)).map((name) => `${name}: ${member}.${name}`).join(', ');
-    const written = (!failed.held && rewritten(failed.node, (spread) => (spread ? listed : `{ ${listed} }`))) || `${this.text(call.expression)}({ ${listed} })`;
+    // The arguments it has (a class instance's, `this`'s too), else the required ones; a spread's
+    // without those written after it, which win.
+    const after = new Set<string>();
+    const spread = failed.node.parent?.kind === k.SpreadAssignment ? failed.node.parent : undefined;
+    if (spread?.parent.kind === k.ObjectLiteralExpression) {
+      const properties = (spread.parent as Ast.ObjectLiteralExpression).properties;
+      for (const property of properties.slice(properties.indexOf(spread as Ast.ObjectLiteralElementLike) + 1)) {
+        const name = property.kind === k.SpreadAssignment ? undefined : property.name && this.nameOfProperty(property.name);
+        if (name !== undefined) after.add(name);
+      }
+    }
+    const own = this.checker.getPropertiesOfType(this.checker.getApparentType(failed.type)).map((property) => property.name).filter((name) => names.has(name));
+    const shownNames = (own.length ? own : required.length ? required.map((arg) => arg.name) : field.args.slice(0, 2).map((arg) => arg.name)).filter((name) => !after.has(name));
+    const listed = shownNames.map((name) => `${name}: ${member}.${name}`).join(', ');
+    // (A spread with nothing left to write goes.)
+    const written = (!failed.held && rewritten(failed.node, (spread) => (spread ? listed : `{ ${listed} }`))?.replace(/\{ , /, '{ ').replace(/, , /, ', ').replace(/, \}/, ' }')) ||
+      `${this.text(call.expression)}({ ${listed} })`;
     this.report('error', codes.argsNotLiteral, same(failed.node, node) || failed.held ? value : failed.node,
       `Arguments of "${field.name}" must be an object literal, or a value whose type has only the arguments of "${field.name}" as properties ` +
       `(${field.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ')}), the required ones not optional, so the compiler can see each argument. ` +
@@ -11867,7 +11880,8 @@ export class ModuleAnalysis {
     const present = nodes.filter((node): node is Ast.Node => !!node);
     const values = present.map((node) => this.resolve(node));
     // An object or a list the code made (`todos.map((todo) => ({ todo }))`) is followed by its members.
-    const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param;
+    // (A feed, `[feed, remove]`, also as a function returns it, is followed by its pages.)
+    const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param && !value.feed && !value.lazy?.has('pages');
     this.prefetchTypes(present.filter((_, index) => lost(values[index]!)));
     for (let index = 0; index < present.length; index++) {
       const value = values[index]!;
@@ -12300,6 +12314,8 @@ export class ModuleAnalysis {
         const list = this.resolve(access.expression);
         // (Read while what is put into it is resolved: `rec[key] = [...(rec[key] ?? []), todo]`.)
         if (list.page || list === CYCLE) return list;
+        // A feed in a list or tuple (`[feed, remove]`): each element may be it.
+        if (list.feed || list.lazy?.has('pages')) return list;
         return list.targets.length || !list.why ? { targets: list.targets } : { targets: EMPTY.targets, why: list.why, lost: list.lost };
       }
       case k.CallExpression:
@@ -13494,7 +13510,7 @@ export class ModuleAnalysis {
     }
     // A feed (`Pages<Todo>`) carries its pages' types; they are summarized as `pages`.
     // A list of objects the code made (`todos.map((todo) => ({ todo }))`) is summarized by its members.
-    if (carried && !value.targets.length && !value.param && !value.feed && !value.page) {
+    if (carried && !value.targets.length && !value.param && !value.feed && !value.page && !value.lazy?.has('pages')) {
       opaque(value.why ?? `"${name}" returns "${this.text(node)}", which cannot be traced`, value.lost ?? this.lossIn(node));
     }
   }
@@ -15068,6 +15084,8 @@ export class ModuleAnalysis {
     // Array patterns and rest elements keep reading from the same selection; the rest
     // of an object is the same object as far as reads go.
     if (pattern.kind === k.ArrayBindingPattern) {
+      // A feed in a tuple (`const [feed, remove] = useFeed(user)`), or a list of pages: each element may be it.
+      if (source.page || source.feed || source.lazy?.has('pages')) return source;
       return source.targets.length || !source.why ? { targets: source.targets } : { targets: EMPTY.targets, why: source.why };
     }
     if (element.dotDotDotToken) return source;
@@ -17240,7 +17258,8 @@ export class ModuleAnalysis {
     holders.forEach(({ expression: arg, index, name }) => {
       const declared = this.expectedAt({ node: call, fn: target, entry: undefined }, index, name, arg);
       const type = declared && this.withoutNullish(this.constraintOf(declared));
-      if (!type || !(type.flags & TypeFlags.Object) || this.callSignaturesOf(type).length || this.carriedAt(arg).length) return;
+      // (A list's items are `bindListedCallbacks`'s; its methods are no callbacks it holds: `todos={[]}`.)
+      if (!type || !(type.flags & TypeFlags.Object) || this.callSignaturesOf(type).length || this.carriedAt(arg).length || this.facts.isList(type)) return;
       for (const property of this.checker.getPropertiesOfType(type)) {
         const held = this.checker.getTypeOfPropertyOfType(type, property.name);
         if (!held || !this.fixedDataParameters(this.withoutNullish(held)).length) continue;

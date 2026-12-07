@@ -195,6 +195,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     return { value, sent };
   };
 
+  /**
+   * Compiles a module of api.query() calls with the argument check on and returns a caller
+   * of its functions (each given a client, then `args`), with what each call sent. The
+   * response comes in after the function returned: a change it makes to what the call
+   * captured while the request is in flight reaches neither the variables nor the read.
+   */
+  const adhoc = (name: string) => {
+    const { code, diagnostics } = compile(name, true);
+    expect(failures(diagnostics)).toEqual([]);
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function|class)/g, ''));
+    const sent: Record<string, unknown>[] = [];
+    const connect = () => ({
+      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+        const [variableValues, captured] = variables();
+        sent.push(variableValues);
+        await Promise.resolve();
+        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues: JSON.parse(JSON.stringify(variableValues)) });
+        expect(result.errors).toBeUndefined();
+        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+      },
+    });
+    const call = (fn: string, ...args: unknown[]) => new Function('connect', verifyName, `${source}\nreturn ${fn};`)(connect, verifyArguments)(undefined, ...args);
+    return { call, sent, code: code! };
+  };
+
   it('rewrites computed field keys at their brackets, keeping keys with effects', async () => {
     expect((await run('rewrites.ts', 'BracketInKey')).value).toBe('todo 1');
     expect((await run('rewrites.ts', 'BracketInComment')).value).toBe('todo 1');
@@ -1233,24 +1259,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   });
 
   it('copies what an ad-hoc query reads of "this" at the call, where it is the instance or the object literal the call is made in', async () => {
-    const { code, diagnostics } = compile('adhocThisFine.ts', true);
-    expect(failures(diagnostics)).toEqual([]);
+    const { call, sent, code } = adhoc('adhocThisFine.ts');
     expect(code).toContain('$nogqlThis: this == null ? this : { limit: this.limit, wide: this.wide }');
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
-    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function|class)/g, ''));
-    const sent: Record<string, unknown>[] = [];
-    // The response comes in after the method changed the object.
-    const connect = () => ({
-      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
-        const [variableValues, captured] = variables();
-        sent.push(variableValues);
-        await Promise.resolve();
-        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
-        expect(result.errors).toBeUndefined();
-        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
-      },
-    });
-    const call = (name: string) => new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined);
     // One todo, as the limit was at the call, and its text, as the guard was.
     for (const name of ['load', 'run', 'pending', 'literal']) {
       expect([name, await call(name)]).toEqual([name, ['todo 1']]);
@@ -1353,25 +1363,56 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   });
 
   it('copies an arguments object an ad-hoc query reads whole, spreads or picks one of at the call', async () => {
-    const { code, diagnostics } = compile('argumentFormsAdhoc.ts', true);
-    expect(failures(diagnostics)).toEqual([]);
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
-    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function)/g, ''));
-    // The response comes in after the function changed the object: the development check compares it as of the call.
-    const connect = () => ({
-      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
-        const [variableValues, captured] = variables();
-        await Promise.resolve();
-        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues: JSON.parse(JSON.stringify(variableValues)) });
-        expect(result.errors).toBeUndefined();
-        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
-      },
-    });
-    const call = (name: string, ...args: unknown[]) => new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined, ...args);
+    const { call } = adhoc('argumentFormsAdhoc.ts');
     expect(await call('spread')).toEqual(['1']);
     expect(await call('either', true)).toEqual(['2', '3']);
     expect(await call('either', false)).toEqual(['1']);
     expect(await call('whole')).toEqual(['1']);
+  });
+
+  it('runs each form of the actions, captures and grouping rounds with a feature of the rounds merged since', async () => {
+    const value = async (fn: string, ...args: unknown[]) => (await run('sweep.ts', fn, ...args)).value;
+    const flip = (p: { on: boolean }) => () => void (p.on = true);
+    // A registry's callbacks read the grouped todos.
+    const rows = [['todo 1', 'user 1'], ['todo 3', 'user 3'], ['todo 2', 'user 2']];
+    expect(await value('RegistryGroup')).toEqual(rows);
+    expect(await value('RegistryTakenOut', 'text')).toEqual(['todo 1', 'todo 2', 'todo 3']);
+    expect(await value('RegistryTakenOut', 'done')).toEqual([false, true, false]);
+    expect(await value('RegistryRecord')).toEqual(rows);
+    // A hidden call turns the guard on between the start and the read: the field is there.
+    const off = () => ({ on: false });
+    let p = off();
+    expect(await value('HiddenGroup', p, flip(p))).toEqual(['user 1', 'user 2', 'user 3']);
+    p = off();
+    expect(await value('HiddenArguments', p, { limit: 2 }, flip(p))).toEqual(['todo 1', 'todo 2']);
+    p = off();
+    const action = await run('sweep.ts', 'HiddenAction', p, flip(p));
+    expect([action.value, action.sent.at(-1)!.variables]).toEqual([true, { id: '2' }]);
+    // A fragment argument computed from a prop, and a value every query computes, on the grouped todos.
+    expect(await value('PropArgumentGroup', { size: 5 })).toEqual(['avatar-10', 'avatar-10', 'avatar-10']);
+    expect(await value('PropArgumentRecord', { size: 5 })).toEqual([['avatar-12'], ['avatar-12'], ['avatar-12']]);
+    expect(await value('AmbientGroup')).toEqual(['avatar-80', 'avatar-80', 'avatar-80']);
+    expect(await value('AmbientTakenOut')).toEqual(['avatar-80', 'avatar-80', 'avatar-80']);
+    // An action next to a nested feed, run with a node of a later page.
+    const feed = await run('sweep.ts', 'FeedAction');
+    expect([feed.value, feed.sent.at(-1)!.variables]).toEqual([true, { id: 'todo 03' }]);
+    const tuple = await run('sweep.ts', 'FeedActionTuple');
+    expect([tuple.value, tuple.sent.at(-1)!.variables]).toEqual([true, { id: 'user 1' }]);
+    // A feed in a list or tuple.
+    expect((await run('sweepTuple.ts', 'Only')).value).toBe('todo 01');
+    expect((await run('sweepTuple.ts', 'Indexed')).value).toBe('todo 01');
+    expect((await run('sweepTuple.ts', 'Local')).value).toBe('todo 03');
+    const later = await run('sweepTuple.ts', 'TupleFeedAction');
+    expect([later.value, later.sent.at(-1)!.variables]).toEqual([true, { id: 'user 3' }]);
+    // api.query() captures, changed while the request is in flight.
+    const { call } = adhoc('sweepAdhoc.ts');
+    expect(await call('registry')).toEqual([['todo 1', 'user 1']]);
+    expect(await call('ambient')).toEqual(['avatar-80']);
+    expect(await call('hidden', () => {})).toEqual(['1']);
+    expect(await call('board')).toEqual(['1']);
+    // What does not compile says what to write, and that is sweepAdhoc.ts's Board.
+    expect(errors('sweepErrors.ts')).toEqual(['12:67 NOGQL1003']);
+    expect(compile('sweepErrors.ts').diagnostics[0]!.message).toContain('Write them out: query.todos({ limit: this.limit, offset: 0 } as { limit: number; offset: number })');
   });
 
   it('reads what either of two things a hook returns holds: one of two actions, an early return, own ?? fallback, one of two parameters, its own fields under @include', async () => {
@@ -1813,7 +1854,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(values).toEqual(expected);
   });
 
-  it.each(['StructuredRest', 'StructuredReduce'])('diagnoses untraced fields in %s', (name) => {
+  it.each(['StructuredReduce'])('diagnoses untraced fields in %s', (name) => {
     expect(compile(`pages-review-${name}.ts`).diagnostics.map(({ code }) => code)).toEqual(['NOGQL1001']);
+  });
+
+  it('follows the pages of a feed taken apart with an array pattern ({ pages: [, ...rest] })', async () => {
+    // Was NOGQL1001: an array pattern kept only data, not the pages it takes apart.
+    expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
   });
 });

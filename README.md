@@ -1679,7 +1679,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   schema data (NOGQL1065).
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
   (`flatMap`, `map`, passing an item to a component) select fields like reads of query
-  data, and so do reads of a feed a hook returns, and of a feed handed to a component as a
+  data, and so do reads of a feed a hook returns (alone, in an object or in a tuple such as
+  `[feed, remove]`), of `pages` taken apart with an array pattern, and of a feed handed to a component as a
   prop typed as one (`feed: Pages<TodoConnection>`, `Pages` of the generated module, or
   `ReturnType<typeof useFeed>`): what it reads of each page is selected on every page, and
   it can `insert: { into: feed }`.
