@@ -114,7 +114,7 @@ describe.each([['document cache', () => cacheExchange], ['Graphcache', () => gra
     const { client, sent } = controlled(cache);
     const api = connectCore(client);
     const states: unknown[] = [];
-    const stop = api.watch(definition, (state) => states.push(state.data));
+    const stop = api.watch(definition, (state: { data: unknown }) => states.push(state.data));
     try {
       await until(() => expect(sent).toHaveLength(1));
       const controller = new AbortController();
