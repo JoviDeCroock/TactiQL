@@ -2919,6 +2919,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     }
   });
 
+  it('follows a context typed as an intersection, a union of objects, an alias, Partial<>, Readonly<> or Pick<> by its members', () => {
+    const result = compiler.transform(file('context/shapes/shapes.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const [operation] = result.operations;
+    expect(operation!.document).toMatch(/todos_\w+: todos\(limit: 2\) \{\n\s+__typename\n\s+done\n(\s+id\n)?\s+text\n/);
+    expect(operation!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n(\s+id\n)?\s+name\n\s+todos \{/);
+  });
+
+  it('names the context and its type when the value type is one it does not follow', () => {
+    const { diagnostics } = compiler.transform(file('context/shapes/unfollowed.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:50 NOGQL1001', '10:70 NOGQL1001']);
+    expect(diagnostics[0]!.message).toContain('the value of Mixed is typed string | { viewer: User | null; }, which the compiler does not follow');
+    expect(diagnostics[1]!.message).toContain('the value of Deep is typed { a: { b: { c: { viewer: User | null; }; }; }; } | null');
+    for (const diagnostic of diagnostics) {
+      expect(diagnostic.message).not.toContain('is not a module-level const');
+      expect(diagnostic.message).toContain('Change the type of');
+    }
+    // The advice applied.
+    const followed = compiler.transform(file('context/shapes/followed.tsx'))!;
+    expect(followed.diagnostics).toEqual([]);
+    expect(followed.operations[0]!.document).toContain('name');
+  });
+
   it('follows a context hook by what it is: a renamed import, a namespace call, Preact\'s under another name', () => {
     const result = compiler.transform(file('context/renamed/renamed.tsx'))!;
     expect(result.diagnostics).toEqual([]);

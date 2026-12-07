@@ -9551,6 +9551,21 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /** Whether a type holds schema data anywhere a few levels down: in itself, a list, a union member or a property. */
+  private holdsDeep(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const base = this.checker.getNonNullableType(type);
+    if (this.facts.direct(base).length || this.facts.carried(base).length) return true;
+    if (depth >= 6) return false;
+    if (base.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+      return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsDeep(member, depth + 1));
+    }
+    if (!(base.flags & TypeFlags.Object) || !this.isObjectish(base)) return false;
+    const properties = this.checker.getPropertiesOfType(base);
+    if (!properties.length || properties.length > 64) return false;
+    return this.checker.getTypeOfSymbol(properties).some((member) => this.holdsDeep(member, depth + 1));
+  }
+
   /** Where a context's value holds schema data: the value itself, or members of an object, a few levels down. */
   private contextShape(type: Sync.Type, depth: number): Returned[] {
     const base = this.checker.getNonNullableType(type);
@@ -9561,7 +9576,13 @@ export class ModuleAnalysis {
       return on ? [{ kind: 'query', on }] : [];
     }
     const { TypeFlags } = this.host.backend.sync;
-    if (depth >= 3 || !(base.flags & TypeFlags.Object) || this.facts.isList(base) || !this.isObjectish(base)) return [];
+    // An object type, also written as an intersection (`Session & { depth: number }`) or a union of object
+    // types (the members every one has), through aliases and mapped types (`Partial<>`, `Readonly<>`, `Pick<>`).
+    const objects = (candidate: Sync.Type): boolean => candidate.flags & TypeFlags.Object ? true
+      : candidate.flags & TypeFlags.Intersection ? (candidate as Sync.UnionOrIntersectionType).getTypes().some(objects)
+      : candidate.flags & TypeFlags.Union ? (candidate as Sync.UnionOrIntersectionType).getTypes().every(objects)
+      : false;
+    if (depth >= 3 || !objects(base) || this.facts.isList(base) || !this.isObjectish(base)) return [];
     const properties = this.checker.getPropertiesOfType(base);
     if (!properties.length || properties.length > 64) return [];
     const types = this.checker.getTypeOfSymbol(properties);
@@ -9704,6 +9725,18 @@ export class ModuleAnalysis {
           `{ todos }) and look it up in the reader (todos.find((todo) => todo.id === id)), or pass it as a prop`,
       };
     }
+    // A module-level context whose value type holds schema data in a shape `contextShape` does not take apart.
+    const declared = this.contextBinding(read.named) && this.declarationOf(read.named);
+    if (declared && !isExternalPath(declared.getSourceFile().fileName) && this.holdsDeep(this.typeAt(node), 0)) {
+      const name = this.text(read.named);
+      return {
+        targets: EMPTY.targets,
+        why: `the value of ${name} is typed ${this.checker.typeToString(this.typeAt(node))}, which the compiler does not follow from ` +
+          `${name}'s providers to its readers. It follows schema data provided as the value itself, a list of it, or members of an ` +
+          `object type up to three levels down (also an intersection, a union of object types, Partial<>, Readonly<> or Pick<>). ` +
+          `Change the type of ${name} to one of those, createContext<{ viewer: User | null } | null>(null), or pass the data as a prop`,
+      };
+    }
     if (!this.carriedAt(node).length && !this.typeHolds(this.typeAt(node))) return undefined;
     return {
       targets: EMPTY.targets,
@@ -9804,7 +9837,8 @@ export class ModuleAnalysis {
       const start = element.getStart(this.sourceFile);
       let inside: { provider: ProviderSite; fns: FnNode[] }[] | undefined;
       const walk = (items: readonly Returned[], value: Value, syntax: Ast.Node | undefined, path: readonly string[]) => {
-        if (syntax && this.isNullish(syntax)) return;
+        // `null`, `[]`: nothing for the readers to read.
+        if (syntax && (this.isNullish(syntax) || this.isEmptyArray(syntax))) return;
         for (const item of items) {
           if (item.kind === 'query') {
             if (!value.targets.length) {
@@ -9834,6 +9868,8 @@ export class ModuleAnalysis {
             }
           } else if (item.kind === 'object') {
             for (const [member, nested] of item.members) {
+              // A member an object literal leaves out (an optional one): the readers read `undefined`.
+              if (syntax && this.omits(syntax, member)) continue;
               const literal = syntax && this.literalMember(syntax, member);
               walk(nested, literal ? this.resolve(literal) : this.memberOf(value, member, syntax ?? source, undefined), literal, [...path, member]);
             }
@@ -10078,6 +10114,22 @@ export class ModuleAnalysis {
   }
 
   /** What a property of an object literal is written as, when it is written once and no spread can replace it. */
+  /** Whether an object literal, without spreads, has no member of a name. */
+  private omits(node: Ast.Node, name: string): boolean {
+    const k = this.kind;
+    const literal = this.skipOuter(node);
+    if (literal.kind !== k.ObjectLiteralExpression) return false;
+    return (literal as Ast.ObjectLiteralExpression).properties.every((property) =>
+      property.kind !== k.SpreadAssignment && property.name !== undefined && this.nameOfProperty(property.name) !== undefined &&
+      this.nameOfProperty(property.name) !== name);
+  }
+
+  /** An array literal with no elements. */
+  private isEmptyArray(node: Ast.Node): boolean {
+    const literal = this.skipOuter(node);
+    return literal.kind === this.kind.ArrayLiteralExpression && !(literal as Ast.ArrayLiteralExpression).elements.length;
+  }
+
   private literalMember(node: Ast.Node, name: string): Ast.Node | undefined {
     const k = this.kind;
     const literal = this.skipOuter(node);
