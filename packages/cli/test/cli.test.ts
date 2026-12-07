@@ -41,7 +41,8 @@ describe('nogql CLI', () => {
       help: expect.stringContaining('Receive the data as a parameter'),
       file: 'src/errors.ts',
       range: { start: { line: 7, column: 10, offset: expect.any(Number) }, end: { line: 7, column: 14, offset: expect.any(Number) } },
-      related: [],
+      // The call the data comes from, which is what to change.
+      related: [{ file: 'src/errors.ts', message: 'the data comes from here: "loadTodo()"', range: { start: { ...position, line: 6, column: 16 }, end: position } }],
     });
     const fixable = json.diagnostics.find((diagnostic: { fix?: unknown }) => diagnostic.fix);
     expect(fixable).toMatchObject({

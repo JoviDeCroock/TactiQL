@@ -952,6 +952,8 @@ export class ModuleAnalysis {
    * not selected, and what is read from it would only repeat that error as NOGQL1001.
    */
   private rejectedFields = new Set<string>();
+  /** Functions of `startPages()` rejected for their shape (NOGQL1063), by node key. */
+  private rejectedPages = new Set<string>();
   /** Names the transform introduces, made unique in this module (see `binding`). */
   private bindings = new Map<string, string>();
   /** The source with its Unicode escapes decoded, for `binding`; computed once, when first needed. */
@@ -2487,6 +2489,7 @@ export class ModuleAnalysis {
       const flags = fn.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (fn as Ast.FunctionExpression).asteriskToken;
       const rest = fn.parameters.find((parameter) => parameter.dotDotDotToken);
       if (!flags && !rest && fn.parameters.length <= 2) return true;
+      this.rejectedPages.add(keyOf(fn));
       this.report('error', codes.pagesShape, rest ?? fn,
         `The ${what} of ${START_PAGES}() must be a plain function of at most two parameters, (query, after) for the page and ` +
         '(page, after) for the next parameter, without rest parameters, async or function*: it runs while rendering, once per page.');
@@ -7438,7 +7441,8 @@ export class ModuleAnalysis {
     if (!member.targets.length && !member.param && !member.members && !member.lazy && (name === 'current' || name === 'value')) {
       // A ref or a store: whatever it holds was put there in some earlier render.
       if (this.carriedAt(access).length || this.typeHolds(this.typeAt(access))) {
-        return { targets: EMPTY.targets, why: member.why ?? this.acrossRenders(`"${this.text(access)}"`) };
+        // Unless what it is read from cannot be traced for a reason of its own (`set.values().next().value`).
+        return { targets: EMPTY.targets, why: member.why ?? base.why ?? this.acrossRenders(`"${this.text(access)}"`) };
       }
     }
     return member;
@@ -7489,11 +7493,29 @@ export class ModuleAnalysis {
    * declaration reached. Reads of one value from `useContext(...)` share it.
    */
   private originOf(expression: Ast.Node): string {
+    const node = this.originNodeOf(expression);
+    return `${node.getStart(this.sourceFile)}:${node.end}`;
+  }
+
+  /** The expression or declaration `originOf` reaches. */
+  private originNodeOf(expression: Ast.Node): Ast.Node {
     const k = this.kind;
     let node = this.skipOuter(expression);
+    const boxer = (call: Ast.Node): boolean => {
+      // `Array.from(x)`, `Object.values(x)`, `Map.groupBy(x, ...)`: the data is the argument's.
+      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+      const receiver = callee.kind === k.PropertyAccessExpression ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression) : undefined;
+      if (!receiver || receiver.kind !== k.Identifier || !['Array', 'Object', 'Map'].includes((receiver as Ast.Identifier).text)) return false;
+      const declaration = this.declarationOf(receiver);
+      return !declaration || isExternalPath(declaration.getSourceFile().fileName);
+    };
     for (let steps = 0; steps < 32; steps++) {
       if (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
         node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+      } else if ((node.kind === k.NewExpression && this.isContainer(node) || node.kind === k.CallExpression && boxer(node)) &&
+          (node as Ast.CallExpression).arguments?.length) {
+        // A list or collection made of what it is given (`new Set(rows)`): the data is the argument's.
+        node = this.skipOuter((node as Ast.CallExpression).arguments[0]!);
       } else if (node.kind === k.CallExpression && this.skipOuter((node as Ast.CallExpression).expression).kind === k.PropertyAccessExpression) {
         node = this.skipOuter(((node as Ast.CallExpression).expression as Ast.PropertyAccessExpression).expression);
       } else if (node.kind === k.Identifier) {
@@ -7514,7 +7536,7 @@ export class ModuleAnalysis {
         break;
       } else break;
     }
-    return `${node.getStart(this.sourceFile)}:${node.end}`;
+    return node;
   }
 
   /**
@@ -7549,7 +7571,13 @@ export class ModuleAnalysis {
     // Lost right in the expression, whose reason is already given: nothing to add.
     const inside = at && at.file === this.file && at.start >= node.getStart(this.sourceFile) && at.end <= node.end;
     if (!at || (inside && (why || (at.start === node.getStart(this.sourceFile) && at.end === node.end)))) {
-      this.report('error', codes.untraceable, node, message);
+      // Read where it is, from what a call returned somewhere else (`const rows = getRows()`): that call is what to change.
+      const origin = why ? this.originNodeOf(node) : undefined;
+      const call = origin && (origin.kind === this.kind.CallExpression || origin.kind === this.kind.NewExpression) &&
+        !(origin.getStart(this.sourceFile) >= node.getStart(this.sourceFile) && origin.end <= node.end) ? origin : undefined;
+      this.report('error', codes.untraceable, node, message, call ? {
+        related: [this.host.locate(this.file, call.getStart(this.sourceFile), call.end, `the data comes from here: "${this.shortText(call)}"`)],
+      } : undefined);
       return;
     }
     const where = this.host.locate(at.file, at.start, at.end, `the compiler loses the data here: ${LOSS_CAUSES[at.cause](at)}`);
@@ -7692,6 +7720,8 @@ export class ModuleAnalysis {
     const query = meta.page.parameters[0];
     const root = query?.name.kind === k.Identifier ? query : undefined;
     const owner = meta.kind === 'pages' ? `a function of ${START_PAGES}()` : meta.kind === 'definition' ? `the definition "${meta.name ?? DEFINE_QUERY}"` : 'the function of api.query()';
+    // The query root handed on (NOGQL1062) is why the page reads nothing: one error, not two.
+    let escaped = false;
     const visit = (node: Ast.Node) => {
       // Signals are state, known in a component when its query starts; a definition runs
       // outside components (NOGQL1092), also where the signal decides what is read.
@@ -7725,6 +7755,7 @@ export class ModuleAnalysis {
         const read = parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
           same((parent as Ast.PropertyAccessExpression).expression, node);
         if (!read) {
+          escaped = true;
           this.report('error', codes.queryRootEscapes, node,
             meta.kind === 'pages'
               ? `"${this.text(node)}" is the query root of one page; read fields from it here (${this.text(node)}.field(...)) rather than ` +
@@ -7747,7 +7778,7 @@ export class ModuleAnalysis {
             'Pass what the server takes to find the data, such as an id.');
     }
     const returns = this.returnsOf(meta.page);
-    if (!returns.some((node) => this.carriedAt(node).length || this.typeHolds(this.typeAt(node)) || this.readsFromRoot(node, meta))) {
+    if (!escaped && !returns.some((node) => this.carriedAt(node).length || this.typeHolds(this.typeAt(node)) || this.readsFromRoot(node, meta))) {
       this.report('error', codes.pageReadsNothing, meta.page,
         meta.kind === 'pages'
           ? `The page function of ${START_PAGES}() returns nothing read from its query, so there is nothing to fetch per page. ` +
@@ -7953,7 +7984,8 @@ export class ModuleAnalysis {
     if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
     const given = this.union([receiver, ...passed]);
     const targets = this.compatible(this.boxedTargets(given, 0), typenames);
-    return targets.length ? { targets } : EMPTY;
+    // Given data that cannot be traced (`new Set(getRows())`): what it hands back cannot either, for the same reason.
+    return targets.length ? { targets } : given.why && !given.targets.length ? { targets, why: given.why } : EMPTY;
   }
 
   /**
@@ -9296,6 +9328,8 @@ export class ModuleAnalysis {
   private resolveParameter(parameter: Ast.ParameterDeclaration): Value {
     const fn = parameter.parent as FnNode;
     if (!this.isFnNode(fn)) return EMPTY;
+    // A function of `startPages()` whose shape is wrong (NOGQL1063): that error is why its reads have no query.
+    if (this.rejectedPages.has(keyOf(fn))) return { targets: EMPTY.targets, why: REPORTED };
 
     // The listener of `api.watch(def, arg, (state) => ...)`: `state.data` is what the
     // definition's callback returns, read like the result of `startQuery(def, arg)`.
@@ -9353,8 +9387,8 @@ export class ModuleAnalysis {
       const sources = source.targets;
       if (typenames.length) {
         const targets = this.compatible(sources, typenames);
-        // Elements of data whose error is reported already (a rejected field call).
-        return targets.length ? { targets } : source.why === REPORTED ? { targets, why: REPORTED } : EMPTY;
+        // Elements of data that cannot be traced (what an out-of-sight `getRows()` returns, a rejected field call): the reads say why.
+        return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
       }
       // An object of data (`renderItem={({ item }) => ...}`): each property reads from
       // the data passed alongside that it can hold.
@@ -10840,6 +10874,9 @@ export class ModuleAnalysis {
       // An error already says this data is lost there (a cast of what comes back).
       const start = (call ?? expression).getStart(this.sourceFile);
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= start && diagnostic.end >= (call ?? expression).end)) continue;
+      // Or one about the value itself: a page's query root handed on (NOGQL1062).
+      const own = expression.getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= own && diagnostic.end <= expression.end)) continue;
       const name = this.text(expression);
       // A field of the type to show in the fix: the first scalar without arguments that is not a key.
       const type = this.schema.schema.getType(targets[0]!.set.type);

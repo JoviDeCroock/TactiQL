@@ -100,6 +100,7 @@ describe('one mistake, one diagnostic', () => {
     expect(diagnostic!.message).toContain('"useContext" keeps its value across renders');
     expect(diagnostic!.message).toContain('The same data is read in 5 other places (listed as related), which this fixes too.');
     expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
+      '11:16 the data comes from here: "useContext(TodoContext)"',
       '16:39 also read here, from the same data: "todo"',
       '17:14 also read here, from the same data: "todo"',
       '17:14 also read here, from the same data: "todo.author"',
@@ -116,6 +117,45 @@ describe('one mistake, one diagnostic', () => {
       '11:31 NOGQL1003',
       '18:10 NOGQL1002',
     ]);
+  });
+});
+
+/**
+ * Programs with one mistake each (src/cascade/mistakes/, on the line marked `// mistake`):
+ * one diagnostic, at the mistake or with it as the related location (a read that cannot be
+ * traced is reported at the read, with the call its data comes from).
+ */
+describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at the mistake, on %s', (backend) => {
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  });
+  afterAll(() => compiler.close());
+
+  const mistakes: [string, string][] = [
+    ['OpaqueCall', 'NOGQL1001'], ['UnknownCallbackSource', 'NOGQL1001'], ['NullableMethodPlain', 'NOGQL1002'], ['RequiredMethodPlain', 'NOGQL1002'],
+    ['SpreadArguments', 'NOGQL1003'], ['NonliteralArguments', 'NOGQL1003'], ['CallArgument', 'NOGQL1004'], ['ChangedArgument', 'NOGQL1004'],
+    ['ReadInExecutor', 'NOGQL1010'], ['SpreadExecutor', 'NOGQL1032'], ['DynamicKey', 'NOGQL1013'], ['RefetchPart', 'NOGQL1066'],
+    ['ErrorsWithoutPartial', 'NOGQL1100'], ['PageNoRead', 'NOGQL1064'], ['AsyncPage', 'NOGQL1063'], ['PassingPage', 'NOGQL1062'],
+    ['SubscriptionReducer', 'NOGQL1031'], ['DetachedFetch', 'NOGQL1120'], ['NonlocalDefinition', 'NOGQL1092'], ['InlineDefinition', 'NOGQL1090'],
+  ];
+
+  it.each(mistakes)('%s: %s', (name, code) => {
+    const path = file(`cascade/mistakes/${name}.ts`);
+    const line = readFileSync(path, 'utf8').split('\n').findIndex((text) => text.includes('// mistake')) + 1;
+    const diagnostics = compiler.transform(path)!.diagnostics;
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
+    const [diagnostic] = diagnostics;
+    expect([diagnostic!.line, ...(diagnostic!.related ?? []).map((related) => related.line)]).toContain(line);
+  });
+
+  it('names the call that lost the data, also when its result is kept in a binding first', () => {
+    const [bound] = compiler.transform(file('cascade/mistakes/UnknownCallbackSource.ts'))!.diagnostics;
+    expect(bound!.message).toContain('Cannot tell where "t" comes from: the code of "getRows" is out of sight');
+    expect(bound!.related![0]).toMatchObject({ line: 5, message: 'the data comes from here: "getRows()"' });
+    const [direct] = compiler.transform(file('cascade/mistakes/OpaqueCall.ts'))!.diagnostics;
+    expect(direct!.message).toContain('the code of "load" is out of sight');
+    expect(direct!.related![0]).toMatchObject({ line: 5, message: 'the data comes from here: "load()"' });
   });
 });
 
