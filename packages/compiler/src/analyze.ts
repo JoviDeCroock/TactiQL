@@ -2998,8 +2998,9 @@ export class ModuleAnalysis {
     let result = this.hoistable.get(cacheKey);
     if (result === undefined) {
       const meta = this.operationMeta.get(operation)!;
-      // `api.query()` computes its variables when the call runs, before the callback reads them.
-      result = this.checkHoist(expression, meta) && (meta.pages?.kind === 'adhoc' || !this.writtenAfter(expression, meta, rule));
+      // `api.query()` computes its variables when the call runs, before the callback reads
+      // them. A read of its result after the call is as any other read after a query started.
+      result = this.checkHoist(expression, meta) && (this.inAdhocCallback(expression, meta) || !this.writtenAfter(expression, meta, rule));
       this.hoistable.set(cacheKey, result);
     }
     return result;
@@ -3012,6 +3013,11 @@ export class ModuleAnalysis {
   private isInPlace(expression: Ast.Node, operation: OperationIR): boolean {
     const args = this.operationMeta.get(operation)?.executor?.args;
     return !!args && within(expression, args);
+  }
+
+  /** Whether a node is inside the callback of an `api.query()` call. */
+  private inAdhocCallback(node: Ast.Node, meta: OperationMeta): boolean {
+    return meta.pages?.kind === 'adhoc' && within(node, meta.pages.page);
   }
 
   private checkHoist(node: Ast.Node, meta: OperationMeta): boolean {
@@ -3033,8 +3039,11 @@ export class ModuleAnalysis {
           // An imported `let` can be changed by its module at any time.
           return declaration.kind !== k.VariableDeclaration || this.isConstName((declaration as Ast.VariableDeclaration).name);
         }
-        // `api.query()` computes its variables when the call runs: anything around it will do.
-        if (meta.pages?.kind === 'adhoc') return !within(declaration, meta.pages.page);
+        // `api.query()` computes its variables when the call runs: for what its callback
+        // reads, anything around it will do. What code reads from the result afterwards
+        // follows the rules below: `page.pageInfo.hasNextPage ? ... : ...` on its own result
+        // is not known when the call runs.
+        if (this.inAdhocCallback(node, meta)) return !within(declaration, meta.pages!.page);
         // A binding that is assigned again may not hold, where the query starts, what
         // the code reads later.
         const name = (declaration as Ast.VariableDeclaration).name;

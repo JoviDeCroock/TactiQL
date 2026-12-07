@@ -231,6 +231,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(code).not.toMatch(/startQuery\([^)]*first/);
   });
 
+  it('does not turn a condition on the result of api.query(), or on something set after the call, into a variable', () => {
+    const { operations, diagnostics, code } = compiler.transform(file('soundness/adhocResultGuards.ts'))!;
+    expect(diagnostics).toEqual([]);
+    const named = (part: string) => operations.find((operation) => operation.name.includes(part))!;
+    expect(named('cursorLoop').variables.map((variable) => variable.name)).toEqual(['after']);
+    expect(named('cursorLoop').document).toMatch(/endCursor\n/);
+    for (const part of ['writtenAfter', 'declaredAfter']) {
+      expect(named(part).variables).toEqual([]);
+      expect(named(part).document).toMatch(/text\n/);
+    }
+    // Known when the call runs: these stay conditional.
+    expect(named('knownBefore').document).toContain('text @include(if: $detailed)');
+    expect(named('insideCallback').document).toContain('text @include(if: $detailed)');
+    // The call must not read the binding it is about to declare.
+    expect(code).not.toMatch(/hasNextPage: !!/);
+    expect(code).not.toMatch(/later: !!/);
+  });
+
   it('guards a field read on every side of nested branches only by what they do not cover', () => {
     const { operations } = compiler.transform(file('soundness/nestedBranches.ts'))!;
     // The fixture's function names say which guard `text` needs: none, `outer`, `!outer`.
