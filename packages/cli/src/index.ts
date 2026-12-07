@@ -6,6 +6,7 @@ import {
   formatDiagnostic,
   formatExplanation,
   fixturesOf,
+  screenFixtureOf,
   loadConfig,
   printFragment,
   registry,
@@ -25,6 +26,7 @@ import {
   generatedFiles,
   staleGeneratedFiles,
   dependsOnGraphcache,
+  companionPath,
   graphcacheVersionDiagnostic,
   type Diagnostic,
   type LinkedOperation,
@@ -76,7 +78,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'nogql print [files-or-names...] | nogql print --fixture <Component> [--type <Name>]',
+    usage: 'nogql print [files-or-names...] | nogql print [files...] --fixture <Component> [--type <Name>]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -94,7 +96,12 @@ const COMMANDS: Record<string, Command> = {
       'that type\'s fields; a comment names the others, and --type <Name> prints that one instead. A list prop is\n' +
       'printed as a list ([mock<Todo>(...)]); a custom scalar as a value of its configured type, listed in\n' +
       '{ scalars } so mock() hands it out as it is. --json adds parameter ({ index, property }), list (how many\n' +
-      'lists) and needs (fields given `undefined as never`: a type the compiler cannot make a value of).',
+      'lists) and needs (fields given `undefined as never`: a type the compiler cannot make a value of).\n' +
+      'A function that starts a query (there or in the components it renders, the hooks it calls) prints the\n' +
+      'mockClient({ query, subscription }) call of the generated graphql.testing.ts that answers every query below\n' +
+      'it: what the documents select, each field once (a plain value answers every alias and argument), lists of\n' +
+      'one, the same placeholders; render <Provider value={mockClient(...)}><Screen /></Provider>. Files given\n' +
+      'narrow where the function is looked for. --json adds screen ({ code, operations, import }).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -575,7 +582,7 @@ async function run(
         return ok ? 0 : 1;
       });
     case 'print':
-      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type));
+      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
     case 'transform':
       return withCompiler(context, options.config, (compiler) =>
@@ -625,12 +632,25 @@ function explain(context: Context, code: string | undefined): number {
   return 0;
 }
 
-/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data, a `mockLive()` call per live query it reads. */
-function printFixture(context: Context, compiler: Compiler, component: string, type: string | undefined): number {
-  const fixtures = fixturesOf(compiler, component, { type });
-  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type, or that reads a live query.`);
-  if (type !== undefined && !fixtures.some((fixture) => fixture.types?.includes(type))) {
-    const types = [...new Set(fixtures.flatMap((fixture) => fixture.types ?? []))];
+/**
+ * `print --fixture <Component>`: a `mock()` call per parameter of the component that
+ * receives schema data, a `mockLive()` call per live query it reads; for a function that
+ * starts a query (there or in what it renders), the `mockClient({ ... })` call that answers
+ * them all. Files given narrow where the function is looked for.
+ */
+function printFixture(context: Context, compiler: Compiler, component: string, type: string | undefined, files: readonly string[]): number {
+  const paths = files.length ? new Set(modules(context, compiler, files)) : undefined;
+  const fixtures = fixturesOf(compiler, component, { type }).filter((fixture) => !paths || paths.has(fixture.file));
+  // A component that receives data is printed as it is in its module: its screen is that module's.
+  const screen = screenFixtureOf(compiler, component, { type, files: paths ? [...paths] : fixtures.length ? [...new Set(fixtures.map((fixture) => fixture.file))] : undefined });
+  if (!fixtures.length && !screen) {
+    throw new UsageError(
+      `No function named "${component}"${paths ? ` in ${files.join(', ')}` : ''} receives schema data or starts a query: name a component whose parameter has a schema type, ` +
+        'that reads a live query, or that starts a query (there or in a component it renders).',
+    );
+  }
+  const types = [...new Set([...fixtures.flatMap((fixture) => fixture.types ?? []), ...(screen?.types ?? [])])];
+  if (type !== undefined && !types.includes(type)) {
     throw new UsageError(
       types.length
         ? `--type ${type}: no interface or union value ${component} reads can be a ${type}. It can be: ${types.join(', ')}.`
@@ -638,21 +658,46 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     );
   }
   if (context.json) {
-    context.emit({ ok: true, diagnostics: [], fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })) });
+    context.emit({
+      ok: true,
+      diagnostics: [],
+      fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })),
+      ...(screen ? {
+        screen: {
+          ...screen,
+          file: context.display(screen.file),
+          import: importOfTesting(context, compiler, screen.file),
+          ...(screen.others ? { others: screen.others.map((file) => context.display(file)) } : {}),
+        },
+      } : {}),
+    });
     return 0;
   }
-  console.log(
-    fixtures
-      .map((fixture) => {
-        const prop = fixture.parameter?.property ?? `parameter ${(fixture.parameter?.index ?? 0) + 1}`;
-        // A list prop takes a list: the code is one, and the header says so.
-        const list = fixture.list ? `, ${prop} is a list${fixture.list > 1 ? ` of ${fixture.list} levels` : ''}` : '';
-        const needs = (fixture.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
-        return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}\n${fixture.code}${needs}`;
-      })
-      .join('\n\n'),
-  );
+  const parts = fixtures.map((fixture) => {
+    const prop = fixture.parameter?.property ?? `parameter ${(fixture.parameter?.index ?? 0) + 1}`;
+    // A list prop takes a list: the code is one, and the header says so.
+    const list = fixture.list ? `, ${prop} is a list${fixture.list > 1 ? ` of ${fixture.list} levels` : ''}` : '';
+    const needs = (fixture.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
+    return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}\n${fixture.code}${needs}`;
+  });
+  if (screen) {
+    const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
+    parts.push(
+      `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: <Provider value={...}><${component} /></Provider>\n` +
+        (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
+        `// ${importOfTesting(context, compiler, screen.file)}\n${screen.code}${needs}`,
+    );
+  }
+  console.log(parts.join('\n\n'));
   return 0;
+}
+
+/** The import of the generated `graphql.testing.ts`'s `mockClient`, from a module next to `file`. */
+function importOfTesting(context: Context, compiler: Compiler, file: string): string {
+  const testing = companionPath(compiler.config.output, 'testing');
+  let path = relative(dirname(file), testing).replaceAll('\\', '/').replace(/\.[cm]?tsx?$/, '');
+  if (!path.startsWith('.')) path = `./${path}`;
+  return `import { mockClient } from '${path}';`;
 }
 
 /**

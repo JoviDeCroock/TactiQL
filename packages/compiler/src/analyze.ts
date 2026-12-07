@@ -2552,6 +2552,67 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `print --fixture` of a screen: the operations started in the functions of this
+   * module named `name`, and the functions and definitions they render or call (JSX tags,
+   * callees, and what calls are given: `startQuery(todo, id)`), by the module and name
+   * that declares them, to follow in turn. Undefined when no function has that name.
+   */
+  screenOf(name: string): { operations: OperationIR[]; references: { file: string; name: string; definition: boolean }[] } | undefined {
+    const k = this.kind;
+    const fns: FnNode[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (this.isFnNode(node) && this.functionName(node) === name) fns.push(node);
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    if (!fns.length) return undefined;
+    const operations = this.operations.filter((operation) => fns.some((fn) => operation.start >= fn.pos && operation.end <= fn.end));
+    const references = new Map<string, { file: string; name: string; definition: boolean }>();
+    const follow = (identifier: Ast.Node) => {
+      const declaration = this.declarationOf(identifier);
+      if (!declaration) return;
+      const file = declaration.getSourceFile().fileName;
+      let target: Ast.Node | undefined = declaration;
+      if (declaration.kind === k.VariableDeclaration) {
+        let init = (declaration as Ast.VariableDeclaration).initializer;
+        while (init && this.isWrapper(init)) init = (init as Ast.ParenthesizedExpression).expression;
+        const variable = this.nameOfProperty((declaration as Ast.VariableDeclaration).name);
+        if (!init || !variable) return;
+        if (init.kind === k.CallExpression) {
+          const callee = this.skipOuter((init as Ast.CallExpression).expression);
+          const calleeName = callee.kind === k.Identifier ? (callee as Ast.Identifier).text : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : '';
+          // A definition: its operation. A wrapper (`memo(() => ...)`): the component it wraps.
+          if (calleeName === DEFINE_QUERY) return void references.set(`${file}#${variable}#d`, { file, name: variable, definition: true });
+          target = (init as Ast.CallExpression).arguments.find((argument) => this.isFnNode(this.skipOuter(argument)));
+          if (target) return void references.set(`${file}#${variable}`, { file, name: variable, definition: false });
+          return;
+        }
+        target = this.isFnNode(init) ? init : undefined;
+        if (target) references.set(`${file}#${variable}`, { file, name: variable, definition: false });
+        return;
+      }
+      if (this.isFnNode(declaration)) {
+        const fnName = this.functionName(declaration);
+        if (fnName) references.set(`${file}#${fnName}`, { file, name: fnName, definition: false });
+      }
+    };
+    const walk = (node: Ast.Node): void => {
+      if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
+        const tag = (node as Ast.JsxOpeningElement).tagName;
+        if (tag.kind === k.Identifier && /^[A-Z]/.test((tag as Ast.Identifier).text)) follow(tag);
+      } else if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const callee = this.skipOuter(call.expression);
+        if (callee.kind === k.Identifier) follow(callee);
+        for (const argument of call.arguments) if (this.skipOuter(argument).kind === k.Identifier) follow(this.skipOuter(argument));
+      }
+      node.forEachChild(walk);
+    };
+    for (const fn of fns) if (fn.body) walk(fn.body);
+    return { operations, references: [...references.values()] };
+  }
+
+  /**
    * Whether a function's fragment is for a signal of the data (`{ todo }: { todo: ReadonlySignal<Todo | undefined> }`,
    * which reads `todo.value`): its fixture is `signal(mock<Todo>(...))`.
    */

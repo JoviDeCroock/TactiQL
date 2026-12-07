@@ -340,6 +340,24 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
     expect(nogql('print', '--fixture', 'Rows', '--json').json.fixtures).toEqual([expect.objectContaining({ parameter: { index: 0, property: 'todos' }, list: 1 })]);
   });
 
+  it('print --fixture: a screen that starts queries, there and in what it renders, as the mockClient() call that answers them', () => {
+    const { stdout } = nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
+    expect(stdout).toMatchInlineSnapshot(`
+      "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={...}><App /></Provider>
+      // import { mockClient } from '../../graphql.testing';
+      mockClient({ query: { viewer: { avatar: 'avatar', id: '1', todos: [{ id: '1' }], name: 'name' } } })
+      "
+    `);
+    const { json } = nogql('print', 'src/context/narrowed/narrowed.tsx', '--fixture', 'Abstract', '--json');
+    expect(json.fixtures).toEqual([]);
+    expect(json.screen).toEqual(expect.objectContaining({ component: 'Abstract', file: 'src/context/narrowed/narrowed.tsx', import: "import { mockClient } from '../../graphql.testing';" }));
+    expect(json.screen.code).toContain("__typename: '");
+    // Another module's function of the same name is another screen: the first is printed, the others named; files choose.
+    expect(nogql('print', '--fixture', 'App').stdout).toContain('// also a screen of this name in ');
+    expect(nogql('print', '--fixture', 'App', '--json').json.screen.others).toContain('src/context/consumers/Named.tsx');
+    expect(nogql('print', 'src/TodoItem.tsx', '--fixture', 'App').status).toBe(2);
+  });
+
   it('print --fixture --type: a value of an interface or union printed as the object type asked for', () => {
     expect(nogql('print', '--fixture', 'Union').stdout).toBe(
       "// printedFixtures_Union_item in src/soundness/printedFixtures.ts\nmock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })\n",
