@@ -7360,28 +7360,90 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The context providers a call or JSX element is rendered inside, in the function it is
-   * written in (callbacks included): `<Ctx.Provider value>` and `<Ctx value>` of a
-   * module-level context (see `checkProviders` in link.ts).
+   * The context providers a call or JSX element is rendered inside: in the function it is
+   * written in (callbacks included), and, where the compiler can see it, in what renders
+   * it there: a project function it is handed to (`wrap(element)`), a component it is
+   * the children of (`<Layout>{element}</Layout>`), also through a `const` holding it.
+   * `<Ctx.Provider value>` and `<Ctx value>` of a module-level context (see
+   * `checkProviders` in link.ts).
    */
-  private providersAround(site: Ast.Node): ProviderSite[] {
+  private providersAround(site: Ast.Node, depth = 0): ProviderSite[] {
     const k = this.kind;
     const out: ProviderSite[] = [];
+    const add = (more: readonly ProviderSite[]) => {
+      for (const provider of more) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
+    };
+    const source = site.getSourceFile();
     for (let node = site.parent, child: Ast.Node = site; node; child = node, node = node.parent) {
       if (node.kind === k.FunctionDeclaration || node.kind === k.MethodDeclaration || node.kind === k.SourceFile) break;
       // A function literal is a callback rendered where it is written (`items.map(...)`, a render prop); a `const` holding one is a component.
       if ((node.kind === k.ArrowFunction || node.kind === k.FunctionExpression) && node.parent?.kind === k.VariableDeclaration) break;
-      if (node.kind !== k.JsxElement || same(child, (node as Ast.JsxElement).openingElement)) continue;
+      if (depth < 4 && node.kind === k.VariableDeclaration && same((node as Ast.VariableDeclaration).initializer, child)) {
+        // Rendered where the `const` holding it is used.
+        const name = (node as Ast.VariableDeclaration).name;
+        if (name.kind === k.Identifier && this.isConstName(name)) for (const use of this.usesOf(name as Ast.Identifier)) add(this.providersAround(use, depth + 1));
+        break;
+      }
+      if (depth < 4 && node.kind === k.CallExpression) {
+        const index = (node as Ast.CallExpression).arguments.findIndex((arg) => same(arg, child));
+        if (index >= 0) for (const fn of this.calleeBodies(node as Ast.CallExpression)) add(this.providersOfParameter(fn, index, false, depth + 1));
+        continue;
+      }
+      if (node.kind !== k.JsxElement || same(child, (node as Ast.JsxElement).openingElement) || same(child, (node as Ast.JsxElement).closingElement)) continue;
       const opening = (node as Ast.JsxElement).openingElement;
       const hasValue = opening.attributes.properties.some((attribute) =>
         attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier && ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text === 'value');
-      if (!hasValue) continue;
       let tag = this.skipOuter(opening.tagName);
+      if (!hasValue) {
+        // A component it is the children of, which renders them inside a provider.
+        const component = depth < 4 && (tag.kind !== k.Identifier || /^[A-Z]/.test((tag as Ast.Identifier).text));
+        const fn = component ? this.functionFromExpression(tag) : undefined;
+        if (fn) add(this.providersOfParameter(fn, 0, true, depth + 1));
+        continue;
+      }
       if (tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider') tag = (tag as Ast.PropertyAccessExpression).expression;
       const context = this.contextBinding(tag);
-      if (context) out.push({ context: ambientBindingKey(context), name: context.local, start: opening.getStart(this.sourceFile), end: opening.end });
+      if (context) {
+        add([{
+          context: ambientBindingKey(context), name: context.local, start: opening.getStart(source), end: opening.end,
+          ...(source.fileName !== this.file ? { file: source.fileName } : {}),
+        }]);
+      }
     }
     return out;
+  }
+
+  /** The providers a function renders a parameter inside (its `children`, for a component): see `providersAround`. */
+  private providersOfParameter(fn: FnNode, index: number, children: boolean, depth: number): ProviderSite[] {
+    const k = this.kind;
+    const parameter = fn.parameters[index];
+    if (!parameter || !fn.body) return [];
+    const sites: Ast.Node[] = [];
+    if (children && parameter.name.kind === k.ObjectBindingPattern) {
+      for (const element of (parameter.name as Ast.ObjectBindingPattern).elements) {
+        const name = element.name;
+        if (name?.kind !== k.Identifier) continue;
+        const key = element.propertyName ? this.nameOfProperty(element.propertyName) : (name as Ast.Identifier).text;
+        if (key === 'children') sites.push(...this.usesOf(name as Ast.Identifier));
+      }
+    } else if (parameter.name.kind === k.Identifier) {
+      for (const use of this.usesOf(parameter.name as Ast.Identifier)) {
+        if (!children) sites.push(use);
+        else if (use.parent?.kind === k.PropertyAccessExpression && (use.parent as Ast.PropertyAccessExpression).name.text === 'children') sites.push(use.parent);
+      }
+    }
+    const out: ProviderSite[] = [];
+    for (const site of sites) for (const provider of this.providersAround(site, depth)) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
+    return out;
+  }
+
+  /** The references to a binding in its module, but its declaration. */
+  private usesOf(name: Ast.Identifier): Ast.Node[] {
+    const symbol = this.symbolAt(name);
+    if (!symbol) return [];
+    return this.checker.getReferencesToSymbolInFile(name.getSourceFile().fileName, symbol)
+      .map((handle) => handle.resolve())
+      .filter((use): use is Ast.Node => !!use && !same(use, name));
   }
 
   /** NOGQL1138 at analysis: a read of a definition's data whose argument reads a context, which a definition cannot. */

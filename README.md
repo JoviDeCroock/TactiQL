@@ -456,8 +456,11 @@ component that starts the query after `startQuery()`, and in a component between
 write in an event handler or an effect runs after rendering and is fine; set a signal
 there. A context is read again where the query starts, which gives the reader
 the same value unless a provider of that context sits between the two: where the compiler
-sees one, that is an error (NOGQL1137); otherwise the development argument check throws at
-the read, naming the context. A context made in a component, or read through anything but a
+sees one, that is an error (NOGQL1137): in the component that starts the query, a component
+between, a hook's caller, a project function the element is handed to (`wrap(element)`), a
+component it is the children of (`<Layout>{element}</Layout>`). Otherwise the development
+check throws at the read, naming the context: the argument check, or, for a condition, the
+read of the field it left out. A context made in a component, or read through anything but a
 module-level `const`, is NOGQL1136. `defineQuery()` runs outside components, where no context
 can be read: a fragment reading a context cannot be spread from a definition's data
 (NOGQL1138; pass the value as the definition's argument and as a prop), while signals and
@@ -823,7 +826,7 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
 
 - **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. So does a call the compiler cannot see into (a bound function, one held in a prop or made by another call), unless the condition reads only locals that never left the function, and a library function handed what the condition reads. That costs a little over-fetching and is never an error.
 - **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
-- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way (NOGQL1137); the argument check catches the rest at the read.
+- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way, also in a function or component the element is handed to (NOGQL1137); the development check catches the rest at the read, naming the context.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 

@@ -110,6 +110,8 @@ export interface ProviderSite {
   readonly context: string;
   /** Its name, for messages. */
   readonly name: string;
+  /** Its module, when not the root's: a function the spread is handed to renders it (see `providersAround`). */
+  readonly file?: string | undefined;
   readonly start: number;
   readonly end: number;
 }

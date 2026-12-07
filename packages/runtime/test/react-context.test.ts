@@ -139,6 +139,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     expect(html).toBe('<div><button>avatar-32</button><div><i></i><i>note 1 EUR</i></div></div>');
   });
 
+  it('names the context when a condition read from it is false under a provider the compiler cannot see', async () => {
+    const { out, errors } = await compileFixtures(backend, 'ambient/providers');
+    expect(errors.map((error) => error.code)).toEqual(Array(5).fill('NOGQL1137'));
+    const { errors: thrown, sent } = await render(join(out, 'hidden.tsx'), 'Hidden', { layout: 'main' });
+    expect(sent[0]!.variables).toEqual({ shown: false });
+    expect(thrown).toEqual([
+      'nogql: "text" was read from the data of hidden_HiddenQuery at todo_34f5949c, but the response has no "text": the operation selects it only ' +
+        'under a condition read from Detailed where the query starts, and hidden_HiddenQuery was started with $shown = false. A provider ' +
+        'of Detailed between that component and this one gives this read another value. Provide Detailed above the component that starts ' +
+        'the query, or pass the value as a prop.',
+    ]);
+  });
+
   it('reads a context of the component that starts the query again where it starts, and a fragment\'s peeked signal as its value', async () => {
     const { out, errors } = await compileFixtures(backend, 'ambient/own', 'ambient/session.ts', 'ambient/guards/settings.ts');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual(['ambient/own/ownErrors.tsx:8 NOGQL1004']);

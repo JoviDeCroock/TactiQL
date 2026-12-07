@@ -2802,6 +2802,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('ambient/writes/fine.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
+    const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
+    // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.
+    expect(diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
+      ['NOGQL1137', 'providers_OwnerQuery', 'providers.tsx:13:10'],
+      ['NOGQL1137', 'providers_BetweenQuery', 'providers.tsx:18:10'],
+      ['NOGQL1137', 'providers_useTodoQuery', 'providers.tsx:31:10'],
+      ['NOGQL1137', 'providers_HelperQuery', 'providers.tsx:36:10'],
+      ['NOGQL1137', 'providers_ChildrenQuery', 'providers.tsx:46:10'],
+    ]);
+    // Above the query, or around something else: fine.
+    expect(compiler.transform(file('ambient/providers/fine.tsx'))!.diagnostics).toEqual([]);
+  });
+
   it('reports ambient values that a query cannot compute where it starts', () => {
     const { diagnostics } = compiler.transform(file('ambient/errors.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;

@@ -933,7 +933,7 @@ class OperationLink {
       if (stack.includes(spread.name)) continue;
       const child = this.host.fragmentOf(spread);
       if (!child) continue;
-      const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: root.file }))];
+      const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: provider.file ?? root.file }))];
       const reported = new Set<number>();
       for (const value of around.length ? child.ambient ?? [] : []) {
         const provider = around.find((each) => value.contextKeys.includes(each.context));
