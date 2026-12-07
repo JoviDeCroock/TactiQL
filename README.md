@@ -718,8 +718,7 @@ export const Session = createContext<User | null>(null);
 export function SessionProvider({ children }: { children: ReactNode }) {
   return <Session value={startQuery().viewer}>{children}</Session>;
 }
-// A reader, in any module below the provider:
-export function Me() {
+export function Me() { // a reader: any module below the provider
   const viewer = useContext(Session);
   return viewer && <Avatar user={viewer} />;
 }

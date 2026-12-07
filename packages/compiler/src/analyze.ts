@@ -7365,7 +7365,17 @@ export class ModuleAnalysis {
   /** What a read of a context returns: its schema data read through reader fragments. */
   private contextRead(node: Ast.Node): Value | undefined {
     const read = this.contextReadAt(node);
-    if (!read) return undefined;
+    if (!read) {
+      // `useContext(ns.Ctx)`: a context read through anything but its name is not found by its providers.
+      const call = node.kind === this.kind.CallExpression ? node as Ast.CallExpression : undefined;
+      if (!call || call.arguments.length !== 1 || !this.contextHook(call)) return undefined;
+      if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return undefined;
+      return {
+        targets: EMPTY.targets,
+        why: `"${this.text(call.arguments[0]!)}" is not the name of a context, so the compiler cannot find where it is provided. ` +
+          'Context is followed when it is read by its name: import it, useContext(Ctx)',
+      };
+    }
     if (read.context) return this.fromContextShape(read.context.shape, node, read.context, []);
     if (node.kind !== this.kind.CallExpression || (!this.carriedAt(node).length && !this.typeHolds(this.typeAt(node)))) return undefined;
     return {
