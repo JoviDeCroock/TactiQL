@@ -304,7 +304,7 @@ class Context {
 function ownerOf(
   compiler: Compiler,
   fragment: { name: string; file: string },
-): { function?: string; readsFrom?: string; definition?: true; context?: true; calledBy?: { function: string; as: string } } {
+): { function?: string; readsFrom?: string; definition?: true; context?: true; live?: string; signal?: true; calledBy?: { function: string; as: string } } {
   const analysis = compiler.analyze(fragment.file);
   const ir = analysis?.fragments.get(fragment.name);
   if (!analysis || !ir) return {};
@@ -314,6 +314,8 @@ function ownerOf(
     ...(owner.readsFrom ? { readsFrom: owner.readsFrom } : {}),
     ...(owner.definition ? { definition: owner.definition } : {}),
     ...(owner.context ? { context: owner.context } : {}),
+    ...(owner.live ? { live: owner.live } : {}),
+    ...(owner.signal ? { signal: owner.signal } : {}),
     ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
   };
 }
@@ -651,6 +653,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       ...(fragment.consumer && owner.definition ? { definition: true } : {}),
       // What a component reads from a context: merged into the query of every provider.
       ...(fragment.consumer && owner.context ? { context: fragment.consumer } : {}),
+      // What is read from a live query (`api.live(definition)`): merged into the definition's query.
+      ...(owner.live ? { live: owner.live } : {}),
+      // What is read from a computed signal of another module: merged into the query its function reads from.
+      ...(owner.signal ? { signal: true } : {}),
       // What a callback reads of the data it is called with: merged where it is called.
       ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
       // Where a merged fragment's fields are: the operation, or the fragment as sent.
@@ -681,7 +687,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       const via = owner.readsFrom
         ? owner.context
           ? `, read through ${owner.readsFrom}`
-          : `, what it reads from ${owner.definition ? `the definition ${owner.readsFrom}` : `${owner.readsFrom}()`}`
+          : `, what it reads from ${owner.live ? `${owner.live}, a live query of the definition ${owner.readsFrom}` : owner.signal ? `the signal ${owner.readsFrom}` : owner.definition ? `the definition ${owner.readsFrom}` : `${owner.readsFrom}()`}`
         : owner.calledBy ? `, what ${owner.calledBy.function} passes to ${owner.calledBy.as}` : '';
       const who = owner.function ? ` (${owner.function}${via})` : '';
       // A caller's reads of a hook's data, and a callback's reads of what it is called
@@ -701,7 +707,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     const merged = fragment.mergedInto
       ? fragment.context
         ? ` (read through ${fragment.context}, merged into the query of every provider${into}; not sent as a fragment)`
-        : ` (merged into the query of ${fragment.definition ? `the definition ${fragment.mergedInto}` : `${fragment.mergedInto}()`}${into}; not sent as a fragment)`
+        : fragment.signal
+          ? ` (read from the signal ${fragment.mergedInto}, merged into the query it reads from${into}; not sent as a fragment)`
+          : ` (merged into the query of ${fragment.definition ? `the definition ${fragment.mergedInto}` : `${fragment.mergedInto}()`}${fragment.live ? `, read from the live query ${fragment.live}` : ''}${into}; not sent as a fragment)`
       : fragment.calledBy
         ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)`
         : fragment.into ? ` (merged where it is spread${into}; not sent as a fragment)` : '';

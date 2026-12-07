@@ -1,0 +1,322 @@
+/**
+ * `api.live()`: a definition's result as signals, with no component, against a real
+ * GraphQL executor behind urql's document cache.
+ */
+import { computed, effect, signal } from '@preact/signals-core';
+import { mapExchange } from '@urql/core';
+import { describe, expect, it } from 'vitest';
+import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
+import { unguarded, type OperationArtifact } from '../src/index.ts';
+import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
+import { createServer, until } from './scenarios.ts';
+
+interface Todo {
+  id: string;
+  text: string | null;
+}
+
+const artifact: OperationArtifact = {
+  kind: 'query',
+  name: 'queries_todosQuery',
+  id: 'queries_todosQuery',
+  document: 'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }',
+  typenames: ['Todo'],
+};
+
+/** `defineQuery((query, limit: number) => query.todos({ limit }))`, read for `text`. */
+const todos: CompiledDefinition = {
+  artifact,
+  arity: 1,
+  variables: (limit) => [{ limit }, limit],
+  read: (data) => (data as { todos_1: Todo[] }).todos_1,
+};
+
+/** `defineQuery((query, limit: number | null) => (limit ? query.todos({ limit }) : null))`: nothing is sent without a limit. */
+const maybe: CompiledDefinition = {
+  artifact: {
+    ...artifact,
+    name: 'queries_maybeQuery',
+    id: 'queries_maybeQuery',
+    document: 'query queries_maybeQuery($limit: Int, $on: Boolean!) { todos_1: todos(limit: $limit) @include(if: $on) { __typename id text } }',
+    skip: { root: 'Query', unless: [['on']] },
+    guards: ['on'],
+  },
+  arity: 1,
+  variables: (limit) => [{ limit, on: !!limit }, limit],
+  read: (data, limit) => (limit ? (data as { todos_1: Todo[] }).todos_1 : null),
+};
+
+const texts = (list: unknown) => (list as Todo[] | undefined)?.map((todo) => todo.text).join(' ');
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A client whose query operations that may reach the network are counted (reading the cache is not one). */
+function counted(server: ReturnType<typeof createServer>) {
+  const operations: number[] = [];
+  const client = server.client(true, [
+    mapExchange({
+      onOperation: (operation) => void (operation.kind === 'query' && operation.context.requestPolicy !== 'cache-only' && operations.push(operation.key)),
+    }),
+  ]);
+  return { client, operations };
+}
+
+describe('api.live()', () => {
+  it('is the core api of the client, with live', () => {
+    const client = createServer().client();
+    expect(connect(client)).toBe(connectCore(client));
+    expect(typeof connect(client).live).toBe('function');
+  });
+
+  it('sends nothing until a signal has a subscriber; peek and unwatched computeds start nothing', async () => {
+    const server = createServer();
+    const todo = connect(server.client()).live(todos, 2);
+    const count = computed(() => (todo.data.value as Todo[] | undefined)?.length ?? 0);
+    expect(todo.data.peek()).toBeUndefined();
+    expect(todo.loading.value).toBe(true);
+    expect(count.value).toBe(0);
+    await sleep(20);
+    expect(server.requests).toEqual([]);
+  });
+
+  it('loads once for many subscribers, and stops a microtask after the last leaves', async () => {
+    const server = createServer();
+    const todo = connect(server.client()).live(todos, 2);
+    const seen: (string | undefined)[] = [];
+    const stops = [effect(() => void seen.push(texts(todo.data.value))), effect(() => void todo.loading.value), effect(() => void todo.error.value)];
+    await until(() => expect(texts(todo.data.peek())).toBe('t1 t2'));
+    expect(todo.loading.peek()).toBe(false);
+    expect(server.requests.length).toBe(1);
+    expect(seen).toEqual([undefined, 't1 t2']);
+    for (const stop of stops) stop();
+    // Readable after the last subscriber left.
+    expect(texts(todo.data.value)).toBe('t1 t2');
+  });
+
+  it('does not request again for a subscriber that leaves and comes back in the same turn (StrictMode)', async () => {
+    const server = createServer();
+    const { client, operations } = counted(server);
+    const todo = connect(client).live(todos, 3);
+    let stop = effect(() => void todo.data.value);
+    stop();
+    stop = effect(() => void todo.data.value);
+    await until(() => expect(texts(todo.data.peek())).toBe('t1 t2 t3'));
+    expect(operations.length).toBe(1);
+    expect(server.requests.length).toBe(1);
+    stop();
+    await tick();
+    // After the teardown, observation resumes by reading the cache: no request.
+    stop = effect(() => void todo.data.value);
+    await sleep(20);
+    expect(server.requests.length).toBe(1);
+    stop();
+  });
+
+  it('shows what the cache has to the first value a subscriber sees, synchronously and not loading', async () => {
+    const server = createServer();
+    const client = server.client();
+    const api = connect(client);
+    await api.fetch(todos, 2, { requestPolicy: 'cache-first' });
+    const todo = api.live(todos, 2);
+    const seen: [string | undefined, boolean][] = [];
+    const stop = effect(() => void seen.push([texts(todo.data.value), todo.loading.value]));
+    expect(seen).toEqual([['t1 t2', false]]);
+    await sleep(20);
+    expect(seen).toEqual([['t1 t2', false]]);
+    expect(server.requests.length).toBe(1);
+    stop();
+  });
+
+  it('uses a preload, finished or in flight, and asks again after a failed one', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    // Finished, under network-only: the subscriber reads it.
+    await api.preload(todos, 2);
+    const done = api.live(todos, 2, { requestPolicy: 'network-only' });
+    let stop = effect(() => void done.data.value);
+    expect(texts(done.data.peek())).toBe('t1 t2');
+    await sleep(20);
+    expect(server.requests.length).toBe(1);
+    stop();
+    // In flight: the subscriber shares the request.
+    const flying = api.live(todos, 3);
+    void api.preload(todos, 3);
+    stop = effect(() => void flying.data.value);
+    await until(() => expect(texts(flying.data.peek())).toBe('t1 t2 t3'));
+    await sleep(20);
+    expect(server.requests.length).toBe(2);
+    stop();
+    // Failed: asked again.
+    server.fail = 1;
+    await api.preload(todos, 4);
+    const failed = api.live(todos, 4);
+    stop = effect(() => void failed.data.value);
+    await until(() => expect(texts(failed.data.peek())).toBe('t1 t2 t3 t4'));
+    expect(server.requests.length).toBe(4);
+    stop();
+  });
+
+  it('updates what nobody watches when a preload settles, so an unwatched computed reads it', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const todo = api.live(todos, 2);
+    const count = computed(() => (todo.data.value as Todo[] | undefined)?.length ?? 0);
+    expect(count.value).toBe(0);
+    await api.preload(todos, 2);
+    expect(count.value).toBe(2);
+    expect(todo.loading.value).toBe(false);
+  });
+
+  it('follows a signal argument: clears the data, or keeps it marked stale with keepPrevious', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const limit = signal(1);
+    const cleared = api.live(todos, limit);
+    const kept = api.live(todos, limit, { keepPrevious: true });
+    const seen: string[] = [];
+    const stops = [
+      effect(() => void seen.push(`clear:${texts(cleared.data.value)}:${cleared.loading.value}`)),
+      effect(() => void seen.push(`keep:${texts(kept.data.value)}:${kept.loading.value}:${isStale(kept)}`)),
+    ];
+    await until(() => expect(texts(kept.data.peek())).toBe('t1'));
+    await until(() => expect(texts(cleared.data.peek())).toBe('t1'));
+    seen.length = 0;
+    limit.value = 2;
+    expect(cleared.data.peek()).toBeUndefined();
+    expect(cleared.loading.peek()).toBe(true);
+    expect(texts(kept.data.peek())).toBe('t1');
+    expect(isStale(kept.data.peek())).toBe(true);
+    expect(isStale(kept)).toBe(true);
+    await until(() => expect(texts(kept.data.peek())).toBe('t1 t2'));
+    await until(() => expect(texts(cleared.data.peek())).toBe('t1 t2'));
+    expect(isStale(kept.data.peek())).toBe(false);
+    expect(seen).toContain('clear:undefined:true');
+    expect(seen).not.toContain('clear:t1:true');
+    for (const stop of stops) stop();
+  });
+
+  it('drops the late answer of an earlier argument: the latest argument wins', async () => {
+    const server = createServer();
+    server.delay = (_number, variables) => (variables.limit === 1 ? 60 : 5);
+    const api = connect(server.client());
+    const limit = signal(1);
+    const todo = api.live(todos, limit);
+    const seen: (string | undefined)[] = [];
+    const stop = effect(() => void seen.push(texts(todo.data.value)));
+    await tick();
+    limit.value = 2;
+    await until(() => expect(texts(todo.data.peek())).toBe('t1 t2'));
+    await sleep(80);
+    expect(texts(todo.data.peek())).toBe('t1 t2');
+    expect(seen).not.toContain('t1');
+    stop();
+  });
+
+  it('is strict on a first load: an error and no data, unless partial', async () => {
+    const server = createServer();
+    server.partialFailure = true;
+    const api = connect(server.client());
+    const strict = api.live(todos, 3);
+    const partial = api.live(todos, 3, { partial: true });
+    const stops = [effect(() => void strict.data.value), effect(() => void partial.data.value)];
+    await until(() => expect(strict.error.peek()).toBeDefined());
+    expect(strict.data.peek()).toBeUndefined();
+    expect(strict.error.peek()!.message).toContain('queries_todosQuery failed at todos.0.text');
+    await until(() => expect(partial.data.peek()).toBeDefined());
+    expect(texts(partial.data.peek())).toBe(' t2 ');
+    expect(errorsOf(partial.data.peek()).map((error) => error.path)).toEqual([['todos', 0, 'text'], ['todos', 2, 'text']]);
+    expect(errorsOf(partial)).toHaveLength(2);
+    for (const stop of stops) stop();
+  });
+
+  it('keeps the data when a refresh fails; refetch asks the network and rejects', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const todo = api.live(todos, 2);
+    const stop = effect(() => void todo.data.value);
+    await until(() => expect(texts(todo.data.peek())).toBe('t1 t2'));
+    server.revise('!');
+    await refetch(todo);
+    await until(() => expect(texts(todo.data.peek())).toBe('t1! t2!'));
+    server.fail = 1;
+    await expect(refetch(todo.data.peek())).rejects.toThrow('queries_todosQuery failed');
+    await until(() => expect(todo.error.peek()).toBeDefined());
+    expect(texts(todo.data.peek())).toBe('t1! t2!');
+    expect(server.requests.length).toBe(3);
+    stop();
+  });
+
+  it('sends nothing for an argument that excludes every root field: not loading, the callback\'s value', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const limit = signal<number | null>(null);
+    const todo = api.live(maybe, limit);
+    expect(todo.loading.value).toBe(false);
+    expect(todo.data.value).toBeNull();
+    const stop = effect(() => void todo.data.value);
+    await sleep(20);
+    expect(server.requests).toEqual([]);
+    limit.value = 2;
+    await until(() => expect(texts(todo.data.peek())).toBe('t1 t2'));
+    stop();
+  });
+
+  it('stops for good when disposed', async () => {
+    const server = createServer();
+    const limit = signal(1);
+    const todo = connect(server.client()).live(todos, limit);
+    const stop = effect(() => void todo.data.value);
+    await until(() => expect(texts(todo.data.peek())).toBe('t1'));
+    todo.dispose();
+    limit.value = 2;
+    await sleep(20);
+    expect(texts(todo.data.peek())).toBe('t1');
+    expect(server.requests.length).toBe(1);
+    stop();
+  });
+
+  it('keeps two clients apart: the same argument, different data', async () => {
+    const one = createServer();
+    const other = createServer();
+    other.revise('?');
+    const a = connect(one.client()).live(todos, 2);
+    const b = connect(other.client()).live(todos, 2);
+    const stops = [effect(() => void a.data.value), effect(() => void b.data.value)];
+    await until(() => expect(texts(a.data.peek())).toBe('t1 t2'));
+    await until(() => expect(texts(b.data.peek())).toBe('t1? t2?'));
+    expect(texts(a.data.peek())).toBe('t1 t2');
+    for (const stop of stops) stop();
+  });
+
+  it('runs the three-step race: preload A, subscribe, switch to B, A arrives late, B returns partial data with an error', async () => {
+    const server = createServer();
+    server.partialFailure = true;
+    server.delay = (_number, variables) => (variables.limit === 1 ? 80 : 10);
+    const api = connect(server.client());
+    const limit = signal(1);
+    const todo = api.live(todos, limit, { partial: true });
+    const states: string[] = [];
+    void api.preload(todos, 1);
+    const stop = effect(() => void states.push(`${texts(todo.data.value)}|${todo.loading.value}|${todo.error.value ? 'error' : ''}`));
+    expect(states).toEqual(['undefined|true|']);
+    limit.value = 3;
+    await until(() => expect(todo.data.peek()).toBeDefined());
+    await sleep(120);
+    expect(states).toEqual(['undefined|true|', ' t2 |false|error']);
+    expect(errorsOf(todo)).toHaveLength(2);
+    // The preload of A and B: two requests, and none for A from the subscriber.
+    expect(server.requests.map((request) => request.variables.limit)).toEqual([1, 3]);
+    stop();
+  });
+
+  it('guards the data: a field the definition did not select throws in development', async () => {
+    const server = createServer();
+    const todo = connect(server.client()).live(todos, 1);
+    const stop = effect(() => void todo.data.value);
+    await until(() => expect(todo.data.peek()).toBeDefined());
+    const [first] = todo.data.peek() as Todo[];
+    expect(() => (first as unknown as { done: boolean }).done).toThrow(/done/);
+    expect(unguarded(first)).toEqual({ __typename: 'Todo', id: 't1', text: 't1' });
+    stop();
+  });
+});

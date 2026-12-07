@@ -11,7 +11,7 @@
  * blocks are what `nogql print` prints for the section's code.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -134,7 +134,13 @@ function compile({ files }: Pick<Snippets, 'files'>) {
   const dir = mkdtempSync(join(scratch, 'snippets-'));
   dirs.push(dir);
   writeFileSync(join(dir, 'schema.graphql'), snippetSchema());
-  writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript' }));
+  // Samples of queries as signals: the option, and the signals they import (the runtime's).
+  const signals = [...files.values()].some((text) => text.includes('.live('));
+  writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}) }));
+  if (signals) {
+    mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
+    symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
+  }
   writeFileSync(
     join(dir, 'tsconfig.json'),
     JSON.stringify({
@@ -220,7 +226,7 @@ describe('documented patterns compile and print the documents shown', () => {
   const sections = headings(readme).filter((heading) => showsCode(readme, heading));
   it('compiles every section of the README that shows code', () => {
     expect(sections).toEqual(
-      expect.arrayContaining([undefined, '## Setup', '## Queries', '## Patterns', '## Mutations and subscriptions', '## Fragment arguments', '## Refetching', '## Pagination', '## Queries outside components', '## Testing']),
+      expect.arrayContaining([undefined, '## Setup', '## Queries', '## Patterns', '## Mutations and subscriptions', '## Fragment arguments', '## Refetching', '## Pagination', '## Queries outside components', '## Queries as signals', '## Testing']),
     );
   });
   it.each(sections.map((heading) => [heading ?? 'the introduction', heading]))('README: %s', (_, heading) => {

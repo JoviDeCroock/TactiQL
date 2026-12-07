@@ -25,6 +25,8 @@ export interface CodegenOptions {
   scalars?: Record<string, string> | undefined;
   /** The `keyFields` config: what finds an object of an optimistic value on screen (`id` when empty or left out). */
   keyFields?: readonly string[] | undefined;
+  /** The `signals` config: `connect` comes from the signals entry, and its api has `live`. */
+  signals?: boolean | undefined;
 }
 
 const BUILTIN_SCALARS: Record<string, string> = {
@@ -50,6 +52,10 @@ export const CONNECT = 'connect';
 
 /** The runtime without a view library: the generated module then has definitions and `connect`, and no hooks. */
 export const CORE_RUNTIME = '@nogql/runtime';
+
+/** The entry whose `connect` also has `live` (queries as signals), with `signals: true`. */
+export const SIGNALS_RUNTIME = '@nogql/runtime/signals';
+export const LIVE = 'live';
 
 /** Whether a runtime module provides the hooks (`startQuery()` and the rest). */
 export const hasHooks = (runtime: string): boolean => runtime !== CORE_RUNTIME;
@@ -297,10 +303,20 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   }
   // Definitions and `connect` are the framework-free core's, whichever view library the hooks
   // are bound to: compiled modules import them from there (see `ModuleAnalysis.importEdits`).
+  // With `signals`, `connect` is the signals entry's, which wraps the core one and adds `live`.
+  const signals = !!options.signals && !!model.queryType;
   const core = hooks && options.runtime.startsWith(`${CORE_RUNTIME}/`);
-  const own = (entry: string) => core && (entry.startsWith(`${DEFINE_QUERY} `) || entry.startsWith(`${CONNECT} `));
+  const own = (entry: string) => core && (entry.startsWith(`${DEFINE_QUERY} `) || (!signals && entry.startsWith(`${CONNECT} `)));
+  const live = (entry: string) => signals && entry.startsWith(`${CONNECT} `);
   if (core) out += `import { ${entries.filter(own).join(', ')} } from ${JSON.stringify(CORE_RUNTIME)};\n`;
-  out += `import { ${entries.filter((entry) => !own(entry)).join(', ')} } from ${runtime};\n`;
+  if (signals) {
+    // Without a view library, `refetch`, `errorsOf` and `isStale` of live queries come from the signals entry too.
+    const extra = hooks ? [] : [`${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`];
+    out += `import { ${[...entries.filter(live), ...extra].join(', ')} } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
+    out += `import type { Live as $Live, LiveOptions as $LiveOptions, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
+    if (!hooks) optionTypes.push('QueryErrorEntry as $QueryErrorEntry', 'RefetchOptions as $RefetchOptions');
+  }
+  out += `import { ${entries.filter((entry) => !own(entry) && !live(entry)).join(', ')} } from ${runtime};\n`;
   out += `import type { ${optionTypes.join(', ')} } from ${runtime};\n`;
   // The view-only exports: a module for the framework-free runtime has no components or hooks.
   if (hooks && model.queryType) {
@@ -362,6 +378,11 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += 'type $Rest<P extends $Params, O> = P extends [] ? [options?: O] : [] extends P ? [arg?: P[0], options?: O] : [arg: P[0], options?: O];\n';
     out += 'type $Arg<P extends $Params> = P extends [] ? [] : [] extends P ? [arg?: P[0]] : [arg: P[0]];\n';
     out += 'type $Listen<P extends $Params, L> = P extends [] ? [listener: L] : [arg: P[0], listener: L];\n';
+    if (signals) {
+      out += 'type $LiveArg<A> = A | $ReadonlySignal<A>;\n';
+      out += 'type $LiveRest<P extends $Params> = P extends [] ? [options?: $LiveOptions] : [] extends P ? ' +
+        '[arg?: $LiveArg<P[0]>, options?: $LiveOptions] : [arg: $LiveArg<P[0]>, options?: $LiveOptions];\n';
+    }
     out += '\n/**\n';
     out += ' * A query defined outside components with `defineQuery()`: `R` is what its callback\n';
     out += ' * returns, `P` the argument it takes. Run it with ' +
@@ -413,6 +434,14 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += '\n/** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */\n';
       out += `export const ${IS_STALE}: (target: object) => boolean = $${IS_STALE} as never;\n`;
     }
+    if (signals && !hooks) {
+      out += '\n/** Asks the network again for what `api.live()` returned (or its data). Call it from an event handler or an effect. */\n';
+      out += `export const ${REFETCH}: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $${REFETCH} as never;\n`;
+      out += "\n/** The GraphQL errors of the result a live query's data came from; only with `{ partial: true }`. */\n";
+      out += `export const ${ERRORS_OF}: (target: object) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
+      out += '\n/** Whether a live query started with `{ keepPrevious: true }` shows the data of an earlier argument. */\n';
+      out += `export const ${IS_STALE}: (target: object) => boolean = $${IS_STALE} as never;\n`;
+    }
     out += '\n/** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */\n';
     out += `export interface ${API} {\n`;
     out += '  readonly client: $Client;\n';
@@ -427,6 +456,13 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += `  query<R>(callback: (query: ${query}) => R, options?: $FetchOptions): globalThis.Promise<R>;\n`;
     out += '  /** Calls the listener with `{ data, loading, error }` as the definition\'s result changes; returns what stops it. */\n';
     out += `  watch<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;\n`;
+    if (signals) {
+      out += '  /**\n';
+      out += "   * The definition's result as signals, `{ data, loading, error }`: nothing is requested until one has a\n";
+      out += '   * subscriber. The argument is a value or a signal (`computed(() => ...)`); a new value runs it again.\n';
+      out += '   */\n';
+      out += `  ${LIVE}<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $Live<R>;\n`;
+    }
     if (mutationType) out += `  readonly mutation: ${MUTATION_EXECUTOR};\n`;
     if (subscriptionType) out += `  readonly subscription: ${SUBSCRIPTION_STREAM};\n`;
     out += '}\n';

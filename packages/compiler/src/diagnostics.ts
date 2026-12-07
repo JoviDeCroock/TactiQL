@@ -106,6 +106,10 @@ export const codes = {
   ambientProvider: 'NOGQL1137',
   ambientContextOutsideRender: 'NOGQL1138',
   contextData: 'NOGQL1139',
+  livePlacement: 'NOGQL1145',
+  liveArgument: 'NOGQL1146',
+  liveOption: 'NOGQL1147',
+  liveHandoff: 'NOGQL1148',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1204,6 +1208,72 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Provide and read the context in JSX and with its hook, not as a value',
         before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
         after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
+      },
+    ],
+  },
+  NOGQL1145: {
+    title: 'A live query is not bound to a module-level const',
+    explanation:
+      'What is read from a live query is added to its definition\'s operation, so the compiler finds every reader by the name ' +
+      'that holds it: a module-level const, followed into every module that imports it. A live query made in a component, a ' +
+      'function or a list has no such name, and what is read from it would not be fetched. With a client per request (a ' +
+      'server render), the query belongs in that request: api.fetch(), api.watch(), or startQuery() in a component.',
+    recipes: [
+      {
+        title: 'Bind it to a module-level const, with the argument as a signal',
+        before: 'function Detail({ id }: { id: string }) {\n  const todo = api.live(todoQuery, id);\n}',
+        after: 'export const selected = signal(\'1\');\nexport const todo = api.live(todoQuery, selected);',
+      },
+    ],
+  },
+  NOGQL1146: {
+    title: 'The argument of a live query is neither a value nor a signal',
+    explanation:
+      'api.live() runs the definition again when a signal argument changes. Reading the signal (selected.value) when the module ' +
+      'loads passes the value it has then, and the query never follows it; a function is not called for its value.',
+    recipes: [
+      {
+        title: 'Pass the signal itself',
+        before: 'export const todo = api.live(todoQuery, selected.value);',
+        after: 'export const todo = api.live(todoQuery, selected);',
+      },
+      {
+        title: 'Derive the argument with computed()',
+        before: 'export const todo = api.live(todoQuery, () => ({ id: selected.value }));',
+        after: 'export const todo = api.live(todoQuery, computed(() => ({ id: selected.value })));',
+      },
+    ],
+  },
+  NOGQL1147: {
+    title: 'api.live() needs signals: true',
+    explanation:
+      'Live queries are signals of @preact/signals-core. Only with signals: true in nogql.config.ts does the generated module take ' +
+      'connect from @nogql/runtime/signals, whose api has live(); without it, an app that does not use signals never loads them.',
+    recipes: [
+      {
+        title: 'Turn the option on',
+        before: 'export default defineConfig({ schema: \'./schema.graphql\' });',
+        after: 'export default defineConfig({ schema: \'./schema.graphql\', signals: true });',
+      },
+    ],
+  },
+  NOGQL1148: {
+    title: 'A live query is handed somewhere the compiler cannot follow',
+    explanation:
+      'Every read of a live query\'s data is added to its definition\'s operation. The compiler follows its data into components, ' +
+      'hooks, effects, computed signals and functions of the project, in any module; a live query put in an object, stored in a ' +
+      'variable that can change, returned, read under a computed key or passed to a function of a package is out of its sight, ' +
+      'and what is read there would not be fetched.',
+    recipes: [
+      {
+        title: 'Read the data where it is used',
+        before: 'register({ todo });',
+        after: 'effect(() => register({ text: todo.data.value?.text }));',
+      },
+      {
+        title: 'Hand on only what is needed, as a computed projection',
+        before: 'export const current = { todo };',
+        after: 'export const author = computed(() => ({ name: todo.data.value?.author.name }));',
       },
     ],
   },

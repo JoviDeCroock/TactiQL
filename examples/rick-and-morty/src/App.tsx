@@ -9,7 +9,7 @@ function Page() {
   const current = route.value;
   switch (current.page) {
     case 'character':
-      return <CharacterPage id={current.id} />;
+      return <CharacterPage />;
     case 'episode':
       return <EpisodePage id={current.id} />;
     case 'location':

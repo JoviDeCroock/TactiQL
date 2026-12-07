@@ -81,8 +81,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
       compiler.close();
     }
 
-    // The view library is not there: its binding cannot be imported.
-    expect(node(root, `await import(${JSON.stringify(bound)}).then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
+    // The view library is not there: its binding cannot be imported. Nor are signals, which
+    // only `signals: true` builds on.
+    for (const missing of [bound, '@preact/signals-core']) {
+      expect(node(root, `await import(${JSON.stringify(missing)}).then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
+    }
     const imported = node(
       root,
       `const { name } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'definition.ts')).href)});
@@ -92,5 +95,61 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
        console.log(JSON.stringify({ operation: name.artifact.kind, load: typeof load, counted: counted.artifact.kind, viewer: viewer.artifact.kind, open: typeof open }));`,
     );
     expect(JSON.parse(imported)).toEqual({ operation: 'query', load: 'function', counted: 'query', viewer: 'query', open: 'function' });
+  });
+});
+
+describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backend) => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  it('a module of live queries loads signals and the core, without the view library', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-live-')));
+    roots.push(root);
+    const modules = join(root, 'node_modules');
+    mkdirSync(join(modules, '@nogql', 'runtime'), { recursive: true });
+    mkdirSync(join(modules, '@urql'));
+    mkdirSync(join(modules, '@preact'));
+    copyFileSync(join(runtime, 'package.json'), join(modules, '@nogql', 'runtime', 'package.json'));
+    cpSync(join(runtime, 'dist'), join(modules, '@nogql', 'runtime', 'dist'), { recursive: true });
+    symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
+    symlinkSync(realpathSync(join(runtime, 'node_modules', '@preact', 'signals-core')), join(modules, '@preact', 'signals-core'));
+    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+    copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
+    mkdirSync(join(root, 'src'));
+    const files: Record<string, string> = {
+      'live.ts': `import { Client } from '@urql/core';
+import { connect, defineQuery } from './graphql.ts';
+const client = new Client({ url: 'http://localhost/graphql', exchanges: [] });
+export const viewerQuery = defineQuery((query) => query.viewer);
+export const viewer = connect(client).live(viewerQuery);
+export const name = () => viewer.data.peek()?.name;
+`,
+    };
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
+
+    const config = resolveConfig({ root, schema: 'schema.graphql', runtime: '@nogql/runtime/preact', signals: true, backend });
+    const compiler = await Compiler.create(config);
+    try {
+      compiler.update({ created: [config.output] });
+      for (const file of Object.keys(files)) {
+        const path = join(root, 'src', file);
+        const result = compiler.transform(path)!;
+        expect(result.diagnostics).toEqual([]);
+        expect(result.code).toContain('"@nogql/runtime/signals"');
+        writeFileSync(path, result.code!);
+      }
+    } finally {
+      compiler.close();
+    }
+    expect(node(root, `await import('@nogql/runtime/preact').then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
+    const imported = node(
+      root,
+      `const { viewer, name } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'live.ts')).href)});
+       console.log(JSON.stringify({ loading: viewer.loading.peek(), name: name() ?? null, dispose: typeof viewer.dispose }));`,
+    );
+    // Read without a subscriber: nothing is sent, and the first value is loading.
+    expect(JSON.parse(imported)).toEqual({ loading: true, name: null, dispose: 'function' });
   });
 });

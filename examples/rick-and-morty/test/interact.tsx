@@ -1,8 +1,13 @@
 // Runs the app in a DOM against recorded responses and uses it like a person would. The
 // end-to-end test builds this with the Vite plugin and runs it with happy-dom's window
 // installed as the global one.
+import { mock } from '@nogql/runtime/testing';
+import { signal } from '@preact/signals';
 import { render } from 'preact';
 import { App } from '../src/App';
+import { CharacterDetails } from '../src/CharacterDetails';
+import { replaceFetch } from '../src/client';
+import type { Character } from '../src/graphql';
 import { Root } from '../src/Root';
 import { recordedFetch } from './recorded';
 import recordings from './recordings.json';
@@ -30,8 +35,9 @@ export async function interact(): Promise<Record<string, unknown>> {
 
   // Offline at first: the error boundary shows, and Retry loads the page.
   recorded.goOffline(1);
+  replaceFetch(recorded.fetch);
   render(
-    <Root fetch={recorded.fetch}>
+    <Root>
       <App />
     </Root>,
     container,
@@ -41,6 +47,10 @@ export async function interact(): Promise<Record<string, unknown>> {
   button(container, 'Retry').click();
   await until(() => text().includes('Rick Sanchez'), 'the first page of characters');
   snapshots.loaded = text();
+
+  // Hovering a character's card starts loading their page.
+  link(container, 'Rick Sanchez').dispatchEvent(new Event('mouseenter'));
+  await until(() => recorded.requests.length === 3, 'the preload of the character page');
 
   // The next page, by its number.
   button(container, 'More').click();
@@ -68,6 +78,22 @@ export async function interact(): Promise<Record<string, unknown>> {
   snapshots.location = text();
 
   snapshots.requests = recorded.requests;
+  render(null, container);
+
+  // The details component, given a fixture in a signal as a test would.
+  const fixture = mock<Character>({
+    name: 'Fixture Rick',
+    image: null,
+    status: 'Alive',
+    species: 'Human',
+    type: '',
+    gender: 'Male',
+    origin: null,
+    location: { id: '3', name: 'Citadel of Ricks' },
+    episode: [{ id: '1', episode: 'S01E01', name: 'Pilot' }],
+  });
+  render(<CharacterDetails character={signal(fixture)} />, container);
+  snapshots.fixture = text();
   render(null, container);
   return snapshots;
 }

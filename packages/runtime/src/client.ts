@@ -15,7 +15,7 @@ import {
   type RequestPolicy,
 } from '@urql/core';
 import { guardData, sentVariables } from './guard.ts';
-import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact } from './index.ts';
+import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -43,7 +43,7 @@ export function skippedBy(artifact: OperationArtifact, variables: Readonly<Recor
 }
 
 /** The root a skipped operation hands out: nothing selected. */
-function emptyRoot(artifact: OperationArtifact): Record<string, unknown> {
+export function emptyRoot(artifact: OperationArtifact): Record<string, unknown> {
   return Object.freeze({ __typename: artifact.skip!.root }) as Record<string, unknown>;
 }
 
@@ -178,6 +178,47 @@ function recordPreload(client: Client, key: number, outcome: number | 'failed'):
   let byKey = preloads.get(client);
   if (!byKey) preloads.set(client, (byKey = new Map()));
   byKey.set(key, outcome);
+  for (const listener of preloadListeners) listener(client, key);
+}
+
+/** Told when a preload finds its result or fails: live queries nobody observes read the cache again (see `signals.ts`). */
+const preloadListeners = new Set<(client: Client, key: number) => void>();
+
+/** Calls `listener` whenever a preload settles; returns what stops that. */
+export function onPreload(listener: (client: Client, key: number) => void): () => void {
+  preloadListeners.add(listener);
+  return () => void preloadListeners.delete(listener);
+}
+
+/**
+ * What `refetch`, `errorsOf` and `isStale` know of a value handed out outside the view
+ * bindings: a live query (`api.live()`) and the data it shows. The bindings ask here
+ * first, so the generated functions take them whichever runtime is configured.
+ */
+export interface Target {
+  refetch(requestPolicy: 'network-only' | 'cache-and-network'): Promise<void>;
+  errors(): readonly QueryErrorEntry[];
+  stale(): boolean;
+}
+
+const targets = new WeakMap<object, Target>();
+
+/** Registers what `refetch` and the others do for a value (see `Target`). */
+export function registerTarget(value: unknown, target: Target): void {
+  if ((typeof value === 'object' && value !== null) || typeof value === 'function') targets.set(value as object, target);
+}
+
+/** The target a value was registered with, if any. */
+export function targetOf(value: unknown): Target | undefined {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function' ? targets.get(value as object) : undefined;
+}
+
+/**
+ * Whether data fetched with `before` has the shape a request with `after` gets: no
+ * variable of an `@include` condition differs.
+ */
+export function sameShape(artifact: OperationArtifact, before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): boolean {
+  return (artifact.guards ?? []).every((name) => !!before[name] === !!after[name]);
 }
 
 /** The request policy a query of this client gets when the call names none: the client's default. */

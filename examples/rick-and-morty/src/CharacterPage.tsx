@@ -1,23 +1,17 @@
-import { EpisodeRow } from './EpisodeRow';
-import { startQuery } from './graphql';
-import { LocationLink } from './LocationLink';
+import { CharacterDetails } from './CharacterDetails';
+import { refetch } from './graphql';
+import { character } from './queries';
 
-export function CharacterPage({ id }: { id: string }) {
-  const character = startQuery().character({ id });
-  if (!character) return <p>No character {id}.</p>;
-  return (
-    <article>
-      <h2>{character.name}</h2>
-      <img src={character.image ?? ''} alt="" width={150} height={150} />
-      <p>
-        {character.status} {character.species}
-        {character.type ? ` (${character.type})` : ''}, {character.gender}
+/** The character in the URL, read from the live query in queries.ts: no Suspense, its own loading and error states. */
+export function CharacterPage() {
+  if (character.loading.value) return <p>Loading character…</p>;
+  const error = character.error.value;
+  if (error) {
+    return (
+      <p role="alert">
+        Could not load the character: {error.message} <button onClick={() => void refetch(character).catch(() => {})}>Retry</button>
       </p>
-      <p>
-        From <LocationLink location={character.origin} />, last seen on <LocationLink location={character.location} />.
-      </p>
-      <h3>Episodes</h3>
-      <ul>{character.episode.map((episode) => episode && <EpisodeRow key={episode.id} episode={episode} />)}</ul>
-    </article>
-  );
+    );
+  }
+  return <CharacterDetails character={character.data} />;
 }

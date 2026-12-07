@@ -162,6 +162,20 @@ describe('nogql CLI', () => {
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'AppQuery', file: 'src/context/App.tsx' }) })]);
   });
 
+  it('print: what modules read from a live query, merged into its definition\'s query', () => {
+    const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
+    const liveConfig = join(scratch, 'nogql.live.config.json');
+    writeFileSync(liveConfig, JSON.stringify({ root: live, schema: 'schema.graphql', backend: 'typescript', signals: true }));
+    const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', liveConfig], { cwd: live, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    const { stdout } = run('print', 'src/queries.ts');
+    expect(stdout).toContain('# merges Detail_todo from src/Detail.tsx (Detail, what it reads from todo, a live query of the definition todoQuery) into queries_todoQueryQuery\n');
+    expect(stdout).toContain('# merges Header_current from src/Header.tsx (Header, what it reads from todo, a live query of the definition todoQuery) into queries_todoQueryQuery\n');
+    const reader = run('print', 'src/Header.tsx', '--json');
+    expect(JSON.parse(reader.stdout).fragments[0]).toMatchObject({ name: 'Header_current', live: 'todo', definition: true, mergedInto: 'todoQuery' });
+    const why = JSON.parse(run('why', 'src/Header.tsx:5:77', '--json').stdout);
+    expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'queries_todoQueryQuery', file: 'src/queries.ts' }) })]);
+  });
+
   it('print: comments what a mutation selects for the cache and for other queries, which is never sent', () => {
     const { stdout } = nogql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {\n    __typename\n    todo {  # selected for the cache\n');
@@ -580,6 +594,16 @@ describe('nogql init', () => {
     expect(result.stdout).toContain(hint);
     const codegen = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
     expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\n${hint}\n`);
+    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).not.toContain('signals');
+  });
+
+  it('turns on queries as signals when a signals package is installed', () => {
+    const dir = mkdtempSync(join(scratch, 'init-signals-'));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0', '@preact/signals': '^2.0.0' } }));
+    expect(spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
+    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain('  signals: true,\n');
+    expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('import { connect as $connect } from "@nogql/runtime/signals";');
   });
 });
 

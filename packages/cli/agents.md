@@ -289,7 +289,6 @@ run, with one argument; what every reader reads (components, `api.fetch()`, hook
 // src/queries.ts
 import { defineQuery } from './graphql';
 export const todo = defineQuery((query, id: string) => query.todo({ id }));
-
 // src/TodoLink.tsx
 import { useClient } from 'urql';
 import { connect } from './graphql';
@@ -298,7 +297,6 @@ export function TodoLink({ id, onOpen }: { id: string; onOpen: (id: string) => v
   const api = connect(useClient());
   return <button onMouseEnter={() => void api.preload(todo, id)} onClick={() => onOpen(id)}>Open</button>;
 }
-
 // src/TodoPage.tsx
 import { startQuery } from './graphql';
 import { todo } from './queries';
@@ -314,12 +312,13 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 
 `connect(client)` also has `fetch(def, arg)` (rejects on any error), `watch(def, arg, (state) => ...)`,
 `query((query) => ...)` (an operation per call), `mutation.field()` and `subscription.field()` (`for await`).
-Mistakes: a second definition or a component's own `startQuery()` repeating one (two requests: run the one
-definition); `defineQuery()` inside a function (NOGQL1090); reading state or a signal in the callback instead of
-taking it as the argument (NOGQL1092); `api.preload()` while rendering (call it from a handler, effect or
-loader); `JSON.stringify(data)` of fields nothing reads (NOGQL1096: map to the fields you mean); `await
-api.preload()` in a route loader (blocks navigation: start it, return); `const { fetch } = api` or `api.watch`
-passed as a value (NOGQL1120: call methods on the object).
+Mistakes: a second definition or a component's own `startQuery()` repeating one (two requests: run the one definition);
+`defineQuery()` inside a function (NOGQL1090); reading state or a signal in the callback instead of taking it as the argument
+(NOGQL1092); `api.preload()` while rendering (call it from a handler, effect or loader); `JSON.stringify(data)` of fields nothing
+reads (NOGQL1096: map to the fields you mean); `await api.preload()` in a route loader (blocks navigation: start it, return);
+`const { fetch } = api` or `api.watch` passed as a value (NOGQL1120: call methods on the object).
+With `signals: true`, module-level `export const todo = api.live(todo, selected)` gives signals `data`, `loading`, `error`, read
+anywhere (`todo.data.value?.text`). Not in a function (NOGQL1145), not `selected.value` (NOGQL1146), not `todo` handed on (NOGQL1148).
 
 ## Costs to know
 
@@ -364,16 +363,13 @@ print [files|names...]     operations: [{ name, kind, id, file, document, variab
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Component> [--type <Name>]
 why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path }],
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path }]
-explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }])
-codegen | persist | init
+explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init
 ```
 
 `why` kinds: `read`, `untraced` (an error; `untraced` is the lost hop), `structural` (`selectedAt`: the call sites
 that select it), `none` (`nearest` read), `argument` (the variable it becomes, or the literal). A diagnostic:
 `{ code, severity, title, message, help, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
 
-## Fixes by code
-
-Run `nogql explain <code>` for the explanation and every recipe.
+## Fixes by code (`nogql explain <code>`: the explanation and every recipe)
 
 <!-- nogql:recipes -->

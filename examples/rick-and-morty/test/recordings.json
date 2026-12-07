@@ -521,7 +521,7 @@
    }
   }
  },
- "CharacterPageQuery {\"id\":\"1\"}": {
+ "queries_characterDetailsQuery {\"id\":\"1\"}": {
   "data": {
    "character_ddac779b": {
     "__typename": "Character",

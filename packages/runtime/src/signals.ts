@@ -1,0 +1,462 @@
+/**
+ * Queries as signals: `api.live(definition, arg)` keeps a definition's result in three
+ * read-only signals of `@preact/signals-core`, `{ data, loading, error }`, with no
+ * component owning it. `@preact/signals` and `@preact/signals-react` re-export the same
+ * core, so one adapter serves Preact, React and code without a view library.
+ *
+ * The generated module takes `connect` from here when the config has `signals: true`;
+ * nothing else in the runtime imports this entry, so a project without signals never
+ * loads `@preact/signals-core`.
+ *
+ * Policy is the library's: the same document, variables and cache key as every other way
+ * of running the definition; a first load with an error shows no data (unless `partial`);
+ * a refresh that fails keeps the data; a new argument clears the data (unless
+ * `keepPrevious`, which marks it stale); results of an earlier argument are dropped.
+ */
+import { batch, effect, Signal, untracked, type ReadonlySignal } from '@preact/signals-core';
+import { createRequest, type Client, type OperationContext, type OperationResult } from '@urql/core';
+import {
+  connect as connectCore,
+  consumePreload,
+  emptyRoot,
+  isDefinition,
+  onPreload,
+  preloaded,
+  registerTarget,
+  requestPolicyOf,
+  sameShape,
+  skippedBy,
+  targetOf,
+  type Api,
+  type CompiledDefinition,
+  type Target,
+} from './client.ts';
+import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
+import { guardData, markStale, sentVariables } from './guard.ts';
+import { toDocument, withTypenames, type QueryErrorEntry, type RefetchOptions } from './index.ts';
+import * as optimism from './optimistic.ts';
+import { sameParam } from './pages.ts';
+
+export { defineQuery, isDefinition } from './client.ts';
+export type { ReadonlySignal } from '@preact/signals-core';
+export type { CompiledDefinition, FetchOptions, StreamOptions, WatchState, Watching } from './client.ts';
+
+/** The options of `api.live()`. */
+export interface LiveOptions {
+  /** `cache-first` (the default), `cache-and-network` or `network-only`, when a subscriber starts it. */
+  requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
+  /** Show data that came with errors instead of none; `errorsOf(data)` lists them. */
+  partial?: boolean;
+  /** Keep the previous argument's data while the new one loads; `isStale(data)` is true meanwhile. */
+  keepPrevious?: boolean;
+  context?: Partial<OperationContext>;
+}
+
+/** What `api.live()` returns: the definition's result as signals. */
+export interface Live<T> {
+  /** What the definition's callback returns; `undefined` until the first result is in. */
+  readonly data: ReadonlySignal<T | undefined>;
+  /** Whether a request for the current argument is on its way. */
+  readonly loading: ReadonlySignal<boolean>;
+  /** Why the latest request failed, if it did. */
+  readonly error: ReadonlySignal<Error | undefined>;
+  /** Stops it for good (hot reload, tests): nothing is requested after this. */
+  dispose(): void;
+}
+
+/** What `connect(client)` returns with signals: the core api, and `live`. */
+export interface SignalsApi extends Api {
+  live(definition: unknown, ...rest: unknown[]): Live<unknown>;
+}
+
+/** What the three signals show, written together. */
+interface State {
+  readonly data: unknown;
+  readonly loading: boolean;
+  readonly error: Error | undefined;
+  /** The request it belongs to; undefined before the first argument is known. */
+  readonly key: number | undefined;
+  /** The variables the data was fetched with (the guard compares reads with them). */
+  readonly variables: Record<string, unknown> | undefined;
+  /** The data belongs to an earlier argument (`keepPrevious`). */
+  readonly stale: boolean;
+  /** The errors of the result the data came from (`partial` only). */
+  readonly errors: readonly QueryErrorEntry[];
+}
+
+const valueOf = Object.getOwnPropertyDescriptor(Signal.prototype, 'value')!;
+const BRAND = Symbol.for('preact-signals');
+
+/** Whether a value is a signal of `@preact/signals` (any copy of the core). */
+function isSignal(value: unknown): value is ReadonlySignal<unknown> {
+  return typeof value === 'object' && value !== null && (value as { brand?: unknown }).brand === BRAND && typeof (value as ReadonlySignal).peek === 'function';
+}
+
+/**
+ * A read-only signal whose value, while nothing observes the live query, is what the
+ * client's cache has for the current argument: `.peek()`, a read outside any effect and the
+ * first read of a new subscriber see the cached data at once, and start nothing.
+ */
+class Reading<T> extends Signal<T> {
+  private readonly sync: () => void;
+
+  constructor(initial: T, sync: () => void, watched: () => void, unwatched: () => void) {
+    super(initial, { watched, unwatched });
+    this.sync = sync;
+  }
+
+  override get value(): T {
+    this.sync();
+    return valueOf.get!.call(this) as T;
+  }
+
+  /** Written by the live query only. */
+  write(value: T): void {
+    valueOf.set!.call(this, value);
+  }
+}
+
+/** What a subscriber started: the argument it follows and the request of the current one. */
+interface Active {
+  /** Stops following a signal argument. */
+  unfollow: (() => void) | undefined;
+  current: Watched | undefined;
+}
+
+/** The request of one argument, while observed. */
+interface Watched {
+  key: number;
+  variables: Record<string, unknown>;
+  param: unknown;
+  /** The latest response data for it, before optimistic values. */
+  raw: unknown;
+  /** Whether `raw` came with errors (`partial`). */
+  errors: readonly QueryErrorEntry[];
+  loading: boolean;
+  stop(): void;
+}
+
+/** A shown value, kept so the same data is the same object (signals compare with `===`). */
+interface Shown {
+  raw: unknown;
+  patched: unknown;
+  param: unknown;
+  variables: Record<string, unknown>;
+  value: unknown;
+}
+
+function live(client: Client, compiled: CompiledDefinition, argument: unknown, options: LiveOptions | undefined): Live<unknown> {
+  const { artifact } = compiled;
+  const query = toDocument(artifact);
+  const partial = !!options?.partial;
+  const keep = !!options?.keepPrevious;
+  const base = withTypenames(artifact, options?.context);
+  let active: Active | undefined;
+  let observers = 0;
+  let disposed = false;
+  let state: State = { data: undefined, loading: true, error: undefined, key: undefined, variables: undefined, stale: false, errors: NO_ERRORS };
+  let shown: Shown | undefined;
+
+  /** The argument now: a signal's value is read without subscribing to it. */
+  const currentArg = () => (isSignal(argument) ? argument.peek() : argument);
+
+  /** What the definition reads of a result, with optimistic values: the same object for the same data. */
+  const show = (key: number, raw: unknown, param: unknown, variables: Record<string, unknown>) => {
+    const patched = optimism.patch(client, key, raw, artifact.nullable);
+    if (shown && shown.raw === raw && shown.patched === patched && shown.variables === variables && sameParam(shown.param, param)) return shown.value;
+    const value = compiled.read(guardData(patched, artifact, variables), param);
+    shown = { raw, patched, param, variables, value };
+    return value;
+  };
+
+  const target: Target = {
+    refetch: (requestPolicy) => refetch(requestPolicy),
+    errors: () => state.errors,
+    stale: () => state.stale,
+  };
+
+  const publish = (next: State) => {
+    state = next;
+    markStale(next.data, next.stale);
+    registerTarget(next.data, target);
+    batch(() => {
+      data.write(next.data);
+      loading.write(next.loading);
+      error.write(next.error);
+    });
+  };
+
+  const sameState = (a: State, b: State) => a.data === b.data && a.loading === b.loading && a.error === b.error;
+
+  /** The variables of an argument, or the error its default threw. */
+  const variablesOf = (arg: unknown): { variables: Record<string, unknown>; param: unknown; key: number } | { thrown: Error } => {
+    try {
+      const [variables, param] = compiled.variables(compiled.arity ? arg : undefined);
+      return { variables, param, key: createRequest(query, variables).key };
+    } catch (thrown) {
+      return { thrown: thrown instanceof Error ? thrown : new Error(String(thrown)) };
+    }
+  };
+
+  /** What nobody observing it shows: what the cache has for the current argument, else what was last shown. */
+  const snapshot = (): State => {
+    const request = variablesOf(currentArg());
+    if ('thrown' in request) return { ...state, data: undefined, loading: false, error: request.thrown, key: undefined, stale: false, errors: NO_ERRORS };
+    const { variables, param, key } = request;
+    if (skippedBy(artifact, variables)) {
+      const sent = sentVariables(variables);
+      return { data: compiled.read(guardData(emptyRoot(artifact), artifact, sent), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS };
+    }
+    const cached = client.readQuery(query, variables, { ...base, requestPolicy: 'cache-only' });
+    if (cached && cached.data != null && (!cached.error || partial)) {
+      const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
+      const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
+      return { data: show(key, cached.data, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors };
+    }
+    if (state.key === key) return state;
+    if (keep && state.data !== undefined && state.variables && !state.error && sameShape(artifact, state.variables, variables)) {
+      return { ...state, loading: true, stale: true };
+    }
+    return { data: undefined, loading: true, error: undefined, key, variables: undefined, stale: false, errors: NO_ERRORS };
+  };
+
+  /** Brings the signals up to date with the cache while nothing observes them. */
+  const sync = () => {
+    if (active || disposed) return;
+    const next = untracked(snapshot);
+    if (!sameState(next, state)) publish(next);
+    else state = next;
+  };
+
+  /** Requests an argument's result and follows it, while observed. */
+  const switchTo = (arg: unknown) => {
+    const run = active;
+    if (!run) return;
+    const request = variablesOf(arg);
+    if ('thrown' in request) {
+      run.current?.stop();
+      run.current = undefined;
+      publish({ ...state, data: undefined, loading: false, error: request.thrown, key: undefined, stale: false, errors: NO_ERRORS });
+      return;
+    }
+    const { variables, param, key } = request;
+    const current = run.current;
+    if (current && current.key === key) {
+      // The same request: only what the callback reads with the argument may differ.
+      if (!sameParam(current.param, param)) {
+        current.param = param;
+        if (current.raw !== undefined) publish({ ...state, data: show(key, current.raw, param, current.variables) });
+      }
+      return;
+    }
+    current?.stop();
+    // The variables the snapshot showed this request's data with: the same data is the same object.
+    const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
+    const watched: Watched = { key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, stop: () => {} };
+    run.current = watched;
+    if (skippedBy(artifact, variables)) {
+      // Nothing is sent for this argument: the definition reads the empty root.
+      publish({ data: compiled.read(guardData(emptyRoot(artifact), artifact, sent), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS });
+      return;
+    }
+    // A preload of this request stands in for the first request, as for a first render.
+    const requested = createRequest(query, variables);
+    let policy = options?.requestPolicy;
+    const preload = preloaded(client, key);
+    if (preload === 'failed') policy = 'network-only';
+    else if (preload === 'ready') {
+      const asked = requestPolicyOf(client, requested, options?.requestPolicy);
+      if (asked === 'network-only' || asked === 'cache-and-network') policy = 'cache-first';
+    }
+    if (preload) consumePreload(client, key);
+    const context = policy ? { ...base, requestPolicy: policy } : base;
+    const previous = state;
+    const stays = keep && previous.data !== undefined && previous.variables !== undefined && !previous.error && sameShape(artifact, previous.variables, variables);
+
+    const current_ = () => active === run && run.current === watched && !disposed;
+    const unwatch = optimism.watch(client, {
+      typenames: artifact.typenames,
+      shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : []),
+      loading: () => watched.loading,
+      changed: () => {
+        if (!current_() || watched.raw === undefined) return;
+        const value = show(key, watched.raw, watched.param, sent);
+        if (value !== state.data) publish({ ...state, data: value });
+      },
+      reexecute: () => {
+        void client.query(query, variables, { ...base, requestPolicy: 'network-only' }).toPromise()
+          .then((result) => optimism.answered(client, key, result));
+        return true;
+      },
+    });
+    let answered = false;
+    const received = (result: OperationResult) => {
+      if (!current_()) return;
+      answered = true;
+      optimism.received(client, key, result);
+      watched.loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
+      const loadingNow = watched.loading;
+      if (result.error) {
+        const failure = queryError(artifact, query, result.error);
+        if (result.data != null && partial) {
+          // Data with errors: shown, with its errors, on a first load and a refresh alike.
+          watched.raw = result.data;
+          watched.errors = errorEntries(query, result.error);
+          publish({ data: show(key, result.data, watched.param, sent), loading: loadingNow, error: failure, key, variables: sent, stale: false, errors: watched.errors });
+        } else if (watched.raw !== undefined) {
+          // A refresh that failed keeps the data on screen.
+          publish({ ...state, loading: loadingNow, error: failure });
+        } else {
+          // A first load that failed shows no data (strict, as everywhere).
+          publish({ data: undefined, loading: loadingNow, error: failure, key, variables: undefined, stale: false, errors: NO_ERRORS });
+        }
+        return;
+      }
+      if (result.data == null) return;
+      watched.raw = result.data;
+      watched.errors = NO_ERRORS;
+      publish({ data: show(key, result.data, watched.param, sent), loading: loadingNow, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS });
+    };
+    const subscription = client.query(query, variables, context).subscribe(received);
+    watched.stop = () => {
+      subscription.unsubscribe();
+      unwatch();
+    };
+    // The cache answered at once, or the subscriber went away meanwhile.
+    if (!current_()) {
+      if (run.current === watched || active !== run) watched.stop();
+      return;
+    }
+    if (answered) return;
+    publish(stays
+      ? { ...previous, loading: true, stale: true }
+      : { data: undefined, loading: true, error: undefined, key, variables: undefined, stale: false, errors: NO_ERRORS });
+  };
+
+  const begin = () => {
+    const run: Active = { unfollow: undefined, current: undefined };
+    active = run;
+    if (isSignal(argument)) {
+      // Each new value of the argument starts its request; reads inside are not followed.
+      run.unfollow = effect(() => {
+        const arg = argument.value;
+        untracked(() => switchTo(arg));
+      });
+    } else {
+      untracked(() => switchTo(argument));
+    }
+  };
+
+  const end = () => {
+    const run = active;
+    if (!run) return;
+    active = undefined;
+    run.unfollow?.();
+    run.current?.stop();
+    run.current = undefined;
+  };
+
+  const watched = () => {
+    if (disposed) return;
+    observers++;
+    if (observers === 1 && !active) begin();
+  };
+  const unwatched = () => {
+    if (disposed) return;
+    observers--;
+    // Deferred: a subscriber that leaves and comes back in the same turn (React StrictMode,
+    // a remount) must not request again. The last value stays readable.
+    if (observers === 0) queueMicrotask(() => {
+      if (observers === 0) end();
+    });
+  };
+
+  const data = new Reading<unknown>(undefined, sync, watched, unwatched);
+  const loading = new Reading<boolean>(true, sync, watched, unwatched);
+  const error = new Reading<Error | undefined>(undefined, sync, watched, unwatched);
+
+  /** `refetch(todo)`: asks the network for the current argument again. */
+  const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
+    if (disposed) return Promise.resolve();
+    let request: { key: number; variables: Record<string, unknown> } | undefined = active?.current;
+    if (!request) {
+      const asked = variablesOf(currentArg());
+      if ('thrown' in asked) return Promise.resolve();
+      request = asked;
+    }
+    const { key, variables } = request;
+    // Nothing is sent for this argument: there is nothing to refresh.
+    if (skippedBy(artifact, variables)) return Promise.resolve();
+    return client
+      .query(query, variables, { ...base, requestPolicy })
+      .toPromise()
+      .then((result) => {
+        optimism.answered(client, key, result);
+        sync();
+        if (result.error) throw queryError(artifact, query, result.error);
+      });
+  };
+
+  // A preload that settles while nobody observes: the signals read the cache again.
+  const stopPreloads = onPreload((from) => {
+    if (from === client) sync();
+  });
+
+  const result: Live<unknown> = {
+    data,
+    loading,
+    error,
+    dispose() {
+      if (disposed) return;
+      end();
+      disposed = true;
+      stopPreloads();
+    },
+  };
+  registerTarget(result, target);
+  return result;
+}
+
+/** `[arg, options]` of a call that takes the definition's argument only when it has one. */
+function split(definition: CompiledDefinition, rest: readonly unknown[]): [arg: unknown, options: LiveOptions | undefined] {
+  return (definition.arity ? [rest[0], rest[1]] : [undefined, rest[0]]) as [unknown, LiveOptions | undefined];
+}
+
+/**
+ * `connect(client)` with signals: the core api of the client, which also has `live`. The
+ * same client gives the same object, shared with components and the core `connect`.
+ */
+export function connect(client: Client): SignalsApi {
+  const api = connectCore(client) as Api & { live?: SignalsApi['live'] };
+  api.live ??= (definition, ...rest) => {
+    if (!isDefinition(definition)) {
+      throw new Error(
+        'nogql: live() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ' +
+          'Pass the definition by its name, and make sure the nogql compiler runs on the module that defines it.',
+      );
+    }
+    const [arg, options] = split(definition, rest);
+    return live(client, definition, arg, options);
+  };
+  return api as SignalsApi;
+}
+
+const NOT_A_TARGET =
+  'takes what api.live() returned, or its data, and this is something else. Pass the live query itself: refetch(todo).';
+
+/** `refetch(live)` for a runtime without a view library: asks the network for the live query's current argument again. */
+export function refetch(target: unknown, options?: RefetchOptions): Promise<void> {
+  const found = targetOf(target);
+  if (!found) throw new Error(`nogql: refetch() ${NOT_A_TARGET}`);
+  return found.refetch(options?.requestPolicy ?? 'network-only');
+}
+
+/** The errors of the result a live query's data came from (`partial: true` only). */
+export function errorsOf(target: unknown): readonly QueryErrorEntry[] {
+  return targetOf(target)?.errors() ?? NO_ERRORS;
+}
+
+/** Whether a live query started with `keepPrevious: true` shows the data of an earlier argument. */
+export function isStale(target: unknown): boolean {
+  return targetOf(target)?.stale() ?? false;
+}

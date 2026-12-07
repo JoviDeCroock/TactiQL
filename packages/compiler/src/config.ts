@@ -53,6 +53,13 @@ export interface NogqlConfig {
    * (and persisted ids) of the mutations that return its type.
    */
   mutationResults?: 'shared' | 'own';
+  /**
+   * Queries as signals: `connect(client)` also returns `live(definition, arg)`, the
+   * definition's result as `@preact/signals` signals. Takes `connect` from
+   * `@nogql/runtime/signals`, which needs `@preact/signals-core` (installed with
+   * `@preact/signals` or `@preact/signals-react`). Off by default.
+   */
+  signals?: boolean;
 }
 
 export interface ResolvedConfig {
@@ -67,6 +74,7 @@ export interface ResolvedConfig {
   fragmentArguments: 'inline' | 'native';
   keyFields: readonly string[];
   mutationResults: 'shared' | 'own';
+  signals: boolean;
 }
 
 /**
@@ -120,6 +128,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     fragmentArguments: config.fragmentArguments ?? 'inline',
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     mutationResults: config.mutationResults ?? 'shared',
+    signals: config.signals ?? false,
   };
 }
 
