@@ -34,7 +34,7 @@ export interface PagesHost {
   release(client: Client, key: number): void;
   /** Every piece of data handed out passes here. */
   handOut(data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown;
-  queryContext(artifact: OperationArtifact): Partial<OperationContext>;
+  queryContext(client: Client, artifact: OperationArtifact): Partial<OperationContext>;
   toDocument(artifact: OperationArtifact): DocumentInput;
   /** Whether a request with these variables sends nothing (every root field is excluded). */
   skipped(artifact: OperationArtifact, variables: Record<string, unknown>): boolean;
@@ -163,7 +163,7 @@ interface Site {
   loadMore(): Promise<void>;
   last: Pages<unknown> | undefined;
   /** `keepPrevious`: the list on screen before the arguments changed, shown until the new first page is in. */
-  previous: { shown: Shown; variables: Record<string, unknown>; error: CombinedError | undefined } | undefined;
+  previous: { client: Client; shown: Shown; variables: Record<string, unknown>; error: CombinedError | undefined } | undefined;
 }
 
 /** What `errorsOf` and `isStale` say about a `Pages` object handed out. */
@@ -572,7 +572,7 @@ export function createPages(host: PagesHost) {
       client,
       artifact,
       query,
-      context: host.queryContext(artifact),
+      context: host.queryContext(client, artifact),
       callbacks,
       pages: [],
       shown: undefined,
@@ -784,10 +784,13 @@ export function createPages(host: PagesHost) {
       } catch (thrown) {
         // `keepPrevious`: the list of the previous arguments stays while the first page of
         // these loads, when it has the same shape. The site renders again once it is in.
-        const shown = site.previous?.shown ?? (site.feed !== feed ? site.feed?.shown : undefined);
-        const before = site.previous?.variables ?? site.feed?.pages[0]?.variables;
+        // Only a list of this client: under another one (a `Provider` switch) nothing of it stays.
+        const previous = site.previous?.client === client ? site.previous : undefined;
+        const committed = site.feed?.client === client ? site.feed : undefined;
+        const shown = previous?.shown ?? (committed !== feed ? committed?.shown : undefined);
+        const before = previous?.variables ?? committed?.pages[0]?.variables;
         if (options?.keepPrevious && thrown instanceof Promise && shown && before && host.sameShape(artifact, before, first.variables)) {
-          site.previous = { shown, variables: before, error: site.previous?.error ?? site.feed?.error };
+          site.previous = { client, shown, variables: before, error: previous?.error ?? committed?.error };
           void thrown.then(() => site.update());
           return handOutPages(site, shown, true, site.previous.error, true);
         }
