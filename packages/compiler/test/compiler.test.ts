@@ -499,6 +499,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(errors[3]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
   });
 
+  it('follows registry cells written as methods, picked by index, or re-mapped (was NOGQL2001, NOGQL1007, NOGQL1055)', () => {
+    const picked = compiler.transform(file('registry/picked.tsx'))!;
+    expect(picked.diagnostics).toEqual([]);
+    const document = (name: string) => picked.operations.find((operation) => operation.name === `picked_${name}Query`)!.document.replace(/\s+/g, ' ');
+    // Two `cell(todo) { ... }` methods of one list: a fragment each (merged here), not "Rename one of them".
+    expect(document('MethodTable')).toContain('todos(limit: 2) { __typename done id text }');
+    // `methodColumns[0]!.sortKey?.(a)` through a const, and `todoColumns[0]!.cell(todo)`: every item the index may pick.
+    expect(document('Sorted')).toContain('todos(limit: 3) { __typename author { __typename name } id text }');
+    // `todoColumns.map((column) => ({ ...column, id: column.title }))`: the cells of the list it is made from.
+    expect(document('Remapped')).toContain('todos(limit: 4) { __typename author { __typename name } id text }');
+  });
+
   it('reads off the structure of a generic type of the project whether it holds data of its type argument', () => {
     // `Formatter<Todo>` takes a todo in `format` and holds none; `Getter<Todo>` returns one from `get()`.
     const generics = compiler.transform(file('registry/generics.ts'))!;
