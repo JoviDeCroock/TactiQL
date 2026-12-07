@@ -2575,6 +2575,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(hooks.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['19:113 NOGQL1138']);
   });
 
+  it('computes an ambient value next to a prop, through a render callback that forwards only the prop', () => {
+    const result = compiler.transform(file('ambient/Shop.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$first = first', '$locale = locale.value']);
+    expect(result.code).toContain('startQuery($nogql_ShopQuery, { first: first, locale: $nogql_locale.value })');
+    expect(result.code).toContain('renderItem={(todo) => <Card todo={todo} first={first} />}');
+  });
+
   it('reports ambient values that a query cannot compute where it starts', () => {
     const { diagnostics } = compiler.transform(file('ambient/errors.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
