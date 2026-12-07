@@ -106,6 +106,7 @@ export const codes = {
   ambientProvider: 'NOGQL1137',
   ambientContextOutsideRender: 'NOGQL1138',
   contextData: 'NOGQL1139',
+  nothingRead: 'NOGQL1175',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1207,6 +1208,25 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Provide and read the context in JSX and with its hook, not as a value',
         before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
         after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
+      },
+    ],
+  },
+  NOGQL1175: {
+    title: 'Nothing is read from a query (warning)',
+    explanation:
+      'The component calls startQuery() but reads no field of what it returns and hands it to nothing the compiler ' +
+      'follows, so the query asks the server for nothing ({ __typename }) on every render. A read the compiler cannot ' +
+      'trace is an error of its own; this warning is for a query with no reads at all.',
+    recipes: [
+      {
+        title: 'Read the fields the component shows, or hand the data to a component that does',
+        before: 'const query = startQuery();\nreturn <Header />;',
+        after: 'const viewer = startQuery().viewer;\nreturn <Header viewer={viewer} />;',
+      },
+      {
+        title: 'Or remove the call',
+        before: 'startQuery();\nreturn <p>Hello</p>;',
+        after: 'return <p>Hello</p>;',
       },
     ],
   },

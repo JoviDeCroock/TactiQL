@@ -1574,8 +1574,9 @@ query queries_todoQuery($id: ID!) {
   returns it, `await api.fetch(todo, id)`, an `api.watch()` listener. `nogql print` lists
   them (`merges TodoPage_todo ... what it reads from the definition todo`), and a fragment
   spread on the data is included as usual.
-- The callback may read only the query root, its argument, module constants and `const`
-  locals computed from them: state, signals and stores become the argument. Several
+- The callback may read only the query root, its argument, module constants (and members
+  of one its module never writes, `page.limit`) and `const` locals computed from them:
+  state, signals and stores (an object its module writes) become the argument. Several
   values are one object, defaults included: `(query, { status = null, page = 0 }: Filter = {}) => ...`.
   It compiles to plain data: the operation and a function computing the variables from
   the argument, defaults evaluated once per run. So every way of running it sends the
@@ -2035,6 +2036,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop |
 | NOGQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
 | NOGQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
+| NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

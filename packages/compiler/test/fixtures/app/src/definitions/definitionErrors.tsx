@@ -50,3 +50,8 @@ export async function nestedOperations(client: Client) {
 }
 let api: ReturnType<typeof connect>;
 export const mutates = defineQuery((query) => ({ name: query.viewer?.name, added: api.mutation.addTodo({ text: 'new' }) }));
+
+// The module writes the store: a definition cannot read it (NOGQL1092 above).
+export function setStatus(next: Status) {
+  store.status = next;
+}

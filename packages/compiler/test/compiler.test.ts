@@ -447,7 +447,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       '13:24 NOGQL1004',
       '17:33 NOGQL1005',
     ]);
-    expect(diagnostics[2]!.message).toContain('Pass it in as a prop (a parameter of dynamicFragment)');
+    expect(diagnostics[2]!.message).toContain('Compute the value in the parent and pass the result as a prop of dynamicFragment.');
   });
 
   it('turns parameters of fragment functions into fragment arguments', () => {
@@ -2846,6 +2846,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(project).toEqual([]);
   });
 
+  it('warns when nothing is read from a query a component starts, unless it is handed to something followed', () => {
+    const result = compiler.transform(file('nothing/nothing.tsx'))!;
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.severity} ${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
+      .toEqual(['warning 5:3 NOGQL1175', 'warning 9:17 NOGQL1175']);
+    expect(result.diagnostics[0]!.message).toContain('so nothing_EmptyQuery would ask the server for nothing on every render');
+  });
+
   it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
     const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
     // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.
@@ -3626,7 +3633,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
     // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/ and src/named/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named)\//.test(operation.file));
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

@@ -7232,7 +7232,11 @@ export class ModuleAnalysis {
     const declaration = this.declarationOf(current);
     if (declaration?.kind !== k.VariableDeclaration || isExternalPath(declaration.getSourceFile().fileName)) return false;
     const variable = declaration as Ast.VariableDeclaration;
-    return variable.name.kind === k.Identifier && this.isConstName(variable.name) && this.isModuleLevel(variable);
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !this.isModuleLevel(variable)) return false;
+    // One its module writes to is a store: it may hold something else when the definition runs again.
+    if (variable.getSourceFile().fileName !== this.file) return true;
+    const root = keyOf(variable);
+    return !this.fieldSitesIn(this.sourceFile).sites.some((site) => !site.binding && this.sitePlace(site)?.root === root);
   }
 
   private definitionReads(expression: Ast.Node, pages: PagesMeta): void {
@@ -13438,6 +13442,7 @@ export class ModuleAnalysis {
     this.checkSerialized();
     for (const operation of this.operations) this.finalize(operation);
     for (const fragment of this.fragments.values()) this.finalizeFragment(fragment);
+    for (const operation of this.operations) this.checkReadsSomething(operation);
     // A list `insert.into` names by a read: the response key replaces the read (see `listOptions`).
     for (const { access, emit } of this.keyedReads) {
       const id = keyOf(access);
@@ -13448,6 +13453,27 @@ export class ModuleAnalysis {
     this.edits.push(...this.aliasEdits.values());
     this.groupUntraced();
     return this;
+  }
+
+  /**
+   * NOGQL1175: a component's `startQuery()` that nothing is read from, nor handed to
+   * anything the compiler follows (a component, a hook's callers, a context's readers
+   * spread into it), would ask for `{ __typename }`. Not when a read in its function is
+   * already an error: that is what lost the reads.
+   */
+  private checkReadsSomething(operation: OperationIR): void {
+    const meta = this.operationMeta.get(operation);
+    if (operation.operation !== 'query' || !meta || meta.pages || meta.executor) return;
+    const set = operation.set;
+    if (set.spreads.size || set.inline.size || [...set.fields.keys()].some((key) => key !== '__typename')) return;
+    const boundary = meta.boundary;
+    const start = boundary ? boundary.getStart(this.sourceFile) : 0;
+    const end = boundary ? boundary.end : this.sourceFile.end;
+    if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= start && diagnostic.end <= end)) return;
+    this.report('warning', codes.nothingRead, meta.call,
+      `Nothing is read from this query: no field of what ${START_QUERY}() returns is read, and it is handed to nothing the compiler ` +
+      `follows, so ${operation.name} would ask the server for nothing on every render. Read the fields the component shows ` +
+      `(${START_QUERY}().viewer.name), hand the data to a component or hook that reads them, or remove the call.`);
   }
 
   /**
