@@ -2991,6 +2991,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const fixtures = compiler.transform(file('testing/fixtures.tsx'))!;
     expect(fixtures.diagnostics).toEqual([]);
     expect(fixtures.operations).toEqual([]);
+    // Printed list fixtures pasted as the prop (`[mock<Todo>({ ... })]`), and the forms a test builds fixtures in (review F14).
+    const pasted = compiler.transform(file('testing/pastedFixtures.tsx'))!;
+    expect(pasted.diagnostics).toEqual([]);
+    expect(pasted.operations).toEqual([]);
     // Directly, and through the fragment of a child the component renders.
     const { diagnostics } = compiler.transform(file('testing/fixtureErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 NOGQL1110', '9:16 NOGQL1110']);

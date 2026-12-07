@@ -10561,6 +10561,8 @@ export class ModuleAnalysis {
     for (let index = 0; index < present.length; index++) {
       const value = values[index]!;
       // (Data in a box it is lost with, `Record<string, Todo>`, too.)
+      // (A fixture of `mock()`, in a list or not, holds no data of a query: it selects nothing.)
+      if (lost(value) && !this.isEmptyLiteral(present[index]!) && !value.why && this.isMockValue(present[index]!)) continue;
       if (lost(value) && !this.isEmptyLiteral(present[index]!) &&
           (this.carriedAt(present[index]!).length || (!!value.why && this.heldTypenames(this.typeAt(present[index]!)).length > 0))) {
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };
@@ -10808,7 +10810,7 @@ export class ModuleAnalysis {
       case k.CallExpression: {
         // A fixture in a signal, for a component that takes the signal of its data.
         const held = this.signalHeld(node);
-        return held ? this.madeHere(held, depth + 1) : this.isMock(node as Ast.CallExpression);
+        return held ? this.madeHere(held, depth + 1) : this.isMockValue(node, depth);
       }
       case k.ConditionalExpression: {
         const conditional = node as Ast.ConditionalExpression;
@@ -10835,21 +10837,41 @@ export class ModuleAnalysis {
     return target?.symbol && this.fromSignals(target.symbol) ? call.arguments[0] : undefined;
   }
 
-  /** What `mock()` returned: the call, or a `const` of this module holding it. */
+  /**
+   * What `mock()` returned: the call, or a `const` of this module holding it, a list of
+   * them (also spread), or what a function of the project that returns only such values
+   * returns (a test's helper, `makeTodo('x')`), also for each item (`Array.from({ length: 2 }, () => makeTodo())`).
+   */
   private isMockValue(expression: Ast.Node, depth = 0): boolean {
     const k = this.kind;
-    const node = this.skipOuter(expression);
+    const node = this.skipOuter(expression.kind === k.SpreadElement ? (expression as Ast.SpreadElement).expression : expression);
     if (node.kind === k.CallExpression) {
       const held = this.signalHeld(node);
-      return held ? this.isMockValue(held, depth + 1) : this.isMock(node as Ast.CallExpression);
+      if (held) return this.isMockValue(held, depth + 1);
+      if (this.isMock(node as Ast.CallExpression)) return true;
+      if (depth > 6) return false;
+      const call = node as Ast.CallExpression;
+      const returnsMocks = (fn: FnNode | undefined) => {
+        const returns = fn && fn.body ? this.returnsOf(fn) : [];
+        return returns.length > 0 && returns.every((returned) => this.isMockValue(returned, depth + 1));
+      };
+      // Made for each item: `Array.from(…, (_, i) => makeTodo())`, `ids.map((id) => mock<Todo>({ id }))`.
+      const member = this.calleeMember(call.expression);
+      if (member && (member.name === 'map' || member.name === 'flatMap' || (member.name === 'from' && this.text(member.receiver) === 'Array'))) {
+        const callback = call.arguments[member.name === 'from' ? 1 : 0];
+        return !!callback && returnsMocks(this.functionFromExpression(callback));
+      }
+      const fn = this.calleeFunction(call);
+      return !!fn && !isExternalPath(fn.getSourceFile().fileName) && returnsMocks(fn);
     }
     if (node.kind === k.ConditionalExpression) {
       const conditional = node as Ast.ConditionalExpression;
       return this.isMockValue(conditional.whenTrue, depth + 1) && this.isMockValue(conditional.whenFalse, depth + 1);
     }
     if (node.kind === k.NullKeyword || (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined')) return true;
+    // (A list of none is one the code may fill: not a fixture.)
     if (node.kind === k.ArrayLiteralExpression) {
-      return (node as Ast.ArrayLiteralExpression).elements.every((element) =>
+      return (node as Ast.ArrayLiteralExpression).elements.length > 0 && (node as Ast.ArrayLiteralExpression).elements.every((element) =>
         this.isMockValue(element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element, depth + 1));
     }
     if (node.kind !== k.Identifier || depth > 8) return false;
@@ -11704,6 +11726,8 @@ export class ModuleAnalysis {
       // a promise of it (`async <T>(make: () => Promise<T>) => await make()`).
       const typenames = this.carriedAt(call);
       if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
+      // A test's helper that makes a fixture of `mock()` (`makeTodo('x')`): data of no query.
+      if (body && this.isMockValue(call)) return EMPTY;
       const returned = fn ? this.checker.getReturnTypeOfSignature(this.checker.getSignatureFromDeclaration(fn)) : undefined;
       const awaited = returned && !this.isGenericData(returned) ? this.checker.getAwaitedType(returned) : undefined;
       if (!returned || !(this.isGenericData(returned) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited)))) {
@@ -12017,6 +12041,8 @@ export class ModuleAnalysis {
       }
       // A list made empty (`{ open: [] as Todo[] }`) that is filled: what is put in says what it holds (see withFills).
       if (nodes.length > 1 && this.isEmptyLiteral(node)) continue;
+      // A fixture of `mock()` (a test's helper, `makeTodo('x')`): no data of a query.
+      if (this.isMockValue(node)) continue;
       const carried = this.carriedAt(node).length > 0;
       // An object literal may hold functions it makes, which no type says carry data, and
       // a value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`).
@@ -15269,6 +15295,13 @@ export class ModuleAnalysis {
       }
       if (carried.length && !member.targets.length) {
         if (member.why === REPORTED) continue;
+        // A fixture made in the code (`<Card {...{ todo: mock<Todo>({ ... }) }} />`, `{...props}` of a `const` holding one): it selects nothing.
+        let holder = this.skipOuter(input.expression);
+        const declaration = holder.kind === this.kind.Identifier ? this.declarationOf(holder) : undefined;
+        if (declaration?.kind === this.kind.VariableDeclaration && declaration.getSourceFile().fileName === this.file && this.isConstName((declaration as Ast.VariableDeclaration).name) &&
+            (declaration as Ast.VariableDeclaration).initializer) holder = (declaration as Ast.VariableDeclaration).initializer!;
+        const held = this.objectProperties(holder)?.get(name);
+        if (held && !member.why && this.madeHere(held)) continue;
         this.report('error', codes.slotNotTraceable, input.expression,
           `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from it cannot be added to the query` +
           `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`);

@@ -2205,7 +2205,10 @@ development builds, where tests run); the compiled read of its response key
 (`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
 it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
 children read, to paste as the prop it is printed for: a placeholder of its type for each
-field, and a list of one for a list prop (`[mock<Todo>({ ... })]`). What a callback written
+field, and a list of one for a list prop (`[mock<Todo>({ ... })]`). A fixture selects nothing
+however the test builds it: in a list (also spread), a `const`, a conditional, a signal, an
+object spread as props, or returned by a helper of the test (`makeTodo('x')`, also
+`Array.from({ length: 3 }, () => makeTodo())`). What a callback written
 in the component reads (`onSelect={(todo) => todo.author.name}`) is part of the data it is
 called with. A custom scalar gets a value of the type `scalars` configures it as: an object
 literal with a value for each member it must have, `new Date()`, `new URL(...)`, an empty
