@@ -774,10 +774,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(operations.sort()).toEqual([
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // Routes of the test (see FIXTURES): actions_toggleMissing, page_Later, viewer_me.
+      // Routes of the test (see FIXTURES): actions_toggleMissing, e2e_nested_page_Later, viewer_me.
       'actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
-      'page_Later_toggleTodoMutation',
+      'e2e_nested_page_Later_toggleTodoMutation',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
       'queries_searchForQuery',
@@ -950,7 +950,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(first).not.toBe(second);
     expect(text(page, '#second-live')).toBe(second);
     expect(text(page, '#first-live')).toBe(second);
-    expect(requests).toEqual({ server: ['queries_todoByIdQuery', 'page_Later_toggleTodoMutation', 'queries_todoByIdQuery'], html: [], browser: [] });
+    expect(requests).toEqual({ server: ['queries_todoByIdQuery', 'e2e_nested_page_Later_toggleTodoMutation', 'queries_todoByIdQuery'], html: [], browser: [] });
     await page.close();
   });
 

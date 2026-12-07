@@ -79,8 +79,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
             ...Lost_Mapped_author
           }
           ...Reader_todo
-          ...page_Later_todo
-          ...page_Then_todo
+          ...promise_page_Later_todo
+          ...promise_page_Then_todo
         }
       }
 
@@ -98,12 +98,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
         text
       }
 
-      fragment page_Later_todo on Todo {
+      fragment promise_page_Later_todo on Todo {
         __typename
         tags
       }
 
-      fragment page_Then_todo on Todo {
+      fragment promise_page_Then_todo on Todo {
         __typename
         done
       }
@@ -113,6 +113,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     const lost = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/promise/'));
     expect(lost.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1001 10:14', 'NOGQL1001 9:21']);
     expect(lost[0]!.message).toContain('use() waits for the promise "waiting.get(id)!", and the compiler cannot follow where it is made');
+  });
+
+  it('names the fragments of Next.js route files by their path: two page.tsx with a Page that fetches one definition', () => {
+    // Before, both were page_Page_todoById: two fragments of one name in one query (NOGQL2001).
+    const diagnostics = compiler.check().diagnostics;
+    expect(diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2001' || diagnostic.file.includes('/app/routes/'))).toEqual([]);
   });
 
   it('reports a hook in a server module, and a client made at the top of one', () => {

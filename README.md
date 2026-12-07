@@ -1856,6 +1856,9 @@ fragment Author_todo on Todo { author { id name } id }
   components as plain objects. In development builds, the exported components of
   `'use client'` modules check what they read of their props again, so a field the server
   did not select throws, naming it, as in a client-only app.
+- **Route files are named by their route**: the fragments and operations of a `page.tsx`,
+  `layout.tsx`, `route.ts` (and Next.js's other route files) under `app/` take its route
+  (`app/todos/[id]/page.tsx`: `todos_id_page_...`), so every route can call its component `Page`.
 - **Mutations**: in a client component, `startMutation()` with `useAction()` and
   `optimistic` updates what is on screen at once. A server action runs
   `getApi().mutation.field(args)`; `revalidatePath()` (or `router.refresh()` in the

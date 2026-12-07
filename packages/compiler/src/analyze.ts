@@ -984,10 +984,23 @@ const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
 };
 
 /** Module name used to prefix operation and fragment names, Relay style. */
+/** The files Next.js's app router gives a meaning by their name: every route has its own `page.tsx`. */
+const ROUTE_FILE = /^(page|layout|template|default|loading|error|global-error|not-found|forbidden|unauthorized|route)$/;
+
 export function moduleNameOf(file: string): string {
   let name = basename(file).replace(/\.[cm]?[jt]sx?$/, '');
   if (name === 'index') name = basename(dirname(file));
-  return graphqlName(name.replace(/\..*$/, ''));
+  name = name.replace(/\..*$/, '');
+  // A route file under `app/` is named by its route (`app/todos/[id]/page.tsx`: todos_id_page),
+  // without brackets and route groups' parentheses: the names of its fragments stay apart from
+  // every other route's. One directly in `app/` keeps its own name.
+  const segments = dirname(file).split(/[\\/]/);
+  const app = segments.lastIndexOf('app');
+  if (ROUTE_FILE.test(name) && app >= 0) {
+    const route = segments.slice(app + 1).map((segment) => segment.replace(/[^A-Za-z0-9_]/g, '')).filter(Boolean);
+    if (route.length) name = `${route.join('_')}_${name}`;
+  }
+  return graphqlName(name);
 }
 
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
