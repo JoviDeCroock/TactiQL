@@ -102,8 +102,14 @@ const newer = (a: Fetched, b: Fetched): boolean =>
 
 interface Hydration {
   config: BrowserClientConfig;
-  /** The tab's client this is (its config, as the browser has it): what streamed results name. */
-  tab: string | undefined;
+  /**
+   * The names of the tab's clients this is (a config, as the browser has it): what streamed
+   * results name. A tab's client has its config's; a client of the app's own under
+   * `<Hydrate>` (a urql Provider) takes the boundary's (see `nameTab`).
+   */
+  tabs: Set<string>;
+  /** The server renders that stream what this client fetched (see `openStream`). */
+  renders: number;
   /** What this client fetched from the network, by request key, on a server: what is sent to the browser. */
   fetched: Map<number, SentResult>;
   /** Request keys of definitions run on the client (`fetch`, `preload`): what `<Hydrate>` sends. */
@@ -250,7 +256,8 @@ export function createClient(options: ConnectOptions, tab?: string): Client {
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
   const hydration: Hydration = {
     config,
-    tab,
+    tabs: new Set(tab === undefined ? [] : [tab]),
+    renders: 0,
     fetched: new Map(),
     definitions: new Set(),
     sent: new Map(),
@@ -359,7 +366,7 @@ function hold(hydration: Hydration, key: number, restored: Restored): void {
 function take(hydration: Hydration, key: number): SentResult | undefined {
   let restored = hydration.restored.get(key);
   hydration.restored.delete(key);
-  const streamed = hydration.tab === undefined ? undefined : takeStreamed(hydration, hydration.tab, key);
+  const streamed = takeStreamed(hydration, key);
   if (streamed && !holdsNewer(hydration, key, streamed) && (!restored || newer(streamed, restored))) restored = streamed;
   if (!restored) return undefined;
   hold(hydration, key, restored);
@@ -444,7 +451,7 @@ function hand(hydration: Hydration, key: number): void {
 export function isRestored(client: Client, key: number, hydrating = false): boolean {
   const hydration = hydrations.get(client);
   if (!hydration) return false;
-  return hydration.restored.has(key) || (hydration.tab !== undefined && hasStreamed(hydration.tab, key)) || (hydrating && hydration.used.has(key));
+  return hydration.restored.has(key) || hasStreamed(hydration.tabs, key) || (hydrating && hydration.used.has(key));
 }
 
 /** The tab changed data itself (an accepted mutation result): results fetched before it are older. */
@@ -499,14 +506,14 @@ function streamedList(): Streamed[] {
   return ((globalThis as { [STREAMED]?: Streamed[] })[STREAMED] ??= []);
 }
 
-function hasStreamed(tab: string, key: number): boolean {
-  if (onServer()) return false;
-  return streamedList().some((entry) => entry.tab === tab && entry.results[key]);
+function hasStreamed(tabs: Set<string>, key: number): boolean {
+  if (onServer() || !tabs.size) return false;
+  return streamedList().some((entry) => tabs.has(entry.tab) && entry.results[key]);
 }
 
-function takeStreamed(hydration: Hydration, tab: string, key: number): Restored | undefined {
-  if (onServer()) return undefined;
-  const entries = streamedList().filter((entry) => entry.tab === tab);
+function takeStreamed(hydration: Hydration, key: number): Restored | undefined {
+  if (onServer() || !hydration.tabs.size) return undefined;
+  const entries = streamedList().filter((entry) => hydration.tabs.has(entry.tab));
   // Every script of a request that arrived tells when it started (the earliest counts).
   const starts = entries.map((entry) => startOf(hydration, entry.request, entry.sentAt, entry.arrived, entry.results));
   let found: Restored | undefined;
@@ -524,13 +531,47 @@ function takeStreamed(hydration: Hydration, tab: string, key: number): Restored 
 const UNSAFE: Record<string, string> = { '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\u2028': '\\u2028', '\u2029': '\\u2029' };
 
 /**
- * The script that sends what a server's client fetched since the last one (results of
- * queries client components ran, which no `<Hydrate>` sent), or undefined when there is
- * nothing new. Failed results are left out: the browser asks again.
+ * In the browser, a client of the app's own (a urql Provider) under a `<Hydrate>`: it takes
+ * what the server's inserted HTML sent for the boundary's tab, as the tab's client would.
  */
-export function streamedScript(client: Client): string | undefined {
+export function nameTab(client: Client, tab: string): void {
+  hydrations.get(client)?.tabs.add(tab);
+}
+
+const warnedShared = new WeakSet<Client>();
+
+/**
+ * A server render streams what this client fetches (see `streamedScript`); whether it may.
+ * A client more than one render streams from (made once for the server, at module level)
+ * holds what each of them fetched, and nothing tells which render fetched what: it streams
+ * nothing from then on, so no page sends another request's data. The browser asks again.
+ */
+export function openStream(client: Client): boolean {
   const hydration = hydrations.get(client);
-  if (!hydration || hydration.tab === undefined) return undefined;
+  if (!hydration) return false;
+  hydration.renders++;
+  if (hydration.renders > 1 && !warnedShared.has(client)) {
+    warnedShared.add(client);
+    console.warn(
+      'nogql: the client under <Hydrate> serves more than one server render (it was made once, at module level), so what client ' +
+        'components fetch is not sent in the HTML (the browser asks again): another request\'s data must not reach this page. ' +
+        'Make the client per request, e.g. const [client] = useState(() => connect({ url }).client) in the component with the Provider.',
+    );
+  }
+  return true;
+}
+
+/**
+ * The script that sends what a server's client fetched since the last one (results of
+ * queries client components ran, which no `<Hydrate>` sent), named for the browser's tab
+ * client `tab` (by default the one the client is), or undefined when there is nothing new.
+ * Failed results are left out: the browser asks again.
+ */
+export function streamedScript(client: Client, tab?: string): string | undefined {
+  const hydration = hydrations.get(client);
+  if (!hydration || hydration.renders > 1) return undefined;
+  const name = tab ?? hydration.tabs.values().next().value;
+  if (name === undefined) return undefined;
   const results: Record<string, SentResult> = {};
   let any = false;
   for (const [key, result] of hydration.fetched) {
@@ -540,6 +581,6 @@ export function streamedScript(client: Client): string | undefined {
     any = true;
   }
   if (!any) return undefined;
-  const json = JSON.stringify({ tab: hydration.tab, sentAt: Date.now(), request: hydration.request, results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
+  const json = JSON.stringify({ tab: name, sentAt: Date.now(), request: hydration.request, results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
   return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}))`;
 }

@@ -2190,7 +2190,11 @@ fragment Author_todo on Todo { author { id name } id }
   fetched them. Results of `api.query()`
   and failed results are not sent. A query no server component fetched is requested where
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
-  fetched streams in the HTML, so the browser does not request it again.
+  fetched streams in the HTML, so the browser does not request it again, whichever client
+  `<Hydrate>` has (its own, or a Provider's made by `connect(options)`). A Provider client
+  the server shares between requests (made once, at module level) streams nothing, with a
+  warning: no page sends another request's data. Make it per request
+  (`useState(() => connect({ url }).client)`).
   `<Hydrate url="/graphql">` gives the browser another address than the server's. Under
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
   follows it: when the app switches clients (signing out, another account), everything
