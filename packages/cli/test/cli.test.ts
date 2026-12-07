@@ -664,6 +664,61 @@ describe('nogql init', () => {
   });
 });
 
+describe('graphql.cache.ts', () => {
+  const graphcacheProject = (version: string) => {
+    const dir = mkdtempSync(join(scratch, 'graphcache-'));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { a: A } type A { name: String } type B { id: ID! } union U = A | B');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@urql/exchange-graphcache': `^${version}` } }, null, 2));
+    mkdirSync(join(dir, 'node_modules', '@urql', 'exchange-graphcache'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules', '@urql', 'exchange-graphcache', 'package.json'), JSON.stringify({ version }));
+    return dir;
+  };
+
+  it('init writes it, and a client module with the generated options spread in', () => {
+    const dir = graphcacheProject('9.0.3');
+    const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    const json = JSON.parse(result.stdout);
+    expect(json.created).toEqual(['nogql.config.ts', 'src/graphql.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
+    expect(json.next).toContain('Graphcache: cacheExchange({ ...graphcache, updates }) with graphcache from src/graphql.cache.ts (written by codegen; src/client.ts has it).');
+    expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
+    const client = readFileSync(join(dir, 'src', 'client.ts'), 'utf8');
+    expect(client).toContain("import { graphcache } from './graphql.cache';");
+    expect(client).toContain('cacheExchange({ ...graphcache, updates: {} })');
+  });
+
+  it('check warns about a Graphcache older than 8.1, at its dependency', () => {
+    const root = project('graphcache-check', { schema: 'schema.graphql', graphcache: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@urql/exchange-graphcache': '^8.0.0' } }, null, 2));
+    mkdirSync(join(root, 'node_modules', '@urql', 'exchange-graphcache'), { recursive: true });
+    writeFileSync(join(root, 'node_modules', '@urql', 'exchange-graphcache', 'package.json'), JSON.stringify({ version: '8.0.0' }));
+    const { status, json } = nogqlIn(root, 'check', '--json');
+    expect(status).toBe(0);
+    expect(json.diagnostics).toEqual([expect.objectContaining({ code: 'NOGQL1250', severity: 'warning', file: 'package.json', range: expect.objectContaining({ start: expect.objectContaining({ line: 4, column: 5 }) }) })]);
+    expect(existsSync(join(root, 'src', 'graphql.cache.ts'))).toBe(true);
+  });
+
+  it('codegen --check fails on a stale file and writes nothing; codegen warns about an old Graphcache', () => {
+    const dir = graphcacheProject('7.1.0');
+    writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
+    const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'codegen', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    const check = run('--check', '--json');
+    expect(check.status).toBe(1);
+    expect(JSON.parse(check.stdout)).toMatchObject({ ok: false, stale: ['src/graphql.ts', 'src/graphql.cache.ts'], changed: false });
+    expect(existsSync(join(dir, 'src', 'graphql.cache.ts'))).toBe(false);
+    const write = run();
+    expect(write.status).toBe(0);
+    expect(write.stdout).toContain('Wrote src/graphql.cache.ts');
+    expect(write.stderr).toContain('warning NOGQL1250: @urql/exchange-graphcache 7.1.0 is installed, which ignores the generated possibleTypes');
+    expect(run('--check').status).toBe(0);
+    writeFileSync(join(dir, 'src', 'graphql.cache.ts'), '// edited\n');
+    const stale = run('--check');
+    expect(stale.status).toBe(1);
+    expect(stale.stdout).toContain('Out of date: src/graphql.cache.ts');
+    expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toBe('// edited\n');
+  });
+});
+
 describe('nogql agents', () => {
   it('prints the guide with a row for every documented code, and stays short', () => {
     const { stdout, status } = nogql('agents');

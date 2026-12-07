@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
-import { loadConfig, scalarsHint, SchemaModel, unconfiguredScalars, writeSchemaModule } from '@nogql/compiler';
+import { companionPath, dependsOnGraphcache, loadConfig, scalarsHint, SchemaModel, unconfiguredScalars, writeSchemaModule } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
 import { writeAgentsFile } from './guide.ts';
 import type { Context } from './index.ts';
@@ -71,6 +71,23 @@ export function QueryRoot({ children }: { children: ${preact ? 'ComponentChildre
 `;
 }
 
+/**
+ * `client.ts` for a project with Graphcache: the urql client with the generated options
+ * spread into `cacheExchange()`, where the app's own `updates` go.
+ */
+function clientSource(cache: string): string {
+  return `import { Client, fetchExchange } from '@urql/core';
+import { cacheExchange } from '@urql/exchange-graphcache';
+import { graphcache } from './${cache}';
+
+/** Pass it to urql's Provider. graphcache (generated): possibleTypes and keys; updates and the rest are yours. */
+export const client = new Client({
+  url: '/graphql',
+  exchanges: [cacheExchange({ ...graphcache, updates: {} }), fetchExchange],
+});
+`;
+}
+
 export async function initProject(context: Context, options: { agents: boolean }): Promise<number> {
   const { cwd } = context;
   const created: string[] = [];
@@ -100,6 +117,15 @@ export async function initProject(context: Context, options: { agents: boolean }
     created.push(context.display(root));
   }
 
+  // With Graphcache: a client module with the generated options spread in, unless there is one.
+  const cache = companionPath(config.output, 'cache');
+  const client = join(dirname(config.output), 'client.ts');
+  const graphcache = (config.graphcache ?? dependsOnGraphcache(config.root)) && existsSync(cache);
+  if (graphcache && !existsSync(client)) {
+    writeFileSync(client, clientSource(basename(cache).replace(/\.[cm]?ts$/, '')));
+    created.push(context.display(client));
+  }
+
   if (options.agents) {
     const outcome = writeAgentsFile(join(cwd, 'AGENTS.md'));
     created.push(outcome === 'created' ? 'AGENTS.md' : `AGENTS.md (${outcome})`);
@@ -113,6 +139,9 @@ export async function initProject(context: Context, options: { agents: boolean }
     preact
       ? 'Add the Vite plugin: plugins: [nogql(), preact()], nogql from "@nogql/vite-plugin" and preact from "@preact/preset-vite" (other bundlers: @nogql/unplugin; no bundler: nogql transform).'
       : 'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin" (other bundlers: @nogql/unplugin; no bundler: nogql transform).',
+    ...(graphcache ? [
+      `Graphcache: cacheExchange({ ...graphcache, updates }) with graphcache from ${context.display(cache)} (written by codegen; ${context.display(client)} has it).`,
+    ] : []),
     'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
     ...(views ? [
       `Render the app inside <QueryRoot> (${context.display(join(dirname(config.output), 'QueryRoot.tsx'))}): ` +

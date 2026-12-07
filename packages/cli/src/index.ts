@@ -22,6 +22,10 @@ import {
   type WhyCall,
   type WhyCondition,
   writeSchemaModule,
+  generatedFiles,
+  staleGeneratedFiles,
+  dependsOnGraphcache,
+  graphcacheVersionDiagnostic,
   type Diagnostic,
   type LinkedOperation,
   type ResolvedConfig,
@@ -52,9 +56,14 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql init --agents',
   },
   codegen: {
-    usage: 'nogql codegen',
+    usage: 'nogql codegen [--check]',
     summary: 'Generate the TypeScript schema module from the GraphQL schema',
-    example: 'nogql codegen',
+    details:
+      'Writes the schema module (output), and next to it graphql.cache.ts (Graphcache\'s possibleTypes and keys) when the\n' +
+      'package depends on @urql/exchange-graphcache or the config says graphcache: true. --check writes nothing and\n' +
+      'exits 1 when a generated file is not what codegen would write (for CI). Warns (NOGQL1250) when the installed\n' +
+      'Graphcache is older than 8.1, which ignores possibleTypes.',
+    example: 'nogql codegen --check',
   },
   check: {
     usage: 'nogql check [files...]',
@@ -347,6 +356,7 @@ export async function main(argv: string[]): Promise<void> {
         verify: { type: 'boolean' },
         fixture: { type: 'string' },
         type: { type: 'string' },
+        check: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -478,6 +488,7 @@ async function run(
     verify?: boolean | undefined;
     fixture?: string | undefined;
     type?: string | undefined;
+    check?: boolean | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -490,22 +501,43 @@ async function run(
       return initProject(context, { agents: options.agents ?? false });
     case 'codegen': {
       const config = await load(context, options.config);
-      let changed: boolean;
+      let files: string[];
+      let stale: string[];
       let unconfigured: string[];
       try {
         const schema = SchemaModel.fromFiles(config.schema);
-        changed = writeSchemaModule(config, schema);
+        files = generatedFiles(config, schema).map((file) => file.path);
+        stale = staleGeneratedFiles(config, schema);
+        if (!options.check) writeSchemaModule(config, schema);
         unconfigured = unconfiguredScalars(schema, config.scalars);
       } catch (error) {
         throw new UsageError((error as Error).message, 'config');
       }
-      if (context.json) context.emit({ ok: true, diagnostics: [], output: context.display(config.output), changed, unconfiguredScalars: unconfigured });
-      else {
-        console.log(`${changed ? 'Wrote' : 'Up to date:'} ${context.display(config.output)}`);
+      const warning = (config.graphcache ?? dependsOnGraphcache(config.root)) ? graphcacheVersionDiagnostic(config.root) : undefined;
+      const diagnostics = warning ? [warning] : [];
+      // --check: a generated file that differs is an error, for CI.
+      const ok = !options.check || !stale.length;
+      if (context.json) {
+        context.emit({
+          ok,
+          diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+          output: context.display(config.output),
+          files: files.map((file) => context.display(file)),
+          changed: options.check ? false : stale.length > 0,
+          ...(options.check ? { stale: stale.map((file) => context.display(file)) } : {}),
+          unconfiguredScalars: unconfigured,
+        });
+      } else {
+        context.report(diagnostics);
+        for (const file of files) {
+          const changed = stale.includes(file);
+          console.log(`${options.check ? (changed ? 'Out of date:' : 'Up to date:') : changed ? 'Wrote' : 'Up to date:'} ${context.display(file)}`);
+        }
+        if (!ok) console.log('Run "nogql codegen" and commit what it writes.');
         const hint = scalarsHint(unconfigured);
         if (hint) console.log(hint);
       }
-      return 0;
+      return ok ? 0 : 1;
     }
     case 'check':
       return withCompiler(context, options.config, (compiler) => {
