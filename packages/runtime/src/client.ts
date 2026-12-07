@@ -73,10 +73,20 @@ export function defineQuery(): never {
 }
 
 /** The options of `api.fetch()` and `api.query()`. */
-export interface FetchOptions {
+export interface FetchOptions extends PreloadOptions {
   /** `network-only` (the default: a long-lived process must not serve a stale cache), `cache-first` or `cache-and-network`. */
   requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
   context?: Partial<OperationContext>;
+}
+
+/** The options of `api.preload()`. */
+export interface PreloadOptions {
+  /**
+   * Cancels the call: when it aborts, the promise rejects with its reason (an `AbortError`)
+   * at once, and the request is let go (urql tears it down when nothing else reads it,
+   * which aborts the fetch). Already aborted, nothing is sent.
+   */
+  signal?: AbortSignal;
 }
 
 /** What `api.watch()` hands its listener. */
@@ -108,7 +118,7 @@ export interface StreamOptions<Typename extends string = string> {
 /** What `connect(client)` returns, as the runtime sees it (the generated module types it per schema). */
 export interface Api {
   readonly client: Client;
-  preload(definition: unknown, arg?: unknown): Promise<void>;
+  preload(definition: unknown, ...rest: unknown[]): Promise<void>;
   fetch(definition: unknown, ...rest: unknown[]): Promise<unknown>;
   query(artifact: unknown, variables?: unknown, read?: unknown, options?: FetchOptions): Promise<unknown>;
   watch(definition: unknown, ...rest: unknown[]): Watching;
@@ -119,6 +129,54 @@ export interface Api {
 }
 
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
+
+/**
+ * The signal a call is cancelled with: its `signal` option, or the one urql's own option
+ * names (`context.fetchOptions.signal`), which urql's fetch exchange replaces with its own.
+ */
+function signalOf(options: { signal?: AbortSignal | undefined; context?: Partial<OperationContext> | undefined } | undefined): AbortSignal | undefined {
+  if (options?.signal) return options.signal;
+  const fetchOptions = options?.context?.fetchOptions;
+  return typeof fetchOptions === 'object' ? (fetchOptions.signal ?? undefined) : undefined;
+}
+
+/** What a call cancelled by its signal rejects with. */
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
+}
+
+/**
+ * The first result of a query that is final (not stale, nothing more to come), as urql's
+ * `toPromise()` gives it. With a signal that aborts first it rejects with the signal's reason
+ * and lets go of the request: urql tears it down when nothing else reads it, which aborts the
+ * fetch. A result after that reaches nothing of this call.
+ */
+function firstResult(source: { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void }; toPromise(): Promise<OperationResult> }, signal: AbortSignal | undefined): Promise<OperationResult> {
+  if (!signal) return source.toPromise();
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(abortReason(signal));
+    let done = false;
+    let subscription: { unsubscribe(): void } | undefined;
+    const finish = () => {
+      done = true;
+      signal.removeEventListener('abort', abort);
+      subscription?.unsubscribe();
+    };
+    const abort = () => {
+      if (done) return;
+      finish();
+      reject(abortReason(signal));
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    subscription = source.subscribe((result) => {
+      if (done || result.stale || result.hasNext) return;
+      finish();
+      resolve(result);
+    });
+    // Answered while subscribing (the cache had it): let go of it now.
+    if (done) subscription.unsubscribe();
+  });
+}
 
 /** Properties tools probe functions for; they are not uncompiled field calls. */
 const PROBES = new Set(['then', 'toJSON', 'asymmetricMatch', 'nodeType']);
@@ -505,10 +563,12 @@ function observe<T>(source: unknown, push: (value: T) => void, end: () => void):
 /**
  * Whether a subscription result only tells that the stream completed: urql's
  * `subscriptionExchange` ends a stream by handing out the last event again, merged with
- * `hasNext: false` (the same data object). It is not another event.
+ * `hasNext: false` (the same data object). It is not another event. A result with an
+ * error is never only that: a last payload with errors and no data (`hasNext: false`)
+ * comes merged with the previous event's data too, and its error ends the stream.
  */
 export function completes(result: OperationResult, previous: OperationResult | undefined): boolean {
-  return result.hasNext === false && previous !== undefined && result.data === previous.data;
+  return !result.error && result.hasNext === false && previous !== undefined && result.data === previous.data;
 }
 
 /**
@@ -609,11 +669,13 @@ export function connect(client: Client | ConnectOptions): Api {
   if (api) return api;
 
   const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined) => {
+    const signal = signalOf(options);
+    if (signal?.aborted) throw abortReason(signal);
     // Every root field is excluded by its conditions: nothing is sent, the root holds nothing.
     if (skippedBy(artifact, variables)) return guardData(emptyRoot(artifact), artifact, variables);
     const context = withTypenames(artifact, { ...options?.context, requestPolicy: options?.requestPolicy ?? 'network-only' });
     const sent = sentVariables(variables);
-    const result = carried(client, await client.query(toDocument(artifact), variables, context).toPromise());
+    const result = carried(client, await firstResult(client.query(toDocument(artifact), variables, context), signal));
     if (result.error) throw result.error;
     return guardData(result.data, artifact, sent);
   };
@@ -621,9 +683,12 @@ export function connect(client: Client | ConnectOptions): Api {
   api = {
     client,
 
-    preload(value, arg) {
+    preload(value, ...rest) {
       notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
       const compiled = definition(value, 'preload');
+      const [arg, options] = split(compiled, rest) as [unknown, PreloadOptions | undefined];
+      const signal = options?.signal;
+      if (signal?.aborted) return Promise.reject(abortReason(signal));
       let variables: Record<string, unknown>;
       try {
         [variables] = compiled.variables(compiled.arity ? arg : undefined);
@@ -649,9 +714,7 @@ export function connect(client: Client | ConnectOptions): Api {
       }
       // Not in the cache, or kept there with an error: ask the network, whatever the
       // client's default policy is (a preload exists to fetch; `cache-only` would not).
-      const request = client
-        .query(query, variables, { ...context, requestPolicy: 'network-only' })
-        .toPromise()
+      const request = firstResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), signal)
         .then(
           // A result with any error is not kept as a preload: the render asks again, whatever
           // its policy, and follows the first-load rule (a failure throws to its boundary).
@@ -666,9 +729,14 @@ export function connect(client: Client | ConnectOptions): Api {
             else if (kept) recordPreload(client, key, 'failed');
             else consumePreload(client, key);
           },
-          () => consumePreload(client, key),
+          (error: unknown) => {
+            consumePreload(client, key);
+            // Cancelled: the caller hears of it. Otherwise a preload never rejects.
+            if (signal?.aborted) throw error;
+          },
         );
-      trackDefinition(client, key, request);
+      // `<Hydrate>` waits for what is on its way, cancelled or not.
+      trackDefinition(client, key, request.catch(() => {}));
       return request;
     },
 

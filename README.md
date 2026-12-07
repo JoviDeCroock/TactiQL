@@ -80,7 +80,10 @@ Wrap the app in urql's `Provider` (re-exported from `@nogql/runtime/react`) and 
 components that call `startQuery()` under a `QueryBoundary` from the generated module
 (`nogql init` writes `src/QueryRoot.tsx` with one): `Suspense` and an error boundary in one,
 which shows a first load that fails, with a retry ([Errors](#errors)). Subscriptions need
-urql's `subscriptionExchange` in the client. For Preact, set
+urql's `subscriptionExchange` in the client. A component rendered under another client (a
+`Provider` with a new `value`: signing out and in as someone else) starts over there: nothing
+it showed, held or polled on the previous client stays on screen or is sent to it, its first
+load suspends and a failure goes to its boundary, also with `keepPrevious`. For Preact, set
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
@@ -1631,7 +1634,12 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   lower cap), the list is cut or reloaded from the first page whose parameter differs.
 - `refetch(feed)` loads the pages again from the first, one after the other, up to as many
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
-  Calls while one runs share it. When it fails it rejects, and the list stays as it was.
+  Calls while one runs share it. When it fails it rejects, and the list stays as it was. It
+  resolves only on answers to requests sent since it started (never on what a cache had),
+  whenever it is called, a layout effect right after mount included. A `loadMore()` started
+  meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
+  when it came from before the refresh): a list on screen never mixes pages from before and
+  after. A new argument, or unmounting, resolves both.
 - Costs: one request per page, and with urql's document cache a mutation that returns a
   type the pages contain refetches every loaded page (see
   [Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
@@ -1802,10 +1810,10 @@ query queries_todoQuery($id: ID!) {
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
-| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), and with the error of a default that throws |
+| `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
+| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
-| `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`, `settings?.limit`, `settings['limit']`, `settings!.limit`, `const { limit } = settings`) are copied at the call, and so is every binding it uses as a value (an initializer, a default, a shorthand property, a template, an argument), so calls in flight at once each get their own (an object it uses whole is the object itself) |
+| `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`) are copied at the call, so calls in flight at once each get their own (an object it uses whole is the object itself) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
 | `subscription.field(args)` | an async iterable of the events, read with `for await`; leaving the loop unsubscribes |
 | `live(definition, arg, options?)` | with `signals: true`: the result as signals `{ data, loading, error }`, see [Queries as signals](#queries-as-signals) |
@@ -1847,6 +1855,13 @@ export async function firstAdded(client: Client): Promise<string> {
 }
 ```
 
+- Cancelling: `preload`, `fetch` and `query` take `{ signal }` (an `AbortSignal`; urql's
+  `context.fetchOptions.signal` works too). When it aborts, the promise rejects with its
+  reason (an `AbortError`) at once and the request is let go: urql tears it down when no
+  component or watcher reads it too, which aborts the fetch, and an answer that comes anyway
+  reaches nothing of the call. An aborted signal sends nothing. `api.watch` stops with
+  `stop()`. Mutations take no signal: urql never tears a mutation down, so its request
+  cannot be aborted once sent.
 - In a route loader, start the preload and return: `void api.preload(todo, params.id)`.
   Awaiting it holds the navigation until the data is in; without, the page renders at
   once and suspends on the request in flight. The preload is used when the render passes

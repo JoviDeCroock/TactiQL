@@ -1,0 +1,116 @@
+/**
+ * Errors that end a subscription: an error always wins over the end of the stream. The
+ * async iterator of `connect(client).subscription` rejects its pending `next()`, and a
+ * component's `startSubscription` throws to its boundary. A last payload with errors and
+ * no data, data with errors followed by the end, an error as the first payload, and a
+ * network error in the middle of the stream; React and Preact, urql's document cache and
+ * Graphcache.
+ */
+import { Window } from 'happy-dom';
+import { Client, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { afterEach, describe, expect, it } from 'vitest';
+import { connect } from '../src/client.ts';
+import type { OperationArtifact } from '../src/index.ts';
+import { until } from './scenarios.ts';
+
+const window = new Window({ url: 'http://localhost/' });
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
+  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+}
+const react = await import('react');
+const reactDOM = await import('react-dom/client');
+const preact = await import('preact');
+
+const tick: OperationArtifact = {
+  kind: 'subscription',
+  name: 'TerminalTickSubscription',
+  id: 'terminal-tick',
+  document: 'subscription TerminalTickSubscription { tick }',
+};
+
+type Sink = { next(result: ExecutionResult): void; error(error: unknown): void; complete(): void };
+
+/** How the stream goes after its first event (`1`), or from the start when `first` is false. */
+const endings: [name: string, first: boolean, end: (sink: Sink) => void, message: string][] = [
+  ['a last payload with errors and no data', false, (sink) => {
+    sink.next({ errors: [{ message: 'terminal error' }], hasNext: false });
+    sink.complete();
+  }, '[GraphQL] terminal error'],
+  ['data with errors, then the end of the stream', false, (sink) => {
+    sink.next({ data: { tick: 2 }, errors: [{ message: 'partial event' }] });
+    sink.complete();
+  }, '[GraphQL] partial event'],
+  ['an error as the very first payload', true, (sink) => {
+    sink.next({ errors: [{ message: 'refused' }], hasNext: false });
+    sink.complete();
+  }, '[GraphQL] refused'],
+  ['a network error in the middle of the stream', false, (sink) => sink.error(new TypeError('connection lost')), '[Network] connection lost'],
+];
+
+const clear: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of clear.splice(0)) cleanup();
+});
+
+describe.each(['react', 'preact'] as const)('%s', (framework) => {
+  const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
+
+  describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+    it.each(endings)('%s rejects the pending read and reaches the boundary', async (_name, first, end, message) => {
+      const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+      // The component and the iterator each on a client of its own: two streams, each fed the same.
+      const sinks: Sink[] = [];
+      const make = () => new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cache(), subscriptionExchange({
+          forwardSubscription: () => ({
+            subscribe(sink) {
+              sinks.push(sink as Sink);
+              return { unsubscribe() {} };
+            },
+          }),
+        })],
+      });
+      const client = make();
+      function Ticks() {
+        const subscribe = bindings.startSubscription() as (...args: unknown[]) => number | undefined;
+        const value = subscribe(tick, 'tick');
+        return jsx('p', null, value === undefined ? 'waiting' : String(value));
+      }
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
+      const tree = jsx(bindings.Provider, { value: client },
+        jsx(bindings.QueryBoundary, { fallback: (error: Error) => jsx('p', null, `failed: ${error.message}`) }, jsx(Ticks)));
+      if (root) root.render(tree);
+      else preact.render(tree, container);
+      clear.push(() => {
+        if (root) root.unmount();
+        else preact.render(null, container);
+        container.remove();
+      });
+
+      await until(() => expect(sinks).toHaveLength(1));
+      const iterator = (connect(make()).subscription(tick, 'tick') as AsyncIterable<number>)[Symbol.asyncIterator]();
+      clear.push(() => void iterator.return?.());
+      const reading = iterator.next();
+      await until(() => expect(sinks).toHaveLength(2));
+      await until(() => expect(container.textContent).toBe('waiting'));
+      const send = (result: ExecutionResult) => sinks.forEach((sink) => sink.next(result));
+      let pending = reading;
+      if (!first) {
+        send({ data: { tick: 1 } });
+        expect(await reading).toEqual({ value: 1, done: false });
+        await until(() => expect(container.textContent).toBe('1'));
+        pending = iterator.next();
+      }
+      const outcome = pending.then((result) => ({ result }), (error: Error) => ({ error: error.message }));
+      for (const sink of sinks) end(sink);
+      expect(await outcome).toEqual({ error: message });
+      await until(() => expect(container.textContent).toBe(`failed: ${message}`));
+      // The error was read once: the stream is over after it.
+      expect(await iterator.next()).toEqual({ value: undefined, done: true });
+    });
+  });
+});

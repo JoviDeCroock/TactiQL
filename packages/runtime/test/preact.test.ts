@@ -82,23 +82,32 @@ it('renders two readers of one query on the server with one request', { timeout:
   expect(requests).toBe(1);
 });
 
-it("sends the compiler's documents unchanged: urql's formatting adds nothing", { timeout: 30_000 }, async () => {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
-  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
-  try {
-    let inline = 0;
-    for (const file of ['abstract.ts', 'policy.tsx', 'mutations.tsx', 'TodoList.tsx']) {
-      for (const { document } of compiler.transform(join(root, 'src', file))?.operations ?? []) {
-        if (!document) continue;
-        if (document.includes('... on ')) inline++;
-        // urql adds `__typename` to every selection set below the root that lacks one.
-        expect(print(formatDocument(parse(document)))).toBe(print(parse(document)));
-      }
+/**
+ * The compiler, on its own test fixtures, shared by the tests of this file: its cold start
+ * (the backend's process, the analysis of the whole project) takes seconds alone and much
+ * longer while the rest of the suite runs in parallel. Made once, under a limit that only
+ * catches a hang, so no test's time depends on how busy the machine is.
+ */
+const COLD_START = 240_000;
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
+let compiler: Compiler;
+beforeAll(async () => {
+  compiler = await Compiler.create(resolveConfig({ root: fixtures, schema: 'schema.graphql', backend: 'typescript' }));
+  compiler.transform(join(fixtures, 'src', 'mutations.tsx'));
+}, COLD_START);
+afterAll(() => compiler.close());
+
+it("sends the compiler's documents unchanged: urql's formatting adds nothing", async () => {
+  let inline = 0;
+  for (const file of ['abstract.ts', 'policy.tsx', 'mutations.tsx', 'TodoList.tsx']) {
+    for (const { document } of compiler.transform(join(fixtures, 'src', file))?.operations ?? []) {
+      if (!document) continue;
+      if (document.includes('... on ')) inline++;
+      // urql adds `__typename` to every selection set below the root that lacks one.
+      expect(print(formatDocument(parse(document)))).toBe(print(parse(document)));
     }
-    expect(inline).toBeGreaterThan(0);
-  } finally {
-    compiler.close();
   }
+  expect(inline).toBeGreaterThan(0);
 });
 
 describe('executors in the browser (Preact)', () => {
@@ -107,19 +116,13 @@ describe('executors in the browser (Preact)', () => {
 
   // Artifacts the compiler produces for the call sites in its own test fixtures.
   const artifacts = new Map<string, OperationArtifact>();
-  beforeAll(async () => {
-    const root = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
-    try {
-      for (const file of ['subscriptions.tsx', 'mutations.tsx']) {
-        for (const { kind, name, id, document } of compiler.transform(join(root, 'src', file))!.operations) {
-          artifacts.set(name, { kind, name, id, document });
-        }
+  beforeAll(() => {
+    for (const file of ['subscriptions.tsx', 'mutations.tsx']) {
+      for (const { kind, name, id, document } of compiler.transform(join(fixtures, 'src', file))!.operations) {
+        artifacts.set(name, { kind, name, id, document });
       }
-    } finally {
-      compiler.close();
     }
-  }, 30_000);
+  });
   afterAll(() => window.close());
 
   interface Stream {

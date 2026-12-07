@@ -78,7 +78,7 @@ export type { NullableShape, OptimisticShape };
 
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
 export { connect, defineQuery, isDefinition } from './client.ts';
-export type { Api, CompiledDefinition, FetchOptions, StreamOptions, WatchState, Watching } from './client.ts';
+export type { Api, CompiledDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
 export type { Client } from '@urql/core';
 export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';

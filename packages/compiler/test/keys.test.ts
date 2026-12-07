@@ -6,11 +6,21 @@ import { Compiler, resolveConfig } from '../src/index.ts';
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
 
+/**
+ * A compiler's cold start: the backend's process, the project, and the analysis of every
+ * module the first transform needs (a mutation selects what all the project's queries read).
+ * Seconds alone, much longer while the rest of the suite runs in parallel: done once here,
+ * under a limit that only catches a hang, so no test's time depends on how busy the machine is.
+ */
+const COLD_START = 240_000;
+
 describe('key fields and typenames', () => {
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
-  });
+    // A mutation's transform analyzes the queries of the whole project.
+    compiler.transform(file('mutations.tsx'));
+  }, COLD_START);
   afterAll(() => compiler.close());
 
   const operations = (name: string) => compiler.transform(file(name))!.operations;
@@ -224,8 +234,7 @@ describe('key fields and typenames', () => {
       }
       "
     `);
-    // Its mutations select what the project's queries read: the first transform analyzes them all.
-  }, 30_000);
+  });
 
   it('lists every object type a response can contain', () => {
     const typenames = Object.fromEntries(

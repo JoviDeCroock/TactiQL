@@ -16,6 +16,7 @@ export type {
   ConnectOptions,
   EntityRef,
   FetchOptions,
+  PreloadOptions,
   Insert,
   MutationOptions,
   OperationArtifact,
