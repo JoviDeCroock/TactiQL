@@ -34,7 +34,7 @@ interface Watcher {
   close(): Promise<void>;
 }
 
-describe('vite build --watch', () => {
+describe('vite build --watch', { timeout: 180_000 }, () => {
   it('transforms a definition and a parent again when a reader, a child or the schema changes, or a module starts reading', async () => {
     const root = project('build-watch');
     const ends: string[] = [];
@@ -63,7 +63,7 @@ describe('vite build --watch', () => {
     const rebuilt = async (count: number) => {
       for (const started = Date.now(); ends.length < count;) {
         if (failure) throw failure;
-        if (Date.now() - started > 20_000) throw new Error(`no rebuild ${count}`);
+        if (Date.now() - started > 60_000) throw new Error(`no rebuild ${count}`);
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     };

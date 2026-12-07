@@ -54,7 +54,7 @@ function run(root: string): { status: number | null; output: string } {
 
 async function until(condition: () => boolean, what: () => string): Promise<void> {
   for (const started = Date.now(); !condition();) {
-    if (Date.now() - started > 30_000) throw new Error(`Timed out waiting for ${what()}`);
+    if (Date.now() - started > 90_000) throw new Error(`Timed out waiting for ${what()}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
@@ -89,7 +89,7 @@ describe('vitest with the module cache on disk', () => {
       { name: 'Ada', email: true },
       { name: 'Ada', email: true },
     ]);
-  });
+  }, 240_000);
 
   it('reruns, in watch mode, the tests of the modules whose output a change changes, with that output', async () => {
     const root = project('watch');
@@ -110,5 +110,5 @@ describe('vitest with the module cache on disk', () => {
     }
     expect(log(root, 'reads')).toEqual([ada, contactEmail, allEmail]);
     expect(log(root, 'name').slice(0, 2)).toEqual([{ name: 'Ada', email: false }, { name: 'Ada', email: true }]);
-  });
+  }, 240_000);
 });

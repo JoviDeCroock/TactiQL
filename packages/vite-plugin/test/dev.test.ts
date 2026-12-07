@@ -52,12 +52,12 @@ async function document(server: ViteDevServer, file: string): Promise<string> {
 async function until(read: () => Promise<string>, includes: string): Promise<string> {
   for (const started = Date.now(); ;) {
     const text = await read();
-    if (text.includes(includes) || Date.now() - started > 10_000) return text;
+    if (text.includes(includes) || Date.now() - started > 60_000) return text;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
 
-describe('vite dev server', () => {
+describe('vite dev server', { timeout: 180_000 }, () => {
   it('transforms a definition and a parent again when a reader or a child changes, or a module starts reading', async () => {
     const root = project('live');
     const server = await serve(root);

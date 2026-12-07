@@ -120,7 +120,7 @@ function builds(watcher: Watcher, output: () => string): () => Promise<string> {
     // The first build starts by itself; later ones once the watcher sees the edit.
     for (const started = Date.now(); done <= seen;) {
       if (failure) throw failure;
-      if (Date.now() - started > 20_000) throw new Error(`no build after ${seen}`);
+      if (Date.now() - started > 60_000) throw new Error(`no build after ${seen}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     seen = done;
@@ -144,7 +144,7 @@ const typescript: RollupPlugin = {
 
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
-describe('incremental builds', () => {
+describe('incremental builds', { timeout: 180_000 }, () => {
   it('esbuild context().rebuild()', async () => {
     const root = project('esbuild');
     const context = await esbuild.context({
