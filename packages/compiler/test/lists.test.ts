@@ -7,6 +7,14 @@ import { Compiler, resolveConfig } from '../src/index.ts';
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
 
+/**
+ * A compiler's cold start: the backend's process, the project, and the analysis of every
+ * module the first transform needs (a mutation selects what all the project's queries read).
+ * Seconds alone, much longer while the rest of the suite runs in parallel: done once here,
+ * under a limit that only catches a hang, so no test's time depends on how busy the machine is.
+ */
+const COLD_START = 240_000;
+
 // Mutation results and subscription events patch what is on screen: payload wrappers,
 // the fields other queries read, `remove`, `insert` and typed patches.
 describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backend) => {
@@ -15,7 +23,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
-  });
+    compiler.transform(file('executors/lists.tsx'));
+    own.transform(file('executors/lists.tsx'));
+  }, COLD_START);
   afterAll(() => {
     compiler.close();
     own.close();
@@ -53,8 +63,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       "
     `);
     expect(transform('executors/lists.tsx').diagnostics).toEqual([]);
-    // The first transform analyzes the whole project, for what its queries select.
-  }, 30_000);
+  });
 
   it('selects only what the code reads with mutationResults: own, and the keyed objects of a payload', () => {
     expect(operation('executors/lists.tsx', 'lists_Plain_saveTodoMutation', own).annotated).toMatchInlineSnapshot(`
