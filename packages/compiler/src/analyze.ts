@@ -7592,6 +7592,8 @@ export class ModuleAnalysis {
         const hook = this.contextHook(call);
         if (!hook) return undefined;
         const argument = call.arguments[0]!;
+        // A context holding schema data has its providers' value at the read, not the one where a query starts.
+        if (this.dataContext(argument)) return undefined;
         const target = this.contextBinding(argument);
         if (!target) {
           fail({

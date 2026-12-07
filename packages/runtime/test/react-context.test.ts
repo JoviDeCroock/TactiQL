@@ -139,6 +139,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     expect(html).toBe('<div><button>avatar-32</button><div><i></i><i>note 1 EUR</i></div></div>');
   });
 
+  it('renders what a reader reads after checking its data context, which the provider\'s query selects regardless', async () => {
+    const { out, errors } = await compileFixtures(backend, 'context/checked');
+    expect(errors).toEqual([]);
+    const { html, errors: thrown } = await render(join(out, 'checked.tsx'), 'Checked');
+    expect(thrown).toEqual([]);
+    expect(html).toBe('<b>user 0</b>');
+  });
+
   it('names the context when a condition read from it is false under a provider the compiler cannot see', async () => {
     const { out, errors } = await compileFixtures(backend, 'ambient/providers');
     expect(errors.map((error) => error.code)).toEqual(Array(5).fill('NOGQL1137'));

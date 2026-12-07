@@ -2853,6 +2853,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(result.diagnostics[0]!.message).toContain('so nothing_EmptyQuery would ask the server for nothing on every render');
   });
 
+  it('takes no check of a context holding schema data for a condition of its providers\' queries', () => {
+    const result = compiler.transform(file('context/checked/checked.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.variables).toEqual([]);
+    expect(result.operations[0]!.document).not.toContain('@include');
+  });
+
   it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
     const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
     // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.
