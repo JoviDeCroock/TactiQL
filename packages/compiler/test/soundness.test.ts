@@ -380,6 +380,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const diagnostic of handed) expect(diagnostic.message).toMatch(/is filled at line \d+, and handed on at line \d+ \("(fill|fillMap|fillRecord)\(/);
   });
 
+  it('follows the grouping idioms: a Map or record of lists filled in a loop, the lists of an object a hook fills, a reduce into a record', async () => {
+    const table: [string, unknown][] = [
+      ['MapSpreadForOf', ['todo 1', 'todo 2', 'todo 3']], ['MapSpreadKeyTwice', ['todo 1', 'todo 3', 'todo 2']], ['MapSpreadGet', [true]],
+      ['MapSpreadArrayFrom', [['u1', ['1']], ['u2', ['2']], ['u3', ['3']]]], ['RecordNullishAssign', ['todo 1', 'todo 2', 'todo 3']],
+      ['RecordNullishAssignValues', [['u1', [false]], ['u2', [true]], ['u3', [false]]]], ['RecordIfMissing', [['1', '3'], ['2']]],
+      ['RecordSpread', [['todo 1', 'todo 3'], ['todo 2']]], ['RecordGetOrAssign', [['todo 1'], ['todo 2'], ['todo 3']]],
+      ['MapGetOrSet', [['u1', ['todo 1']], ['u2', ['todo 2']], ['u3', ['todo 3']]]], ['MapHasThenGet', [['todo 1', 'todo 3'], ['todo 2']]],
+      ['ReduceIntoRecord', 'todo 2'], ['SplitByHook', [['todo 1', 'todo 3'], ['user 2']]], ['SplitByHookNamed', [['todo 1', 'todo 3'], ['user 2']]],
+      ['SplitByHookTyped', [['todo 1', 'todo 3'], ['user 2']]],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('grouping.ts').sort());
+    expect(compile('grouping.ts').diagnostics).toEqual([]);
+    const results: [string, unknown][] = [];
+    for (const [fn] of table) results.push([fn, (await run('grouping.ts', fn, 'u2')).value]);
+    expect(results).toEqual(table);
+    // A list taken out of the container otherwise (by iteration, in a callback): the error names it and the forms above.
+    expect(compile('groupingErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
+      ['10:47 NOGQL1001', expect.stringContaining('"m" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "m" itself, ' +
+        'or on a list read from it by key (m.get(key)!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
+        'Fill it with m.set(key, [...(m.get(key) ?? []), todo]), or group with Map.groupBy(todos, (todo) => key).')],
+      ['18:50 NOGQL1001', expect.stringContaining('"rec" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "rec" itself, ' +
+        'or on a list read from it by key (rec[key]!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
+        'Fill it with (rec[key] ??= []).push(todo), or group with Object.groupBy(todos, (todo) => key).')],
+    ]);
+  });
+
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
     const { optionalArgs_PlainQuery: plain } = documents('optionalArgs.ts');
     expect(plain).toContain('    comments {\n      __typename\n      body\n    }');
