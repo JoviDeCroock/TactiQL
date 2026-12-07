@@ -194,4 +194,35 @@ describe('the tab client (React)', () => {
     expect(() => Status({ todo, read: 'done' })).toThrow(/"done" was read from the data of Status_todo/);
     expect(() => (guardSnapshot(todo, 'Status_todo').author as Record<string, unknown>).avatar).toThrow(/"avatar"/);
   });
+
+  it("lets React's development probes through: lists, nested lists, unions, null and a Date cross Flight as plain data", async () => {
+    const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+    // React's development builds read `_debugInfo` of every list they serialize: a guard that throws on it fails the page.
+    const payload = execFileSync(process.execPath, ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-shapes.mjs')], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'development' },
+    });
+    expect(payload).toContain(
+      '{"todo":{"__typename":"Todo","id":"t1","text":"t1"},"todos":[{"__typename":"Todo","id":"t1","text":"t1"},{"__typename":"Todo","id":"t2","text":"t2"}],' +
+        '"grid":[[{"__typename":"Todo","id":"t1"}],[],[{"__typename":"Todo","id":"t2"},{"__typename":"Todo","id":"t3"}]],' +
+        '"search":[{"__typename":"Todo","id":"t1","text":"t1"},{"__typename":"User","id":"u1","name":"Ada"}],"missing":null,"due":"$D2025-03-26T17:00:00.000Z"',
+    );
+    const modules: Record<string, unknown> = { [pathToFileURL(at('./flight/Shapes.mjs')).href]: await import('./flight/Shapes.mjs' as string) };
+    Object.assign(globalThis, { __webpack_require__: (id: string) => modules[id], __webpack_chunk_load__: () => Promise.resolve() });
+    const { createFromNodeStream } = (await import('react-server-dom-webpack/client.node' as string)) as {
+      createFromNodeStream(stream: Readable, manifest: object): Promise<unknown>;
+    };
+    const moduleMap = new Proxy({}, { get: (_, id) => new Proxy({}, { get: (_, name) => ({ id, chunks: [], name }) }) });
+    const tree = await createFromNodeStream(Readable.from([payload]), { moduleMap, serverModuleMap: null, moduleLoading: null });
+    const { container, root } = await render(tree);
+    expect(container.textContent).toBe('t1 | t1,t2 | 1,0,2 | t1:t1,u1:Ada | null | 2025-03-26T17:00:00.000Z | 2');
+    act(() => root.unmount());
+  });
+
+  it('renders a guarded list as children (react-dom reads `_debugInfo` of lists in development)', async () => {
+    const tags = guardSnapshot(['a', 'b'], 'Tags_todo');
+    const { container, root } = await render(createElement('p', null, tags as never));
+    expect(container.textContent).toBe('ab');
+    act(() => root.unmount());
+  });
 });

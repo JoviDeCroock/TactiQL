@@ -49,6 +49,23 @@ describe('the development guard', () => {
     expect(todo.hasOwnProperty('id')).toBe(true);
   });
 
+  it("leaves alone what React's development builds read of objects and lists, and a value an exchange made", () => {
+    const data = guardData({ ...response(), due: new Date('2025-03-26T17:00:00.000Z'), status: 'OPEN' }, artifact) as any;
+    // Flight's serializer and react-dom's reconciler (React 19), on every object and list they meet.
+    for (const key of ['_debugInfo', '_debugStack', '_debugTask', '_debugOwner', '_store', '_owner', '_payload', '_init', '$$typeof', '$$id', 'then', 'toJSON', '@@iterator']) {
+      expect(() => data.todos[0][key], key).not.toThrow();
+      expect(() => data.todos[key], key).not.toThrow();
+    }
+    // A list has no fields: React reads `type` and `key` of any object child.
+    expect(data.todos.type).toBeUndefined();
+    expect(() => data.todos[0].type).toThrow(/"type" was read/);
+    // A field of one of those names is data as usual.
+    expect(data.status).toBe('OPEN');
+    // A custom scalar an exchange parsed: the Date itself, its methods work.
+    expect(data.due.toISOString()).toBe('2025-03-26T17:00:00.000Z');
+    expect(unguarded(data).due).toBe(data.due);
+  });
+
   it('behaves like the plain object for in, keys, JSON, spreading and equality', () => {
     const plain = response();
     const data = guardData(response(), artifact) as typeof plain;

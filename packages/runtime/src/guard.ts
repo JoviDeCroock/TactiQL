@@ -23,7 +23,13 @@ export function setRuntimeGuard(on: boolean): void {
 
 /**
  * Keys that frameworks, test runners and dev tools probe objects for. Reading them is
- * not a read of query data, so a missing one never throws.
+ * not a read of query data, so a missing one never throws. This is the one list: React's
+ * development builds (the Flight serializer of server components, and the reconciler of
+ * react-dom) read the `_debug*` keys, `_store` and `_owner` of every list and object they
+ * serialize or render, `$$typeof` and `then` to tell elements and promises apart, and
+ * `toJSON` on the way to JSON; symbols (`Symbol.iterator`, `Symbol.toStringTag`, Node's
+ * inspect hook) never reach the check. A GraphQL field of one of these names is still
+ * read as usual: only a missing one is let through.
  */
 const PROBES = new Set([
   'then',
@@ -42,8 +48,15 @@ const PROBES = new Set([
   'inspect',
   'length',
   '_isMockFunction',
+  // React, development builds.
   '_store',
   '_owner',
+  '_debugInfo',
+  '_debugStack',
+  '_debugTask',
+  '_debugOwner',
+  '_payload',
+  '_init',
 ]);
 
 /** `@@iterator`-style and `__proto__`-style keys, array indexes, and the list above. */
@@ -124,7 +137,9 @@ function message(key: string, origin: Origin): string {
 }
 
 function wrap(value: unknown, origin: Origin): unknown {
-  if (typeof value !== 'object' || value === null || guarded.has(value)) return value;
+  // Response data is plain objects and lists. A value an exchange of the app made (a `Date`
+  // for a custom scalar) is a value as it is: its methods need the object itself, not a proxy.
+  if (!isPlain(value) || guarded.has(value)) return value;
   const known = proxies.get(value);
   if (known) {
     const first = origins.get(value)!;
@@ -146,7 +161,9 @@ const HANDLER: ProxyHandler<object> = {
   get(target, key, receiver) {
     const value = Reflect.get(target, key, receiver);
     if (typeof key !== 'string') return value;
-    if (value === undefined && !(key in target) && !isProbe(key)) throw new Error(message(key, origins.get(target)!));
+    // A list has no fields: what is read of it by name is a probe (React's reconciler reads
+    // `type` and `key` of any object child, lists too), never a field of the response.
+    if (value === undefined && !(key in target) && !Array.isArray(target) && !isProbe(key)) throw new Error(message(key, origins.get(target)!));
     const origin = origins.get(target)!;
     // A frozen property must be returned as it is (a proxy invariant).
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
