@@ -138,7 +138,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
   const useLayoutEffect = (framework === 'react' ? react.useLayoutEffect : preactHooks.useLayoutEffect) as (effect: () => void, deps: unknown[]) => void;
 
-  describe.each([['document cache', () => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+  describe.each([['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
     describe.each(timings)('started %s', (timing) => {
       it.each(rows)('%s', async (name, revise, run) => {
         const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
@@ -176,8 +176,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
 
         function List({ size }: { size: number }) {
           const feed = bindings.startPages(feedQuery, (offset = 0) => [{ offset, limit: size }, offset],
-            (query) => (query as { todoList: Row[] }).todoList,
-            (_page, offset) => ((offset as number) + size < 3 ? (offset as number) + size : null), { keepPrevious: true });
+            (query: unknown) => (query as { todoList: Row[] }).todoList,
+            (_page: unknown, offset: unknown) => ((offset as number) + size < 3 ? (offset as number) + size : null), { keepPrevious: true });
           latest = feed;
           const text = (feed.pages as Row[][]).flat().map((row) => row.text).join(',');
           seen.push({ text, stale: bindings.isStale(feed) });

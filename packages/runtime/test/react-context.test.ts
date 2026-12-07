@@ -30,7 +30,7 @@ async function render(module: string, name = 'App', props: Record<string, unknow
   const errors: string[] = [];
   const tree = React.createElement(Provider, { value: executorClient(sent) },
     React.createElement(React.Suspense, { fallback: 'loading' }, React.createElement(exports[name] as never, props)));
-  const { prelude } = await prerender(tree, { onError: (error) => void errors.push(String((error as Error)?.message ?? error)) });
+  const { prelude } = await prerender(tree, { onError: (error: unknown) => void errors.push(String((error as Error)?.message ?? error)) });
   const html = (await new Response(prelude).text()).replace(/<!--.*?-->/g, '');
   return { html, errors, sent };
 }

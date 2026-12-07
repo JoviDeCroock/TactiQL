@@ -35,12 +35,14 @@ const authorsQuery = query(
   'AuthorsQuery',
   'query AuthorsQuery($limit: Int) { todos(limit: $limit) { __typename id done author { __typename id name } } }',
 );
-const feedQuery = query(
-  'Feed_feedPagesQuery',
-  'query Feed_feedPagesQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename ' +
-    'edges { __typename cursor node { __typename id done } } pageInfo { __typename hasNextPage endCursor } } }',
-  { keys: { Todo: ['id'] } },
-);
+const feedQuery: OperationArtifact = {
+  ...query(
+    'Feed_feedPagesQuery',
+    'query Feed_feedPagesQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename ' +
+      'edges { __typename cursor node { __typename id done } } pageInfo { __typename hasNextPage endCursor } } }',
+  ),
+  keys: { Todo: ['id'] },
+};
 
 const artifact = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({
   kind: 'mutation',
@@ -109,7 +111,8 @@ function events() {
   return { exchange, push: (todo: Todo) => sinks.forEach((sink) => sink.next({ data: { todoChanged: { __typename: 'Todo', ...todo } } })), sinks };
 }
 
-export function cacheScenarios(view: View, bindings: Bindings & { startSubscription: unknown }): void {
+/** These scenarios never reset an error boundary: a view without `reset` runs them. */
+export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & { startSubscription: unknown }): void {
   const { h, Suspense, Boundary } = view;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => { todos: Todo[] };
   const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;

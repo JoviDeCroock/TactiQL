@@ -141,7 +141,7 @@ export function matrixScenarios(view: View, bindings: any) {
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678 };
       await expect(api.fetch(def as never, 'A' as never)).rejects.toThrow('bad nick');
       const states: any[] = [];
-      const stop = api.watch(def as never, 'A' as never, state => states.push(state));
+      const stop = api.watch(def as never, 'A' as never, (state: unknown) => states.push(state));
       await until(() => expect(states.at(-1)?.error?.message).toContain('bad nick'));
       stop();
     });
@@ -559,7 +559,7 @@ export function matrixScenarios(view: View, bindings: any) {
       await api.preload(def as never, false as never);
       expect(await api.fetch(def as never, false as never)).toBeNull();
       const states: unknown[] = [];
-      const stop = api.watch(def as never, false as never, state => states.push(state));
+      const stop = api.watch(def as never, false as never, (state: unknown) => states.push(state));
       await wait(40);
       stop();
       expect(requests).toEqual([]);

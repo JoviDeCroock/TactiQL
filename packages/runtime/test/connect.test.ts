@@ -27,11 +27,12 @@ const todos: CompiledDefinition = {
 const defaulted: CompiledDefinition = {
   artifact: todos.artifact,
   arity: 1,
-  variables: ($param: { limit?: number } = {}) => {
+  variables: (arg: unknown) => {
+    const $param = (arg ?? {}) as { limit?: number };
     const { limit = 2 } = $param;
     return [{ limit }, $param];
   },
-  read: (data, { limit = 2 }: { limit?: number } = {}) => (data as { todos_1: Todo[] }).todos_1.slice(0, limit),
+  read: (data, arg) => (data as { todos_1: Todo[] }).todos_1.slice(0, (arg as { limit?: number } | undefined)?.limit ?? 2),
 };
 
 const texts = (list: unknown) => (list as Todo[]).map((todo) => todo.text).join(' ');

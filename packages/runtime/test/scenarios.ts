@@ -17,6 +17,8 @@ export interface Bindings {
   startPages: unknown;
   startMutation: unknown;
   refetch: (target: unknown, options?: { requestPolicy?: 'network-only' | 'cache-and-network' }) => Promise<void>;
+  errorsOf: unknown;
+  isStale: unknown;
 }
 
 /** What a test renders with: React or Preact. */

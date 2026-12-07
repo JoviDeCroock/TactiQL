@@ -261,7 +261,8 @@ async function expectUnstamped(client: Client, execute: Client['executeRequestOp
   expect(result.operation.context.nogqlSent).toMatchObject({ at: expect.any(Number) });
 }
 
-export function optimisticScenarios(view: View, bindings: Bindings): void {
+/** These scenarios never reset an error boundary: a view without `reset` runs them. */
+export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Bindings): void {
   const { h, Suspense, Boundary } = view;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => { todos: Todo[]; todo: Todo | null };
   const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;
