@@ -52,6 +52,7 @@ function rootValue() {
     todoPages: ({ first, after }: { first: number; after?: string | null }) => pagesOf(['1', '2', '3'], first, after),
     viewer: () => user(0),
     addTodo: ({ text }: { text: string }) => ({ ...todo('9'), text }),
+    deleteTodo: ({ id }: { id: string }) => id !== '',
   };
 }
 
@@ -70,6 +71,9 @@ let provided: unknown;
 const provide = (value: unknown) => void (provided = value);
 const createContext = <T>(value: T) => ({ value });
 const useContext = <T>(context: { value: T }): T => (provided ?? context.value) as T;
+/** `useAction(fn)` as the runtime runs it: `run` resolves to what `fn` does, or `undefined` when it throws. */
+const useAction = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+  [async (...args: A) => { try { return await fn(...args); } catch { return undefined; } }, false, undefined] as const;
 
 /** What running a compiled module did: the variables each operation was sent with. */
 interface Run {
@@ -175,8 +179,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext)[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction)[fn](...args);
     return { value, sent };
   };
 
@@ -985,6 +989,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // the checker; a module's `.d.ts` stays out of sight.
     expect(errors('declared.ts')).toEqual(['14:23 NOGQL1007']);
     expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
+  });
+
+  it("follows an action's run however it is handed on: what the action reads of its argument is selected where run is called", async () => {
+    // Without `done` selected the guard throws at the read; in production the mutation would be sent with id "".
+    for (const form of ['Indexed', 'Later', 'InObject', 'Alone', 'Tuple', 'Whole', 'HandedOn']) {
+      const { value, sent } = await run('actions.ts', form);
+      expect([form, value, sent.at(-1)]).toEqual([form, true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
+    }
+    // Two components naming their action the same own a fragment each, named after the component.
+    expect((await run('actions.ts', 'Renamed')).value).toBeNull();
+    expect((await run('actions.ts', 'RenamedToo')).value).toBeNull();
+    const fragments = compile('actions.ts').operations.flatMap((operation) => operation.fragments.map((fragment) => fragment.name));
+    expect(fragments).toContain('actions_Renamed_rename_todo');
+    expect(fragments).toContain('actions_RenamedToo_rename_todo');
   });
 
   it('merges what callers read from a hook\'s mutation or subscription result into its operation', async () => {

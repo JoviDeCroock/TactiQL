@@ -550,6 +550,9 @@ export class Compiler implements AnalysisHost {
     let name: string | undefined;
     // A name that is not written (`[key]() {}`) may be any name: every module is a candidate.
     let anyName = false;
+    // The function a `useAction(fn)` is called in, whose callers may get `run` from it.
+    let action: Ast.Node | undefined;
+    const isFn = (node: Ast.Node) => node.kind === k.FunctionDeclaration || node.kind === k.FunctionExpression || node.kind === k.ArrowFunction || node.kind === k.MethodDeclaration;
     const nameOf = (named: Ast.Node | undefined) => {
       if (named && (named.kind === k.Identifier || named.kind === k.StringLiteral || named.kind === k.NumericLiteral)) name = (named as Ast.Identifier).text;
       // A private name (`#use`) is only called in its own class, an unnamed function is found through export tables.
@@ -584,7 +587,20 @@ export class Compiler implements AnalysisHost {
         nameOf((node as Ast.PropertyAssignment).name);
       } else if (node?.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.Identifier &&
         ((node as Ast.CallExpression).expression as Ast.Identifier).text === 'useAction') {
-        // `const [run] = useAction(fn)`: called through `run`, in its own module.
+        // `const [run] = useAction(fn)`: called through `run`, in its own module, or by the
+        // callers of the function it is in, which may hand `run` back (`return { run, pending }`).
+        let owner = node.parent;
+        while (owner && !isFn(owner)) owner = owner.parent;
+        if (owner) {
+          action = owner;
+          const named = (owner as Ast.FunctionDeclaration).name;
+          if (owner.kind === k.FunctionDeclaration) nameOf(named);
+          else {
+            let held = owner.parent;
+            while (held && (held.kind === k.ParenthesizedExpression || held.kind === k.AsExpression || held.kind === k.SatisfiesExpression || held.kind === k.CallExpression)) held = held.parent;
+            if (held?.kind === k.VariableDeclaration && (held as Ast.VariableDeclaration).name.kind === k.Identifier) name = ((held as Ast.VariableDeclaration).name as Ast.Identifier).text;
+          }
+        }
       } else if (node?.kind !== k.ExportAssignment) {
         anyName = true;
       }
@@ -593,7 +609,7 @@ export class Compiler implements AnalysisHost {
     const cached = this.consumers.get(key);
     if (cached) return cached;
     const found = new Map<string, Consumer & { start: number }>();
-    const files = this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn));
+    const files = this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn) || (!!action && this.denotes(declaration, action as FnNode)));
     for (const file of files) {
       // The caller's module decides whether it reads through the call, and names it.
       const analysis = this.analysisOf(file);

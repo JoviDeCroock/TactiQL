@@ -1086,6 +1086,12 @@ it: what `fn` reads of a mutation's result, and what the caller reads of `await 
 is selected, as when the mutation is called directly. `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
+`run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
+whole (`action[0](todo)`, `const [run] = action`), and from a hook of the project that
+returns it alone, in an object (`return { run, pending }`), in a tuple, or returns the
+`useAction(fn)` call itself. Called with schema data through anything else (a ref, `useMemo`,
+one of two functions), it is a compile error that says to destructure `run` where
+`useAction` is called, or to pass the id.
 
 ### Optimistic updates
 

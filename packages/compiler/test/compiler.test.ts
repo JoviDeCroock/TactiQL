@@ -449,7 +449,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos {
           __typename
           ...actionParams_Row_todo
-          ...actionParams_toggle_todo
+          ...actionParams_Toggles_toggle_todo
         }
       }
 
@@ -460,13 +460,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      fragment actionParams_toggle_todo on Todo {
+      fragment actionParams_Toggles_toggle_todo on Todo {
         __typename
         id
         text
       }
       "
     `);
+  });
+
+  it("follows an action's run handed back by a hook of another module, and rejects a run it cannot follow back to useAction()", () => {
+    const callers = compiler.transform(file('actionCallers.tsx'))!;
+    expect(callers.diagnostics).toEqual([]);
+    expect(callers.operations[0]!.document.replace(/\s+/g, ' ')).toContain('...actionHooks_useRemoveTodo_remove_todo');
+    const hooks = compiler.transform(file('actionHooks.ts'))!;
+    expect(hooks.diagnostics).toEqual([]);
+    const errors = compiler.transform(file('actionErrors.tsx'))!.diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:86 NOGQL1007', '15:92 NOGQL1007']);
+    expect(errors[0]!.message).toContain('"again" runs a useAction() function, and the compiler cannot follow "again" back to the useAction() call');
+    expect(errors[0]!.message).toContain('Destructure run where useAction is called (const [run] = useAction(fn))');
   });
 
   it('follows a registry of columns: the functions a const list holds, iterated here or handed to a generic table', () => {
@@ -4224,6 +4236,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'actionCallers_RemovableQuery',
+      'actionErrors_InRefQuery',
+      'actionErrors_InRef_deleteTodoMutation',
+      'actionErrors_MemoizedQuery',
+      'actionErrors_Memoized_deleteTodoMutation',
+      'actionHooks_useRemoveTodo_deleteTodoMutation',
       'actionParams_Saves_updateTodoMutation',
       'actionParams_Toggles_updateTodoMutation',
       'actionParams_listQuery',
@@ -4437,7 +4455,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([208, 13, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([211, 16, 6]);
   });
 });
 

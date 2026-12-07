@@ -906,6 +906,8 @@ const fileIdOfNode = (node: Ast.Node): number => {
   }
   return id;
 };
+/** Where the runtime's declarations are: its package, or its sources in this repository. */
+const RUNTIME_PATH = /[\\/](@nogql[\\/]runtime|packages[\\/]runtime)[\\/]/;
 const keyOf = (node: Ast.Node): string => `${fileIdOfNode(node)}:${node.pos}:${node.end}:${node.kind}`;
 
 /** Identities of a symbol's declarations, comparable between modules of one program. */
@@ -1228,6 +1230,9 @@ export class ModuleAnalysis {
   private bases: Map<string, string> | undefined;
   private boundNames: Map<string, string> | undefined;
   private propertyOrdinals: Map<string, string> | undefined;
+  private actionNames: Map<string, string> | undefined;
+  /** `actionOf`, by expression and path. */
+  private actions = new Map<string, FnNode | null>();
   /** How far uses of each name or property path (`q.viewer`) may narrow it, by path: see `narrowingOf`. */
   private narrowings: Map<string, Narrowing> | undefined;
   /** Declared types of properties, by type id and name. */
@@ -2329,7 +2334,7 @@ export class ModuleAnalysis {
     let prefix: string | undefined;
     const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
       if (prefix === undefined) {
-        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.propertyOrdinal(fn) ?? this.functionName(fn) ?? this.actionName(fn);
+        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.functionName(fn);
         if (!name) return;
         prefix = callback?.bound ? name : this.qualifiedName(name);
       }
@@ -2623,7 +2628,8 @@ export class ModuleAnalysis {
     for (let node = call.parent; node; node = node.parent) {
       if (!this.isFunctionBoundary(node)) continue;
       boundary ??= node;
-      if (!name && this.isFnNode(node)) name = this.functionName(node);
+      // An action goes by the function it is written in (not by the tuple `const action = useAction(fn)` declares).
+      if (!name && this.isFnNode(node) && !this.actionCall(node)) name = this.functionName(node);
       if (name && boundary) break;
     }
 
@@ -11478,6 +11484,13 @@ export class ModuleAnalysis {
       }
     }
 
+    // `run(...)` of `const [run] = useAction(fn)`, kept or handed back by a hook: what `fn` returns (or `undefined`, when it fails).
+    {
+      const action = this.actionOf(callee);
+      const result = action && this.callResult(call, action);
+      if (result) return result;
+    }
+
     // A function a call returned (`const add = useAddTodo(); add('x')`): what calling it returns.
     if (this.isCallResult(callee)) {
       const made = this.resolve(callee);
@@ -11493,13 +11506,6 @@ export class ModuleAnalysis {
     const slot = this.callbackSlot(call);
     if (slot) return this.callbackResult(call, slot.param);
 
-    // `run(...)` of `const [run] = useAction(fn)`: what `fn` returns (or `undefined`, when it fails).
-    if (callee.kind === k.Identifier) {
-      const declaration = this.declarationOf(callee);
-      const action = declaration?.kind === k.BindingElement ? this.functionFromDeclaration(declaration) : undefined;
-      const result = action && this.callResult(call, action);
-      if (result) return result;
-    }
 
     // A project function: what it returns says where the data comes from.
     const signature = this.signatureOf(call);
@@ -12026,6 +12032,11 @@ export class ModuleAnalysis {
       if (variable.name.kind !== k.Identifier || !variable.initializer || !this.isConstName(variable.name)) return undefined;
       return this.calledFunctions(variable.initializer, depth + 1);
     };
+    // The `run` of a `useAction(fn)`, kept whole, destructured later or handed back by a hook.
+    if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+      const action = this.actionOf(node);
+      if (action) return [action];
+    }
     if (node.kind === k.Identifier) return fromDeclaration(this.declarationOf(node));
     if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return undefined;
     const access = node as Ast.PropertyAccessExpression;
@@ -12240,7 +12251,9 @@ export class ModuleAnalysis {
         continue;
       }
       // A structural return type (`(): { text: string } => todo`) hides the data, not the consumer fragments.
-      if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call))) continue;
+      // (Nor does the runtime's type of an action's `run`, which its callers' consumer fragments are named by.)
+      if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call)) &&
+        !this.actionOf(call.expression)) continue;
       for (const fn of this.calleesOf(call)) {
         const visit = (items: readonly Returned[], path: readonly string[]) => {
           for (const item of items) {
@@ -12289,6 +12302,9 @@ export class ModuleAnalysis {
       const fns = this.calledFunctions(callee);
       if (fns?.length) return fns;
     }
+    // The `run` of a `useAction(fn)`: it runs `fn`.
+    const action = this.actionOf(callee);
+    if (action) return [action];
     const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
     if (!declaration || isExternalPath(declaration.path)) return [];
@@ -13348,25 +13364,170 @@ export class ModuleAnalysis {
   }
 
   /**
-   * `run` in `const [run] = useAction(fn)`, for `fn`: the action is called through it, so its
-   * parameters get fragments as a named function's do, from what the calls of `run` pass.
+   * The name of a function given to `useAction(fn)`: the action is called through `run`,
+   * so its parameters get fragments as a named function's do, from what the calls of
+   * `run` pass. It goes by the function it is written in and by `run`'s name
+   * (`<Component>_<run>`, `<Component>_action` when the tuple is kept whole), with an
+   * ordinal when another action of this module goes by the same, so the locals of
+   * different functions never collide. Only syntax goes into it.
    */
   private actionName(fn: FnNode): string | undefined {
+    if (!this.actionCall(fn)) return undefined;
+    if (!this.actionNames) {
+      this.actionNames = new Map();
+      const counts = new Map<string, number>();
+      this.prepare();
+      for (const other of [...this.functions].sort((a, b) => a.pos - b.pos)) {
+        const call = this.actionCall(other);
+        if (!call) continue;
+        const base = `${this.ownerName(other) ?? this.moduleName}_${this.actionRunName(call) ?? 'action'}`;
+        const ordinal = (counts.get(base) ?? 0) + 1;
+        counts.set(base, ordinal);
+        this.actionNames.set(keyOf(other), ordinal > 1 ? `${base}_${ordinal}` : base);
+      }
+    }
+    return this.actionNames.get(keyOf(fn));
+  }
+
+  /** The `useAction(fn)` call a function literal is given to. */
+  private actionCall(fn: FnNode): Ast.CallExpression | undefined {
     const k = this.kind;
     if (!this.isFunctionLiteral(fn)) return undefined;
     let node: Ast.Node = fn;
     while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
     const call = node.parent;
     if (!call || call.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], node)) return undefined;
+    return this.isUseAction(call as Ast.CallExpression) ? call as Ast.CallExpression : undefined;
+  }
+
+  /** `run` in `const [run] = useAction(fn)`. */
+  private actionRunName(call: Ast.CallExpression): string | undefined {
+    const k = this.kind;
     let held: Ast.Node = call;
     while (held.parent && (held.parent.kind === k.ParenthesizedExpression || held.parent.kind === k.AsExpression || held.parent.kind === k.SatisfiesExpression)) held = held.parent;
     const declaration = held.parent;
     if (declaration?.kind !== k.VariableDeclaration || (declaration as Ast.VariableDeclaration).name.kind !== k.ArrayBindingPattern) return undefined;
     const run = ((declaration as Ast.VariableDeclaration).name as Ast.ArrayBindingPattern).elements[0];
-    if (!run || run.kind !== k.BindingElement) return undefined;
-    const name = (run as Ast.BindingElement).name;
-    if (!name || name.kind !== k.Identifier) return undefined;
-    return this.isUseAction(call as Ast.CallExpression) ? (name as Ast.Identifier).text : undefined;
+    const name = run?.kind === k.BindingElement ? (run as Ast.BindingElement).name : undefined;
+    return name?.kind === k.Identifier ? (name as Ast.Identifier).text : undefined;
+  }
+
+  /**
+   * The function given to `useAction(fn)` when `expression` is its `run`, however it got
+   * here: destructured where `useAction` is called (`const [run] = useAction(fn)`), the
+   * tuple kept whole and indexed (`action[0]`) or destructured later (`const [run] =
+   * action`), or returned from a hook of the project (`return run`, `return { run, pending }`,
+   * `return [run, pending] as const`, `return useAction(fn)`) and taken from its call there.
+   * `path` is where in `expression`'s value `run` is (`[0]` for the tuple itself). Only
+   * `const` declarations are followed, and a hook only when every `return` hands back
+   * the same action.
+   */
+  private actionOf(expression: Ast.Node, path: readonly (string | number)[] = [], depth = 0): FnNode | undefined {
+    if (depth > 8) return undefined;
+    const memo = `${keyOf(expression)}:${path.join('.')}`;
+    if (this.actions.has(memo)) return this.actions.get(memo) ?? undefined;
+    this.actions.set(memo, null);
+    const found = this.actionOfUncached(expression, path, depth);
+    this.actions.set(memo, found ?? null);
+    return found;
+  }
+
+  private actionOfUncached(expression: Ast.Node, path: readonly (string | number)[], depth: number): FnNode | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.CallExpression) {
+      const call = node as Ast.CallExpression;
+      if (this.isUseAction(call)) {
+        if (path.length !== 1 || path[0] !== 0 || !call.arguments[0]) return undefined;
+        const action = this.skipOuter(call.arguments[0]);
+        if (this.isFunctionLiteral(action)) return action;
+        return action.kind === k.Identifier || action.kind === k.PropertyAccessExpression ? this.functionFromExpression(action) : undefined;
+      }
+      if (this.isExternalCall(call)) return undefined;
+      // A hook of the project: what each of its `return`s hands back.
+      const signature = this.signatureOf(call);
+      const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+      if (!declaration || isExternalPath(declaration.path)) return undefined;
+      const resolved = declaration.resolve();
+      const hook = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) : undefined;
+      if (!hook) return undefined;
+      const returns = this.returnsOf(hook);
+      const found = returns.map((returned) => this.actionOf(returned, path, depth + 1));
+      const first = found[0];
+      return first && found.every((other) => other && same(other, first)) ? first : undefined;
+    }
+    if (node.kind === k.ArrayLiteralExpression) {
+      const index = path[0];
+      const element = typeof index === 'number' ? (node as Ast.ArrayLiteralExpression).elements[index] : undefined;
+      return element && element.kind !== k.SpreadElement ? this.actionOf(element, path.slice(1), depth + 1) : undefined;
+    }
+    if (node.kind === k.ObjectLiteralExpression) {
+      const name = path[0];
+      if (typeof name !== 'string') return undefined;
+      for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.ShorthandPropertyAssignment && this.nameOfProperty((property as Ast.ShorthandPropertyAssignment).name) === name) {
+          return this.actionOf((property as Ast.ShorthandPropertyAssignment).name, path.slice(1), depth + 1);
+        }
+        if (property.kind === k.PropertyAssignment && this.nameOfProperty((property as Ast.PropertyAssignment).name) === name) {
+          return this.actionOf((property as Ast.PropertyAssignment).initializer, path.slice(1), depth + 1);
+        }
+      }
+      return undefined;
+    }
+    if (node.kind === k.ElementAccessExpression) {
+      const access = node as Ast.ElementAccessExpression;
+      const key = this.skipOuter(access.argumentExpression);
+      const segment = key.kind === k.NumericLiteral ? Number((key as Ast.NumericLiteral).text)
+        : key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral ? (key as Ast.StringLiteral).text : undefined;
+      return segment === undefined ? undefined : this.actionOf(access.expression, [segment, ...path], depth + 1);
+    }
+    if (node.kind === k.PropertyAccessExpression) {
+      const access = node as Ast.PropertyAccessExpression;
+      const name = this.nameOfProperty(access.name);
+      return name === undefined ? undefined : this.actionOf(access.expression, [name, ...path], depth + 1);
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration) return undefined;
+    if (declaration.kind === k.VariableDeclaration) {
+      const variable = declaration as Ast.VariableDeclaration;
+      if (variable.name.kind !== k.Identifier || !variable.initializer || !this.isConstName(variable.name)) return undefined;
+      return this.actionOf(variable.initializer, path, depth + 1);
+    }
+    if (declaration.kind !== k.BindingElement) return undefined;
+    // A name a pattern destructures: the path from the declaration's value down to it.
+    const steps: (string | number)[] = [];
+    let element: Ast.Node = declaration;
+    while (element.kind === k.BindingElement) {
+      const binding = element as Ast.BindingElement;
+      const pattern = binding.parent;
+      if (binding.dotDotDotToken || !pattern) return undefined;
+      if (pattern.kind === k.ArrayBindingPattern) steps.unshift((pattern as Ast.ArrayBindingPattern).elements.indexOf(binding));
+      else {
+        const name = this.nameOfProperty(binding.propertyName ?? binding.name);
+        if (name === undefined) return undefined;
+        steps.unshift(name);
+      }
+      element = pattern.parent!;
+    }
+    if (element.kind !== k.VariableDeclaration) return undefined;
+    const variable = element as Ast.VariableDeclaration;
+    if (!variable.initializer || !this.isConstName(variable.name)) return undefined;
+    return this.actionOf(variable.initializer, [...steps, ...path], depth + 1);
+  }
+
+  /** Whether a function type is the type of `run` in what the runtime's `useAction` returns. */
+  private isActionRun(declaration: Ast.Node | undefined): boolean {
+    const k = this.kind;
+    let node = declaration?.parent;
+    for (let depth = 0; node && depth < 8; depth++, node = node.parent) {
+      if (node.kind === k.FunctionDeclaration || node.kind === k.MethodSignature || node.kind === k.MethodDeclaration ||
+          node.kind === k.PropertySignature || node.kind === k.VariableDeclaration) {
+        const name = (node as Ast.FunctionDeclaration).name;
+        return !!name && this.nameOfProperty(name) === USE_ACTION;
+      }
+    }
+    return false;
   }
 
   /**
@@ -13381,7 +13542,7 @@ export class ModuleAnalysis {
     let symbol = this.symbolAt(callee);
     if (!symbol) return false;
     if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
-    return symbol.name === USE_ACTION && symbol.declarations.some((declaration) => /[\\/](@nogql[\\/]runtime|packages[\\/]runtime)[\\/]/.test(declaration.path));
+    return symbol.name === USE_ACTION && symbol.declarations.some((declaration) => RUNTIME_PATH.test(declaration.path));
   }
 
   /**
@@ -13395,6 +13556,11 @@ export class ModuleAnalysis {
     const k = this.kind;
     const node = this.skipOuter(expression);
     if (this.isFunctionLiteral(node)) return node;
+    // The `run` of a `useAction(fn)`, kept or handed back by a hook: it runs `fn`.
+    if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+      const action = this.actionOf(node);
+      if (action) return action;
+    }
     if (node.kind === k.CallExpression) {
       // A higher-order component of the project that renders what it wraps with its props.
       const wrapped = this.transparentlyWrapped(node as Ast.CallExpression);
@@ -13894,7 +14060,10 @@ export class ModuleAnalysis {
         }
         // A fixture of mock() (`mockLive(current, mock<Todo>({ ... }))`) selects nothing wherever it goes.
         if (this.isMockValue(input.expression)) continue;
-        this.sinkInput(input, context);
+        // A function that takes no parameter there is not what runs (`useMemo(() => run)` is not
+        // `() => run`): what the callee's type says it is called with decides.
+        const reaches = !fn || input.index < fn.parameters.length || fn.parameters.some((parameter) => !!parameter.dotDotDotToken);
+        this.sinkInput(input, reaches ? context : { node, fn: undefined, entry: undefined });
       }
     }
   }
@@ -14870,6 +15039,16 @@ export class ModuleAnalysis {
           return name === undefined ? instantiated : this.checker.getTypeOfPropertyOfType(this.withoutNullish(instantiated), name);
         }
       }
+      // A function value whose type a library declares in a generic type it handed out
+      // (`run` of `useAction<A, R>`: `(...args: A) => ...`, a `debounce` result): it is
+      // called with the arguments its type was instantiated with, and the function behind
+      // it reads them, not the library. Loose only when its own signature is generic.
+      if (isExternalPath(declaration.getSourceFile().fileName) && declaration.kind === k.FunctionType && !declared.typeParameters?.length && this.isLoose(own)) {
+        const instantiated = this.checker.getParameterType(signature, index);
+        if (!this.isLoose(instantiated)) {
+          return name === undefined ? instantiated : this.checker.getTypeOfPropertyOfType(this.withoutNullish(instantiated), name);
+        }
+      }
     }
     let type: Sync.Type | undefined = this.checker.getParameterType(this.checker.getSignatureFromDeclaration(declaration), index);
     if (name !== undefined) {
@@ -14940,6 +15119,11 @@ export class ModuleAnalysis {
     if (fn) return `"${callee}" does not get a fragment for it (only named functions do)`;
     const declaration = this.signatureOf(node).declaration;
     if (!declaration) return `the compiler cannot tell which function "${callee}" is`;
+    if (declaration.kind === k.FunctionType && this.isActionRun(declaration.resolve())) {
+      return `"${callee}" runs a useAction() function, and the compiler cannot follow "${callee}" back to the useAction() call ` +
+        '(it follows run destructured where useAction() is called, the tuple indexed or destructured later, and a hook returning them). ' +
+        `Destructure run where useAction is called (const [run] = useAction(fn)) and call it, or hand it on, from there; or pass the id instead of the object.`;
+    }
     if (isExternalPath(declaration.path) || declaration.kind === k.FunctionDeclaration || declaration.kind === k.MethodDeclaration) {
       return `"${callee}" is declared without a body the compiler can see`;
     }
