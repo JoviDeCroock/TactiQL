@@ -6,6 +6,7 @@ import * as esbuild from 'esbuild';
 import { rolldown } from 'rolldown';
 import { afterAll, describe, expect, it } from 'vitest';
 import nogqlEsbuild from '../src/esbuild.ts';
+import { nogql } from '../src/index.ts';
 import nogqlRolldown from '../src/rolldown.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -162,4 +163,49 @@ describe('rolldown', () => {
       .then(() => undefined, (error: Error) => error);
     expect(failure?.message).toContain('NOGQL1003: Arguments of "todos" must be written as an object literal');
   });
+});
+
+describe('webpack and Rspack', () => {
+  // Neither is a dependency of this repository: the transform runs with the context their
+  // loaders give it (unplugin's `addWatchFile` is the loader's `addDependency`).
+  for (const framework of ['webpack', 'rspack'] as const) {
+    it(`${framework}: a module depends on the modules and schema its output does; one with operations is not cached`, async () => {
+      const root = join(scratch, `${framework}-cache`);
+      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      const plugin = nogql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
+        buildStart(this: object): Promise<void>;
+        transform: { handler(this: object, code: string, id: string): unknown };
+      } & Record<typeof framework, (compiler: object) => void>;
+      // The compiler's hooks the plugin taps: `done` ends the session after a build.
+      const taps = new Map<string, () => void>();
+      const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
+      plugin[framework]({ context: root, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
+      await plugin.buildStart.call({ addWatchFile() {} });
+      const transform = (file: string) => {
+        const id = join(root, 'src', file);
+        const loader = { dependencies: [] as string[], cacheable: [] as boolean[] };
+        const context = {
+          addWatchFile: (dependency: string) => loader.dependencies.push(dependency),
+          getNativeBuildContext: () => ({ framework, loaderContext: { cacheable: (flag: boolean) => loader.cacheable.push(flag) } }),
+          error: (error: unknown) => {
+            throw error;
+          },
+          warn() {},
+        };
+        plugin.transform.handler.call(context, readFileSync(id, 'utf8'), id);
+        return { dependencies: loader.dependencies.map((file) => file.slice(root.length + 1)).sort(), cacheable: loader.cacheable };
+      };
+      try {
+        // The definition: its readers and the schema.
+        expect(transform('queries.ts')).toEqual({ dependencies: ['schema.graphql', 'src/contact.ts', 'src/name.ts', 'src/settings.ts'], cacheable: [false] });
+        // The parent: its child.
+        expect(transform('card.ts')).toEqual({ dependencies: ['schema.graphql', 'src/badge.ts'], cacheable: [false] });
+        // A reader holds no operation: its output is its own.
+        expect(transform('name.ts')).toEqual({ dependencies: ['schema.graphql'], cacheable: [] });
+        expect(transform('badge.ts')).toEqual({ dependencies: [], cacheable: [] });
+      } finally {
+        taps.get('done')!();
+      }
+    });
+  }
 });

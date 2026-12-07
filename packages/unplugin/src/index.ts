@@ -30,6 +30,11 @@ interface EsbuildLike {
   onDispose(fn: () => void): void;
 }
 
+/** What the loader of a module is to this plugin, in webpack and Rspack. */
+interface LoaderLike {
+  cacheable(flag: boolean): void;
+}
+
 /** What an output of Rollup or Rolldown is to this plugin. */
 interface OutputLike {
   dir?: string;
@@ -111,7 +116,15 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
         const result = session.transform(id, code);
         if (!result) return;
         compiled.add(id);
+        // A file dependency invalidates the module in webpack's and Rspack's caches, in
+        // memory and on disk.
         for (const dependency of result.dependencies) this.addWatchFile(dependency);
+        // A module with operations also holds the reads of a module that only starts
+        // running them (a new reader of a definition, a new caller of a hook), a change of a
+        // file it has no dependency on: webpack and Rspack build it every time instead.
+        if (result.operations.length && (framework === 'webpack' || framework === 'rspack')) {
+          (this.getNativeBuildContext?.() as { loaderContext?: LoaderLike } | undefined)?.loaderContext?.cacheable(false);
+        }
         if (framework === 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
         for (const diagnostic of result.diagnostics) report(this, diagnostic, id, code);
         if (result.code === undefined) return;
