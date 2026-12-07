@@ -234,8 +234,13 @@ export interface $Api {
    * subscriber. The argument is a value or a signal (`computed(() => ...)`); a new value runs it again.
    */
   live<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $LiveRest<P>): $Live<R>;
+  /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
+  accept(result: unknown, options?: { refetch?: readonly string[]; keyFields?: readonly string[] }): void;
 }
 export type Api = $Api;
 
-/** Binds definitions and operations to a urql client; the same client gives the same object. */
-export const connect: (client: $Client) => $Api = $connect as never;
+/**
+ * Binds definitions and operations to a urql client; the same client gives the same object.
+ * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.
+ */
+export const connect: (client: $Client | (typeof $connect extends (client: infer O) => unknown ? Exclude<O, $Client> : never)) => $Api = $connect as never;

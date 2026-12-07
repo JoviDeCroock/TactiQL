@@ -171,13 +171,18 @@ export interface $Api {
   query<R>(callback: (query: Query) => R, options?: $FetchOptions): globalThis.Promise<R>;
   /** Calls the listener with `{ data, loading, error }` as the definition's result changes; returns what stops it. */
   watch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;
+  /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
+  accept(result: unknown, options?: { refetch?: readonly $Typename[]; keyFields?: readonly string[] }): void;
   readonly mutation: $Mutation;
   readonly subscription: $SubscriptionStream;
 }
 export type Api = $Api;
 
-/** Binds definitions and operations to a urql client; the same client gives the same object. */
-export const connect: (client: $Client) => $Api = $connect as never;
+/**
+ * Binds definitions and operations to a urql client; the same client gives the same object.
+ * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.
+ */
+export const connect: (client: $Client | (typeof $connect extends (client: infer O) => unknown ? Exclude<O, $Client> : never)) => $Api = $connect as never;
 
 /** The object types of the schema, as mutation and subscription options name them. */
 type $Typename = 'Comment' | 'PageInfo' | 'Todo' | 'TodoConnection' | 'TodoEdge' | 'User';

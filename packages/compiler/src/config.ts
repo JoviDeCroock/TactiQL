@@ -60,6 +60,14 @@ export interface NogqlConfig {
    * `@preact/signals` or `@preact/signals-react`). Off by default.
    */
   signals?: boolean;
+  /**
+   * React Server Components (the Next.js app router): modules are server components unless
+   * a `'use client'` module imports them. A hook (`startQuery()` and the rest) in a server
+   * module is an error (NOGQL1185), a module-level `connect()` there a warning (NOGQL1186),
+   * and development builds check what client components read of props a server component
+   * passed. Off by default; `@nogql/next` does not turn it on for you.
+   */
+  serverComponents?: boolean;
 }
 
 export interface ResolvedConfig {
@@ -75,6 +83,7 @@ export interface ResolvedConfig {
   keyFields: readonly string[];
   mutationResults: 'shared' | 'own';
   signals: boolean;
+  serverComponents: boolean;
 }
 
 /**
@@ -129,6 +138,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     mutationResults: config.mutationResults ?? 'shared',
     signals: config.signals ?? false,
+    serverComponents: config.serverComponents ?? false,
   };
 }
 

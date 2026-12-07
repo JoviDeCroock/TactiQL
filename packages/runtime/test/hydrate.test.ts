@@ -1,0 +1,197 @@
+/**
+ * Server components: `connect(options)` on the server records what definitions fetch,
+ * `<Hydrate>` sends it, and the tab's client restores it so that a client component's
+ * `startQuery(definition, arg)` renders it without a request and without suspending.
+ * The server half runs first, without a DOM, as a server does.
+ */
+import { execFileSync } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequest } from '@urql/core';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { connect, type CompiledDefinition } from '../src/client.ts';
+import { Hydrate } from '../src/hydrate.ts';
+import type { HydrationPayload } from '../src/hydration.ts';
+import { guardSnapshot } from '../src/snapshot.ts';
+import { toDocument, type OperationArtifact } from '../src/index.ts';
+import { createServer } from './scenarios.ts';
+
+interface Todo {
+  id: string;
+  text: string;
+}
+
+const artifact: OperationArtifact = {
+  kind: 'query',
+  name: 'queries_todosQuery',
+  id: 'todos',
+  document: 'query queries_todosQuery($limit: Int) { todos_1: todos(limit: $limit) { __typename id text } }',
+  typenames: ['Todo'],
+};
+
+/** `defineQuery((query, limit: number) => query.todos({ limit }))`, read for `text`. */
+const todos: CompiledDefinition = {
+  artifact,
+  arity: 1,
+  variables: (limit) => [{ limit }, limit],
+  read: (data) => (data as { todos_1: Todo[] }).todos_1,
+};
+
+const keyOf = (limit: number) => String(createRequest(toDocument(artifact), { limit }).key);
+const texts = (list: unknown) => (list as Todo[]).map((todo) => todo.text).join(' ');
+
+/** What `<Hydrate>` renders: the client component and what it sends. */
+const payloadOf = (element: unknown) => (element as { props: HydrationPayload & { children: unknown } }).props;
+
+const server = createServer();
+let sent: HydrationPayload | undefined;
+
+describe('connect(options) and <Hydrate> on the server', () => {
+  it('sends the results of the definitions fetched and preloaded, once each, and no ad-hoc query', async () => {
+    const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
+    expect(connect(api.client)).toBe(api);
+    expect(texts(await api.fetch(todos, 2))).toBe('t1 t2');
+    void api.preload(todos, 3);
+    await api.query(artifact, () => [{ limit: 5 }, undefined], (data: unknown) => data);
+    // The preload is still on its way: <Hydrate> waits for it.
+    const first = payloadOf(await Hydrate({ api, children: 'below' }));
+    expect(Object.keys(first.results).sort()).toEqual([keyOf(2), keyOf(3)].sort());
+    expect(JSON.parse(first.results[keyOf(3)]!.data!)).toEqual({ todos_1: [{ __typename: 'Todo', id: 't1', text: 't1' }, { __typename: 'Todo', id: 't2', text: 't2' }, { __typename: 'Todo', id: 't3', text: 't3' }] });
+    expect(first.config).toEqual({ url: 'http://localhost/graphql', preferGetMethod: false });
+    expect(first.children).toBe('below');
+    // A later one (in a Suspense boundary that streams later) sends what was fetched since.
+    await api.fetch(todos, 1);
+    const second = payloadOf(await Hydrate({ api, url: '/graphql' }));
+    expect(Object.keys(second.results)).toEqual([keyOf(1)]);
+    expect(second.config).toEqual({ url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false });
+    sent = first;
+  });
+
+  it('says what to do when the api was made from a client of its own', async () => {
+    const api = connect(server.client());
+    await expect(Hydrate({ api })).rejects.toThrow(/connect\(options\)/);
+  });
+});
+
+describe('guardSnapshot', () => {
+  it('makes a read of a field the fragment does not select throw, as the guard does', () => {
+    const todo = guardSnapshot({ __typename: 'Todo', id: 't1', text: 'Hi', author: { name: 'Ada' } }, 'Status_todo') as Record<string, any>;
+    expect(todo.text).toBe('Hi');
+    expect(todo.author.name).toBe('Ada');
+    expect(() => todo.done).toThrow(/"done" was read from the data of Status_todo \(props from a server component\)/);
+    expect(() => todo.author.avatar).toThrow(/"avatar"/);
+    expect(JSON.stringify(todo)).toBe('{"__typename":"Todo","id":"t1","text":"Hi","author":{"name":"Ada"}}');
+    expect(guardSnapshot(null, 'Status_todo')).toBe(null);
+  });
+});
+
+describe('the tab client (React)', () => {
+  let React: typeof import('react');
+  let ReactDOM: typeof import('react-dom/client');
+  let bindings: typeof import('../src/react.ts');
+  let HydrateClient: typeof import('../src/hydrate-client.ts').HydrateClient;
+  /** Every request the browser sends; the tab's client has only a url, so it uses the global `fetch`. */
+  const requests: string[] = [];
+
+  // After the server half: react-dom decides whether it can use the DOM when it loads.
+  beforeAll(async () => {
+    const { Window } = await import('happy-dom');
+    const window = new Window({ url: 'http://localhost/' });
+    for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
+      Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+    }
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    React = await import('react');
+    ReactDOM = await import('react-dom/client');
+    bindings = await import('../src/react.ts');
+    ({ HydrateClient } = await import('../src/hydrate-client.ts'));
+    globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      requests.push(JSON.parse(String(init?.body)).operationName);
+      return server.fetch('http://localhost/graphql', init as RequestInit);
+    }) as typeof fetch;
+  });
+  const createElement = (...args: Parameters<typeof React.createElement>) => React.createElement(...args);
+  const act = (callback: () => unknown) => React.act(callback as never);
+
+  const render = async (tree: unknown) => {
+    const container = document.createElement('div');
+    const root = ReactDOM.createRoot(container as unknown as Element);
+    await act(async () => root.render(tree as never));
+    return { container, root };
+  };
+
+  function Texts({ limit }: { limit: number }) {
+    return texts(bindings.startQuery(todos, limit));
+  }
+
+  it('renders what <Hydrate> sent without a request and without suspending, nested ones too', async () => {
+    expect(sent).toBeDefined();
+    const { container, root } = await render(
+      createElement(React.Suspense, { fallback: 'loading' },
+        createElement(HydrateClient, { results: { [keyOf(2)]: sent!.results[keyOf(2)]! }, config: sent!.config },
+          createElement(Texts, { limit: 2 }), ' / ',
+          createElement(HydrateClient, { results: { [keyOf(3)]: sent!.results[keyOf(3)]! }, config: sent!.config }, createElement(Texts, { limit: 3 })))),
+    );
+    expect(container.textContent).toBe('t1 t2 / t1 t2 t3');
+    expect(requests).toEqual([]);
+    // Another <Hydrate> in the tab uses the same client: what it has is in its cache.
+    const again = await render(createElement(HydrateClient, { results: {}, config: sent!.config }, createElement(Texts, { limit: 2 })));
+    expect(again.container.textContent).toBe('t1 t2');
+    expect(requests).toEqual([]);
+    // What nothing sent is requested as usual.
+    const other = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { results: {}, config: sent!.config }, createElement(Texts, { limit: 4 }))));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(other.container.textContent).toBe('t1 t2 t3 t4');
+    expect(requests).toEqual(['queries_todosQuery']);
+    act(() => {
+      root.unmount();
+      again.root.unmount();
+      other.root.unmount();
+    });
+  });
+
+  it('accept(result) patches what is on screen with a mutation result the client did not send', async () => {
+    const client = server.client();
+    const { container, root } = await render(createElement(bindings.Provider, { value: client }, createElement(React.Suspense, { fallback: 'loading' }, createElement(Texts, { limit: 2 }))));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(container.textContent).toBe('t1 t2');
+    // What a server action returned (a mutation's result, serialized on its way).
+    await act(async () => connect(client).accept({ __typename: 'Todo', id: 't2', text: 'renamed' }));
+    expect(container.textContent).toBe('t1 renamed');
+    act(() => root.unmount());
+  });
+
+  it("crosses React's Flight protocol: snapshot props as the plain fields, <Hydrate>'s results restored before the client renders", async () => {
+    // The server half runs in a process of its own with the react-server condition, as Next runs it.
+    const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+    const payload = execFileSync(process.execPath, ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server.mjs')], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'development' },
+    });
+    // The development guard's proxy crossed as the fields it wraps.
+    expect(payload).toContain('{"todo":{"__typename":"Todo","id":"t1","text":"t1","author":{"__typename":"User","id":"u1","name":"Ada"}}}');
+    const modules: Record<string, unknown> = {
+      [pathToFileURL(at('../dist/hydrate-client.js')).href]: await import('../src/hydrate-client.ts'),
+      [pathToFileURL(at('./flight/Status.mjs')).href]: await import('./flight/Status.mjs' as string),
+      [pathToFileURL(at('./flight/Count.mjs')).href]: await import('./flight/Count.mjs' as string),
+    };
+    Object.assign(globalThis, { __webpack_require__: (id: string) => modules[id], __webpack_chunk_load__: () => Promise.resolve() });
+    const { createFromNodeStream } = (await import('react-server-dom-webpack/client.node' as string)) as {
+      createFromNodeStream(stream: Readable, manifest: object): Promise<unknown>;
+    };
+    const moduleMap = new Proxy({}, { get: (_, id) => new Proxy({}, { get: (_, name) => ({ id, chunks: [], name }) }) });
+    const tree = await createFromNodeStream(Readable.from([payload]), { moduleMap, serverModuleMap: null, moduleLoading: null });
+    const before = requests.length;
+    const { container, root } = await render(createElement(React.Suspense, { fallback: 'loading' }, tree as never));
+    expect(container.textContent).toBe('t1 by Ada: t1 / t1 t2');
+    expect(requests.length).toBe(before);
+    act(() => root.unmount());
+    // The snapshot is wrapped again where the client component reads it: a field it does not select throws.
+    const { Status } = modules[pathToFileURL(at('./flight/Status.mjs')).href] as { Status: (props: object) => unknown };
+    const [snapshot] = (tree as { props: { children: { props: { todo: object } }[] } }).props.children;
+    const todo = snapshot!.props.todo as { author: object };
+    expect(Object.isFrozen(todo)).toBe(false);
+    expect(() => Status({ todo, read: 'done' })).toThrow(/"done" was read from the data of Status_todo/);
+    expect(() => (guardSnapshot(todo, 'Status_todo').author as Record<string, unknown>).avatar).toThrow(/"avatar"/);
+  });
+});

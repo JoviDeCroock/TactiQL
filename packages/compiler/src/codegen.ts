@@ -463,12 +463,15 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += '   */\n';
       out += `  ${LIVE}<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $Live<R>;\n`;
     }
+    out += '  /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */\n';
+    out += `  accept(result: unknown, options?: { refetch?: readonly ${mutationType || subscriptionType ? '$Typename' : 'string'}[]; keyFields?: readonly string[] }): void;\n`;
     if (mutationType) out += `  readonly mutation: ${MUTATION_EXECUTOR};\n`;
     if (subscriptionType) out += `  readonly subscription: ${SUBSCRIPTION_STREAM};\n`;
     out += '}\n';
     if (free('Api')) out += `export type Api = ${API};\n`;
-    out += '\n/** Binds definitions and operations to a urql client; the same client gives the same object. */\n';
-    out += `export const ${CONNECT}: (client: $Client) => ${API} = $${CONNECT} as never;\n`;
+    out += '\n/**\n * Binds definitions and operations to a urql client; the same client gives the same object.\n';
+    out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n */\n';
+    out += `export const ${CONNECT}: (client: $Client | (typeof $${CONNECT} extends (client: infer O) => unknown ? Exclude<O, $Client> : never)) => ${API} = $${CONNECT} as never;\n`;
   }
 
   if (mutationType || subscriptionType) {

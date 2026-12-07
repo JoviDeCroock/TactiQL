@@ -10,8 +10,10 @@ export { connect, defineQuery } from './client.ts';
 export { temporaryId } from './index.ts';
 export { QueryError } from './errors.ts';
 export type {
+  AcceptOptions,
   Api,
   Client,
+  ConnectOptions,
   EntityRef,
   FetchOptions,
   Insert,

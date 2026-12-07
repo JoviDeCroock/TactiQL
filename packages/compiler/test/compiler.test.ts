@@ -3718,11 +3718,16 @@ describe('schema module', () => {
         query<R>(callback: (query: Query) => R, options?: $FetchOptions): globalThis.Promise<R>;
         /** Calls the listener with \`{ data, loading, error }\` as the definition's result changes; returns what stops it. */
         watch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;
+        /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
+        accept(result: unknown, options?: { refetch?: readonly string[]; keyFields?: readonly string[] }): void;
       }
       export type Api = $Api;
 
-      /** Binds definitions and operations to a urql client; the same client gives the same object. */
-      export const connect: (client: $Client) => $Api = $connect as never;
+      /**
+       * Binds definitions and operations to a urql client; the same client gives the same object.
+       * Given options (\`connect({ url })\`), it makes the client: one \`<Hydrate>\` can send what it fetched from.
+       */
+      export const connect: (client: $Client | (typeof $connect extends (client: infer O) => unknown ? Exclude<O, $Client> : never)) => $Api = $connect as never;
       "
     `);
     // A schema type called `Pages` keeps its name.
@@ -3742,7 +3747,7 @@ describe('schema module', () => {
     `);
     expect(code).toContain('export const defineQuery');
     expect(code).toContain('export const connect');
-    expect(code).not.toMatch(/startQuery|startPages|startMutation|startSubscription|refetch/);
+    expect(code).not.toMatch(/startQuery|startPages|startMutation|startSubscription|\brefetch\b(?!\?:)/);
     // The view-only exports need a component tree: none of them without a view library.
     expect(code).not.toMatch(/QueryBoundary|useAction|errorsOf|isStale|QueryOptions|PagesOptions/);
   });

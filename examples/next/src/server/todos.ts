@@ -1,0 +1,108 @@
+// The todos example's GraphQL server, run by the app's own route handler (`/graphql`):
+// the same schema and data. It keeps a log of the operations it answered, for the tests.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { buildSchema, graphql } from 'graphql';
+
+const schema = buildSchema(readFileSync(join(process.cwd(), 'schema.graphql'), 'utf8'));
+
+const users = [
+  { __typename: 'User', id: 'u1', name: 'Ada', avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=ada` },
+  { __typename: 'User', id: 'u2', name: 'Grace', avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=grace` },
+];
+
+const texts = ['Write the compiler', 'Wire up urql', 'Ship persisted operations', 'Delete the .graphql files', 'Take a nap'];
+
+function createTodo(text: string, index: number, author = users[index % users.length]!) {
+  return {
+    __typename: 'Todo',
+    id: `t${index + 1}`,
+    text,
+    status: index % 2 ? 'DONE' : 'OPEN',
+    author,
+    comments: ({ first }: { first?: number }) =>
+      [
+        { __typename: 'Comment', id: `c${index}a`, body: 'Looks good', author: users[1] },
+        { __typename: 'Comment', id: `c${index}b`, body: 'Ship it', author: users[0] },
+      ].slice(0, first ?? undefined),
+  };
+}
+
+const todos = texts.map((text, index) => createTodo(text, index));
+let created = todos.length;
+
+const rootValue = {
+  todos: ({ limit, offset, status }: { limit?: number; offset?: number; status?: string }) =>
+    todos.filter((todo) => !status || todo.status === status).slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit),
+  todoPages: ({ first, after }: { first: number; after?: string | null }) => {
+    const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
+    const page = todos.slice(start, start + first);
+    return { edges: page.map((todo) => ({ cursor: todo.id, node: todo })), pageInfo: { hasNextPage: start + first < todos.length, endCursor: page.at(-1)?.id ?? null } };
+  },
+  search: ({ text }: { text: string }) => todos.filter((todo) => todo.text.toLowerCase().includes(text.toLowerCase())),
+  todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
+  viewer: () => users[0],
+  addTodo: ({ text }: { text: string }) => {
+    const todo = createTodo(text, created++, users[0]);
+    todo.status = 'OPEN';
+    todos.unshift(todo);
+    return todo;
+  },
+  toggleTodo: ({ id }: { id: string }) => {
+    const todo = todos.find((candidate) => candidate.id === id);
+    if (!todo) throw new Error(`No todo with id ${id}`);
+    todo.status = todo.status === 'DONE' ? 'OPEN' : 'DONE';
+    return todo;
+  },
+  deleteTodo: ({ id }: { id: string }) => {
+    const index = todos.findIndex((todo) => todo.id === id);
+    if (index >= 0) todos.splice(index, 1);
+    return index >= 0;
+  },
+};
+
+/** An operation the server answered: its name, variables, and whether it came as an id of the persisted manifest. */
+export interface Logged {
+  operation: string;
+  variables: Record<string, unknown>;
+  persisted: boolean;
+}
+
+// Kept on globalThis: Next can load this module once per route bundle.
+const state = ((globalThis as { __todos?: { log: Logged[] } }).__todos ??= { log: [] });
+
+function manifest(): Record<string, string> {
+  try {
+    return JSON.parse(readFileSync(join(process.cwd(), 'persisted-operations.json'), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+interface Body {
+  query?: string;
+  documentId?: string;
+  operationName?: string;
+  variables?: Record<string, unknown>;
+}
+
+/**
+ * Answers one GraphQL request: its text, or an id of the manifest the build wrote (production
+ * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary.
+ */
+export async function execute(body: Body): Promise<unknown> {
+  const source = body.query ?? (body.documentId ? manifest()[body.documentId] : undefined);
+  if (!source) return { errors: [{ message: `No document for the id ${body.documentId}`, extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } }] };
+  const operation = body.operationName ?? /^(?:query|mutation|subscription) (\w+)/.exec(source)?.[1] ?? '';
+  state.log.push({ operation, variables: body.variables ?? {}, persisted: body.query === undefined });
+  if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
+  return graphql({ schema, source, rootValue, variableValues: body.variables });
+}
+
+export function log(): Logged[] {
+  return state.log;
+}
+
+export function clearLog(): void {
+  state.log.length = 0;
+}

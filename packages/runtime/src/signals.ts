@@ -31,6 +31,7 @@ import {
   type CompiledDefinition,
   type Target,
 } from './client.ts';
+import type { ConnectOptions } from './hydration.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale, sentVariables } from './guard.ts';
 import { toDocument, withTypenames, type QueryErrorEntry, type RefetchOptions } from './index.ts';
@@ -424,10 +425,13 @@ function split(definition: CompiledDefinition, rest: readonly unknown[]): [arg: 
 
 /**
  * `connect(client)` with signals: the core api of the client, which also has `live`. The
- * same client gives the same object, shared with components and the core `connect`.
+ * same client gives the same object, shared with components and the core `connect`;
+ * `connect({ url })` makes the client, as the core one does.
  */
-export function connect(client: Client): SignalsApi {
+export function connect(client: Client | ConnectOptions): SignalsApi {
   const api = connectCore(client) as Api & { live?: SignalsApi['live'] };
+  // Given options, the core made the client: the live queries run on that one.
+  const made = api.client;
   api.live ??= (definition, ...rest) => {
     if (!isDefinition(definition)) {
       throw new Error(
@@ -436,7 +440,7 @@ export function connect(client: Client): SignalsApi {
       );
     }
     const [arg, options] = split(definition, rest);
-    return live(client, definition, arg, options);
+    return live(made, definition, arg, options);
   };
   return api as SignalsApi;
 }

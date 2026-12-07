@@ -98,6 +98,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](#queries-as-signals) |
+| `serverComponents` | `false` | React server components: a hook in a module only server components import is an error (NOGQL1185), see [Server components](#server-components) |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -139,6 +140,25 @@ to the root, and writes nothing when there is an error. A compiled TypeScript mo
 starts with `// @ts-nocheck`: its reads use response keys the generated types do not
 name, so type-check the sources, not the output. `nogql persist` writes the manifest.
 
+### Next.js
+
+```ts fragment
+// next.config.ts
+import { withNogql } from '@nogql/next';
+
+export default withNogql({ /* your Next.js config */ });
+```
+
+`@nogql/next` compiles the project with Turbopack (`next dev`, `next build`) and with
+webpack (`--webpack`). Next.js builds server components and client components as two
+graphs; a definition a server component fetches holds what client components read of its
+data, so both must get the same documents. With webpack, every compiler Next.js makes
+shares one nogql compiler. Turbopack runs `@nogql/next/loader` in worker processes, each
+with a compiler of the whole project. Both write the persisted manifest, with the
+operations of both graphs. Options: `config`, `root` (the directory `next` runs in) and
+`verify` (on in `next dev`). For the app router, set `serverComponents: true` in the config
+([Server components](#server-components)).
+
 #### Build caches
 
 A module's compiled output depends on other files: a query's document holds what the
@@ -154,6 +174,7 @@ part in each cache, nothing to configure:
 | `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files; a module that starts reading a definition recompiles it |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
+| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project. Each Turbopack worker compares the files' modification times before it compiles |
 
 `nogql transform --json` lists each module's `dependencies` and `dependents` for a
 pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
@@ -1695,6 +1716,134 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 
 Feeds (`startPages()`) as signals come next.
 
+## Server components
+
+With React server components (Next.js's app router), a server component awaits a
+definition and passes the data on as props; a client component that needs live data runs
+the same definition with `startQuery()`, and `<Hydrate>` hands it what the server fetched.
+Set `serverComponents: true` in the config, and in Next.js wrap the config in `withNogql()`
+([Next.js](#nextjs)). See [`examples/next`](examples/next).
+
+```tsx
+// src/api.ts
+import { cache } from 'react';
+import { connect } from './graphql';
+
+// One client per request: React's cache() keeps it for the request's render.
+export const getApi = cache(() => connect({ url: 'http://localhost:4000/graphql' }));
+
+// src/queries.ts
+import { defineQuery } from './graphql';
+
+export const todo = defineQuery((query, id: string) => query.todo({ id }));
+
+// src/app/todos/[id]/page.tsx
+import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { QueryBoundary } from '../../../graphql';
+import { todo } from '../../../queries';
+import { Author } from './Author';
+import { Status } from './Status';
+
+export default async function TodoPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const api = getApi();
+  const data = await api.fetch(todo, id);
+  if (!data) return <p>Not found</p>;
+  return (
+    <Hydrate api={api}>
+      <h1>{data.text}</h1>
+      <Author todo={data} />
+      <QueryBoundary fallback={<p>Could not load the status.</p>}>
+        <Status id={id} />
+      </QueryBoundary>
+    </Hydrate>
+  );
+}
+
+// src/app/todos/[id]/Author.tsx
+'use client';
+import type { Todo } from '../../../graphql';
+
+export function Author({ todo }: { todo: Todo }) {
+  return <p>by {todo.author.name}</p>;
+}
+
+// src/app/todos/[id]/Status.tsx
+'use client';
+import { startMutation, startQuery, useAction } from '../../../graphql';
+import { todo } from '../../../queries';
+
+export function Status({ id }: { id: string }) {
+  const data = startQuery(todo, id);
+  const mutation = startMutation();
+  const [toggle, toggling] = useAction(async () => {
+    await mutation.toggleTodo({ id }, { optimistic: { id, status: data?.status === 'DONE' ? 'OPEN' : 'DONE' } });
+  });
+  return <button disabled={toggling} onClick={() => toggle()}>{data?.status}</button>;
+}
+```
+
+```graphql
+query queries_todoQuery($id: ID!) {
+  todo_ddac779b: todo(id: $id) { id status text ...Author_todo }
+}
+
+fragment Author_todo on Todo { author { id name } id }
+```
+
+- **Props from a server component are a snapshot.** The fields a client component reads
+  of them (`Author` above) are in the server's operation, as a component's fragment is,
+  through `async` components, `await`ed promises (`params`, `Promise.all`), and server
+  components rendered inside `Suspense`. They do not change after the page is rendered:
+  for data that should, run the definition in the client component.
+- **Live data is `startQuery(definition, arg)` in a client component** under `<Hydrate api={api}>`.
+  `<Hydrate>` sends the results of the definitions the request's api fetched and
+  preloaded (`void api.preload(definition, arg)` for one only the client components read);
+  the tab's client takes them before its children render, so they render with no request
+  and do not suspend. It works nested and inside a `Suspense` boundary that streams in
+  later: each `<Hydrate>` sends what the ones before it did not. Results of `api.query()`
+  and failed results are not sent. A query no server component fetched is requested where
+  the client component renders (in Next.js: during the server's HTML pass, then in the browser).
+  `<Hydrate url="/graphql">` gives the browser another address than the server's.
+- **Server components have no hooks**: `startQuery()` and the other hooks in a module
+  that only server components import is an error (NOGQL1185), naming the server module
+  that imports it. Put `'use client'` at the top of the module that calls the hook.
+- **One client per request**: `connect({ url })` at the top of a module a server imports
+  serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
+  `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or
+  the `exchanges` you pass), with the `ssrExchange` that `<Hydrate>` reads before the last one.
+  The browser's client gets the `url`, `preferGetMethod` and `requestPolicy`; `fetchOptions`
+  (a server's credentials) stay on the server.
+- **Snapshots stay plain data**: the data a server component reads crosses into client
+  components as plain objects. In development builds, the exported components of
+  `'use client'` modules check what they read of their props again, so a field the server
+  did not select throws, naming it, as in a client-only app.
+- **Mutations**: in a client component, `startMutation()` with `useAction()` and
+  `optimistic` updates what is on screen at once. A server action runs
+  `getApi().mutation.field(args)`; `revalidatePath()` (or `router.refresh()` in the
+  client) renders the server components again, and the client component that called the
+  action applies what it returns to the tab's readers with `api.accept(result)`, which
+  updates the objects it holds wherever they are shown (`{ refetch: ['Todo'] }` also
+  refetches the queries that can contain those types). A `QueryBoundary` in a server component
+  takes a node as its `fallback`: a function cannot be passed to a client component.
+
+```ts fragment
+// src/app/actions.ts
+'use server';
+import { revalidatePath } from 'next/cache';
+import { getApi } from '../api';
+
+export async function toggle(id: string) {
+  const todo = await getApi().mutation.toggleTodo({ id });
+  revalidatePath(`/todos/${id}`);
+  return { __typename: todo.__typename, id: todo.id, status: todo.status };
+}
+
+// in a client component: const api = connect(useClient());
+// <button onClick={async () => api.accept(await toggle(id))}>Toggle</button>
+```
+
 ## Fragment arguments
 
 Props of a component that aren't schema data can drive its fragment. A prop used in a
@@ -2097,6 +2246,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1146 | The argument of a live query is neither a value nor a signal | Pass the signal itself, or `computed(() => ...)` |
 | NOGQL1147 | `api.live()` needs `signals: true` | Set `signals: true` in `nogql.config.ts` |
 | NOGQL1148 | A live query is handed somewhere the compiler cannot follow | Read `todo.data.value` where it is used; hand on a `computed()` projection of what is needed |
+| NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
+| NOGQL1186 | A client made once for every request of a server (warning) | Make it per request: `const getApi = cache(() => connect({ url }))` |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
@@ -2117,6 +2268,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | [`examples/rick-and-morty`](examples/rick-and-morty) | The Rick and Morty API: page-number pagination, filters in signals, a query as signals (`api.live`) preloaded on hover, a fragment per component, pages linked by id (Preact) |
 | [`examples/todos`](examples/todos) | Every feature on a schema of its own: mutations, optimistic updates, subscriptions, persisted operations, server rendering (React) |
 | [`examples/preact`](examples/preact) | The todos app with Preact |
+| [`examples/next`](examples/next) | Next.js app router: server components that pass snapshots to client components, hydrated live queries, a streamed `Suspense` boundary, optimistic and server action mutations, a feed (React) |
 
 The first three run against public APIs that need no key; their tests replay recorded responses.
 
@@ -2128,6 +2280,7 @@ The first three run against public APIs that need no key; their tests replay rec
 | `@nogql/cli` | `nogql init`, `codegen`, `check`, `print`, `why`, `persist`, `transform`, `explain`, `agents` |
 | `@nogql/vite-plugin` | Compiles modules in dev (with HMR across fragments and the argument check) and build |
 | `@nogql/unplugin` | The same for esbuild, Rollup, Rolldown, webpack and Rspack |
+| `@nogql/next` | `withNogql()`: the compiler in Next.js, with Turbopack and webpack |
 | `@nogql/runtime` | Runs compiled operations on urql: `@nogql/runtime/react` for React, `@nogql/runtime/preact` for Preact, `@nogql/runtime` without hooks (definitions and `connect`) |
 
 ## Development
