@@ -16,12 +16,12 @@ export function WrittenBefore() {
 }
 
 // A write in a component between the start and the one passing it on (NOGQL1004).
-function Plain({ todo }: { todo: Todo }) {
+function Unchanged({ todo }: { todo: Todo }) {
   return todo.author && <Avatar user={todo.author} size={SIZES.avatar} />;
 }
 function Between({ todo }: { todo: Todo }) {
   SIZES.avatar = 48;
-  return <Plain todo={todo} />;
+  return <Unchanged todo={todo} />;
 }
 export function WrittenBetween() {
   const todo = startQuery().todo({ id: 't1' });
