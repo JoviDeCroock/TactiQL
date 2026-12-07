@@ -8,7 +8,7 @@ import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core'
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, expect, it } from 'vitest';
-import type { OperationArtifact, Pages } from '../src/index.ts';
+import { temporaryId, type OperationArtifact, type Pages } from '../src/index.ts';
 import { connect } from '../src/client.ts';
 import { holdFailures } from '../src/bindings.ts';
 import type { Bindings, View } from './scenarios.ts';
@@ -27,7 +27,7 @@ const schema = buildSchema(`
   type CommentConnection { edges: [CommentEdge!]! pageInfo: PageInfo! }
   type CommentEdge { cursor: String! node: Comment! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
-  type Mutation { editComment(id: ID!, body: String!): Comment }
+  type Mutation { editComment(id: ID!, body: String!): Comment addComment(issueId: ID!, body: String!): Comment! deleteComment(id: ID!): Boolean! }
 `);
 
 interface Comment {
@@ -84,6 +84,18 @@ function createServer() {
   const rootValue = {
     issue: ({ id }: { id: string }) => issueOf(id),
     node: ({ id }: { id: string }) => issueOf(server.nodeOf(id)),
+    addComment: ({ issueId, body }: { issueId: string; body: string }) => {
+      const comment = { id: `${issueId}c${server.issues.get(issueId)!.comments.length + 1}`, body };
+      server.issues.get(issueId)!.comments.unshift(comment);
+      return comment;
+    },
+    deleteComment: ({ id }: { id: string }) => {
+      for (const issue of server.issues.values()) {
+        const index = issue.comments.findIndex((candidate) => candidate.id === id);
+        if (index >= 0) issue.comments.splice(index, 1);
+      }
+      return true;
+    },
     editComment: ({ id, body }: { id: string; body: string }) => {
       for (const issue of server.issues.values()) {
         const comment = issue.comments.find((candidate) => candidate.id === id);
@@ -159,6 +171,30 @@ const editComment: OperationArtifact = {
   entities: { Comment: { keys: ['id'], fields: ['body'] } },
   optimistic: { keys: { Comment: ['id'] } },
 };
+
+/** `mutation.addComment(...)` with `insert: { into: feed }`, and `deleteComment` with `remove`. */
+const addComment: OperationArtifact = {
+  kind: 'mutation',
+  name: 'AddMutation',
+  id: 'AddMutation',
+  document: 'mutation AddMutation($issueId: ID!, $body: String!) { addComment(issueId: $issueId, body: $body) { __typename id body } }',
+  typenames: ['Comment'],
+  entities: { Comment: { keys: ['id'], fields: ['body'] } },
+};
+const deleteComment: OperationArtifact = {
+  kind: 'mutation',
+  name: 'DeleteMutation',
+  id: 'DeleteMutation',
+  document: 'mutation DeleteMutation($id: ID!) { deleteComment(id: $id) }',
+  typenames: [],
+  entities: { Comment: { keys: ['id'], fields: [] } },
+};
+
+/** A parent that reads another list of the issue next to page one of the feed. */
+const withListQuery = query(
+  'IssueWithListQuery',
+  `query IssueWithListQuery($id: ID!) { issue(id: $id) { __typename id title list_k: list(limit: 2, offset: 0) { __typename id body } comments_k: comments(after: null, first: 2) ${CONNECTION} } }`,
+);
 
 interface Connection {
   edges: { cursor: string; node: Comment }[];
@@ -394,6 +430,42 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('1c1,1c2 +'));
       await sleep(30);
       expect(server.requests.slice(sent).filter((request) => request.operation !== 'IssueQuery')).toEqual([]);
+    });
+
+    it(`${cacheName}: insert into the feed shows at its start in page one, not in another list of the parent; remove hides an item of page two`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      let mutate!: (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+      let other: string[] = [];
+      function Parent() {
+        const data = startQuery(withListQuery, { id: '1' });
+        other = (data.issue.list_k as Comment[]).map((comment) => comment.body);
+        const mutation = startMutation();
+        mutate = mutation;
+        return h(Comments, { issue: data.issue });
+      }
+      view.render(app(client, h(Parent, null)));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
+      server.hold = (operation) => operation === 'AddMutation' || operation === 'DeleteMutation';
+      const into = { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' };
+      const added = mutate(addComment, 'addComment', { issueId: '1', body: 'new' }, { insert: { into, value: { __typename: 'Comment', id: temporaryId(), body: 'new' } } });
+      await until(() => expect(view.text()).toBe('new,1c1,1c2,1c3,1c4 +'));
+      expect(other).toEqual(['1c1', '1c2']);
+      const removed = mutate(deleteComment, 'deleteComment', { id: '1c3' }, { remove: { __typename: 'Comment', id: '1c3' } });
+      await until(() => expect(view.text()).toBe('new,1c1,1c2,1c4 +'));
+      server.hold = () => false;
+      for (const entry of server.held.splice(0)) entry.go();
+      await Promise.all([added, removed]);
+      await sleep(50);
+      // What the server says now: the new comment first, 1c3 gone; no item twice.
+      // The server's comment took the temporary one's place (page one came with the parent's
+      // refetch, which let the insert go); 1c3 is gone; no render showed an item twice.
+      await until(() => expect(view.text()).toBe('new,1c1,1c2,1c4 +'));
+      const ids = (seen.feed!.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.id);
+      expect(ids).toEqual(['1c7', '1c1', '1c2', '1c4']);
+      for (const shown of seen.renders) expect(new Set(shown).size).toBe(shown.length);
     });
 
     it(`${cacheName}: an optimistic edit of an item on page two shows during a parent refresh`, async () => {

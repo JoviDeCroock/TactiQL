@@ -107,6 +107,12 @@ interface Inserted {
   readonly page: number | undefined;
   /** For a feed's page: the response path of the object whose list it is (a nested feed's entity); the root when undefined. */
   readonly within?: string | undefined;
+  /** For a nested feed: the response key of its list in the entity, which may hold other lists. */
+  readonly list?: string | undefined;
+  /** The key fields of the type of `parent`, when no overlay names that type (page one of a nested feed is its parent's). */
+  readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
+  /** Query keys the list is not shown in through `parent`: the later pages of the nested feed whose page one it is. */
+  readonly except?: ((key: number) => boolean) | undefined;
   /** The connection's edge typename, when the list is a connection's `edges`. */
   readonly edge: string | undefined;
   /** The list's item type, which the value is unless it says otherwise. */
@@ -451,6 +457,7 @@ function rebuildTypenames(store: Store): void {
   for (const overlay of store.overlays) {
     for (const entity of overlay.entities.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
     for (const entity of overlay.removed.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
+    for (const inserted of overlay.inserts) if (inserted.owner && !store.typenames.has(inserted.owner.typename)) store.typenames.set(inserted.owner.typename, inserted.owner.keys);
   }
 }
 
@@ -557,6 +564,7 @@ function apply(
           out.push(next);
         }
       }
+      if (out) originals.set(out, value);
       return out ?? value;
     }
     if (!isObject(value)) return value;
@@ -578,6 +586,7 @@ function apply(
       out[name] = next;
     }
     if (merged.inserts.length) out = insertInto(out, own, path);
+    if (out !== value) originals.set(out, value);
     return out;
   };
 
@@ -588,14 +597,15 @@ function apply(
       let name: string | undefined;
       if (inserted.page !== undefined) {
         if (path !== (inserted.within ?? '') || inserted.page !== key) continue;
-        // A feed's page: the one list of its root (of the entity, for a nested feed).
-        const lists = Object.keys(object).filter((field) => {
+        // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
+        const lists = inserted.list !== undefined ? [inserted.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
           const value = object[field];
           return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
         });
         if (lists.length !== 1) continue;
         name = lists[0]!;
       } else if (inserted.parent === null ? !path : own !== undefined && own === inserted.parent) {
+        if (key !== undefined && inserted.except?.(key)) continue;
         name = inserted.key!;
       } else continue;
       const list = out[name];
@@ -778,6 +788,16 @@ const memos = new WeakMap<object, Memo>();
  * from, pending or confirmed), so memoized components and effect dependencies do not
  * churn; `data` itself when none does.
  */
+/** What `patch` made a copy of: response data without the overlays. */
+const originals = new WeakMap<object, object>();
+
+/** The response data a patched object (or array) was made from; the value itself when it is not a copy. */
+export function unpatched<T>(value: T): T {
+  let current: unknown = value;
+  while (typeof current === 'object' && current !== null && originals.has(current)) current = originals.get(current);
+  return current as T;
+}
+
 export function patch(client: Client, key: number, data: unknown, shapes?: Shapes): unknown {
   const store = stores.get(client);
   if (!store?.overlays.length || typeof data !== 'object' || data === null) return data;
@@ -1189,7 +1209,14 @@ export interface Request {
 }
 
 /** The feed `insert.into` names, as `startPages()` handed it out: its page keys, first to last (see pages.ts). */
-let feedOf: (pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string } | undefined = () => undefined;
+/** Page one of a nested feed, which is its parent's: the list's object (`null`: the root), its response key, and the feed's other pages. */
+export interface GivenPage {
+  readonly parent: unknown;
+  readonly key: string;
+  readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
+  readonly except: (key: number) => boolean;
+}
+let feedOf: (pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string; list?: string; given?: GivenPage } | undefined = () => undefined;
 export function setFeedLookup(lookup: typeof feedOf): void {
   feedOf = lookup;
 }
@@ -1223,19 +1250,37 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     let parent: string | null | undefined;
     let page: number | undefined;
     let within: string | undefined;
+    let list: string | undefined;
+    let key = typeof into.key === 'string' ? into.key : undefined;
+    let owner: Inserted['owner'];
+    let except: Inserted['except'];
     if ('feed' in into) {
       const feed = feedOf(into.feed);
       // The end of a feed with more pages to load is not on screen.
       page = feed && !(at === 'end' && feed.hasMore) ? (at === 'end' ? feed.keys.at(-1) : feed.keys[0]) : undefined;
       within = feed?.within;
+      list = feed?.list;
+      const given = feed?.given;
+      if (given && page !== undefined && page === feed.keys[0]) {
+        // Page one of a nested feed is its parent's data: the item goes into the list of
+        // the parent's object, where the parent's query shows it (and lets it go).
+        page = undefined;
+        owner = given.owner;
+        except = given.except;
+        key = given.key;
+        parent = given.parent === null ? null : owner && keyOf(given.parent, { [owner.typename]: { keys: owner.keys, fields: [] } }, owner.typename)?.key;
+      }
     } else if (into.parent === null) parent = null;
     else parent = keyOf(into.parent, artifact.entities)?.key;
     if (found && (parent !== undefined || page !== undefined)) {
       inserts.push({
         parent,
-        key: typeof into.key === 'string' ? into.key : undefined,
+        key,
         page,
         within,
+        list,
+        owner,
+        except,
         edge: typeof into.edge === 'string' ? into.edge : undefined,
         type: into.type,
         value,

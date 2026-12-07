@@ -9,7 +9,7 @@
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
-import { markStale, sentVariables, unguarded } from './guard.ts';
+import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
 
@@ -175,8 +175,12 @@ interface Nested {
   via: string;
   /** The parent's data page one was last made of. */
   source: unknown;
-  /** Page one's result for each object of the parent's data, so that its memos hold across renders. */
+  /** Page one's result for each object of the parent's data (without overlays), so that its memos hold across renders. */
   results: WeakMap<object, OperationResult>;
+  /** Page one's data as the parent shows it now, overlays applied, for each such result (see `shownData`). */
+  shown: WeakMap<OperationResult, unknown>;
+  /** The data above the entity for each object the parent showed, so that it is the same object every time. */
+  wrapped: WeakMap<object, unknown>;
 }
 
 /** State a `startPages()` call site keeps across renders. */
@@ -251,7 +255,7 @@ function sameData(a: unknown, b: unknown): boolean {
 }
 
 /** The feed behind a `Pages` object handed out, for `insert: { into: feed }`: what each `createPages` knows. */
-const feedLookups: ((pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string } | undefined)[] = [];
+const feedLookups: ((pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string; list?: string; given?: optimism.GivenPage } | undefined)[] = [];
 optimism.setFeedLookup((pages) => {
   for (const lookup of feedLookups) {
     const found = lookup(pages);
@@ -269,8 +273,40 @@ export function createPages(host: PagesHost) {
     const feed = site?.feed;
     if (!feed?.shown) return undefined;
     const within = feed.nested?.path.join('.');
-    return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(within ? { within } : {}) };
+    const list = feed.nested && listKey(feed);
+    const given = list ? givenPage(feed, list) : undefined;
+    return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(within ? { within } : {}), ...(list ? { list } : {}), ...(given ? { given } : {}) };
   });
+
+  /** Page one of a nested feed, when the parent handed it over: where an item inserted at its start goes. */
+  const givenPage = (feed: Feed, list: string): optimism.GivenPage | undefined => {
+    const nested = feed.nested!;
+    const first = feed.shown?.sources[0]?.page;
+    if (!first?.given || !first.good) return undefined;
+    // The feed's own later pages read the same object again: the item is not theirs.
+    const except = (key: number) => feed.pages.some((page) => !page.given && page.key === key);
+    if (nested.via === 'root') return { parent: null, key: list, except };
+    let entity: unknown = first.good.data;
+    for (const key of nested.path) entity = typeof entity === 'object' && entity !== null ? (entity as Record<string, unknown>)[key] : undefined;
+    if (typeof entity !== 'object' || entity === null || !nested.keys.length) return undefined;
+    const typename = (entity as Record<string, unknown>).__typename;
+    return { parent: entity, key: list, owner: { typename: typeof typename === 'string' ? typename : nested.type, keys: nested.keys }, except };
+  };
+
+  /**
+   * The response key of a nested feed's list in its entity (`todoPages_6ff4bf27`): page one
+   * is the parent's object, which may hold other lists. Undefined when the page function
+   * returns something other than one field of the entity.
+   */
+  const listKey = (feed: Feed): string | undefined => {
+    const first = feed.shown?.sources[0];
+    if (!first) return undefined;
+    let entity: unknown = unguarded(first.good.data);
+    for (const key of feed.nested!.path) entity = typeof entity === 'object' && entity !== null ? unguarded((entity as Record<string, unknown>)[key]) : undefined;
+    if (typeof entity !== 'object' || entity === null) return undefined;
+    const list = unguarded(feed.callbacks.page(entity, first.page.param));
+    return Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === list);
+  };
   const handed = new WeakMap<object, Handed>();
 
   /**
@@ -294,7 +330,13 @@ export function createPages(host: PagesHost) {
    * feed the entity in it, which a page the parent handed over already is.
    */
   const input = (feed: Feed, page: Page, data: unknown): unknown => {
-    const handed = page.given ? data : host.handOut(data, feed.artifact, page.checked);
+    // Page one's data is the parent's, unguarded for the overlays (see `resultFor`): guarded
+    // again as the parent's data at that place, patched or not.
+    if (page.given) {
+      const nested = feed.nested!;
+      return guardAs(entityOf(feed, nested, page, data), entityOf(feed, nested, page, page.good && (nested.shown.get(page.good) ?? page.good.data)));
+    }
+    const handed = host.handOut(data, feed.artifact, page.checked);
     return feed.nested ? entityOf(feed, feed.nested, page, handed) : handed;
   };
 
@@ -321,7 +363,7 @@ export function createPages(host: PagesHost) {
   const valueOf = (feed: Feed, page: Page, callbacks: Callbacks): unknown => {
     const good = page.good!;
     // Optimistic overlays patch the page's data; the memo holds while the same ones apply.
-    const data = optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
+    const data = shownData(feed, page, good);
     if (page.memo?.good === good && page.memo.data === data && page.memo.page === callbacks.page) return page.memo.value;
     const value = callbacks.page(input(feed, page, data), page.param);
     page.memo = { good, data, page: callbacks.page, value };
@@ -356,7 +398,7 @@ export function createPages(host: PagesHost) {
     let values: unknown[] | undefined;
     shown.sources.forEach((source, index) => {
       const { page, good } = source;
-      const data = optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
+      const data = shownData(feed, page, good);
       if (data === source.data) return;
       sources ??= [...shown.sources];
       values ??= [...shown.values];
@@ -671,14 +713,39 @@ export function createPages(host: PagesHost) {
    * values and inserted into like the pages that operation brings. One per object.
    */
   const resultFor = (nested: Nested, source: unknown): OperationResult => {
-    const known = typeof source === 'object' && source !== null ? nested.results.get(source) : undefined;
-    if (known) return known;
-    let data: unknown = source;
-    for (const key of [...nested.path].reverse()) data = { [key]: data };
-    const result = { data, error: undefined, stale: false, hasNext: false } as unknown as OperationResult;
-    if (typeof source === 'object' && source !== null) nested.results.set(source, result);
+    // The parent hands over its data with its overlays applied (and, in development,
+    // guarded): the result is the response data under them, and what the parent shows is
+    // kept next to it. The overlays of page one are the parent's query's.
+    const shown = unguarded(source);
+    const original = optimism.unpatched(shown);
+    let result = typeof original === 'object' && original !== null ? nested.results.get(original) : undefined;
+    if (!result) {
+      result = { data: wrap(nested, original), error: undefined, stale: false, hasNext: false } as unknown as OperationResult;
+      if (typeof original === 'object' && original !== null) nested.results.set(original, result);
+    }
+    nested.shown.set(result, wrap(nested, shown));
     return result;
   };
+
+  /** The parent's object under the path of the pages operation, the same object for the same one. */
+  const wrap = (nested: Nested, entity: unknown): unknown => {
+    if (!nested.path.length) return entity;
+    const known = typeof entity === 'object' && entity !== null ? nested.wrapped.get(entity) : undefined;
+    if (known) return known;
+    let data: unknown = entity;
+    for (const key of [...nested.path].reverse()) data = { [key]: data };
+    if (typeof entity === 'object' && entity !== null) nested.wrapped.set(entity, data);
+    return data;
+  };
+
+  /**
+   * The data a page shows: its result with the overlays that apply to its query key; page
+   * one handed over by the parent, as the parent shows it (the parent applied them).
+   */
+  const shownData = (feed: Feed, page: Page, good: OperationResult): unknown =>
+    page.given && feed.nested
+      ? (feed.nested.shown.get(good) ?? good.data)
+      : optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
 
   /**
    * The parent handed over a new object for page one (a commit renders it): page one
@@ -692,6 +759,8 @@ export function createPages(host: PagesHost) {
     nested.source = source;
     const page = feed.pages[0]!;
     const fresh = resultFor(nested, source);
+    // The same response data with the parent's overlays as they are now: the render showed it.
+    if (page.given && page.good === fresh) return;
     const view = viewOf(feed, page, fresh);
     const same = page.running === undefined && sameData(chainOf(feed, page, feed.callbacks), chainOf(feed, view, feed.callbacks));
     close(page);
@@ -744,7 +813,7 @@ export function createPages(host: PagesHost) {
       settling: false,
       again: false,
       thrown: undefined,
-      nested: artifact.feed && source ? { ...artifact.feed, source: source.value, results: new WeakMap() } : undefined,
+      nested: artifact.feed && source ? { ...artifact.feed, source: source.value, results: new WeakMap(), shown: new WeakMap(), wrapped: new WeakMap() } : undefined,
     };
     const first = pageFor(feed, undefined);
     feed.pages.push(first);
@@ -771,7 +840,8 @@ export function createPages(host: PagesHost) {
   const watch = (feed: Feed) =>
     optimism.watch(feed.client, {
       typenames: feed.artifact.typenames,
-      shown: () => feed.pages.flatMap((page) => (page.good ? [[page.key, page.good.data] as const] : [])),
+      // Page one handed over by the parent is the parent query's to show, patch and refresh.
+      shown: () => feed.pages.flatMap((page) => (page.good && !page.given ? [[page.key, page.good.data] as const] : [])),
       loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
       changed: () => {
         const owner = site(feed);
@@ -793,8 +863,8 @@ export function createPages(host: PagesHost) {
 
   /** Whether the overlays now patch a page's data, or a result on screen, differently than when it was handed out. */
   const patchedAnew = (feed: Feed): boolean =>
-    feed.pages.some((page) => page.good && page.memo && optimism.patch(feed.client, page.key, page.good.data, feed.artifact.nullable) !== page.memo.data) ||
-    !!feed.shown?.sources.some((source) => optimism.patch(feed.client, source.page.key, source.good.data, feed.artifact.nullable) !== source.data);
+    feed.pages.some((page) => page.good && page.memo && shownData(feed, page, page.good) !== page.memo.data) ||
+    !!feed.shown?.sources.some((source) => shownData(feed, source.page, source.good) !== source.data);
 
   const activate = (feed: Feed) => {
     // A skipped feed sends nothing; another one starts when the arguments change.
