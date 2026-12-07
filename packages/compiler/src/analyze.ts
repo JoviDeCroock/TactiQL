@@ -5049,6 +5049,8 @@ export class ModuleAnalysis {
     if (call.kind === k.SpreadElement) return this.iterationLeaves((call as Ast.SpreadElement).expression);
     if (call.kind === k.PropertyAccessExpression) return this.accessorLeaves(call as Ast.PropertyAccessExpression, owner, depth, pending);
     if (call.kind === k.CallExpression && this.generatedEntry(call as Ast.CallExpression)) return 'leaves';
+    // `count.peek()` reads the signal, as `count.value` does: it writes nothing.
+    if (call.kind === k.CallExpression && this.signalRead(call as Ast.CallExpression)) return 'leaves';
     // A tagged template calls its tag with the strings and the values.
     const tagged = call.kind === k.TaggedTemplateExpression ? call as Ast.TaggedTemplateExpression : undefined;
     const callee = tagged ? tagged.tag : (call as Ast.CallExpression).expression;

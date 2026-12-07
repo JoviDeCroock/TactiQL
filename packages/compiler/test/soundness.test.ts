@@ -1358,6 +1358,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('pages.ts', 'OffsetFeed', false)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
   });
 
+  it('makes a guard read with peek() of a module-level signal an @include computed where the query starts, like .value', async () => {
+    expect(compile('peekGuards.ts').diagnostics).toEqual([]);
+    const { peekGuards_ShownQuery: peeked, peekGuards_ValuedQuery: valued } = documents('peekGuards.ts');
+    expect(peeked).toContain('text @include(if: $showDescription)');
+    expect(peeked).toContain('author @include(if: $showDescription)');
+    expect(valued).toContain('text @include(if: $showDescription)');
+    const on = await run('peekGuards.ts', 'Peeked', true);
+    expect(on.value).toEqual(['2', 'todo 2', 'user 2']);
+    expect(on.sent.map((request) => request.variables)).toEqual([{ id: '2', showDescription: true }]);
+    const off = await run('peekGuards.ts', 'Peeked', false);
+    expect(off.value).toEqual(['2', false, 'hidden']);
+    expect(off.sent.map((request) => request.variables)).toEqual([{ id: '2', showDescription: false }]);
+    expect((await run('peekGuards.ts', 'Valued', false)).value).toEqual(['3', false]);
+    // A write between the start and the read widens it, as it does `.value`.
+    expect(documents('peekGuards.ts').peekGuards_WrittenQuery).toMatch(/\n\s+text\n/);
+    expect((await run('peekGuards.ts', 'Written', true)).value).toEqual(['1', 'todo 1']);
+  });
+
   it('reads the pages of a feed handed to a component as a prop, page by page (review F13)', async () => {
     expect(compile('feedProps.ts').diagnostics).toEqual([]);
     const { value, sent } = await run('feedProps.ts', 'FeedAsProp');

@@ -481,7 +481,11 @@ caller, a context's reader, a definition's reader. The rule for every condition:
 can compute where it starts is an `@include`, anything else (a reader's own prop or state, a
 call) selects the field regardless. A fragment's `.peek()` is computed as `.value` where the
 query starts: the component that starts it subscribes, so a change starts it again, with the
-value the reader then peeks. In the component that starts the query, a `useContext(Ctx)` it
+value the reader then peeks. In the component that starts the query, its own `.peek()`, in a
+condition (`showDescription.peek() && project.description`, an `@include`) or an argument, is
+computed as written when it renders: `.peek()` does not subscribe the component, so setting
+the signal starts nothing until something else re-renders it (read `.value` for that). In the
+component that starts the query, a `useContext(Ctx)` it
 reads after `startQuery()` (`const settings = useContext(Settings)`) is such a value too. `nogql print`
 prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
 src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
