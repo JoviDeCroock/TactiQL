@@ -10999,9 +10999,12 @@ export class ModuleAnalysis {
         const binary = node as Ast.BinaryExpression;
         switch (binary.operatorToken.kind) {
           case k.AmpersandAmpersandToken:
+          {
             // `viewer && { viewer }`: an object is never falsy, so the value is the right side (or a missing left one).
-            if (this.neverFalsy(binary.left)) return this.resolve(binary.right);
-            return this.union([binary.left, binary.right]);
+            // Of a chain (`arg.on && todo && { todo }`), each operand that may be falsy.
+            const falsy = this.falsyOperands(binary.left);
+            return falsy.length ? this.union([...falsy, binary.right]) : this.resolve(binary.right);
+          }
           case k.QuestionQuestionToken:
           case k.BarBarToken:
           case k.QuestionQuestionEqualsToken:
@@ -11020,6 +11023,15 @@ export class ModuleAnalysis {
         return this.resolveObjectLiteral(node as Ast.ObjectLiteralExpression);
     }
     return EMPTY;
+  }
+
+  /** The operands of `a && b && …` whose value may be the chain's when it is falsy: not those that are never falsy. */
+  private falsyOperands(node: Ast.Node): Ast.Node[] {
+    const inner = this.skipOuter(node);
+    if (inner.kind === this.kind.BinaryExpression && (inner as Ast.BinaryExpression).operatorToken.kind === this.kind.AmpersandAmpersandToken) {
+      return [...this.falsyOperands((inner as Ast.BinaryExpression).left), ...this.falsyOperands((inner as Ast.BinaryExpression).right)];
+    }
+    return this.neverFalsy(node) ? [] : [node];
   }
 
   /** Whether a value is an object (or function) whenever it is not `null` or `undefined`: then it is never falsy. */

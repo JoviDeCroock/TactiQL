@@ -4055,9 +4055,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('reads `viewer && { ... }` in a definition as the object, like `viewer ? { ... } : null` (no NOGQL1016)', () => {
       const { diagnostics, operations } = compiler.transform(file('definitions/guardedObjects.tsx'))!;
       expect(diagnostics).toEqual([]);
-      const [and, ternary] = operations.map((operation) => operation.document.replace(operation.name, 'Q'));
+      const [and, ternary, flag, flagTernary, moduleFlag] = operations.map((operation) => operation.document.replace(operation.name, 'Q'));
       expect(and).toBe(ternary);
       expect(and).toContain('avatar_8958ccf1: avatar(size: $size)');
+      // With a flag first (`arg.on && viewer && { ... }`, review F15): the same as the ternary, and as without the flag.
+      expect(flag).toBe(flagTernary);
+      expect(moduleFlag).toBe(and);
     });
 
     it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)', () => {
@@ -4333,6 +4336,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'executorErrors_addAndCount_addTodoMutation',
       'fragmentHook_useFragmentTodoQuery',
       'guardedObjects_withAndQuery',
+      'guardedObjects_withFlagFirstQuery',
+      'guardedObjects_withFlagTernaryQuery',
+      'guardedObjects_withModuleFlagQuery',
       'guardedObjects_withTernaryQuery',
       'kinds_AddButton_addTodoMutation',
       'kinds_KindsQuery',
@@ -4455,7 +4461,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([211, 16, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([214, 16, 6]);
   });
 });
 
