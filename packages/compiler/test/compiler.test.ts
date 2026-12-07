@@ -3317,7 +3317,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('pages/pagesErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
       [
-        "105:23 NOGQL1001",
         "15:22 NOGQL1061",
         "28:14 NOGQL1062",
         "39:5 NOGQL1063",
@@ -3335,8 +3334,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message('NOGQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
     // Pages kept in state point to startPages().
     expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
-    // A feed passed whole to a component.
-    expect(diagnostics.find((diagnostic) => diagnostic.line === 105)!.message).toContain('it is what startPages() returned, not data');
+    // A feed passed whole to a component compiles: the child's reads are a fragment of the pages' query.
+    expect(diagnostics.filter((diagnostic) => diagnostic.line >= 99)).toEqual([]);
   });
 
   describe('feeds whose first page comes with their parent', () => {

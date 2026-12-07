@@ -26,7 +26,6 @@ const REJECTED: Record<string, string[]> = {
   fill_E: ['NOGQL1001'],
   fill_F: ['NOGQL1001'],
   fill_H: ['NOGQL1001'],
-  fill_I: ['NOGQL1001'],
   fill_K: ['NOGQL1001'],
   fill_Q: ['NOGQL1001'],
   fill_R: ['NOGQL1001'],
