@@ -18,6 +18,7 @@ import {
   callsOnLine,
   why,
   whyLine,
+  ambientText,
   type WhyCall,
   writeSchemaModule,
   type Diagnostic,
@@ -671,8 +672,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
     for (const variable of operation.variables) {
       // An ambient value: computed where the query starts, read where the fragment is.
-      const ambient = variable.ambient ? ` (ambient, read in ${context.display(variable.ambient.file)})` : '';
-      lines.push(`# $${variable.name}: ${variable.type} = ${variable.expr}${ambient}`);
+      // Printed as the query computes it, by the names its modules export; the reader's own text, when it differs, too.
+      const computed = variable.ambient ? ambientText(variable.ambient) : variable.expr;
+      const as = computed !== variable.expr ? ` as \`${variable.expr}\`` : '';
+      const ambient = variable.ambient ? ` (ambient, read${as} in ${context.display(variable.ambient.file)})` : '';
+      lines.push(`# $${variable.name}: ${variable.type} = ${computed}${ambient}`);
     }
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);

@@ -1095,6 +1095,7 @@ export class ModuleAnalysis {
   private contextBaseNames: Map<string, string> | undefined;
   /** Functions of this module with no fragments of their own that are the child of `<Ctx.Consumer>` elements, by key. */
   private consumerFunctions: Map<string, Ast.Node[]> | undefined;
+  private hookNames: ReadonlySet<string> | undefined;
   /** The imports compiled code adds for ambient values, by binding (see `ambientName`). */
   private ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
@@ -7833,13 +7834,34 @@ export class ModuleAnalysis {
       const call = node as Ast.CallExpression;
       if (call.arguments.length !== 1 || this.skipOuter(call.arguments[0]!).kind !== k.Identifier) return undefined;
       const callee = this.branchName(call.expression);
-      return callee === 'useContext' || callee === 'use' ? call.arguments[0] : undefined;
+      return callee !== undefined && this.contextHookNames().has(callee) ? call.arguments[0] : undefined;
     }
     if (node.kind !== k.JsxOpeningElement && node.kind !== k.JsxSelfClosingElement) return undefined;
     const tag = (node as Ast.JsxOpeningElement).tagName;
     if (tag.kind !== k.PropertyAccessExpression || (tag as Ast.PropertyAccessExpression).name.text !== 'Consumer') return undefined;
     const object = (tag as Ast.PropertyAccessExpression).expression;
     return object.kind === k.Identifier ? object : undefined;
+  }
+
+  /**
+   * The names a context hook is called by in this module: `useContext` and `use`, and the
+   * names imports give them (`import { useContext as uc }`). By syntax, like `contextNamed`;
+   * `contextHook` checks the call is of the library's hook.
+   */
+  private contextHookNames(): ReadonlySet<string> {
+    if (this.hookNames) return this.hookNames;
+    const k = this.kind;
+    const names = new Set(['useContext', 'use']);
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const bindings = (statement as Ast.ImportDeclaration).importClause?.namedBindings;
+      if (bindings?.kind !== k.NamedImports) continue;
+      for (const element of (bindings as Ast.NamedImports).elements) {
+        const imported = element.propertyName && this.nameOfProperty(element.propertyName);
+        if (imported === 'useContext' || imported === 'use') names.add(element.name.text);
+      }
+    }
+    return (this.hookNames = names);
   }
 
   /** The data context a node reads (see `contextNamed`), checked: a library context hook, or a Consumer element. */

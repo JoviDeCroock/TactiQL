@@ -386,3 +386,24 @@ export function walkSelectionSets(set: SelectionSet, visit: (set: SelectionSet) 
   for (const field of set.fields.values()) if (field.set) walkSelectionSets(field.set, visit);
   for (const inline of set.inline.values()) walkSelectionSets(inline, visit);
 }
+
+/**
+ * An ambient value as the module starting the query computes it, with each binding by the
+ * name its module exports it under (`useContext(Locale).locale`, whatever the reader
+ * imports them as): for `nogql print`.
+ */
+export const ambientText = (source: Pick<AmbientSource, 'template' | 'bindings'>): string => {
+  const text = source.template.map((part) => {
+    if (typeof part === 'string') return part;
+    const binding = source.bindings[part]!;
+    return binding.export !== undefined && binding.export !== 'default' ? binding.export : binding.local;
+  }).join('');
+  // A `const` the reader reads it through is put in parentheses: none are needed around the whole.
+  if (!text.startsWith('(') || !text.endsWith(')')) return text;
+  let depth = 0;
+  for (let index = 0; index < text.length - 1; index++) {
+    if (text[index] === '(') depth++;
+    else if (text[index] === ')' && --depth === 0) return text;
+  }
+  return text.slice(1, -1);
+};

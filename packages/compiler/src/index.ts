@@ -21,6 +21,7 @@ export {
 } from './diagnostics.ts';
 export type { CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
 export { printFragment, printOperation } from './print.ts';
+export { ambientText } from './ir.ts';
 export type {
   ArgValue,
   Argument,

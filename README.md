@@ -441,7 +441,8 @@ call) selects the field regardless. A fragment's `.peek()` is computed as `.valu
 query starts: the component that starts it subscribes, so a change starts it again, with the
 value the reader then peeks. In the component that starts the query, a `useContext(Ctx)` it
 reads after `startQuery()` (`const settings = useContext(Settings)`) is such a value too. `nogql print`
-says where it comes from (`# $size: Int! = ... (ambient, read in src/CommentAuthor.tsx)`), and
+prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
+src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
 `nogql why` on the argument names it. Nothing passes it on the way down: a render callback
 need not forward it, and props and these values mix freely.
 
@@ -471,7 +472,8 @@ these only for what is truly global.
 
 A context whose value holds schema data (directly, `createContext<User | null>(null)`, or as
 members of an object, `{ viewer, signOut }`) is followed: what every `useContext(Ctx)`,
-`use(Ctx)` and `<Ctx.Consumer>` in the project reads from its schema parts is merged into the
+`use(Ctx)` (React's or Preact's, under any name: `React.useContext`, `import { useContext as
+uc }`) and `<Ctx.Consumer>` in the project reads from its schema parts is merged into the
 selection of every provider of it, the way what a hook's callers read is merged into the
 hook's query (`nogql print` shows `# merges … (Greeting, read through Viewer)`, `nogql why`
 names the provider's operation). Unlike state and refs, a provider gives its value again on

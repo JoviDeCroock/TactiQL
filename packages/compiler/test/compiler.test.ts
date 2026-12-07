@@ -2802,6 +2802,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('ambient/writes/fine.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('follows a context hook by what it is: a renamed import, a namespace call, Preact\'s under another name', () => {
+    const result = compiler.transform(file('context/renamed/renamed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const [operation] = result.operations;
+    // uc(Viewer)?.name, React.useContext(Viewer)?.avatar, read(Viewer)?.id, React.use(Viewer)?.todos, usePreact(Current)?.text.
+    expect(operation!.document).toMatch(/todo\(id: "t1"\) \{\n\s+__typename\n\s+text\n/);
+    expect(operation!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n\s+id\n\s+name\n\s+todos \{/);
+    // The ambient value is computed with the hook by its own name where the query starts.
+    expect(operation!.variables.map((variable) => variable.expr)).toEqual(['locale']);
+    expect(result.code).toContain('useContext(Locale)');
+  });
+
   it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
     const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
     // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.
