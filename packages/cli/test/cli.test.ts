@@ -27,7 +27,9 @@ function nogql(...args: string[]) {
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-describe('nogql CLI', () => {
+// Every test starts the CLI two to five times, and each run analyses the whole fixture app
+// (about 6 s of CPU); on a machine shared with other test runs that is more than a minute.
+describe('nogql CLI', { timeout: 180_000 }, () => {
   it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', () => {
     const { status, json } = nogql('check', '--json');
     expect(status).toBe(1);
