@@ -2802,6 +2802,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('ambient/writes/fine.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('says that a context holding schema data in a Map, a Set or a record is not followed, and what to provide', () => {
+    const { diagnostics } = compiler.transform(file('context/collections/collections.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/holds schema data in ([^,]+)/)?.[1]}`)).toEqual([
+      '10 NOGQL1001 a Map', '13 NOGQL1001 a Set', '16 NOGQL1001 a record keyed by strings',
+    ]);
+    for (const diagnostic of diagnostics) {
+      expect(diagnostic.message).not.toContain('is not a module-level const');
+      expect(diagnostic.message).toContain('Provide the data as the query returns it');
+    }
+  });
+
   it('follows a context hook by what it is: a renamed import, a namespace call, Preact\'s under another name', () => {
     const result = compiler.transform(file('context/renamed/renamed.tsx'))!;
     expect(result.diagnostics).toEqual([]);

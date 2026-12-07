@@ -506,7 +506,10 @@ query ViewerProviderQuery { viewer { id name } }
 - **The context** is a module-level `const` made with `createContext()` (React or Preact).
   Its default must hold no schema data (`null` or `undefined` there, or `[]`, `new Map()`,
   judged by what is written, not by the type): a reader outside every provider reads the
-  default, and nothing is selected for it (NOGQL1139).
+  default, and nothing is selected for it (NOGQL1139). Its value holds schema data as the
+  query returns it, directly or in members of objects; in a `Map`, a `Set` or a record keyed
+  by strings it is not followed, and a read of it is NOGQL1001 saying so: provide the list
+  and look the item up in the reader.
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
   fragment (compound components: `<Tabs product={product}>` providing it to its panels).

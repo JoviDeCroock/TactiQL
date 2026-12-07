@@ -7802,6 +7802,41 @@ export class ModuleAnalysis {
     return found;
   }
 
+  /**
+   * How a context's value holds schema data where `contextShape` does not follow it: `a
+   * Map`, `a Set`, `a record keyed by strings` (`Record<string, Todo>`), a few levels down.
+   */
+  private schemaCollection(type: Sync.Type, depth = 0): string | undefined {
+    const { TypeFlags, IndexKind } = this.host.backend.sync;
+    const base = this.checker.getNonNullableType(type);
+    if (base.flags & TypeFlags.Union) {
+      for (const member of (base as Sync.UnionOrIntersectionType).getTypes()) {
+        const found = this.schemaCollection(member, depth);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (depth > 2 || !(base.flags & TypeFlags.Object) || this.facts.direct(base).length || this.facts.isList(base)) return undefined;
+    const holds = (inner: Sync.Type) => {
+      const value = this.checker.getNonNullableType(inner);
+      return this.facts.direct(value).length > 0 || (this.facts.isList(value) && this.facts.carried(value).length > 0);
+    };
+    const name = base.getSymbol()?.name;
+    if (name && /^(Readonly)?(Weak)?(Map|Set)$/.test(name)) {
+      const args = this.checker.getTypeArguments(base as Sync.TypeReference);
+      if (args.some(holds)) return `a ${name.replace(/^(Readonly)?(Weak)?/, '')}`;
+      return undefined;
+    }
+    const index = this.checker.getIndexTypeOfType(base, IndexKind.String) ?? this.checker.getIndexTypeOfType(base, IndexKind.Number);
+    if (index && holds(index)) return 'a record keyed by strings';
+    for (const property of this.checker.getPropertiesOfType(base).slice(0, 64)) {
+      const member = this.checker.getTypeOfPropertyOfType(base, property.name);
+      const found = member && this.schemaCollection(member, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
   /** Where a context's value holds schema data: the value itself, or members of an object, a few levels down. */
   private contextShape(type: Sync.Type, depth: number): Returned[] {
     const base = this.checker.getNonNullableType(type);
@@ -7943,7 +7978,19 @@ export class ModuleAnalysis {
       };
     }
     if (read.context) return this.fromContextShape(read.context.shape, node, read.context, []);
-    if (node.kind !== this.kind.CallExpression || (!this.carriedAt(node).length && !this.typeHolds(this.typeAt(node)))) return undefined;
+    if (node.kind !== this.kind.CallExpression) return undefined;
+    // A context the compiler finds, whose value holds schema data in a shape it does not follow.
+    const collection = this.contextBinding(read.named) && this.schemaCollection(this.typeAt(node));
+    if (collection) {
+      const name = this.text(read.named);
+      return {
+        targets: EMPTY.targets,
+        why: `the value of ${name} holds schema data in ${collection}, which the compiler does not follow from a context's providers ` +
+          `to its readers. Provide the data as the query returns it (a list or an object, or an object literal with named members: ` +
+          `{ todos }) and look it up in the reader (todos.find((todo) => todo.id === id)), or pass it as a prop`,
+      };
+    }
+    if (!this.carriedAt(node).length && !this.typeHolds(this.typeAt(node))) return undefined;
     return {
       targets: EMPTY.targets,
       why: `"${this.text(read.named)}" is not a module-level const made with createContext(), so the compiler cannot find where it is ` +
