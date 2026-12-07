@@ -6732,6 +6732,9 @@ export class ModuleAnalysis {
     }
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
+    // Read from what a definition returns: its query starts with the definition's argument and nothing else.
+    const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
+    if (!param && definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
     if (!param) return this.unknownPassed('local', node);
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };

@@ -1611,8 +1611,10 @@ export async function firstAdded(client: Client): Promise<string> {
   when readers want very different fields, give them separate definitions. Two definitions
   of the same query are a warning (NOGQL1094), only where running one in place of the other
   sends the same request and fetches what both readers read: arguments computed alike
-  from the same constants (`size` declared in two modules is two values), and readers
-  that pass one fragment the same arguments. A component's own `startQuery()` that
+  from the same constants (`size` declared in two modules is two values), readers
+  that pass one fragment the same arguments, and readers of one that read nothing the
+  readers of the other do not (two `node(id)` definitions for a page and a hovercard
+  that read different fields are two queries). A component's own `startQuery()` that
   repeats a definition is not detected, so run the definition there instead.
 
 ## Fragment arguments
@@ -1960,7 +1962,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
 | NOGQL1011 | Required fragment argument is not passed | Pass the prop, or give it a literal default |
-| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}` |
+| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; under a definition, make the value part of its argument and read the field there |
 | NOGQL1013 | Computed key on schema data does not name a field | Type the key as the field names it can be (`'text' \| 'done'`), or read the field by name |
 | NOGQL1014 | Two field reads get the same response key | Read one of them from its own query, in a child component |
 | NOGQL1015 | Query argument is guarded by something not known when the query starts | Guard it with values known before `startQuery()`, or pass the value to a child that starts its own query |

@@ -172,8 +172,12 @@ export type PassedValue =
   | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly defaults: SlotDefaults; readonly timely: boolean }
   | {
       readonly kind: 'unknown';
-      /** `default`: nothing is passed, and the default that applies is not a literal. */
-      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default';
+      /**
+       * `default`: nothing is passed, and the default that applies is not a literal.
+       * `definition`: passed by a reader of the definition `definition`, whose query has only its argument.
+       */
+      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition';
+      readonly definition?: string;
       readonly text: string;
       readonly start: number;
       readonly end: number;

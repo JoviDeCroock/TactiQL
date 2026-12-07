@@ -3331,12 +3331,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       // A method taken off connect(client): reported where it is taken; reads of what it returns stay quiet.
       expect(message('NOGQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
       // The same query defined twice: project-wide, so in check().
-      const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094');
+      // (Those of node(id) definitions: the test after this one.)
+      const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094' && diagnostic.file !== file('definitions/nodeDefinitions.tsx'));
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
         [
           "definitions/definitionErrors.tsx:27 The definition "sameTodo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "todo": one query written twice, two requests and two cache entries. Keep "todo": run it where "sameTodo" runs (startQuery(todo, arg), api.preload(todo, arg)), compute what "sameTodo" returns from its result there, and delete "sameTodo".",
         ]
       `);
+    });
+
+    it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)', () => {
+      const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/nodeDefinitions.tsx'));
+      // todoNode and userNode: a card of each type; userOnly: narrowed in the definition. sameNode reads what todoNode's readers read.
+      expect(found.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.split(' asks')[0]}`)).toEqual([
+        '24 NOGQL1094 The definition "sameNode"',
+      ]);
+      expect(found[0]!.message).toContain('as "todoNode"');
+    });
+
+    it('says, where a reader of a definition passes its own value on as a field argument, to make it part of the definition\'s argument', () => {
+      const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/readerArguments.tsx'));
+      expect(found.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:34 NOGQL1012']);
+      expect(found[0]!.message).toBe('"first" of readerArguments_Comments_todo is a field argument, so its value must be known when the query starts, but "first" is not: ' +
+        'this data comes from the definition "todoQuery", whose query starts with its argument and nothing else, not with this component\'s props or state. ' +
+        'Make "first" part of the argument ((query, { ..., first }) => ...), read the field with it in the definition, and pass it where the definition runs: ' +
+        'startQuery(todoQuery, { ..., first: first }).');
     });
 
     it('takes an object whose type is the field\'s arguments as those arguments, one variable per member, and shows the call to write otherwise', () => {

@@ -340,7 +340,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'A prop used in a child\'s field argument becomes a fragment argument, bound where the child is rendered. Its value ' +
       'must be known when the query starts: a literal, a value the query can hoist (props or state of the component that ' +
       'starts the query), or a prop of the parent passed straight through. Query data, values computed in loops and ' +
-      'spread attributes are not.',
+      'spread attributes are not. Data read from a definition (`startQuery(todoQuery, id)`) comes from a query that starts ' +
+      'with the definition\'s argument alone: a value the reader has is not known there.',
     recipes: [
       {
         title: 'Pass a literal or a prop, not query data',
@@ -351,6 +352,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Pass the prop after a spread attribute, so the spread cannot override it',
         before: '<Item todo={todo} first={1} {...rest} />',
         after: '<Item todo={todo} {...rest} first={1} />',
+      },
+      {
+        title: 'Under a definition, make the value part of its argument and read the field in the definition',
+        before: 'const todoQuery = defineQuery((query, id: string) => query.todo({ id }));\n<Comments todo={startQuery(todoQuery, id)} first={first} />',
+        after: 'const todoQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n<Comments comments={startQuery(todoQuery, { id, first })} />',
       },
     ],
   },
@@ -869,7 +875,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'component, loader and script that needs that data. A second definition that asks for the same root fields with ' +
       'the same arguments, computed the same way from its argument, is a second request and a second cache entry: a ' +
       'preload of one does not help a render of the other. Definitions whose arguments or conditions differ are different ' +
-      'queries and are not reported. Running the one that is kept and computing from its result what the other returned ' +
+      'queries and are not reported, nor are two whose readers each read something the other\'s do not (a page and a ' +
+      'hovercard on `node(id)`): separate definitions keep each from fetching the other\'s fields. Running the one that is kept and computing from its result what the other returned ' +
       'changes no result. (The compiler cannot tell when a component\'s own startQuery() repeats a definition: never ' +
       'write the query twice.)',
     recipes: [
