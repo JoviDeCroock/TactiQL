@@ -1,6 +1,6 @@
 export { Compiler, generatedFiles, rootFieldsOf, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
-export { companionPath, dependsOnGraphcache, generateGraphcacheModule, graphcacheVersionDiagnostic, installedGraphcache } from './graphcache.ts';
-export type { GraphcacheOptions } from './graphcache.ts';
+export { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, schemaTable, installedGraphcache } from './companions.ts';
+export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';

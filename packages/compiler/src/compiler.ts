@@ -20,7 +20,7 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
-import { companionPath, dependsOnGraphcache, generateGraphcacheModule, graphcacheVersionDiagnostic } from './graphcache.ts';
+import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, enrich, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
@@ -226,6 +226,13 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
     files.push({
       path: companionPath(config.output, 'cache'),
       code: generateGraphcacheModule(schema, { keyFields: config.keyFields, schema: config.graphcache === 'schema' }),
+    });
+  }
+  // `mockClient()` bound to the schema, for tests; it imports `@nogql/runtime/testing`.
+  if (config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`)) {
+    files.push({
+      path: companionPath(config.output, 'testing'),
+      code: generateTestingModule(schema, basename(config.output).replace(/\.[cm]?tsx?$/, '')),
     });
   }
   return files;

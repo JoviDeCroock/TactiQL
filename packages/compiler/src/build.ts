@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative } from 'node:path';
 import { Compiler, type LinkedOperation, type TransformResult } from './compiler.ts';
 import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
-import { companionPath } from './graphcache.ts';
+import { companionPath } from './companions.ts';
 
 /**
  * What bundler plugins share: `@nogql/vite-plugin` and `@nogql/unplugin` (esbuild,
@@ -145,7 +145,7 @@ export class BuildSession {
   /** Whether a module is one the compiler may rewrite. */
   accepts(id: string): boolean {
     return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output &&
-      id !== companionPath(this.config.output, 'cache');
+      id !== companionPath(this.config.output, 'cache') && id !== companionPath(this.config.output, 'testing');
   }
 
   /**
