@@ -47,6 +47,14 @@ export function InsertShown({ limit }: { limit: number }) {
   return [todos.length, add];
 }
 
+// A nested object written in insert has the field's type: the compiler writes its __typename in.
+export function InsertNested() {
+  const query = startQuery();
+  const mutation = startMutation();
+  return () =>
+    mutation.addTodo({ text: 'a' }, { insert: { into: query.todos(), value: { id: temporaryId(), text: 'a', author: { id: 'u2', name: 'Bea' } } } });
+}
+
 // useAction tracks a mutation with every option: the call inside it compiles as any other.
 export function InsertAction({ limit }: { limit: number }) {
   const query = startQuery();

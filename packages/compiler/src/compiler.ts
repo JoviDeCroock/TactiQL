@@ -14,6 +14,7 @@ import {
   type FnNode,
   type FieldWrites,
   type LiveQuery,
+  type OpaqueRun,
   type Returned,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
@@ -26,7 +27,7 @@ import { identityFields, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import { walkSelectionSets, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
-import { SchemaModel } from './schema.ts';
+import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph } from './server.ts';
 import { verifyInfo } from './verify.ts';
 
@@ -71,6 +72,13 @@ export interface LinkedOperation {
   entities?: Readonly<Record<string, { keys: readonly string[]; fields: readonly string[] }>> | undefined;
   /** `document` with comments on the fields selected for the cache or for other queries, for `nogql print`. */
   annotated?: string | undefined;
+  /**
+   * The pages operation of a list whose first page comes with its parent
+   * (`startPages(issue, ...)`): the type it reads again, how (`node`, `root`, `refetchFrom`,
+   * or the Query field from the config's `refetch`), and the query or fragment the
+   * first page is selected in.
+   */
+  feed?: { type: string; via: string; parent: string } | undefined;
   diagnostics: readonly Diagnostic[];
 }
 
@@ -243,6 +251,24 @@ export class Compiler implements AnalysisHost {
     this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
     this.bind();
     this.checkRuntime();
+    this.checkRefetch();
+  }
+
+  /** The config's `refetch` entries must fit the schema: said when the config loads, not at each list. */
+  private checkRefetch(): void {
+    const problems = Object.entries(this.config.refetch).flatMap(([type, field]) => {
+      const problem = refetchProblem(this.schema, type, field);
+      return problem ? [`refetch: { ${type}: '${field}' }: ${problem}`] : [];
+    });
+    if (problems.length) {
+      throw new Error(`nogql: ${codes.refetchConfig} the config's refetch does not fit the schema. ${problems.join(' ')} Each entry names a ` +
+        'Query field that returns the type and takes its key fields as arguments.');
+    }
+  }
+
+  /** The `Query` field the config's `refetch` names for a type. */
+  refetchFieldOf(type: string): string | undefined {
+    return Object.hasOwn(this.config.refetch, type) ? this.config.refetch[type] : undefined;
   }
 
   /**
@@ -464,6 +490,11 @@ export class Compiler implements AnalysisHost {
 
   fieldWritesFor(fn: FnNode): FieldWrites {
     return this.analysisOf(fn.getSourceFile().fileName)?.fieldWrites(fn) ?? { writes: [], callsNow: [] };
+  }
+
+  opaqueFor(fn: FnNode, depth: number): OpaqueRun {
+    // A function no module analysis has: out of sight.
+    return this.analysisOf(fn.getSourceFile().fileName)?.runsOpaque(fn, depth) ?? { opaque: true };
   }
 
   /**
@@ -999,6 +1030,7 @@ export class Compiler implements AnalysisHost {
       guards: !result.problems.length ? guardVariables(result.document) : [],
       entities: mergeEntities(result.entities, operation.entities),
       annotated: result.annotated,
+      feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -1061,6 +1093,8 @@ export class Compiler implements AnalysisHost {
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
+      // A nested feed's pages operation: how the runtime finds the entity in its data.
+      if (operation.feed) artifact.feed = { path: operation.feed.path, keys: operation.feed.keys, type: operation.feed.type, via: operation.feed.via };
       if (linked.entities) artifact.entities = linked.entities;
       if (linked.kind === 'query') {
         const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));

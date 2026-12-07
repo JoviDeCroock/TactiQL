@@ -34,6 +34,7 @@ import {
   type DocumentNode,
   type GraphQLError,
   type GraphQLInputType,
+  type GraphQLOutputType,
   type GraphQLSchema,
 } from 'graphql';
 import { START_QUERY } from './codegen.ts';
@@ -61,6 +62,8 @@ import {
   type VariableDef,
   type AmbientValue,
   type AmbientLive,
+  type AmbientPlace,
+  type AmbientWrite,
   ambientKey,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
@@ -169,6 +172,11 @@ export interface LinkResult {
   annotated: string | undefined;
   problems: LinkProblem[];
 }
+
+/** Whether a field in the set, or below it, carries a note for `nogql print`. */
+const hasNote = (set: SelectionSet): boolean =>
+  [...set.fields.values()].some((field) => field.note !== undefined || (!!field.set && hasNote(field.set))) ||
+  [...set.inline.values()].some(hasNote);
 
 /** Values of a fragment's arguments; `undefined` is an argument that is not passed. */
 type Env = ReadonlyMap<string, ArgValue | undefined>;
@@ -460,6 +468,22 @@ function usedVariables(set: SelectionSet, used = new Set<string>()): Set<string>
  * Linking state that outlives a single operation: the complete argument list of each
  * fragment, including the arguments it only passes on to the fragments it spreads.
  */
+
+/** Whether a write changes what is read at a place below the same binding (see `checkWrites`). */
+function writeReaches(write: AmbientWrite, place: AmbientPlace): boolean {
+  if (write.binding !== place.binding) return false;
+  const shared = Math.min(write.path.length, place.path.length);
+  for (let index = 0; index < shared; index++) {
+    const step = write.path[index]!;
+    const other = place.path[index]!;
+    if (step !== other && step !== '*' && other !== '*') return false;
+  }
+  // At or inside the value read; on the way there, only the next step's name.
+  if (write.path.length >= place.path.length) return true;
+  const next = place.path[write.path.length]!;
+  return write.names === '*' || next === '*' || write.names.includes(next);
+}
+
 export class Linker {
   readonly host: LinkHost;
   private complete = new Map<FragmentIR, readonly FragmentArgument[]>();
@@ -593,6 +617,7 @@ class OperationLink {
   run(): LinkResult {
     const operation = this.operation;
     this.checkProviders(operation.set, operation, [], []);
+    this.checkWrites(operation.set, operation, [], []);
     const inlineSet = this.inline(operation.set, operation, undefined, []);
     this.nameSpecializations();
     this.checkMerged(inlineSet);
@@ -624,15 +649,17 @@ class OperationLink {
     // they select the objects a payload leads to, and what other queries show of them.
     let noted = false;
     if (operation.operation !== 'query') {
-      noted = this.forTheCache(inlineSet);
-      if (nativeSet) this.forTheCache(nativeSet);
+      noted = this.forTheCache(inlineSet, this.inlineFragments);
+      if (nativeSet) this.forTheCache(nativeSet, this.nativeFragments);
     }
+    // A first page that comes with its parent is noted where it is selected (`startPages(issue, ...)`).
+    noted ||= hasNote(inlineSet) || [...this.inlineFragments.values()].some((fragment) => hasNote(fragment.set));
 
     const options = { keyFields: this.host.keyFields?.bind(this.host) };
     const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>, notes = false) =>
       [
         printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, { ...options, notes }),
-        ...byKey(fragments).map((fragment) => printFragment(fragment, options)),
+        ...byKey(fragments).map((fragment) => printFragment(fragment, { ...options, notes })),
       ].join('\n\n') + '\n';
     const document = print(inlineSet, inlineUsed, this.inlineFragments);
     const native = nativeSet && print(nativeSet, nativeUsed!, this.nativeFragments);
@@ -666,20 +693,48 @@ class OperationLink {
    * `mutationResults: 'shared'`, on every object with key fields, the fields without
    * arguments that other queries of the project select on its type (an object field with
    * its key fields only). Fields added are noted for `nogql print`. Returns whether any was.
+   *
+   * An interface or union is selected per type it can be (`... on Todo { id text }`): the
+   * key fields of each, and what queries select on each. A field two of those types return
+   * differently (`Todo.author: User`, `Comment.author: User!`) cannot be selected under one
+   * name, which GraphQL rejects: it is left out where it would be added, for every type, and
+   * a field the caller reads itself always stays.
    */
-  private forTheCache(root: SelectionSet): boolean {
+  private forTheCache(root: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>): boolean {
     const { schema } = this.host;
     const keysOf = (type: string) => this.host.keyFields?.(type) ?? [];
+    const shared = this.host.sharedFields;
     let noted = false;
     const add = (set: SelectionSet, name: string, child: string | undefined, note: string) => {
       if (set.fields.has(name)) return;
       set.fields.set(name, { key: name, name, args: [], set: child === undefined ? undefined : createSelectionSet(child), cond: null, note });
       noted = true;
     };
+    const keyedTypes = (name: string) => {
+      const type = schema.getType(name);
+      if (!type) return [];
+      const types = isAbstractType(type) ? schema.getPossibleTypes(type).map((each) => each.name) : [name];
+      return types.filter((each) => keysOf(each).length > 0);
+    };
     const keyed = (type: string) => !!schema.getType(type) && keysOf(type).length > 0;
     const objectType = (name: string) => {
       const type = schema.getType(name);
       return isObjectType(type) ? type : undefined;
+    };
+    /** An interface or union set: a set per type it can be that has key fields, with those the set does not select. */
+    const concrete = (set: SelectionSet) => {
+      const type = schema.getType(set.type);
+      if (!type || !isAbstractType(type)) return;
+      const inherited = keysOf(set.type);
+      for (const possible of schema.getPossibleTypes(type)) {
+        const keys = keysOf(possible.name);
+        if (!keys.length) continue;
+        let inline = set.inline.get(possible.name);
+        const missing = keys.filter((key) => !inherited.includes(key) && !inline?.fields.has(key));
+        if (!inline && !missing.length && !shared) continue;
+        if (!inline) set.inline.set(possible.name, (inline = createSelectionSet(possible.name)));
+        for (const key of missing) add(inline, key, undefined, 'selected for the cache');
+      }
     };
 
     // The payload: the root field's object, when it has no key fields itself.
@@ -690,15 +745,23 @@ class OperationLink {
       for (const definition of Object.values(payload.getFields())) {
         if (definition.args.length) continue;
         const named = getNamedType(definition.type);
-        if (isCompositeType(named) && keyed(named.name)) add(field.set, definition.name, named.name, 'selected for the cache');
+        if (isCompositeType(named) && keyedTypes(named.name).length) add(field.set, definition.name, named.name, 'selected for the cache');
       }
     }
+    for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, concrete);
 
-    const shared = this.host.sharedFields;
     if (!shared) return noted;
-    // The sets written now, before any is added to.
+    // The sets written now, before any is added to, with the set each inline one merges into.
     const sets: SelectionSet[] = [];
-    for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, (set) => sets.push(set));
+    const parents = new Map<SelectionSet, SelectionSet>();
+    for (const field of root.fields.values()) {
+      if (!field.set) continue;
+      walkSelectionSets(field.set, (set) => {
+        sets.push(set);
+        for (const inline of set.inline.values()) parents.set(inline, parents.get(set) ?? set);
+      });
+    }
+    const candidates: { set: SelectionSet; name: string; child: string | undefined }[] = [];
     for (const set of sets) {
       if (!keysOf(set.type).length) continue;
       const type = schema.getType(set.type);
@@ -709,11 +772,62 @@ class OperationLink {
       if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of shared(parent.name)) names.add(name);
       for (const name of [...names].sort()) {
         const definition = fields[name];
-        if (!definition || definition.args.length || name.startsWith('__')) continue;
+        if (!definition || definition.args.length || name.startsWith('__') || set.fields.has(name)) continue;
+        // The key fields of a type an interface can be: printed where the interface's are not.
+        if (parents.has(set) && keysOf(set.type).includes(name)) continue;
         const named = getNamedType(definition.type);
-        if (!isCompositeType(named)) add(set, name, undefined, 'for other queries');
-        else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) add(set, name, named.name, 'for other queries');
+        if (!isCompositeType(named)) candidates.push({ set, name, child: undefined });
+        else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) candidates.push({ set, name, child: named.name });
       }
+    }
+
+    // Each response key, in the set fields merge into (with its inline fragments and the
+    // fragments spread there), by the shape of its response as GraphQL compares them: the
+    // field, its lists and non-nulls, and which scalar or enum it ends in (`author: {}`
+    // and `author: {}!` cannot merge).
+    const shapes = new Map<SelectionSet, Map<string, Set<string>>>();
+    const shapeOf = (owner: string, name: string) => {
+      const type = schema.getType(owner);
+      const definition = isObjectType(type) || isInterfaceType(type) ? type.getFields()[name] : undefined;
+      if (!definition) return `${name}: ?`;
+      const print = (of: GraphQLOutputType): string =>
+        isNonNullType(of) ? `${print(of.ofType)}!` : isListType(of) ? `[${print(of.ofType)}]` : isCompositeType(of) ? '{}' : of.name;
+      return `${name}: ${print(definition.type)}`;
+    };
+    const keysIn = (group: SelectionSet) => {
+      let known = shapes.get(group);
+      if (known) return known;
+      known = new Map();
+      const seen = new Set<string>();
+      const collect = (set: SelectionSet) => {
+        for (const field of set.fields.values()) {
+          if (field.name.startsWith('__')) continue;
+          let at = known!.get(field.key);
+          if (!at) known!.set(field.key, (at = new Set()));
+          at.add(shapeOf(set.type, field.name));
+        }
+        for (const inline of set.inline.values()) collect(inline);
+        for (const spread of set.spreads.values()) {
+          const fragment = fragments.get(spread.name);
+          if (fragment && !seen.has(spread.name)) {
+            seen.add(spread.name);
+            collect(fragment.set);
+          }
+        }
+      };
+      collect(group);
+      shapes.set(group, known);
+      return known;
+    };
+    for (const { set, name } of candidates) {
+      const known = keysIn(parents.get(set) ?? set);
+      let at = known.get(name);
+      if (!at) known.set(name, (at = new Set()));
+      at.add(shapeOf(set.type, name));
+    }
+    for (const { set, name, child } of candidates) {
+      if ((shapes.get(parents.get(set) ?? set)!.get(name)?.size ?? 0) > 1) continue;
+      add(set, name, child, 'for other queries');
     }
     return noted;
   }
@@ -840,7 +954,8 @@ class OperationLink {
     }
     const fragment = this.host.fragmentOf(spread);
     if (!fragment) {
-      this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
+      // What a caller reads through a function it gets back: none, when it never reads through it.
+      if (!spread.optional) this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
       return undefined;
     }
     const existing = this.fragments.get(spread.name);
@@ -942,10 +1057,9 @@ class OperationLink {
       if (stack.includes(spread.name)) continue;
       const child = this.host.fragmentOf(spread);
       if (!child) continue;
-      const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: root.file }))];
-      if (!around.length) continue;
+      const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: provider.file ?? root.file }))];
       const reported = new Set<number>();
-      for (const value of child.ambient ?? []) {
+      for (const value of around.length ? child.ambient ?? [] : []) {
         const provider = around.find((each) => value.contextKeys.includes(each.context));
         if (!provider || reported.has(provider.start)) continue;
         reported.add(provider.start);
@@ -957,6 +1071,34 @@ class OperationLink {
           [{ file: provider.file, start: provider.start, end: provider.end, message: `the provider of ${provider.name}` }]);
       }
       this.checkProviders(child.set, child, around, [...stack, spread.name]);
+    }
+  }
+
+  /**
+   * NOGQL1004: a fragment reads a module-level value in an ambient value (computed where
+   * the query starts), and a function on the way there writes it while it renders, after
+   * the start (`const query = startQuery(); CFG.size = 64; <Avatar user={query.viewer} />`):
+   * the query would send the value from before the write.
+   */
+  private checkWrites(set: SelectionSet, root: RootIR, writes: readonly (AmbientWrite & { file: string })[], stack: readonly string[]): void {
+    const spreads: SpreadNode[] = [];
+    walkSelectionSets(set, (inner) => spreads.push(...bySite(inner)));
+    for (const spread of spreads) {
+      if (stack.includes(spread.name)) continue;
+      const child = this.host.fragmentOf(spread);
+      if (!child) continue;
+      const around = [...writes, ...(spread.writes ?? []).map((write) => ({ ...write, file: root.file }))];
+      for (const value of around.length ? child.ambient ?? [] : []) {
+        const write = around.find((each) => value.places?.some((place) => writeReaches(each, place)));
+        if (!write) continue;
+        this.problem(codes.notHoistable,
+          `"${value.text}" is computed where ${this.operation.name} starts its query (${this.host.position(this.operation.file, this.operation.start)}), ` +
+          `but \`${write.text}\` changes it after that, before the component reading it renders, so the value sent would be stale where it is read. ` +
+          'Compute the final value before the query starts, pass it in as a prop, or change a copy ({ ...x }) instead.',
+          { file: write.file, start: write.start, end: write.end },
+          [{ file: value.file, start: value.start, end: value.end, message: `the read of "${value.text}" it makes stale` }]);
+      }
+      this.checkWrites(child.set, child, around, [...stack, spread.name]);
     }
   }
 
@@ -1179,7 +1321,7 @@ class OperationLink {
         this.mergedRoots.set(child.name, roots.add(root.name));
         const ambient = this.ambientEnv(child);
         if (ambient.size && !this.envs.has(child.name)) this.envs.set(child.name, { signature: '', env: ambient });
-        this.inline(child.set, child, ambient, [...stack, child.name], out, seen, true);
+        this.inline(child.set, child, ambient, [...stack, child.name], this.mergeTarget(out, child), seen, true);
         continue;
       }
       this.printedNames.add(child.name);
@@ -1275,6 +1417,7 @@ class OperationLink {
       return;
     }
     if (existing.include !== field.include) existing.include = undefined;
+    existing.note ??= field.note;
   }
 
   /**
@@ -1375,6 +1518,25 @@ class OperationLink {
   }
 
   /**
+   * Where a merged consumer fragment's fields go: into the set itself, or, when the
+   * fragment is on a narrower type than the set (a context of `User` provided a search
+   * result narrowed to one, `result.__typename === 'User' && <Person value={result}>`),
+   * under `... on User`, as a fragment spread there would apply.
+   */
+  private mergeTarget(out: SelectionSet, child: FragmentIR): SelectionSet {
+    if (child.on === out.type || !this.mayBe(out.type, child.on)) return out;
+    const possible = (name: string) => {
+      const type = this.host.schema.getType(name);
+      return isAbstractType(type) ? this.host.schema.getPossibleTypes(type).map((object) => object.name) : [name];
+    };
+    const covered = new Set(possible(child.on));
+    if (possible(out.type).every((name) => covered.has(name))) return out;
+    let inline = out.inline.get(child.on);
+    if (!inline) out.inline.set(child.on, (inline = createSelectionSet(child.on)));
+    return inline;
+  }
+
+  /**
    * Whether an object of type `a` may be of type `b`. A consumer fragment merged into the
    * selection of one root holds what readers read under every type its definition returns
    * (`[query.todo(...), query.viewer]`, `mine ? query.todo(...) : query.viewer`): the
@@ -1426,7 +1588,7 @@ class OperationLink {
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, undefined, set.type)) {
-        this.native(child.set, child, [...stack, child.name], out, true);
+        this.native(child.set, child, [...stack, child.name], this.mergeTarget(out, child), true);
         continue;
       }
       const bindings = this.bindingsOf(spread, child, root);

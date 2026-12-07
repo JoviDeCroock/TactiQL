@@ -428,9 +428,14 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * Reads one list page by page. `page` reads one page from its query, given the page\n';
       out += " * parameter (the first page gets the parameter's default); `next` returns the parameter\n";
       out += ' * of the page after a page, or `null` or `undefined` when there is none. Write both inline.\n';
+      out += ' * Given schema data first (`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)`),\n';
+      out += " * the first page comes with the query that data comes from, and later pages are read through the entity's\n";
+      out += ' * key: `node(id:)`, the config\'s `refetch` field for its type, or `refetchFrom`.\n';
       out += ' */\n';
-      out += `export const ${START_PAGES}: <F extends (query: ${query}) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => ` +
-        `$PageParam<F> | null | undefined, options?: $PagesOptions) => ${pages}<ReturnType<F>> = $${START_PAGES} as never;\n`;
+      const next = '(page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined';
+      out += `export const ${START_PAGES}: {\n  <F extends (query: ${query}) => unknown>(page: F, next: ${next}, options?: $PagesOptions): ${pages}<ReturnType<F>>;\n` +
+        `  <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: ${next}, options?: $PagesOptions & { refetchFrom?: (query: ${query}) => S | null | undefined }): ${pages}<ReturnType<F>>;\n` +
+        `} = $${START_PAGES} as never;\n`;
       out += '\n/**\n';
       out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';
       out += ' * until the fresh data is in. Call it from an event handler or an effect.\n';

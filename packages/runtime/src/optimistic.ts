@@ -36,8 +36,9 @@
  * only after that request answers, which is new input. The reviews a settle schedules
  * run once.
  *
- * With no overlay, nothing of this runs: `patch` returns the data it is given, and the
- * client is left as it is.
+ * With no overlay, nothing of this runs: `patch` returns the data it is given. The
+ * client is left as it is until its first mutation; from then on its query operations
+ * carry when they went to the network, for the staleness rule (see `mark`, `watch`).
  *
  * Overlays come from more than `optimistic`. Every mutation result and subscription event
  * patches the objects with key fields it has (`artifact.entities` lists the fields it
@@ -45,13 +46,16 @@
  * kept only where the data on screen does not agree yet. `remove` hides objects from
  * every list, `insert` shows one in a list, and a mutation that returns a scalar can name
  * the objects it changes (a typed patch): all of them overlays like the others, taken
- * back on failure, let go by the same rules. What `refetch` allows decides which keys
- * rule 4 asks again, and which of the cache's refetches pass (see `install`).
+ * back on failure, let go by the same rules. Overlays apply in the order their mutations
+ * were called, so a `remove` hides what an earlier `insert` shows. An insert's list is
+ * refetched whatever it shows, and once the mutation returned, the object it returned
+ * takes the inserted value's place. What `refetch` allows decides which keys rule 4 asks
+ * again, and which of the cache's refetches pass (see `instrument`).
  *
  * A patch also makes the cached results of its types older than it: a query or feed that
  * mounts later with such a result asks the network once (see `watch`).
  */
-import { makeOperation, type Client, type Operation } from '@urql/core';
+import { makeOperation, stringifyVariables, type Client, type Operation } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -101,10 +105,28 @@ interface Entity {
 
 /** An object `insert` shows in a list while its overlay applies. */
 interface Inserted {
-  /** The list: a field of the object with this entity key, or of the root (`null`), by response key; or a feed's page (its query key). */
+  /** The overlay's `seq`: a `remove` of the same object by a later call hides it, one by an earlier call does not. */
+  readonly seq: number;
+  /** The list: a field of the object with this entity key, or of the root (`null`), by response key; or a feed's page. */
   readonly parent: string | null | undefined;
+  /** The parent's typename and key fields: how to recognize it in data. */
+  readonly parentType: { readonly typename: string; readonly keys: readonly string[] } | undefined;
   readonly key: string | undefined;
-  readonly page: number | undefined;
+  /**
+   * The values the read in `into` gave the variables of its arguments, by variable name
+   * (as urql writes them): the list is the field of a query started with these, not every
+   * list under the same response key. Undefined when the arguments are literals (they are
+   * in the response key) or the compiler could not pair them with the query's variables.
+   */
+  readonly variables: Readonly<Record<string, string>> | undefined;
+  /**
+   * `into: feed`: what `startPages()` handed out. Where the item shows is looked up when
+   * the overlay applies (see `feedTargetOf`): a page of the feed, or for page one of a
+   * nested feed the list of its parent's object.
+   */
+  readonly feed: unknown;
+  /** The key fields of the type a nested feed belongs to, when no overlay names that type (its page one is its parent's). */
+  readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
   /** The connection's edge typename, when the list is a connection's `edges`. */
   readonly edge: string | undefined;
   /** The list's item type, which the value is unless it says otherwise. */
@@ -112,6 +134,8 @@ interface Inserted {
   readonly value: Record<string, unknown>;
   readonly entity: string;
   readonly at: 'start' | 'end';
+  /** Into a feed: the page it showed in when the overlays last changed (see `feedsMoved`). */
+  page?: number | undefined;
   /** Development: whether it was shown in a list, and the field it lacked where a list it was not shown in selects one. */
   shown?: boolean;
   missing?: string;
@@ -126,8 +150,13 @@ interface Overlay {
   entities: Map<string, Entity>;
   /** Objects hidden from every list while the overlay applies (`remove`). */
   readonly removed: Map<string, Entity>;
-  /** Objects shown in a list while the overlay applies (`insert`). */
-  readonly inserts: Inserted[];
+  /** Objects shown in a list while the overlay applies (`insert`): the server's object in place of the value once it returned one. */
+  inserts: Inserted[];
+  /**
+   * Keys that show a list the overlay inserts into: an insert refetches its list, so data
+   * that agrees with the overlay does not let it go there, only data from after it settled.
+   */
+  readonly lists: Set<number>;
   /** Whether a key the overlay holds once it settled may be asked again (rule 4): what `refetch` allows. */
   readonly asks: (key: number) => boolean;
   /** A typed patch: data from before that agrees does not let it go where it shows its objects; the server's values are not in the result. */
@@ -209,6 +238,19 @@ interface Store {
   /** Bumped whenever what `patch` returns may change. */
   version: number;
   readonly views: Set<View>;
+  /**
+   * Per mounted view: the keys it showed that the staleness rule has decided for this
+   * mount (see `watch`). A key the view shows that is not in it yet is checked once.
+   */
+  readonly decided: Map<View, Set<number>>;
+  /** Set while a check of the views' keys is queued (see `checkSoon`), or of the pages of feeds inserted into (`feedsMoved`). */
+  checking: boolean;
+  movingFeeds: boolean;
+  /** Per query key: the requests that went to the network and have not answered yet (see `fresh`). */
+  readonly wire: Map<number, Set<Sent>>;
+  /** The variables and request policy each query key was last received with. */
+  readonly variables: Map<number, Readonly<Record<string, unknown>> | undefined>;
+  readonly policies: Map<number, string | undefined>;
   /** Counts the operations seen on `operations$` while active. */
   clock: number;
   /** Counts the times the store became active: stamps of an earlier run are not numbered any more. */
@@ -231,14 +273,36 @@ interface Store {
   tick: number;
   readonly patchedAt: Map<string, number>;
   readonly freshAt: Map<number, number>;
-  /** Mutations with a `refetch` option running: while there are, the cache's refetches wait a microtask (see `install`). */
+  /** Mutations with a `refetch` option running: while there are, the cache's refetches wait a microtask (see `instrument`). */
   filtering: number;
   readonly claims: Claim[];
   readonly buffer: Operation[];
-  /** While overlays exist: stamps a query operation (see `activate`). */
-  stamp: ((operation: Operation) => Operation) | undefined;
-  /** The client's own `reexecuteOperation`, and what replaces it, while it is wrapped. */
-  reexecute: { original: Client['reexecuteOperation']; wrapped: Client['reexecuteOperation'] } | undefined;
+  /** While overlays exist: the run whose stamp each query operation gets (see `activate`). */
+  stamping: number | undefined;
+  /** From the first patch on: query operations carry when they went to the network (see `mark`). */
+  tracking: boolean;
+  /** The client's own two entry points for operations, and what replaces them, while they are wrapped (see `instrument`). */
+  wrapped: Wrapped | undefined;
+}
+
+interface Wrapped {
+  readonly execute: Client['executeRequestOperation'];
+  readonly reexecute: Client['reexecuteOperation'];
+  readonly executing: Client['executeRequestOperation'];
+  readonly reexecuting: Client['reexecuteOperation'];
+}
+
+/**
+ * What a query operation carries in its context once the store tracks patches: the
+ * store's tick when its request went to the network, -1 while it has not (a cache, or
+ * server rendering's restored data, answered it). Set by the `fetch` it carries, which
+ * calls the one it had (`fetch` is the original one).
+ */
+interface Sent {
+  at: number;
+  readonly fetch: typeof globalThis.fetch | undefined;
+  /** Its response came, or the request failed or was aborted: its answer, if any, is about to be delivered. */
+  settled?: boolean;
 }
 
 /** What a settled mutation says about the refetches the cache asks for because of its result. */
@@ -269,11 +333,18 @@ function storeOf(client: Client): Store {
       tick: 0,
       patchedAt: new Map(),
       freshAt: new Map(),
+      decided: new Map(),
+      checking: false,
+      movingFeeds: false,
+      wire: new Map(),
+      variables: new Map(),
+      policies: new Map(),
       filtering: 0,
       claims: [],
       buffer: [],
-      stamp: undefined,
-      reexecute: undefined,
+      stamping: undefined,
+      tracking: false,
+      wrapped: undefined,
     };
     stores.set(client, store);
   }
@@ -281,49 +352,88 @@ function storeOf(client: Client): Store {
 }
 
 /**
- * Wraps the client's `reexecuteOperation` while overlays exist (to stamp the requests it
- * sends, see `activate`) or a mutation with a `refetch` option runs, and restores it
- * after: one wrapper for both. While such a mutation runs, the refetches urql's document
- * cache asks for when a mutation returns wait a microtask. By then that mutation's
- * result has passed and said whether the refetches of its types are wanted (`claim`):
- * one is dropped when every mutation whose result shares a type with the query declined it.
+ * Wraps the client's two entry points for operations while something needs it, and
+ * restores them after: overlays (to stamp the requests sent, see `activate`), the
+ * staleness rule once a patch happened (`mark`), or a mutation with a `refetch` option
+ * running. While such a mutation runs, the refetches urql's document cache asks for when
+ * a mutation returns wait a microtask. By then that mutation's result has passed and said
+ * whether the refetches of its types are wanted (`claim`): one is dropped when every
+ * mutation whose result shares a type with the query declined it.
  */
-function wrapReexecute(store: Store): void {
-  if (store.reexecute) return;
+function instrument(store: Store): void {
+  if (store.wrapped) return;
   const { client } = store;
-  const original = client.reexecuteOperation;
-  const wrapped = (operation: Operation) => {
-    const stamped = store.stamp ? store.stamp(operation) : operation;
-    if (!store.filtering || stamped.kind !== 'query' || stamped.context.requestPolicy !== 'network-only') {
-      original.call(client, stamped);
+  const execute = client.executeRequestOperation;
+  const reexecute = client.reexecuteOperation;
+  const executing = ((operation: Operation) => execute.call(client, mark(store, operation))) as Client['executeRequestOperation'];
+  const reexecuting = (operation: Operation) => {
+    const marked = mark(store, operation);
+    if (!store.filtering || marked.kind !== 'query' || marked.context.requestPolicy !== 'network-only') {
+      reexecute.call(client, marked);
       return;
     }
-    store.buffer.push(stamped);
+    store.buffer.push(marked);
     if (store.buffer.length === 1) queueMicrotask(() => flush(store));
   };
-  store.reexecute = { original, wrapped };
-  client.reexecuteOperation = wrapped;
+  store.wrapped = { execute, reexecute, executing, reexecuting };
+  client.executeRequestOperation = executing;
+  client.reexecuteOperation = reexecuting;
 }
 
-/** Restores `reexecuteOperation` once nothing needs the wrapper. */
-function unwrapReexecute(store: Store): void {
-  const wrapper = store.reexecute;
-  if (!wrapper || store.stamp || store.filtering || store.buffer.length) return;
-  if (store.client.reexecuteOperation === wrapper.wrapped) store.client.reexecuteOperation = wrapper.original;
-  store.reexecute = undefined;
+/** Restores the client's entry points once nothing needs the wrappers. */
+function release(store: Store): void {
+  const wrapped = store.wrapped;
+  if (!wrapped || store.stamping !== undefined || store.tracking || store.filtering || store.buffer.length) return;
+  if (store.client.executeRequestOperation === wrapped.executing) store.client.executeRequestOperation = wrapped.execute;
+  if (store.client.reexecuteOperation === wrapped.reexecuting) store.client.reexecuteOperation = wrapped.reexecute;
+  store.wrapped = undefined;
+}
+
+/**
+ * A query operation as it enters the client: with the stamp of the current run of
+ * overlays, and once a patch happened, with what records when it goes to the network
+ * (`Sent`). Other operations pass as they are.
+ */
+function mark(store: Store, operation: Operation): Operation {
+  if (operation.kind !== 'query' || (store.stamping === undefined && !store.tracking)) return operation;
+  const context: Record<string, unknown> = {};
+  if (store.stamping !== undefined) context.nogqlStamp = { at: -1, run: store.stamping } satisfies Stamp;
+  if (store.tracking) {
+    // An operation made from a marked one (urql's refetches are) calls the fetch it had first.
+    const before = operation.context.nogqlSent as Sent | undefined;
+    const sent: Sent = { at: -1, fetch: before ? before.fetch : operation.context.fetch };
+    context.nogqlSent = sent;
+    const key = operation.key;
+    context.fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
+      sent.at = store.tick;
+      let wire = store.wire.get(key);
+      if (!wire) store.wire.set(key, (wire = new Set()));
+      wire.add(sent);
+      const response = sent.fetch ? sent.fetch(...args) : globalThis.fetch(...args);
+      // Off the wire once its answer was delivered (see `fresh`), or soon after it settled:
+      // an answer urql drops (a teardown) never is.
+      const off = () => {
+        sent.settled = true;
+        setTimeout(() => unwire(store, key, sent), 0);
+      };
+      response.then(off, off);
+      return response;
+    }) as typeof globalThis.fetch;
+  }
+  return makeOperation(operation.kind, operation, context);
 }
 
 function flush(store: Store): void {
   const operations = store.buffer.splice(0);
   const claims = store.claims.splice(0);
-  const original = store.reexecute?.original ?? store.client.reexecuteOperation;
+  const original = store.wrapped?.reexecute ?? store.client.reexecuteOperation;
   for (const operation of operations) {
     const types: readonly string[] = operation.context.additionalTypenames ?? [];
     const relevant = claims.filter((claim) => types.some((type) => claim.types.has(type)));
     if (relevant.length && relevant.every((claim) => !claim.allow)) continue;
     original.call(store.client, operation);
   }
-  unwrapReexecute(store);
+  release(store);
 }
 
 /** A mutation settled: whether the refetches the cache asks for because of the types in its result go out. */
@@ -449,6 +559,10 @@ function rebuildTypenames(store: Store): void {
   for (const overlay of store.overlays) {
     for (const entity of overlay.entities.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
     for (const entity of overlay.removed.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
+    for (const inserted of overlay.inserts) {
+      if (inserted.parentType) store.typenames.set(inserted.parentType.typename, inserted.parentType.keys);
+      if (inserted.owner && !store.typenames.has(inserted.owner.typename)) store.typenames.set(inserted.owner.typename, inserted.owner.keys);
+    }
   }
 }
 
@@ -460,8 +574,8 @@ interface Merged {
   /** Per object, per field: the value of the latest overlay that writes it. */
   fields: Map<string, Map<string, unknown>>;
   entities: Map<string, Entity>;
-  /** Objects no list shows. */
-  removed: Set<string>;
+  /** Objects no list shows, with the `seq` of the latest overlay that removes each: an insert made before it is hidden too. */
+  removed: Map<string, number>;
   /** Objects lists show, in the order the mutations started. */
   inserts: Inserted[];
 }
@@ -470,7 +584,7 @@ interface Merged {
 function merge(overlays: readonly Overlay[]): Merged {
   const fields = new Map<string, Map<string, unknown>>();
   const entities = new Map<string, Entity>();
-  const removed = new Set<string>();
+  const removed = new Map<string, number>();
   const inserts: Inserted[] = [];
   for (const overlay of overlays) {
     for (const [key, entity] of overlay.entities) {
@@ -479,7 +593,7 @@ function merge(overlays: readonly Overlay[]): Merged {
       if (!merged) fields.set(key, (merged = new Map()));
       for (const [name, value] of entity.fields) merged.set(name, value);
     }
-    for (const key of overlay.removed.keys()) removed.add(key);
+    for (const key of overlay.removed.keys()) removed.set(key, Math.max(removed.get(key) ?? -1, overlay.seq));
     inserts.push(...overlay.inserts);
   }
   return { fields, entities, removed, inserts };
@@ -515,9 +629,12 @@ const entityOf = (object: Record<string, unknown>, typenames: ReadonlyMap<string
  * result.
  *
  * Lists leave out the objects `remove` names (and edges whose `node` is one), and show
- * what `insert` adds where it names them (`key` is the query key, for a feed's page),
- * built to exactly what the list's items select: an item it has, or the query's shape
- * of its items where it has none. A value that lacks one of those fields is not shown.
+ * what `insert` adds where it names them (`key` is the query key, for a feed's page;
+ * `variables` those of its query, which a list read with variables has to have), built
+ * to exactly what the list's items select: an item it has, or the query's shape of its
+ * items where it has none. A value that lacks one of those fields is not shown. The
+ * overlays apply in the order their mutations were called: an object a later call
+ * removes is hidden, also where an earlier one inserts it.
  */
 function apply(
   data: unknown,
@@ -526,6 +643,7 @@ function apply(
   shapes: Shapes | undefined,
   used: unknown[],
   key?: number,
+  variables?: Readonly<Record<string, unknown>>,
 ): unknown {
   const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
 
@@ -555,6 +673,7 @@ function apply(
           out.push(next);
         }
       }
+      if (out) originals.set(out, value);
       return out ?? value;
     }
     if (!isObject(value)) return value;
@@ -576,24 +695,38 @@ function apply(
       out[name] = next;
     }
     if (merged.inserts.length) out = insertInto(out, own, path);
+    if (out !== value) originals.set(out, value);
     return out;
   };
+
+  /** Where each insert into a feed shows, looked up once per pass. */
+  const targets = new Map<Inserted, FeedTarget | undefined>();
 
   /** The lists of this object (or of the root, or of a feed's page) that inserts add to. */
   const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string): Record<string, unknown> => {
     let out = object;
     for (const inserted of merged.inserts) {
       let name: string | undefined;
-      if (inserted.page !== undefined) {
-        if (path || inserted.page !== key) continue;
-        // A feed's page: the one list of its root.
-        const lists = Object.keys(object).filter((field) => {
-          const value = object[field];
-          return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
-        });
-        if (lists.length !== 1) continue;
-        name = lists[0]!;
-      } else if (inserted.parent === null ? !path : own !== undefined && own === inserted.parent) {
+      if (inserted.feed !== undefined) {
+        if (!targets.has(inserted)) targets.set(inserted, feedTargetOf(inserted, pageOf(inserted)));
+        const target = targets.get(inserted);
+        if (!target) continue;
+        if ('page' in target) {
+          if (path !== (target.within ?? '') || key === undefined || target.page !== key) continue;
+          // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
+          const lists = target.list !== undefined ? [target.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
+            const value = object[field];
+            return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
+          });
+          if (lists.length !== 1) continue;
+          name = lists[0]!;
+        } else {
+          // Page one of a nested feed: the list of its parent's object, where the parent's query shows it.
+          if (!(target.parent === null ? !path : own !== undefined && own === target.parent)) continue;
+          if (key !== undefined && target.except(key)) continue;
+          name = target.key;
+        }
+      } else if ((inserted.parent === null ? !path : own !== undefined && own === inserted.parent) && sameVariables(inserted, variables)) {
         name = inserted.key!;
       } else continue;
       const list = out[name];
@@ -615,6 +748,8 @@ function apply(
   const add = (list: readonly unknown[], path: string, inserted: Inserted, edges: boolean): readonly unknown[] => {
     const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
     const itemOf = (item: unknown) => (edges && isObject(item) ? item.node : item);
+    // Removed by a call made after the one that inserts it.
+    if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return list;
     if (list.some((item) => isObject(itemOf(item)) && entityOf(itemOf(item) as Record<string, unknown>, typenames) === inserted.entity)) return list;
     const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename) ??
       list.find((item) => isObject(item));
@@ -747,6 +882,76 @@ function apply(
   return visit(data, '');
 }
 
+/**
+ * The page of a feed an insert shows in, by its key: the first page, or with `at: 'end'`
+ * the last one once every page is loaded (while there are more, the end is not on screen).
+ * Looked up when the overlay applies, so the item appears when the last page loads.
+ */
+function pageOf(inserted: Inserted): number | undefined {
+  const feed = feedOf(inserted.feed);
+  if (!feed) return undefined;
+  return inserted.at === 'end' ? (feed.hasMore ? undefined : feed.keys.at(-1)) : feed.keys[0];
+}
+
+/** Where an insert into a feed shows: a page of the feed, or the list of the object page one of a nested feed came with. */
+type FeedTarget =
+  | { readonly page: number; readonly within: string | undefined; readonly list: string | undefined }
+  | { readonly parent: string | null; readonly key: string; readonly except: (key: number) => boolean };
+
+/**
+ * The list an insert into a feed goes to for a page of it. Page one of a nested feed is
+ * its parent's data: the item goes into the list of the parent's object, where the
+ * parent's query shows it, and not into the feed's own later pages (`except`).
+ */
+function feedTargetOf(inserted: Inserted, page: number | undefined): FeedTarget | undefined {
+  const feed = feedOf(inserted.feed);
+  if (!feed || page === undefined) return undefined;
+  const given = feed.given;
+  if (given && page === feed.keys[0]) {
+    const owner = given.owner;
+    const parent = given.parent === null ? null : owner && keyOf(given.parent, { [owner.typename]: { keys: owner.keys, fields: [] } }, owner.typename)?.key;
+    return parent === undefined ? undefined : { parent, key: given.key, except: given.except };
+  }
+  return { page, within: feed.within, list: feed.list };
+}
+
+/**
+ * The page an insert into a feed refetches: the one it shows in, or the first while the
+ * end is not loaded (the feed starts over from there).
+ */
+function refetchedPageOf(inserted: Inserted): number | undefined {
+  return pageOf(inserted) ?? feedOf(inserted.feed)?.keys[0];
+}
+
+/** Whether a query's variables are those the insert's list was read with. */
+function sameVariables(inserted: Inserted, variables: Readonly<Record<string, unknown>> | undefined): boolean {
+  if (!inserted.variables || !variables) return true;
+  return Object.entries(inserted.variables).every(([name, value]) => stringifyVariables(variables[name]) === value);
+}
+
+/** Whether a key's data has the list an insert names. */
+function hasList(store: Store, inserted: Inserted, key: number, data: unknown): boolean {
+  let parent = inserted.parent;
+  let name = inserted.key;
+  if (inserted.feed !== undefined) {
+    const target = feedTargetOf(inserted, refetchedPageOf(inserted));
+    if (!target) return false;
+    if ('page' in target) return target.page === key;
+    if (target.except(key)) return false;
+    parent = target.parent;
+    name = target.key;
+  } else if (!sameVariables(inserted, store.variables.get(key))) return false;
+  if (!isObject(data) || name === undefined) return false;
+  if (parent === null) return name in data;
+  const search = (value: unknown): boolean => {
+    if (Array.isArray(value)) return value.some(search);
+    if (!isObject(value)) return false;
+    if (entityOf(value, store.typenames) === parent && name! in value) return true;
+    return Object.values(value).some(search);
+  };
+  return search(data);
+}
+
 /** Whether data has any object the entities name. */
 function contains(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>): boolean {
   if (Array.isArray(data)) return data.some((item) => contains(item, entities, typenames));
@@ -760,7 +965,7 @@ const applicable = (store: Store, key: number, except?: Overlay, confirmedOnly =
   store.overlays.filter((overlay) => overlay !== except && (overlay.confirmed ? overlay.held.has(key) : !confirmedOnly));
 
 const patchWith = (store: Store, key: number, data: unknown, overlays: readonly Overlay[]): unknown =>
-  overlays.length ? apply(data, merge(overlays), store.typenames, store.shapes.get(key), [], key) : data;
+  overlays.length ? apply(data, merge(overlays), store.typenames, store.shapes.get(key), [], key, store.variables.get(key)) : data;
 
 interface Memo {
   version: number;
@@ -776,21 +981,56 @@ const memos = new WeakMap<object, Memo>();
  * from, pending or confirmed), so memoized components and effect dependencies do not
  * churn; `data` itself when none does.
  */
+/** What `patch` made a copy of: response data without the overlays. */
+const originals = new WeakMap<object, object>();
+
+/** The response data a patched object (or array) was made from; the value itself when it is not a copy. */
+export function unpatched<T>(value: T): T {
+  let current: unknown = value;
+  while (typeof current === 'object' && current !== null && originals.has(current)) current = originals.get(current);
+  return current as T;
+}
+
 export function patch(client: Client, key: number, data: unknown, shapes?: Shapes): unknown {
   const store = stores.get(client);
   if (!store?.overlays.length || typeof data !== 'object' || data === null) return data;
   store.shapes.set(key, shapes);
+  feedsMoved(store, key);
   const memo = memos.get(data);
   if (memo && memo.version === store.version && memo.key === key) return memo.value;
   const overlays = applicable(store, key);
   const used: unknown[] = [];
-  const value = overlays.length ? apply(data, merge(overlays), store.typenames, shapes, used, key) : data;
+  const value = overlays.length ? apply(data, merge(overlays), store.typenames, shapes, used, key, store.variables.get(key)) : data;
   if (memo && memo.key === key && equal(memo.used, used)) {
     memo.version = store.version;
     return memo.value;
   }
   memos.set(data, { version: store.version, key, used, value });
   return value;
+}
+
+/**
+ * A feed shows a page it did not show when the overlays last changed (it loaded one, or
+ * started over): the page an insert into it shows in may be another now (the last page
+ * came in), which is known once the feed shows its new pages. Checked after the current
+ * task; the views render again if it moved.
+ */
+function feedsMoved(store: Store, key: number): void {
+  if (store.movingFeeds) return;
+  const feeds = store.overlays.flatMap((overlay) => overlay.inserts).filter((inserted) => inserted.feed !== undefined);
+  if (!feeds.length || feeds.every((inserted) => feedOf(inserted.feed)?.keys.includes(key))) return;
+  store.movingFeeds = true;
+  setTimeout(() => {
+    store.movingFeeds = false;
+    let moved = false;
+    for (const inserted of store.overlays.flatMap((overlay) => overlay.inserts)) {
+      if (inserted.feed === undefined) continue;
+      const page = pageOf(inserted);
+      if (page !== inserted.page) moved = true;
+      inserted.page = page;
+    }
+    if (moved) update(store);
+  }, 0);
 }
 
 /** How many overlays a client has: pending ones, and confirmed ones some query still shows. For tests. */
@@ -802,14 +1042,28 @@ export function overlayCount(client: Client): number {
 // Views and requests
 // ---------------------------------------------------------------------------
 
-/** Registers a mounted view; returns what unregisters it. */
+/**
+ * The staleness rule: a query or feed page that a view starts to show with data from a
+ * request sent before the latest patch of one of its types (a mutation's result, an
+ * event, `refetch`) asks the network for it once, unless its request policy is
+ * `cache-only`. Data counts as new by when its request went to the network (`Sent`), not
+ * by when it arrived: a preload sent before a patch is older than it, and so is data a
+ * cache, Graphcache or server rendering's restored state answered with. Data that agrees
+ * with an overlay when it lets go (`review`) is as new as the overlay. A key is checked
+ * once per mount of the view that shows it: when it is first shown and not loading; a
+ * key that is shown while a patch happens is left to the overlays. It counts as checked
+ * only once its request was sent (a feed that is not active yet cannot), and only an
+ * answer from the network makes it new, so a request that fails leaves it to be asked
+ * again on the next mount.
+ */
 export function watch(client: Client, view: View): () => void {
   const store = storeOf(client);
   store.views.add(view);
-  // A cached result from before a patch of its types is asked of the network, once.
-  if (store.patchedAt.size) setTimeout(() => refreshStale(store, view), 0);
+  store.decided.set(view, new Set());
+  if (store.patchedAt.size) checkSoon(store);
   return () => {
     store.views.delete(view);
+    store.decided.delete(view);
     // A view that goes away and comes straight back (a remount) keeps its overlays.
     if (store.overlays.length) setTimeout(() => sweep(store), 0);
   };
@@ -821,19 +1075,41 @@ function stale(store: Store, key: number, typenames: readonly string[] | undefin
   return !!typenames?.some((typename) => (store.patchedAt.get(typename) ?? -1) > fresh);
 }
 
+/** Checks the keys of every mounted view once the current task is done (see `watch`). */
+function checkSoon(store: Store): void {
+  if (store.checking) return;
+  store.checking = true;
+  setTimeout(() => {
+    store.checking = false;
+    for (const view of [...store.views]) refreshStale(store, view);
+  }, 0);
+}
+
 function refreshStale(store: Store, view: View): void {
-  if (!store.views.has(view)) return;
+  const decided = store.decided.get(view);
+  if (!decided) return;
   for (const [key] of view.shown()) {
-    if (view.loading(key) || !stale(store, key, view.typenames)) continue;
-    store.freshAt.set(key, store.tick);
-    view.reexecute(key);
+    if (decided.has(key) || view.loading(key)) continue;
+    if (!stale(store, key, view.typenames) || store.policies.get(key) === 'cache-only' || view.reexecute(key)) decided.add(key);
   }
 }
 
 /** A patch of these types: cached results of queries that can contain them are older now. */
 function patched(store: Store, types: Iterable<string>): void {
+  // What views show now is left to the overlays, unless it was stale already.
+  for (const [view, decided] of store.decided) {
+    for (const [key] of view.shown()) if (!decided.has(key) && !stale(store, key, view.typenames)) decided.add(key);
+  }
   const tick = ++store.tick;
   for (const type of types) store.patchedAt.set(type, tick);
+  track(store);
+}
+
+/** From the first mutation or patch on, query operations carry when they went to the network (see `mark`). */
+function track(store: Store): void {
+  if (store.tracking) return;
+  store.tracking = true;
+  instrument(store);
 }
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
@@ -842,10 +1118,7 @@ function refetchTypes(store: Store, types: readonly string[]): void {
   patched(store, types);
   for (const view of [...store.views]) {
     if (!view.typenames?.some((typename) => types.includes(typename))) continue;
-    for (const [key] of view.shown()) {
-      store.freshAt.set(key, store.tick);
-      view.reexecute(key);
-    }
+    for (const [key] of view.shown()) view.reexecute(key);
   }
 }
 
@@ -860,8 +1133,8 @@ const NETWORK = new Set(['network-only', 'cache-and-network']);
 
 /**
  * Starts stamping query operations and numbering them as they reach the exchanges.
- * The client's two entry points for operations are wrapped while overlays exist and
- * restored after; the exchanges see the same operations with one more context field.
+ * The client's two entry points for operations are wrapped while overlays exist (see
+ * `instrument`); the exchanges see the same operations with one more context field.
  */
 function activate(store: Store): void {
   if (store.stop) return;
@@ -871,13 +1144,8 @@ function activate(store: Store): void {
   for (const view of store.views) {
     for (const [key] of view.shown()) if (view.loading(key)) keyState(store, key).unknown = true;
   }
-  const stamp = (operation: Operation): Operation =>
-    operation.kind === 'query' ? makeOperation(operation.kind, operation, { nogqlStamp: { at: -1, run } satisfies Stamp }) : operation;
-  const execute = client.executeRequestOperation;
-  const stamped = ((operation: Operation) => execute.call(client, stamp(operation))) as Client['executeRequestOperation'];
-  client.executeRequestOperation = stamped;
-  store.stamp = stamp;
-  wrapReexecute(store);
+  store.stamping = run;
+  instrument(store);
 
   let talkback: ((signal: number) => void) | undefined;
   let ended = false;
@@ -891,8 +1159,7 @@ function activate(store: Store): void {
     }
   });
   store.stop = () => {
-    if (client.executeRequestOperation === stamped) client.executeRequestOperation = execute;
-    store.stamp = undefined;
+    store.stamping = undefined;
     if (!ended) {
       ended = true;
       talkback?.(1);
@@ -927,7 +1194,7 @@ function passed(store: Store, run: number, operation: Operation): void {
 function deactivate(store: Store): void {
   store.stop?.();
   store.stop = undefined;
-  unwrapReexecute(store);
+  release(store);
   store.keys = new Map();
   store.shapes = new Map();
   store.reexecuting.clear();
@@ -946,8 +1213,11 @@ export interface Received {
  * stamp says which request it answers; confirmed overlays the key holds are reviewed.
  */
 export function received(client: Client, key: number, result: Received): void {
-  const store = stores.get(client);
-  if (store) fresh(store, key, result);
+  // A query's first result comes before its view registers: the store is made here.
+  const store = storeOf(client);
+  fresh(store, key, result);
+  if (result.operation) store.policies.set(key, result.operation.context?.requestPolicy);
+  if (store.patchedAt.size) checkSoon(store);
   if (!store?.overlays.length || result.stale) return;
   const state = keyState(store, key);
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
@@ -1001,8 +1271,8 @@ export function received(client: Client, key: number, result: Received): void {
  * the view shows what the cache now has.
  */
 export function answered(client: Client, key: number, result: Received): void {
-  const store = stores.get(client);
-  if (store) fresh(store, key, result);
+  const store = storeOf(client);
+  fresh(store, key, result);
   if (!store?.overlays.length || result.stale || result.error || result.data == null) return;
   if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
@@ -1010,16 +1280,37 @@ export function answered(client: Client, key: number, result: Received): void {
   state.inCache.push(stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at) : -1);
 }
 
-/** A result fetched outside any view (a preload): as new as every patch so far, so a view that mounts on it need not ask again. */
+/** A result fetched outside any view (a preload): as new as when its request went to the network. */
 export function fetched(client: Client, key: number, result: Received): void {
-  const store = stores.get(client);
-  if (store) fresh(store, key, result);
+  const store = storeOf(client);
+  fresh(store, key, result);
 }
 
-/** Data from the network is as new as every patch so far: the staleness of cached results (see `watch`). */
+function unwire(store: Store, key: number, sent: Sent): void {
+  const wire = store.wire.get(key);
+  wire?.delete(sent);
+  if (wire && !wire.size) store.wire.delete(key);
+}
+
+/**
+ * Data from the network is as new as the tick its request went out at (see `watch`);
+ * a cache's answer, or one of a request sent before the first patch, is not counted.
+ * Also remembers the variables of each key, which inserts compare their lists with.
+ */
 function fresh(store: Store, key: number, result: Received): void {
-  const hit = (result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
-  if (!hit && !result.stale && !result.error && result.data != null) store.freshAt.set(key, store.tick);
+  const operation = result.operation;
+  if (operation) store.variables.set(key, operation.variables as Record<string, unknown> | undefined);
+  let sent = operation?.context?.nogqlSent as Sent | undefined;
+  const hit = (operation?.context?.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
+  if (hit || result.stale) return;
+  // A normalized cache (Graphcache) hands an answer out with the latest operation it saw
+  // for the key, which may not be the one that went to the network: then the answer is
+  // counted for the oldest request of the key that got its response.
+  const answers = [...(store.wire.get(key) ?? [])].filter((candidate) => candidate.settled);
+  if (sent && !answers.includes(sent) && sent.at < 0 && answers.length) sent = answers.reduce((a, b) => (b.at < a.at ? b : a));
+  for (const answer of answers) unwire(store, key, answer);
+  if (!sent || sent.at < 0 || result.error || result.data == null) return;
+  store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, sent.at));
 }
 
 /**
@@ -1060,8 +1351,10 @@ function review(store: Store, key: number, data: unknown): void {
     // A request from before that is never seen answering (its result came in the same
     // render as another) holds an overlay only until a second answer from after.
     if (before(state, overlay) && (overlay.later.get(key) ?? 0) < 2) continue;
-    const coming = [...state.pending].some((at) => at > overlay.settled);
-    if (state.answer > overlay.settled || agreesFor(store, overlay, key, data)) {
+    // A request on its way to the network (a normalized cache refetching a query of the
+    // result's types sends one with its own policy) answers before anything is asked.
+    const coming = [...state.pending].some((at) => at > overlay.settled) || store.wire.has(key);
+    if (state.answer > overlay.settled || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
       overlay.held.delete(key);
       overlay.later.delete(key);
       // What the key shows is as new as the overlay: a remount need not ask again.
@@ -1187,12 +1480,36 @@ export interface Request {
 }
 
 /** The feed `insert.into` names, as `startPages()` handed it out: its page keys, first to last (see pages.ts). */
-let feedOf: (pages: unknown) => { keys: readonly number[]; hasMore: boolean } | undefined = () => undefined;
+/** Page one of a nested feed, which is its parent's: the list's object (`null`: the root), its response key, and the feed's other pages. */
+export interface GivenPage {
+  readonly parent: unknown;
+  readonly key: string;
+  readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
+  readonly except: (key: number) => boolean;
+}
+let feedOf: (pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string; list?: string; given?: GivenPage } | undefined = () => undefined;
 export function setFeedLookup(lookup: typeof feedOf): void {
   feedOf = lookup;
 }
 
 const asArray = (value: unknown): readonly unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
+
+/**
+ * The variables the read in `insert.into` gave its arguments, as urql writes them: the
+ * compiler passes the argument object the code computed (`args`) and, in `paths`, each
+ * path into it paired with the variable the query sends for it.
+ */
+function variablesOf(into: Record<string, unknown>): Record<string, string> | undefined {
+  const { args, paths } = into;
+  if (!Array.isArray(paths) || !paths.length) return undefined;
+  const out: Record<string, string> = {};
+  for (let index = 0; index + 1 < paths.length; index += 2) {
+    let value: unknown = args;
+    for (const step of String(paths[index]).split('.')) value = isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined;
+    out[String(paths[index + 1])] = stringifyVariables(value);
+  }
+  return out;
+}
 
 function overlayFor(store: Store, artifact: OperationArtifact, request: Request, seq = ++sequence): Overlay {
   const shape = artifact.optimistic;
@@ -1218,24 +1535,23 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   if (isObject(into) && isObject(value) && typeof into.type === 'string') {
     const at = insert!.at === 'end' ? 'end' : 'start';
     const found = keyOf(value, artifact.entities, into.type);
-    let parent: string | null | undefined;
-    let page: number | undefined;
-    if ('feed' in into) {
-      const feed = feedOf(into.feed);
-      // The end of a feed with more pages to load is not on screen.
-      page = feed && !(at === 'end' && feed.hasMore) ? (at === 'end' ? feed.keys.at(-1) : feed.keys[0]) : undefined;
-    } else if (into.parent === null) parent = null;
-    else parent = keyOf(into.parent, artifact.entities)?.key;
-    if (found && (parent !== undefined || page !== undefined)) {
+    const feed = 'feed' in into ? into.feed : undefined;
+    const parent = feed !== undefined ? undefined : into.parent === null ? null : keyOf(into.parent, artifact.entities);
+    if (found && (feed !== undefined ? feedOf(feed) : parent !== undefined)) {
       inserts.push({
-        parent,
+        seq,
+        parent: parent === null ? null : parent?.key,
+        parentType: parent ? { typename: parent.typename, keys: Object.keys(parent.keys) } : undefined,
         key: typeof into.key === 'string' ? into.key : undefined,
-        page,
+        variables: variablesOf(into),
+        feed,
+        owner: feed === undefined ? undefined : feedOf(feed)?.given?.owner,
         edge: typeof into.edge === 'string' ? into.edge : undefined,
         type: into.type,
         value,
         entity: found.key,
         at,
+        page: feed === undefined ? undefined : pageOf({ feed, at } as Inserted),
       });
     }
   }
@@ -1248,6 +1564,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     entities,
     removed,
     inserts,
+    lists: new Set(),
     // Rule 4 asks again what the cache would refetch: by default everything, with a
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
@@ -1279,11 +1596,13 @@ const changes = (overlay: Overlay) => overlay.entities.size > 0 || overlay.remov
  */
 export function start(client: Client, artifact: OperationArtifact, request: Request): Pending {
   const store = storeOf(client);
+  // The requests a mutation's result causes are sent while it passes the exchanges: from now on they are tracked.
+  track(store);
   const overlay = overlayFor(store, artifact, request);
   const filtering = request.refetch !== undefined;
   if (filtering) {
     store.filtering++;
-    wrapReexecute(store);
+    instrument(store);
   }
   const pending = changes(overlay);
   if (pending) {
@@ -1303,7 +1622,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
     if (!filtering) return;
     store.filtering--;
     // The cache's refetches this result asked for wait in the buffer, until the next microtask.
-    queueMicrotask(() => unwrapReexecute(store));
+    queueMicrotask(() => release(store));
   };
   return {
     confirm(value, data) {
@@ -1359,6 +1678,7 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   else if (overlay.shape && overlay.literal !== undefined) collect(overlay.literal, value, overlay.shape, entities);
   overlay.entities = entities;
   overlay.confirmed = true;
+  if (pending && overlay.inserts.length) overlay.inserts = overlay.inserts.map((inserted) => reconciled(inserted, value, artifact.entities));
   const types = new Set([...entities.values(), ...overlay.removed.values()].map((entity) => entity.typename));
   for (const inserted of overlay.inserts) types.add(inserted.type);
   if (types.size) patched(store, types);
@@ -1380,7 +1700,9 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
     for (const view of store.views) {
       for (const [key, data] of view.shown()) {
         const others = applicable(store, key);
-        if (!equal(apply(data, merge([...others, overlay].sort(bySeq)), typenames, store.shapes.get(key), [], key), apply(data, merge(others), typenames, store.shapes.get(key), [], key))) shows = true;
+        const variables = store.variables.get(key);
+        const shapes = store.shapes.get(key);
+        if (!equal(apply(data, merge([...others, overlay].sort(bySeq)), typenames, shapes, [], key, variables), apply(data, merge(others), typenames, shapes, [], key, variables))) shows = true;
       }
     }
     if (!shows) return;
@@ -1395,12 +1717,42 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   for (const [key, data] of shown) {
     // As pending, the overlay applied to the key; whether it still has to, is the question.
     overlay.held.add(key);
-    if (!before(keyState(store, key), overlay) && agreesFor(store, overlay, key, data)) overlay.held.delete(key);
+    // The list an insert names is refetched, whatever it shows now.
+    if (overlay.inserts.some((inserted) => hasList(store, inserted, key, data))) overlay.lists.add(key);
+    else if (!before(keyState(store, key), overlay) && agreesFor(store, overlay, key, data)) overlay.held.delete(key);
   }
   if (!pending) shadow(store, overlay);
   for (const later of covered) resettle(store, later);
   update(store);
   recheck(store, overlay, shown);
+}
+
+/**
+ * An insert once its mutation succeeded: the object it returned (the root field's, or
+ * the one of that type in a payload wrapper) takes the place of the value, at the same
+ * place in the list, so a list that has it already (a refetch brought it in meanwhile)
+ * shows it once. Fields the result does not have keep the value's.
+ */
+function reconciled(inserted: Inserted, value: unknown, fields: EntityFields | undefined): Inserted {
+  const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
+  const candidates = isObject(value) ? [value, ...Object.values(value).filter(isObject)] : [];
+  for (const candidate of candidates) {
+    const found = keyOf(candidate, fields);
+    if (!found || found.typename !== typename) continue;
+    return { ...inserted, value: over(inserted.value, candidate), entity: found.key };
+  }
+  return inserted;
+}
+
+/** `base` with what `top` has, nested objects merged the same way. */
+function over(base: Record<string, unknown>, top: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [name, value] of Object.entries(top)) {
+    // `in` first: the value may hold query data, whose development guard throws on fields it does not select.
+    const under = name in base ? base[name] : undefined;
+    out[name] = isObject(under) && isObject(value) ? over(under, value) : value;
+  }
+  return out;
 }
 
 /**
@@ -1471,12 +1823,14 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
         'with insert: { into, value }.',
     );
   }
-  if (overlay.removed.size && !shown.some(([, data]) => contains(data, overlay.removed, store.typenames))) {
+  // What the other overlays show counts: an object an earlier insert shows can be removed.
+  if (overlay.removed.size && !shown.some(([key, data]) => contains(patchWith(store, key, data, applicable(store, key, overlay)), overlay.removed, store.typenames))) {
     console.warn(`nogql: remove in ${overlay.name} matched nothing on screen (${describe(overlay.removed.values())}).`);
   }
   for (const inserted of overlay.inserts) {
-    for (const [key, data] of shown) apply(data, merge([overlay]), store.typenames, store.shapes.get(key), [], key);
-    if (inserted.shown) continue;
+    for (const [key, data] of shown) apply(data, merge([overlay]), store.typenames, store.shapes.get(key), [], key, store.variables.get(key));
+    // The end of a feed with more pages to load is not on screen yet: it shows when it loads.
+    if (inserted.shown || (inserted.feed !== undefined && pageOf(inserted) === undefined && feedOf(inserted.feed))) continue;
     console.warn(
       inserted.missing
         ? `nogql: the object ${overlay.name} inserts is shown in no list: the list's items select "${inserted.missing}", which ` +

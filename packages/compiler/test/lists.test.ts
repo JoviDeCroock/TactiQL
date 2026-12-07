@@ -52,7 +52,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       }
       "
     `);
-    expect(transform('executors/lists.tsx').diagnostics).toEqual([]);
+    // `InsertNested` reads nothing of its query (it only names the list to insert into): the warning says so.
+    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['NOGQL1175:52']);
     // The first transform analyzes the whole project, for what its queries select.
   }, 30_000);
 
@@ -179,15 +180,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
 
   it('resolves insert.into to the parent object, the response key and the item type', () => {
     const { code } = transform('executors/lists.tsx');
-    expect(code!.match(/into: \{[^}]*\}/g)).toMatchInlineSnapshot(`
+    expect(code!.match(/into: .*?(?=, value: )/g)).toMatchInlineSnapshot(`
       [
         "into: { parent: null, key: "todos_de8f7383", type: "Todo" }",
         "into: { parent: viewer, key: "todos", type: "Todo" }",
         "into: { feed: feed, type: "Todo", edge: "TodoEdge" }",
-        "into: { parent: null, key: "todos_10fafee0", type: "Todo" }",
-        "into: { parent: null, key: "todos_10fafee0", type: "Todo" }",
+        "into: { parent: null, key: "todos_10fafee0", type: "Todo", paths: ["limit","limit"], args: { limit } }",
+        "into: { parent: null, key: "todos", type: "Todo" }",
+        "into: { parent: null, key: "todos_10fafee0", type: "Todo", paths: ["limit","limit"], args: { limit } }",
       ]
     `);
+    // The runtime finds the list whose query has the values the call passes: `paths` pairs where
+    // each variable is in the arguments with its name.
+    expect(code).toContain('paths: ["limit","limit"], args: { limit } }');
+    // A nested object of an insert gets the field's type written in.
+    expect(code).toContain(`author: { __typename: "User", id: 'u2', name: 'Bea' }`);
     // A list read with runtime arguments is read like the list on screen: one field, one response key.
     expect(operation('executors/lists.tsx', 'lists_InsertShownQuery').document).toMatchInlineSnapshot(`
       "query lists_InsertShownQuery($limit: Int) {
@@ -223,8 +230,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
           "15:53 NOGQL1126: SaveTodoPayload has no key fields (the keyFields config, \`id\` by default), so nothing finds it in the lists on screen: deleteTodo() cannot remove it while it runs. Leave remove out; the lists refresh when the mutation returns.",
           "16:55 NOGQL1127: "todos.filter((todo) => !todo.done)" is not a list the compiler can find on screen, so addTodo() cannot insert into it (a list made in the code, like feed.pages.flatMap(...) or a filtered copy, is in no query). Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed).",
           "17:39 NOGQL1127: Write the insert option of addTodo() as an object literal in the call, { into: todo.comments({ first: 20 }), value: { ... } }, not "insert": the compiler resolves the list it names when it compiles the call.",
-          "18:37 NOGQL1127: Write the options of addTodo() as an object literal in the call, like { insert: { into: todo.comments({ first: 20 }), value } }, not "props.options": the compiler resolves the list insert.into names when it compiles the call.",
-          "19:39 NOGQL1127: "props.options" may hold an insert option, which the compiler cannot see when the options of addTodo() are spread: write insert: { into, value } in the call, and spread only options without one.",
+          "18:37 NOGQL1070: Write the options of addTodo() as an object literal in the call, like { insert: { into: query.todos(), value: { id: temporaryId(), text } } }, not "props.options": its type allows an insert, and the compiler has to see that: it resolves the list insert.into names.",
+          "19:39 NOGQL1070: "props.options" may hold an insert, which would be hidden when the options of addTodo() are spread: the compiler reads it in the call (it resolves the list insert.into names). Spread only options without one (a type without an "insert" property, like { context }), and write it in the call: { ...rest, insert: { into: query.todos(), value: { id: temporaryId(), text } } }.",
           "20:90 NOGQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
           "21:111 NOGQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
           "22:111 NOGQL1129: "comments" takes arguments, and the queries read it by theirs: the value addTodo() inserts cannot give it. Leave it out; lists whose items read it show the object once they are refetched.",

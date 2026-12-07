@@ -27,6 +27,8 @@ function rootValue() {
     avatar: ({ size }: { size: number }) => `avatar-${size}`,
     // The author of todo 1 wrote todo 1: data nested in itself, for fragments spread at several depths.
     todos: () => (n === 1 ? [todo('1')] : []),
+    // Three todos of each user, page by page: a list that belongs to its user.
+    todoPages: ({ first, after }: { first: number; after?: string | null }) => pagesOf([`${n}1`, `${n}2`, `${n}3`], first, after),
   });
   const todo = (id: string) => ({
     id,
@@ -36,18 +38,18 @@ function rootValue() {
     comments: ({ first }: { first?: number | null }) =>
       Array.from({ length: first ?? 2 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}`, author: user(9) })),
   });
+  const pagesOf = (ids: string[], first: number, after: string | null | undefined) => {
+    const start = after ? ids.indexOf(after) + 1 : 0;
+    const edges = ids.slice(start, start + first).map((id) => ({ cursor: id, node: todo(id) }));
+    return { edges, pageInfo: { hasNextPage: start + first < ids.length, endCursor: edges.at(-1)?.cursor ?? null } };
+  };
   return {
     todo: ({ id }: { id: string }) => todo(id),
     node: ({ id }: { id: string }) => (id.startsWith('u') ? { __typename: 'User', ...user(Number(id.slice(1))) } : { __typename: 'Todo', ...todo(id) }),
     search: () => [{ __typename: 'Todo', ...todo('1') }, { __typename: 'User', ...user(2) }],
     todos: ({ limit, offset }: { limit?: number | null; offset?: number | null }) =>
       ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit).map(todo),
-    todoPages: ({ first, after }: { first: number; after?: string | null }) => {
-      const ids = ['1', '2', '3'];
-      const start = after ? ids.indexOf(after) + 1 : 0;
-      const edges = ids.slice(start, start + first).map((id) => ({ cursor: id, node: todo(id) }));
-      return { edges, pageInfo: { hasNextPage: start + first < ids.length, endCursor: edges.at(-1)?.cursor ?? null } };
-    },
+    todoPages: ({ first, after }: { first: number; after?: string | null }) => pagesOf(['1', '2', '3'], first, after),
     viewer: () => user(0),
     addTodo: ({ text }: { text: string }) => ({ ...todo('9'), text }),
   };
@@ -58,6 +60,7 @@ interface Artifact {
   name: string;
   id: string;
   document: string;
+  feed?: { path: string[]; keys: string[]; type: string; via: string };
 }
 
 /** Stand-ins for `@preact/signals` and React's contexts in compiled modules (see `run`). */
@@ -138,13 +141,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     };
     // Every page, one after another, as the runtime loads them.
     type Page = (query: unknown, param: unknown) => unknown;
-    const startPages = (artifact: Artifact, variablesOf: (param: unknown) => [Record<string, unknown>, unknown], page: Page, next: Page) => {
+    const startPages = (artifact: Artifact, variablesOf: (param: unknown) => [Record<string, unknown>, unknown], ...rest: unknown[]) => {
+      // A list whose first page comes with its parent (`startPages(user, page, next)`): page
+      // one is read from the parent's data; later pages from the entity read again.
+      const feed = artifact.feed;
+      const [source, page, next] = (feed ? rest : [undefined, ...rest]) as [Record<string, unknown> | undefined, Page, Page];
       const pages: unknown[] = [];
       for (let param: unknown = undefined, index = 0; index < 10; index++) {
         const [variables, resolved] = variablesOf(param);
-        pages.push(page(execute(artifact, variables), resolved));
+        if (feed && index === 0) {
+          pages.push(page(source, resolved));
+        } else {
+          let data = execute(artifact, variables) as Record<string, unknown>;
+          for (const key of feed?.path ?? []) data = data[key] as Record<string, unknown>;
+          // The entity read again is the one page one came with.
+          for (const key of feed?.keys ?? []) expect(data[key]).toBe(source![key]);
+          pages.push(page(data, resolved));
+        }
         param = next(pages.at(-1), resolved);
-        if (param === undefined) break;
+        if (param == null) break;
       }
       return { pages, hasMore: false, loading: false, error: undefined, loadMore: async () => {} };
     };
@@ -838,7 +853,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('guardWrites.ts', 'GuardThroughOther', p, p)).value).toBe('todo 1');
   });
 
-  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, another element, a handler not run', async () => {
+  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, a break past it, another element, a handler not run', async () => {
     const rows = () => ({ rows: [{ limit: 1 }, { limit: 2 }, { limit: 3 }] });
     expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: false })).value).toBe(2);
     expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: true })).value).toBe(0);
@@ -852,21 +867,84 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     await expect(run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).resolves.toBeDefined();
     await expect(run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).resolves.toBeDefined();
     // Where a path does lead from the write to the read, it is still an error.
-    expect(staleReads('pathWriteErrors.ts')).toEqual(['14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004']);
+    // A `break` that leaves what the read is in, from a block, a switch or a loop the read is in, and on.
+    expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, true)).value).toBe(0);
+    expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, false)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'SwitchBreak', { limit: 2 }, 'a')).value).toBe(0);
+    expect((await run('pathWrites.ts', 'SwitchBreak', { limit: 2 }, 'b')).value).toBe(2);
+    expect((await run('pathWrites.ts', 'LoopBreak', { limit: 2 }, 3)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'DoWhileBreak', { limit: 2 }, false)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'SwitchBreakReturn', { limit: 2 }, 'b')).value).toBe(2);
+    // Where a path does lead from the write to the read, it is still an error: falling
+    // through, a loop around what is left, `continue`, a `finally` that reads, a block left to the read.
+    expect(staleReads('pathWriteErrors.ts')).toEqual([
+      '14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004', '47:31 NOGQL1004', '56:31 NOGQL1004',
+      '74:35 NOGQL1004', '88:31 NOGQL1004', '97:46 NOGQL1004', '111:46 NOGQL1004', '129:32 NOGQL1004', '144:27 NOGQL1004',
+    ]);
   });
 
   it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {
     const operations = documents('guardCalls.ts');
-    for (const name of ['GuardBound', 'GuardHeld', 'GuardMade']) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
+    for (const name of exported('guardCalls.ts').filter((name) => name !== 'GuardLocal' && name.startsWith('Guard'))) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
     expect((await run('guardCalls.ts', 'GuardBound', { on: false })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardHeld', { on: false, enable(this: { on: boolean }) { this.on = true; } })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => { o.on = true; })).value).toBe('user 0');
+    // A callback out of sight run by a helper the compiler follows; an object on the way to the guard held elsewhere.
+    for (const name of ['GuardThroughHelper', 'GuardNestedAlias', 'GuardConstructor', 'GuardGetter', 'GuardIterated', 'GuardGetterRuns', 'GuardSpread']) {
+      const p = { on: false };
+      expect([name, (await run('guardCalls.ts', name, p, () => { p.on = true; })).value]).toEqual([name, 'user 0']);
+    }
+    // However the call or the object is written.
+    const list: { on: boolean }[] = [];
+    expect((await run('guardCalls.ts', 'GuardStored', list, () => { list[0]!.on = true; })).value).toBe('user 0');
+    const p = { on: false };
+    expect((await run('guardCalls.ts', 'GuardClassHeld', p, class { constructor() { p.on = true; } })).value).toBe('user 0');
+    const items = [{ on: false }];
+    expect((await run('guardCalls.ts', 'GuardEach', items, () => { items[0]!.on = true; })).value).toBe('user 0');
+    const tagged = { on: false };
+    expect((await run('guardCalls.ts', 'GuardTagged', tagged, () => { tagged.on = true; return ''; })).value).toBe('user 0');
+    for (const name of ['GuardOptionalCall', 'GuardInvoked']) {
+      expect([name, (await run('guardCalls.ts', name, { on: false, enable(this: { on: boolean }) { this.on = true; } })).value]).toEqual([name, 'user 0']);
+    }
+    expect((await run('guardCalls.ts', 'GuardClosure', () => {})).value).toBe('user 0');
+    // A library's hook, a declared class: widened. Built-ins, helpers that call nothing out of sight, and JSX keep the guard.
+    for (const [name, document] of Object.entries(documents('guardCallsDeclared.tsx'))) {
+      if (name.includes('_Wide')) expect(document, name).not.toContain('@include');
+      else expect(document, name).toContain('@include');
+    }
     // Nothing but the function that starts the query holds `o`: the guard stays, and is sent.
     expect(operations.guardCalls_GuardLocalQuery).toContain('@include');
     const local = await run('guardCalls.ts', 'GuardLocal', { on: false }, () => {});
     expect(local.value).toBeNull();
     expect(Object.values(local.sent[0]!.variables)).toEqual([false]);
   });
+
+  it.each(readFileSync(file('adhocCaptures.ts'), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []))(
+    'reads what an ad-hoc query captures as of its own call when two are in flight: %s', async (name) => {
+      const { code, diagnostics } = compile('adhocCaptures.ts', true);
+      expect(diagnostics).toEqual([]);
+      const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+      const source = stripTypeScriptTypes(code!
+        .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '')
+        .replace(/\bexport\s+(?=function)/g, ''));
+      const sent: Record<string, unknown>[] = [];
+      // Both calls start before either answers, as overlapping calls of a real client do.
+      const connect = () => ({
+        async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+          const [variableValues, captured] = variables();
+          sent.push(variableValues);
+          await Promise.resolve();
+          const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+          expect(result.errors).toBeUndefined();
+          return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+        },
+      });
+      const settings = { limit: 1, nested: { limit: 1 }, 'max-limit': 1 };
+      const calls = new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined, settings);
+      expect(await Promise.all(calls)).toEqual([{ count: 1, requested: 1 }, { count: 2, requested: 2 }]);
+      // Each call sent its own values: the first 1, the second 2.
+      expect(sent.map((variables) => Object.values(variables))).toEqual([[1], [2]]);
+    });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
     for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
@@ -1072,6 +1150,63 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   it('follows a binding declared again with var', async () => {
     expect((await run('redeclared.ts', 'Redeclared')).value).toBe('todo 2');
     expect((await run('redeclared.ts', 'RedeclaredInLoop')).value).toBe('todo 3');
+  });
+
+  it('reads page one of a nested feed from its parent and later pages through the entity, for each entity', async () => {
+    const authors = await run('nestedPages.ts', 'Authors', 2, false);
+    expect(authors.value).toEqual([['user 1', ['todo 11', 'todo 12', 'todo 13']], ['user 2', ['todo 21', 'todo 22', 'todo 23']]]);
+    expect(authors.sent).toMatchInlineSnapshot(`
+      [
+        {
+          "operation": "nestedPages_AuthorsQuery",
+          "variables": {
+            "done": false,
+            "first": 2,
+            "not_done": true,
+          },
+        },
+        {
+          "operation": "nestedPages_authorTodos_feedPagesQuery",
+          "variables": {
+            "after": "12",
+            "done": false,
+            "first": 2,
+            "id": "u1",
+            "not_done": true,
+          },
+        },
+        {
+          "operation": "nestedPages_authorTodos_feedPagesQuery",
+          "variables": {
+            "after": "22",
+            "done": false,
+            "first": 2,
+            "id": "u2",
+            "not_done": true,
+          },
+        },
+      ]
+    `);
+    expect((await run('nestedPages.ts', 'Authors', 1, true)).value).toEqual([['user 1', [false, false, false]], ['user 2', [false, false, false]]]);
+    const root = await run('nestedPages.ts', 'RootFeed', 2);
+    expect(root.value).toEqual(['user 0', ['todo 1', 'todo 2', 'todo 3']]);
+    expect(root.sent).toMatchInlineSnapshot(`
+      [
+        {
+          "operation": "nestedPages_RootFeedQuery",
+          "variables": {
+            "size": 2,
+          },
+        },
+        {
+          "operation": "nestedPages_RootFeed_feedPagesQuery",
+          "variables": {
+            "after": "2",
+            "size": 2,
+          },
+        },
+      ]
+    `);
   });
 
   it('fetches what is read through the pages of startPages(), page by page', async () => {

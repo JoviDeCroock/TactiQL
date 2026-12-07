@@ -4,6 +4,7 @@ import { connectScenarios } from './connect.ts';
 import { scenarios, type View } from './scenarios.ts';
 import { verifyScenarios } from './verify-scenarios.ts';
 import { policyScenarios } from './policy.ts';
+import { nestedScenarios } from './nested.ts';
 
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
@@ -70,4 +71,8 @@ describe('definitions preloaded with connect(client), then rendered (React)', ()
 
 describe('QueryBoundary, skipping, polling, keepPrevious, useAction and hydration (React)', () => {
   policyScenarios(view, bindings);
+});
+
+describe('feeds whose first page comes with their parent (React)', () => {
+  nestedScenarios(view, bindings);
 });

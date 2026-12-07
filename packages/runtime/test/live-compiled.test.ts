@@ -9,7 +9,7 @@
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../../compiler/src/index.ts';
-import { cleanUp, project, type Project } from './compiled.ts';
+import { cleanUp, project, type Project } from './live-build.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });

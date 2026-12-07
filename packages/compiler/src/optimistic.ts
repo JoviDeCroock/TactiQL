@@ -7,8 +7,8 @@
  *
  * The literal is read from syntax and the schema. The checker is asked only about the
  * options around it: whether a spread, a variable or a computed name there may carry
- * an `optimistic` the compiler cannot read (one round trip for their types, one for
- * their properties).
+ * an `optimistic`, `remove` or `insert` the compiler cannot read (one round trip for
+ * their types, one for their properties).
  */
 import {
   getNamedType,
@@ -58,29 +58,62 @@ export function identityFields(schema: SchemaModel, keyFields: readonly string[]
   return (keyFields.length ? keyFields : ['id']).filter((name) => schema.field(type, name)?.args.length === 0);
 }
 
+/** Option names whose value the compiler reads in the call: hidden ones (a variable, a spread, a computed name) are errors. */
+export const READ_OPTIONS = ['optimistic', 'remove', 'insert'] as const;
+export type ReadOption = (typeof READ_OPTIONS)[number];
+
+/** The options the compiler read in a mutation call, each the value written for it (the last one, as in JavaScript). */
+export type ReadOptions = Partial<Record<ReadOption, Ast.Node>>;
+
+const listed = (names: readonly string[], joint = 'or') =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${joint} ${names[names.length - 1]}`;
+
+/** What each option is, how it is written, and why the compiler has to see it. */
+const OPTION: Record<ReadOption, { what: string; example: string; why: string }> = {
+  optimistic: {
+    what: 'an optimistic value',
+    example: 'optimistic: { id: todo.id, done: true }',
+    why: 'it selects every field an optimistic value writes',
+  },
+  remove: {
+    what: 'objects to remove',
+    example: 'remove: todo',
+    why: 'it selects the key fields of the objects remove takes',
+  },
+  insert: {
+    what: 'an insert',
+    example: 'insert: { into: query.todos(), value: { id: temporaryId(), text } }',
+    why: 'it resolves the list insert.into names',
+  },
+};
+const whats = (options: readonly string[]) => listed(options.map((option) => OPTION[option as ReadOption].what));
+const examples = (options: readonly string[]) => listed(options.map((option) => `{ ${OPTION[option as ReadOption].example} }`));
+const whys = (options: readonly string[]) => listed(options.map((option) => OPTION[option as ReadOption].why), 'and');
+
 /**
- * The `optimistic` property of a mutation call's options. The options have to be an
- * object literal the compiler reads completely, as far as `optimistic` goes: a variable,
- * a spread or a computed name whose type may carry one is reported (it could hide the
- * value, or replace the one the compiler read and selected fields for). Ones whose
- * type cannot have it, like `{ context }`, are fine.
+ * The `optimistic`, `remove` and `insert` properties of a mutation call's options. The
+ * options have to be an object literal the compiler reads completely, as far as those go:
+ * a variable, a spread or a computed name whose type may carry one of them is reported,
+ * once, naming the ones it may carry (it could hide the value, or replace the one the
+ * compiler read and selected fields for, or resolved the list of). Ones whose type cannot
+ * have them, like `{ context }`, are fine. An option a reported place may hold is not read.
  */
-export function optimisticValue(host: OptimisticHost, options: Ast.Node | undefined, where: string): Ast.Node | undefined {
+export function readOptions(host: OptimisticHost, options: Ast.Node | undefined, where: string): ReadOptions {
   const k = host.kind;
-  if (!options) return undefined;
+  if (!options) return {};
   const node = host.skipOuter(options);
-  if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined') return undefined;
+  if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined') return {};
   if (node.kind !== k.ObjectLiteralExpression) {
-    if (mayHave(host, [node], 'optimistic')[0]) {
+    const held = mayHold(host, [node], READ_OPTIONS)[0]!;
+    if (held.length) {
       host.report(codes.optimisticLiteral, options,
-        `Write the options of ${where} as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, ` +
-        `not "${host.text(options)}": its type allows an optimistic value, and the compiler has to see that value's fields ` +
-        'to select them.');
+        `Write the options of ${where} as an object literal in the call, like ${examples(held)}, not "${host.text(options)}": ` +
+        `its type allows ${whats(held)}, and the compiler has to see ${held.length > 1 ? 'them' : 'that'}: ${whys(held)}.`);
     }
-    return undefined;
+    return {};
   }
-  let value: Ast.Node | undefined;
-  let ok = true;
+  const read: ReadOptions = {};
+  const hidden = new Set<string>();
   const spreads: Ast.SpreadAssignment[] = [];
   const computed: Ast.ComputedPropertyName[] = [];
   for (const property of (node as Ast.ObjectLiteralExpression).properties) {
@@ -94,39 +127,52 @@ export function optimisticValue(host: OptimisticHost, options: Ast.Node | undefi
       if (nameNode?.kind === k.ComputedPropertyName) computed.push(nameNode as Ast.ComputedPropertyName);
       continue;
     }
-    if (name !== 'optimistic') continue;
+    if (!(READ_OPTIONS as readonly string[]).includes(name)) continue;
+    const option = name as ReadOption;
     if (property.kind === k.PropertyAssignment) {
-      // The last one wins, as in JavaScript.
-      value = (property as Ast.PropertyAssignment).initializer;
+      read[option] = (property as Ast.PropertyAssignment).initializer;
+      hidden.delete(option);
       continue;
     }
-    ok = false;
+    // `remove` names objects read from query data, so `{ remove }` is read like `{ remove: remove }`.
+    if (property.kind === k.ShorthandPropertyAssignment && option !== 'optimistic') {
+      read[option] = (property as Ast.ShorthandPropertyAssignment).name;
+      hidden.delete(option);
+      continue;
+    }
+    hidden.add(option);
     host.report(codes.optimisticLiteral, property,
-      property.kind === k.ShorthandPropertyAssignment
+      option === 'optimistic' && property.kind === k.ShorthandPropertyAssignment
         ? 'Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, ' +
             'not as a variable: the compiler selects every field written in it, so it has to see them.'
-        : 'Write the optimistic value as a property with an object literal, { optimistic: { id: todo.id, done: !todo.done } }: ' +
-            'the compiler selects every field written in it, so it has to see them.');
+        : `Write ${option} as a property with its value, like { ${OPTION[option].example} }: the compiler has to see it (${OPTION[option].why}).`);
   }
-  const carrying = mayHave(host, spreads.map((spread) => host.skipOuter(spread.expression)), 'optimistic');
+  const carrying = mayHold(host, spreads.map((spread) => host.skipOuter(spread.expression)), READ_OPTIONS);
   spreads.forEach((spread, index) => {
-    if (!carrying[index]) return;
-    ok = false;
+    const held = carrying[index]!;
+    if (!held.length) return;
+    for (const option of held) hidden.add(option);
+    const replaced = held.filter((option) => read[option as ReadOption]);
     host.report(codes.optimisticLiteral, spread,
-      `"${host.text(spread.expression)}" may hold an optimistic value, which would ${value ? 'replace the one written here' : 'be hidden'} ` +
-      `when the options of ${where} are spread: the compiler selects the fields of the optimistic value it reads in the call. ` +
-      'Spread only options without one (a type without an optimistic property, like { context }), and write the optimistic ' +
-      'value in the call: { ...rest, optimistic: { id: todo.id, done: true } }.');
+      `"${host.text(spread.expression)}" may hold ${whats(held)}, which would ` +
+      `${replaced.length ? `replace the ${replaced.length > 1 ? `${listed(replaced, 'and')} options` : 'one'} written here` : 'be hidden'} ` +
+      `when the options of ${where} are spread: the compiler reads ${held.length > 1 ? 'them' : 'it'} in the call (${whys(held)}). ` +
+      `Spread only options without ${held.length > 1 ? 'them' : 'one'} (a type without ${held.length > 1 ? '' : 'an '}` +
+      `${listed(held.map((option) => `"${option}"`))} ${held.length > 1 ? 'properties' : 'property'}, like { context }), and write ` +
+      `${held.length > 1 ? 'them' : 'it'} in the call: { ...rest, ${OPTION[held[0] as ReadOption].example} }.`);
   });
-  const named = mayName(host, computed.map((name) => host.skipOuter(name.expression)), 'optimistic');
+  const named = mayName(host, computed.map((name) => host.skipOuter(name.expression)), READ_OPTIONS);
   computed.forEach((name, index) => {
-    if (!named[index]) return;
-    ok = false;
+    const may = named[index]!;
+    if (!may.length) return;
+    for (const option of may) hidden.add(option);
     host.report(codes.optimisticLiteral, name,
-      `Write the options of ${where} with plain names, { optimistic: { id: todo.id, done: true } }: "${host.text(name)}" may be ` +
-      '"optimistic", and the compiler has to see the optimistic value to select its fields.');
+      `Write the options of ${where} with plain names, like ${examples(may)}: "${host.text(name)}" may be ` +
+      `${listed(may.map((option) => `"${option}"`))}, and the compiler has to see ${whats(may)}: ${whys(may)}.`);
   });
-  return ok ? value : undefined;
+  // Written before a spread that may replace it, or next to a name that may be it: not what runs.
+  for (const option of hidden) delete read[option as ReadOption];
+  return read;
 }
 
 /** The members of a type, unions taken apart, without `null` and `undefined`. */
@@ -143,31 +189,35 @@ const looseFlags = (host: OptimisticHost) => {
     TypeFlags.NonPrimitive | TypeFlags.Substitution;
 };
 
-/** Per node: whether its value may have a property `name` (declared, or by an index signature), by its type. */
-function mayHave(host: OptimisticHost, nodes: readonly Ast.Node[], name: string): boolean[] {
+/** Per node: which of `names` its value may have as a property (declared, or by an index signature), by its type. */
+function mayHold(host: OptimisticHost, nodes: readonly Ast.Node[], names: readonly string[]): string[][] {
   if (!nodes.length) return [];
   const { TypeFlags } = host.sync;
   const loose = looseFlags(host);
   const objects = TypeFlags.Object | TypeFlags.Intersection;
   const perNode = host.typesOf(nodes).map((type) => members(host, type));
-  const asked = perNode.flatMap((list) => list.filter((member) => !(member.flags & loose) && member.flags & objects));
+  const asked = [...new Set(perNode.flatMap((list) => list.filter((member) => !(member.flags & loose) && member.flags & objects)))];
   const answers = host.batch<unknown>([
-    ...asked.map((member) => host.checker.getPropertyOfType.gen(member, name)),
+    ...asked.flatMap((member) => names.map((name) => host.checker.getPropertyOfType.gen(member, name))),
     ...asked.map((member) => host.checker.getIndexInfosOfType.gen(member)),
   ]);
+  const indexed = (index: number) => (answers[asked.length * names.length + index] as readonly unknown[]).length > 0;
   const known = new Map(asked.map((member, index) =>
-    [member, !!answers[index] || (answers[asked.length + index] as readonly unknown[]).length > 0]));
-  return perNode.map((list) => list.some((member) => !!(member.flags & loose) || !!known.get(member)));
+    [member, names.filter((_, at) => !!answers[index * names.length + at] || indexed(index))]));
+  return perNode.map((list) => names.filter((name) => list.some((member) => !!(member.flags & loose) || known.get(member)?.includes(name))));
 }
 
-/** Per node: whether its value may be the string `name`, by its type. */
-function mayName(host: OptimisticHost, nodes: readonly Ast.Node[], name: string): boolean[] {
+/** Per node: which of `names` its value may be, by its type. */
+function mayName(host: OptimisticHost, nodes: readonly Ast.Node[], names: readonly string[]): string[][] {
   if (!nodes.length) return [];
   const { TypeFlags } = host.sync;
   const loose = looseFlags(host);
-  return host.typesOf(nodes).map((type) => members(host, type).some((member) =>
-    member.flags & TypeFlags.StringLiteral ? (member as Sync.StringLiteralType).value === name
-      : !!(member.flags & (loose | TypeFlags.String | TypeFlags.TemplateLiteral | TypeFlags.StringMapping))));
+  return host.typesOf(nodes).map((type) => {
+    const all = members(host, type);
+    return names.filter((name) => all.some((member) =>
+      member.flags & TypeFlags.StringLiteral ? (member as Sync.StringLiteralType).value === name
+        : !!(member.flags & (loose | TypeFlags.String | TypeFlags.TemplateLiteral | TypeFlags.StringMapping))));
+  });
 }
 
 /**
@@ -218,10 +268,27 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
       continue;
     }
     let typename: string | undefined;
+    let dynamic: Ast.Node | undefined;
     for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
-      if (property.kind !== k.PropertyAssignment || host.nameOfProperty((property as Ast.PropertyAssignment).name) !== '__typename') continue;
-      const given = host.skipOuter((property as Ast.PropertyAssignment).initializer);
-      if (given.kind === k.StringLiteral || given.kind === k.NoSubstitutionTemplateLiteral) typename = (given as Ast.StringLiteral).text;
+      const shorthand = property.kind === k.ShorthandPropertyAssignment;
+      if ((property.kind !== k.PropertyAssignment && !shorthand) || host.nameOfProperty((property as Ast.PropertyAssignment).name) !== '__typename') continue;
+      const written = shorthand ? (property as Ast.ShorthandPropertyAssignment).name : (property as Ast.PropertyAssignment).initializer;
+      const given = host.skipOuter(written);
+      if (given.kind === k.StringLiteral || given.kind === k.NoSubstitutionTemplateLiteral) {
+        typename = (given as Ast.StringLiteral).text;
+        dynamic = undefined;
+      } else {
+        typename = undefined;
+        dynamic = written;
+      }
+    }
+    if (dynamic) {
+      ok = false;
+      host.report(codes.optimisticTypename, dynamic,
+        `Write the __typename of the object the optimistic value of ${where} changes as a string literal, like ` +
+        `{ __typename: 'Todo', id: todo.id, done: true }, not "${host.text(dynamic)}": the compiler reads which type it is to ` +
+        'check its fields, and the runtime finds the objects to change by it.');
+      continue;
     }
     const type = typename === undefined ? undefined : host.schema.schema.getType(typename);
     if (!type || !isObjectType(type)) {
@@ -290,6 +357,12 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
         return undefined;
       }
       types = [name];
+    } else if (host.schema.isAbstract(type)) {
+      host.report(codes.optimisticTypename, typename.value,
+        `${where} is a ${type}, which can be ${possible.join(' or ')}: write which one this object is as a string literal, ` +
+        `{ __typename: '${possible[0] ?? type}', ... }, not "${host.text(typename.value)}": the compiler selects the fields for ` +
+        'that type, and the runtime finds the objects to change by it.');
+      return undefined;
     }
   } else if (host.schema.isAbstract(type)) {
     host.report(codes.optimisticTypename, node,
@@ -405,8 +478,17 @@ function pathShape(
       continue;
     }
     const named = getNamedType(definition.type);
-    const literal = host.skipOuter(entry.value).kind === k.ObjectLiteralExpression;
-    if (!isCompositeType(named) || !literal) {
+    const given = host.skipOuter(entry.value);
+    if (isCompositeType(named) && given.kind !== k.ObjectLiteralExpression && given.kind !== k.NullKeyword) {
+      // An object of a keyed type, in a variable: its fields are what the mutation selects.
+      ok = false;
+      host.report(codes.optimisticLiteral, entry.value,
+        `Write the optimistic value of ${where}.${name} as an object literal with the fields to show, like ` +
+        `{ ${name}: { id: ${host.text(entry.value)}.id, done: true } }, not "${host.text(entry.value)}": the compiler selects every ` +
+        'field written in it, so it has to see them.');
+      continue;
+    }
+    if (!isCompositeType(named) || given.kind !== k.ObjectLiteralExpression) {
       ok = false;
       host.report(codes.optimisticKey, entry.property,
         `${types.join(' | ')} in ${where} has no key fields, so nothing finds it on screen and its own fields ("${name}") cannot ` +
@@ -565,11 +647,10 @@ export interface ListOptionsHost extends OptimisticHost {
    * The read is a read like any other (its arguments are hoisted as the query's are):
    * `emit` gets the response key it was given once the module is resolved, or undefined.
    */
-  keyOfRead(access: Ast.Node, emit: (key: string | undefined) => void): void;
+  keyOfRead(access: Ast.Node, emit: (key: string | undefined, paths: readonly string[] | undefined) => void): void;
+  /** The first call in an expression, outside the functions written in it. */
+  firstCall(node: Ast.Node): Ast.Node | undefined;
 }
-
-/** Option names whose value the compiler reads in the call: hidden ones (a spread, a variable) are errors. */
-export const READ_OPTIONS = ['optimistic', 'insert'] as const;
 
 /** A property of an object literal by name, the last one written. */
 function propertyOf(host: OptimisticHost, node: Ast.Node, wanted: string): Ast.Node | undefined {
@@ -594,33 +675,12 @@ function propertyOf(host: OptimisticHost, node: Ast.Node, wanted: string): Ast.N
 export function listOptions(
   host: ListOptionsHost,
   field: GraphQLField<unknown, unknown>,
-  options: Ast.Node | undefined,
+  options: ReadOptions,
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
 ): void {
-  const k = host.kind;
-  if (!options) return;
-  const node = host.skipOuter(options);
   const where = `${field.name}()`;
-  if (node.kind !== k.ObjectLiteralExpression) {
-    if (mayHave(host, [node], 'insert')[0]) {
-      host.report(codes.insertTarget, options,
-        `Write the options of ${where} as an object literal in the call, like { insert: { into: todo.comments({ first: 20 }), value } }, ` +
-        `not "${host.text(options)}": the compiler resolves the list insert.into names when it compiles the call.`);
-    }
-    return;
-  }
-  for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-    if (property.kind !== k.SpreadAssignment) continue;
-    const spread = property as Ast.SpreadAssignment;
-    if (!mayHave(host, [host.skipOuter(spread.expression)], 'insert')[0]) continue;
-    host.report(codes.insertTarget, spread,
-      `"${host.text(spread.expression)}" may hold an insert option, which the compiler cannot see when the options of ${where} are ` +
-      'spread: write insert: { into, value } in the call, and spread only options without one.');
-  }
-  const remove = propertyOf(host, node, 'remove');
-  if (remove) removeTypes(host, remove, where, entities);
-  const insert = propertyOf(host, node, 'insert');
-  if (insert) insertTarget(host, insert, where, entities);
+  if (options.remove) removeTypes(host, options.remove, where, entities);
+  if (options.insert) insertTarget(host, options.insert, where, entities);
 }
 
 function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, type: string): boolean {
@@ -770,13 +830,24 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
         }
       }
     }
-    const emit = (key: string) => {
-      const tail = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''} }`;
+    const emit = (key: string, paths?: readonly string[]) => {
+      const fields = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''}`;
+      const argument = paths && call?.arguments[0];
       if (root) {
-        host.edit(host.start(target), target.end, `{ parent: null${tail}`);
+        if (!argument) host.edit(host.start(target), target.end, `{ parent: null${fields} }`);
+        else {
+          // The argument stays where it is, with what is compiled inside it: the runtime reads
+          // the values of the variables at `paths` from it.
+          host.edit(host.start(target), host.start(argument), `{ parent: null${fields}, paths: ${json(paths)}, args: `);
+          host.edit(argument.end, target.end, ' }');
+        }
       } else {
         host.edit(host.start(target), host.start(target), '{ parent: ');
-        host.edit(receiver.end, target.end, tail);
+        if (!argument) host.edit(receiver.end, target.end, `${fields} }`);
+        else {
+          host.edit(receiver.end, host.start(argument), `${fields}, paths: ${json(paths)}, args: `);
+          host.edit(argument.end, target.end, ' }');
+        }
       }
     };
     host.notRead(target);
@@ -787,10 +858,21 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       host.notRead(access);
       emit(host.responseKey(name, args));
     } else {
+      const called = literal && host.firstCall(literal);
+      if (called) {
+        // Calls are not moved to where the query starts, so the list's query cannot have this value.
+        host.notRead(access);
+        host.report(codes.insertArguments, called,
+          `The arguments of "${name}" in insert.into call ${host.text((called as Ast.CallExpression).expression ?? called)}(), so they ` +
+          `cannot be the values a query on screen read the list with: write them as in the read that shows the list ` +
+          `(${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`);
+        if (value) insertValue(host, value, element, where, entities);
+        return;
+      }
       // Arguments known when the code runs (`{ limit }`, a prop): read like the query reads
       // them, with the same variables, so the response key is the one its list has.
-      host.keyOfRead(access, (key) => {
-        if (key !== undefined) emit(key);
+      host.keyOfRead(access, (key, paths) => {
+        if (key !== undefined) emit(key, paths);
         else {
           host.report(codes.insertArguments, call!.arguments[0] ?? into,
             `The arguments of "${name}" in insert.into could not be read like a query reads them: write them as in the read that ` +
@@ -808,7 +890,14 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
  * one gets `temporaryId()`), and fields of that type without arguments. Nested objects may
  * be literals too, or query data (`author: viewer`).
  */
-function insertValue(host: ListOptionsHost, value: Ast.Node, type: string, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>): void {
+function insertValue(
+  host: ListOptionsHost,
+  value: Ast.Node,
+  type: string,
+  where: string,
+  entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
+  nested = false,
+): void {
   const k = host.kind;
   const node = host.skipOuter(value);
   const what = `the value ${where} inserts`;
@@ -841,6 +930,9 @@ function insertValue(host: ListOptionsHost, value: Ast.Node, type: string, where
       `{ __typename: '${host.schema.possibleTypes(type)[0] ?? type}', ... }.`);
     return;
   }
+  // A nested object's type is the field's, which only the compiler knows: the runtime builds
+  // the item from what is written, so it is written in (the list's item type the runtime has).
+  if (nested && !typename) host.edit(host.start(node) + 1, host.start(node) + 1, ` __typename: ${JSON.stringify(concrete)},`);
   const keys = host.keyFieldsOf(concrete);
   if (keys.length) entities[concrete] ??= { keys, fields: [] };
   const missing = keys.filter((key) => !written.has(key));
@@ -870,7 +962,7 @@ function insertValue(host: ListOptionsHost, value: Ast.Node, type: string, where
       continue;
     }
     const nested = host.skipOuter(entry.value);
-    if (isCompositeType(named) && nested.kind === k.ObjectLiteralExpression) insertValue(host, entry.value, named.name, where, entities);
+    if (isCompositeType(named) && nested.kind === k.ObjectLiteralExpression) insertValue(host, entry.value, named.name, where, entities, true);
     else if (isCompositeType(named) && nested.kind !== k.NullKeyword) host.readsKeys(nested);
   }
 }

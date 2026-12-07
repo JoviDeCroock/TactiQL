@@ -115,6 +115,14 @@ export const codes = {
   connectPerProcess: 'NOGQL1186',
   helperOnScalar: 'NOGQL1161',
   typedAny: 'NOGQL1160',
+  nestedNoRefetchPath: 'NOGQL1165',
+  refetchFromType: 'NOGQL1166',
+  nestedCapture: 'NOGQL1167',
+  pageDefault: 'NOGQL1168',
+  pagesSource: 'NOGQL1169',
+  pagesForeignData: 'NOGQL1170',
+  refetchConfig: 'NOGQL1171',
+  nothingRead: 'NOGQL1175',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -200,7 +208,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
       'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
       'functions or reading query data (which does not exist yet). Nothing may change what they read before the read: ' +
-      'a write the compiler sees land on that value is reported at the write.',
+      'a write the compiler sees land on that value is reported at the write. So is a write, while a component on the way ' +
+      'renders, to a module-level const or signal a fragment reads in an argument or condition, which every query computes ' +
+      'where it starts; a write in an event handler or an effect runs after rendering.',
     recipes: [
       {
         title: 'Compute the final value before the query starts, or change a copy',
@@ -684,14 +694,16 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1070: {
-    title: 'The optimistic value is not an object literal the compiler can read',
+    title: 'The optimistic value, remove or insert is not written where the compiler can read it',
     explanation:
       'Every field written in an optimistic value is selected by the mutation, so the server answers with its own value for ' +
       'each of them, and the runtime finds each object written in it by its key fields. The compiler has to see the fields: ' +
       'a variable, a spread or a computed key hides them. A spread would also show everything else the object has. The same ' +
-      'goes for the options around it: options in a variable, a spread or a computed name whose type allows `optimistic` ' +
-      'could hide the value, or replace the one written in the call after the compiler selected its fields. Options whose ' +
-      'type has no `optimistic`, like { context }, can be spread.',
+      'goes for the options around it, for `optimistic`, `remove` and `insert` alike (the compiler selects the key fields of ' +
+      'the objects remove takes, and resolves the list insert names): options in a variable, a spread or a computed name ' +
+      'whose type allows one of them could hide it, or replace the one written in the call after the compiler read it. One ' +
+      'diagnostic names every option such a place may hold. A computed name the checker types as exactly one name ' +
+      "(`const key = 'remove'`) is read as that name. Options whose type has none of them, like { context }, can be spread.",
     recipes: [
       {
         title: 'Write the fields that change, and the id',
@@ -707,6 +719,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Spread only options without an optimistic value',
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true }, ...options })",
         after: "mutation.toggleTodo({ id: todo.id }, { context: options.context, optimistic: { id: todo.id, done: true } })",
+      },
+      {
+        title: 'Write remove and insert in the call',
+        before: "const options = { remove: todo };\nmutation.deleteTodo({ id: todo.id }, options)",
+        after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
     ],
   },
@@ -741,7 +758,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'When the mutation returns an interface or a union, the object could be any of its types, and two types can share an ' +
       'id. The runtime finds the objects to change by typename and key fields, so a value for an abstract type writes its ' +
-      '`__typename`, as a string literal of one of the possible types.',
+      '`__typename`, as a string literal of one of the possible types: a variable, even one typed as a union of names, does ' +
+      'not tell the compiler which fields to select. A mutation that returns a scalar names the type of each object it ' +
+      'changes the same way.',
     recipes: [
       {
         title: 'Write the __typename',
@@ -845,9 +864,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'A definition reads something other than its argument and module constants',
     explanation:
       'A definition runs outside components: in a loader, a hover handler, a Worker. The values its query is sent with are ' +
-      'computed from its argument alone (and module constants), so that preloading and rendering with the same argument send ' +
-      'the same request. State, signals, stores and properties of other objects are not known there, and could change ' +
-      'without the definition knowing.',
+      'computed from its argument alone (and module constants and their members, `page.limit`), so that preloading and ' +
+      'rendering with the same argument send the same request. State, signals, stores and properties of other objects are ' +
+      'not known there, and could change without the definition knowing.',
     recipes: [
       {
         title: 'Make it the argument, and pass it where the definition runs',
@@ -1103,12 +1122,20 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'A list field with arguments has a list per set of arguments, and the runtime finds the list to insert into by its response key. ' +
       'Literals and constants give that key at compile time; other arguments are read like the query that shows the list reads them, ' +
-      'with the same variables, so the read in insert.into has to be one the compiler traces to that query.',
+      'with the same variables, so the read in insert.into has to be one the compiler traces to that query. The values the call ' +
+      'passes go along, and the runtime inserts only into the lists whose queries have them (two lists with different limits ' +
+      'each get their own inserts). A function call in the arguments is never moved to where a query starts, so no list on ' +
+      'screen was read with its value.',
     recipes: [
       {
         title: 'Name the list the way the component reads it',
         before: "{ insert: { into: project.issues(options), value } }",
         after: "{ insert: { into: project.issues({ first: pageSize }), value } }",
+      },
+      {
+        title: 'Pass the value the list was read with, not a call',
+        before: "{ insert: { into: query.todos({ limit: Math.min(limit, 50) }), value } }",
+        after: "const shown = Math.min(limit, 50); // before startQuery(), and query.todos({ limit: shown }) for the list\n{ insert: { into: query.todos({ limit: shown }), value } }",
       },
     ],
   },
@@ -1161,8 +1188,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'A context read in a fragment\'s field argument or guard is computed where the query starts, from the context there. ' +
       'A provider of the same context between that component and the reader gives the reader another value, so the ' +
-      'response would hold the field for the wrong one. The compiler reports the providers it sees on the way; the ' +
-      'development argument check catches the others at the read.',
+      'response would hold the field for the wrong one. The compiler reports the providers it sees on the way (components ' +
+      'between, a hook\'s caller, a function or component the element is handed to); the development check catches the ' +
+      'others at the read, naming the context.',
     recipes: [
       {
         title: 'Provide the context above the component that starts the query',
@@ -1372,6 +1400,124 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Return an object from the definition',
         before: 'export const viewerName = defineQuery((query) => query.viewer.name);',
         after: 'export const viewerName = defineQuery((query) => ({ name: query.viewer.name }));',
+      },
+    ],
+  },
+  NOGQL1165: {
+    title: 'A list read with its parent has no way to read its entity again',
+    explanation:
+      'With startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next), the first page is part of the ' +
+      "parent's query and later pages are read through a query of their own, which reads the entity again by its key: node(id:) " +
+      'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives.',
+    recipes: [
+      {
+        title: 'Name the Query field that reads the type by its key in the config',
+        before: "export default defineConfig({ schema: 'schema.graphql' });",
+        after: "export default defineConfig({ schema: 'schema.graphql', refetch: { Repository: 'repository' } });",
+      },
+      {
+        title: 'Or give the call the way to the entity',
+        before: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)',
+        after: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next, {\n' +
+          '  refetchFrom: (query) => query.repository({ owner, name })?.issue({ number: issue.number }),\n})',
+      },
+    ],
+  },
+  NOGQL1166: {
+    title: 'refetchFrom does not lead to the entity the list belongs to',
+    explanation:
+      'refetchFrom is a function written in the call, from the query root to the object the list belongs to, of the type startPages() ' +
+      'is given: the query of later pages is built from it. Values it captures become variables, known when the list starts.',
+    recipes: [
+      {
+        title: 'Return the entity, read from the query it is given',
+        before: 'refetchFrom: (query) => query.repository({ owner, name })',
+        after: 'refetchFrom: (query) => query.repository({ owner, name })?.issue({ number: issue.number })',
+      },
+    ],
+  },
+  NOGQL1167: {
+    title: 'A list read with its parent captures what the parent cannot know',
+    explanation:
+      "The first page of a list read with its parent is part of the parent's query, so every value the page function captures is a " +
+      'fragment argument: a prop, a literal, or a value every query computes for itself. State of the component is known only after ' +
+      'the parent sent its query.',
+    recipes: [
+      {
+        title: 'A list filtered by local state is its own query',
+        before: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after, label }), next)',
+        after: 'startPages((query, after = null) => query.node({ id: issue.id })?.comments({ first: 10, after, label }), next)',
+      },
+    ],
+  },
+  NOGQL1168: {
+    title: 'The page parameter of a list read with its parent has no constant default',
+    explanation:
+      "The first page is part of the parent's query with the page parameter at its default, so the default is written into that " +
+      'document: it must be a literal.',
+    recipes: [
+      {
+        title: 'Give the page parameter a literal default',
+        before: '(issue, after: string | null = start()) => issue.comments({ first: 10, after })',
+        after: '(issue, after: string | null = null) => issue.comments({ first: 10, after })',
+      },
+    ],
+  },
+  NOGQL1169: {
+    title: 'The first argument of startPages() is not schema data the function received',
+    explanation:
+      "Given schema data first, startPages() reads the list's first page from where that data comes from: a parameter or prop typed " +
+      'with a schema type, data from startQuery() in the same function, or the query root. Its key must be known where the call is.',
+    recipes: [
+      {
+        title: 'Pass the data the component received',
+        before: 'startPages(findIssue(id), (issue, after = null) => issue.comments({ first: 10, after }), next)',
+        after: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)',
+      },
+    ],
+  },
+  NOGQL1170: {
+    title: 'The page function of a list read with its parent reads other data',
+    explanation:
+      "The page function is compiled twice: into the parent's selection of its first parameter, and into the query of later pages " +
+      'under that entity. Data from anywhere else is in neither place.',
+    recipes: [
+      {
+        title: 'Read only from the first parameter; pass other values in as props',
+        before: '(issue, after = null) => issue.comments({ first: 10, after, author: viewer.id })',
+        after: '(issue, after = null) => issue.comments({ first: 10, after, author: viewerId })',
+      },
+    ],
+  },
+  NOGQL1171: {
+    title: "The config's refetch names a field that does not fit the schema",
+    explanation:
+      'Each entry of refetch names, for a type, a Query field that returns it and whose arguments are fields of the type (its key ' +
+      'fields), so that an object of the type can be read again from what a query read of it.',
+    recipes: [
+      {
+        title: 'Name a field that takes the key fields as arguments',
+        before: "refetch: { Issue: 'search' }",
+        after: "refetch: { Issue: 'issue' }",
+      },
+    ],
+  },
+  NOGQL1175: {
+    title: 'Nothing is read from a query (warning)',
+    explanation:
+      'The component calls startQuery() but reads no field of what it returns and hands it to nothing the compiler ' +
+      'follows, so the query asks the server for nothing ({ __typename }) on every render. A read the compiler cannot ' +
+      'trace is an error of its own; this warning is for a query with no reads at all.',
+    recipes: [
+      {
+        title: 'Read the fields the component shows, or hand the data to a component that does',
+        before: 'const query = startQuery();\nreturn <Header />;',
+        after: 'const viewer = startQuery().viewer;\nreturn <Header viewer={viewer} />;',
+      },
+      {
+        title: 'Or remove the call',
+        before: 'startQuery();\nreturn <p>Hello</p>;',
+        after: 'return <p>Hello</p>;',
       },
     ],
   },

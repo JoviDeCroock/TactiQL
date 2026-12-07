@@ -447,7 +447,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       '13:24 NOGQL1004',
       '17:33 NOGQL1005',
     ]);
-    expect(diagnostics[2]!.message).toContain('Pass it in as a prop (a parameter of dynamicFragment)');
+    expect(diagnostics[2]!.message).toContain('Compute the value in the parent and pass the result as a prop of dynamicFragment.');
   });
 
   it('turns parameters of fragment functions into fragment arguments', () => {
@@ -1379,11 +1379,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "15:78 NOGQL1074: "todos" is a list of Todo: adding to it, removing from it or reordering it cannot be shown optimistically. Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)",
           "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, not "1", so the compiler sees which type it is and which fields it writes.",
           "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
-          "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that value's fields to select them.",
-          "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler selects the fields of the optimistic value it reads in the call. Spread only options without one (a type without an optimistic property, like { context }), and write the optimistic value in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
-          "20:78 NOGQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler selects the fields of the optimistic value it reads in the call. Spread only options without one (a type without an optimistic property, like { context }), and write the optimistic value in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
-          "21:46 NOGQL1070: Write the options of updateTodo() with plain names, { optimistic: { id: todo.id, done: true } }: "[key]" may be "optimistic", and the compiler has to see the optimistic value to select its fields.",
-          "22:46 NOGQL1070: Write the options of updateTodo() with plain names, { optimistic: { id: todo.id, done: true } }: "[name]" may be "optimistic", and the compiler has to see the optimistic value to select its fields.",
+          "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that: it selects every field an optimistic value writes.",
+          "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "20:78 NOGQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "21:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }: "[key]" may be "optimistic", and the compiler has to see an optimistic value: it selects every field an optimistic value writes.",
+          "22:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }, { remove: todo } or { insert: { into: query.todos(), value: { id: temporaryId(), text } } }: "[name]" may be "optimistic", "remove" or "insert", and the compiler has to see an optimistic value, objects to remove or an insert: it selects every field an optimistic value writes, it selects the key fields of the objects remove takes and it resolves the list insert.into names.",
         ]
       `);
   });
@@ -2594,7 +2594,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // A hook's caller: merged into the hook's query, computed where it starts.
     const hooks = compiler.transform(file('ambient/hooks.tsx'))!;
     const useTodos = hooks.operations.find((operation) => operation.name === 'hooks_useTodosQuery')!;
-    expect(useTodos.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$locale = locale.value']);
+    // Its condition on a context member too: an `@include` the hook's query computes where it starts.
+    expect(useTodos.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$locale = locale.value', '$detailed = !!(detailed)']);
+    expect(useTodos.document).toContain('tags @include(if: $detailed)');
     // A definition's reader: a signal is evaluated when the definition runs, a context cannot be.
     const page = hooks.operations.find((operation) => operation.name === 'hooks_pageQuery')!;
     expect(page.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$after = $nogql_param', '$locale = locale.value']);
@@ -2649,6 +2651,65 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('state.tsx'))!.diagnostics.map((diagnostic) => diagnostic.column)).not.toContain(47);
   });
 
+  it('follows the function a consumer is given to its code, or says it cannot', () => {
+    const named = compiler.transform(file('context/consumers/Named.tsx'))!;
+    expect(named.diagnostics).toEqual([]);
+    const [app] = named.operations;
+    // A declaration, a const, a local function, useCallback, useMemo, an import, both branches, the children attribute.
+    expect(app!.fragments.map((fragment) => fragment.name).sort()).toEqual(expect.arrayContaining([
+      'Named_large_user', 'Named_renderId_user', 'Named_renderName_user', 'Named_sessionName_viewer', 'Named_small_user', 'render_renderAuthor_user',
+    ]));
+    for (const size of [1, 2, 3, 4, 5, 6]) expect(app!.document).toContain(`avatar(size: ${size})`);
+    expect(app!.document).toMatch(/todos \{/);
+    // Preact's context and hooks, the same way.
+    const preact = compiler.transform(file('context/consumers/preact.tsx'))!;
+    expect(preact.diagnostics).toEqual([]);
+    expect(preact.operations[0]!.document).toContain('avatar(size: 7)');
+    expect(preact.operations[0]!.document).toMatch(/\bname\b[\s\S]*\.\.\.preact_named_viewer/);
+    // A prop, a function picked at runtime, what a call returns: NOGQL1139 at the child, with the fix.
+    const { diagnostics } = compiler.transform(file('context/consumers/errors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:28 NOGQL1139', '16:25 NOGQL1139', '17:25 NOGQL1139']);
+    expect(diagnostics[0]!.message).toContain('The child of <Author.Consumer> is "render", which the compiler cannot follow to the code of a function');
+    expect(diagnostics[0]!.message).toContain('Write the function in place (<Author.Consumer>{(value) => ...}</Author.Consumer>)');
+    expect(diagnostics[0]!.message).toContain('useContext(Author)');
+  });
+
+  it('follows a named function wherever one written in place is followed, or says to write it in place', () => {
+    const result = compiler.transform(file('named/elsewhere.tsx'))!;
+    // startPages(), api.watch(), defineQuery(), api.query(): the function has to be written there.
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['10 NOGQL1060', '19 NOGQL1098', '26 NOGQL1090', '53 NOGQL1097']);
+    const document = (name: string) => result.operations.find((operation) => operation.name === name)!.document;
+    // useAction(), an array method's callback, a render prop of a project component: followed.
+    expect(document('elsewhere_add_addTodoMutation')).toContain('done');
+    expect(document('elsewhere_ListQuery')).toContain('note(locale: "en")');
+    expect(document('elsewhere_ListQuery')).toContain('fragment elsewhere_renderTodo_t on Todo {\n  __typename\n  tags\n}');
+    expect(document('elsewhere_RowsQuery')).toContain('author {\n    __typename\n    name');
+  });
+
+  it('merges what readers of a context read under the type its provider\'s value was narrowed to', () => {
+    const result = compiler.transform(file('context/narrowed/narrowed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const document = (name: string) => result.operations.find((operation) => operation.name === `narrowed_${name}Query`)!.document;
+    // By __typename, a switch, a type predicate, in a map callback, a filtered list, a value picked under a guard.
+    for (const name of ['Mapped', 'Interface', 'Switched', 'Predicate', 'Guarded']) {
+      expect([name, document(name)]).toEqual([name, expect.stringContaining('... on User {\n      __typename\n      name\n    }')]);
+    }
+    expect(document('Filtered')).toContain('... on User {\n      __typename\n      avatar_3f014b5a: avatar(size: 9)\n    }');
+    expect(document('Abstract')).toContain('... on User {\n      __typename\n      name\n    }');
+  });
+
+  it('judges a context\'s default by what it holds: an empty list or an object of empty members holds no schema data', () => {
+    const result = compiler.transform(file('context/defaults/defaults.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toContain('done\n    text');
+  });
+
+  it('compiles a reader that provides its context again with something added', () => {
+    const result = compiler.transform(file('context/again/again.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.document).toContain('viewer {\n    __typename\n    id\n    name\n  }');
+  });
+
   it('recompiles the providers of a context when a module starts reading it', () => {
     const later = file('context/later.tsx');
     const original = readFileSync(later, 'utf8');
@@ -2698,6 +2759,127 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message(17, 'NOGQL1139')).toContain('The default value of Defaulted holds schema data at "todo"');
     expect(message(21, 'NOGQL1005')).toContain('the fields read from Session are added to the query of every provider of it');
     expect(message(28, 'NOGQL1001')).toContain('"Made" is not a module-level const made with createContext()');
+  });
+
+  it('computes a context the component reads after starting its query where it starts, and a fragment\'s peek() as the signal\'s value', () => {
+    const own = compiler.transform(file('ambient/own/own.tsx'))!;
+    expect(own.diagnostics).toEqual([]);
+    const variables = (name: string) => own.operations.find((operation) => operation.name === name)!.variables.map((variable) => `$${variable.name} = ${variable.expr}`);
+    expect(variables('own_OwnerQuery')).toEqual(['$locale = settings.locale', '$limit = detailed ? 1 : 2', '$locale_2 = useContext(LocaleContext).locale', '$shown = !!(useContext(Detailed))']);
+    expect(own.code).toContain('startQuery($nogql_own_OwnerQuery, { locale: (useContext($nogql_LocaleContext)).locale, limit: (useContext($nogql_Detailed)) ? 1 : 2,');
+    expect(own.code).toContain('startQuery($nogql_own_InlineQuery, { locale: useContext(LocaleContext).locale, include: !!(useContext(Detailed)) })');
+    expect(own.code).toContain('startQuery($nogql_own_PeekOwnerQuery, { first: $nogql_show.value ? 1 : 2, show: !!($nogql_show.value) })');
+    // A write after the start is still stale.
+    const { diagnostics } = compiler.transform(file('ambient/own/ownErrors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:3 NOGQL1004']);
+  });
+
+  it('makes a condition every query can compute an @include wherever it is read, and selects regardless under anything else', () => {
+    const result = compiler.transform(file('ambient/guards/guards.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const operation = (name: string) => result.operations.find((each) => each.name === name)!;
+    const app = operation('guards_AppQuery');
+    expect(app.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual([
+      '$detailed = !!(CFG.detailed)', '$on = !!(CFG.deep.on)', '$show = !!(show.value)', '$shown = !!(useContext(Detailed))', '$detailed_2 = !!(detailed)', '$on_2 = !!(on)',
+    ]);
+    // An exit before the read (`if (!CFG.detailed) return`), on an ambient value or a prop, is a condition too.
+    expect(app.document).toContain('comments_cfae54d3: comments(first: 1) @include(if: $detailed)');
+    expect(app.document).toMatch(/author @include\(if: \$on_2\) \{\n\s+__typename\n\s+id/);
+    // A hook's caller, a context's reader, a definition's reader.
+    for (const name of ['guards_useTodoQuery', 'guards_ProviderQuery', 'guards_thirdQuery']) {
+      expect([name, operation(name).document.match(/@include\(if: \$\w+\)/g)?.length]).toEqual([name, name === 'guards_thirdQuery' ? 2 : 3]);
+    }
+  });
+
+  it('rejects a write to an ambient value while a component on the way renders, after the query starts, and before the read', () => {
+    const { diagnostics } = compiler.transform(file('ambient/writes/writes.tsx'))!;
+    const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
+    // In the fragment's function (a signal, a member, an alias, a helper and peek(), ++,
+    // Object.assign, delete, guards), and in the functions on the way: the owner after
+    // startQuery(), an intermediate component.
+    expect(diagnostics.map(at).sort()).toEqual([
+      '7:3', '15:3', '28:3', '34:3', '43:3', '51:3', '60:3', '69:3', '78:3', '88:3', '96:3',
+    ].map((line) => `${line} NOGQL1004`).sort());
+    const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(message(43).message).toContain('"currency.peek()" is computed where each query including Helped starts, before Helped renders, but `bump()` at line 43 (it runs `currency.value = \'JPY\'`');
+    expect(message(43).related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['44:34 the read of "currency.peek()" it makes stale']);
+    expect(message(78).message).toContain('"CFG.size" is computed where writes_PathWriteQuery starts its query');
+    expect(message(78).related?.map((related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`))
+      .toEqual(['ambient/writes/writes.tsx:24:34 the read of "CFG.size" it makes stale']);
+    // Writes in event handlers and effects, or after the read, run after what the query sent.
+    expect(compiler.transform(file('ambient/writes/fine.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('says that a context holding schema data in a Map, a Set or a record is not followed, and what to provide', () => {
+    const { diagnostics } = compiler.transform(file('context/collections/collections.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/holds schema data in ([^,]+)/)?.[1]}`)).toEqual([
+      '10 NOGQL1001 a Map', '13 NOGQL1001 a Set', '16 NOGQL1001 a record keyed by strings',
+    ]);
+    for (const diagnostic of diagnostics) {
+      expect(diagnostic.message).not.toContain('is not a module-level const');
+      expect(diagnostic.message).toContain('Provide the data as the query returns it');
+    }
+  });
+
+  it('follows a context hook by what it is: a renamed import, a namespace call, Preact\'s under another name', () => {
+    const result = compiler.transform(file('context/renamed/renamed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const [operation] = result.operations;
+    // uc(Viewer)?.name, React.useContext(Viewer)?.avatar, read(Viewer)?.id, React.use(Viewer)?.todos, usePreact(Current)?.text.
+    expect(operation!.document).toMatch(/todo\(id: "t1"\) \{\n\s+__typename\n\s+text\n/);
+    expect(operation!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n\s+id\n\s+name\n\s+todos \{/);
+    // The ambient value is computed with the hook by its own name where the query starts.
+    expect(operation!.variables.map((variable) => variable.expr)).toEqual(['locale']);
+    expect(result.code).toContain('useContext(Locale)');
+  });
+
+  it('names the prop an operator in a fragment\'s argument is over, and takes a module const indexed by one', () => {
+    const result = compiler.transform(file('ambient/operators/operators.tsx'))!;
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/(from the prop "\w+"|"\w+" in )/)?.[1]}`)).toEqual([
+      '8 NOGQL1005 from the prop "n"', '11 NOGQL1005 from the prop "n"', '14 NOGQL1005 from the prop "big"', '17 NOGQL1005 from the prop "big"',
+      '23 NOGQL1005 "size" in ',
+    ]);
+    expect(result.diagnostics[0]!.message).toContain('Compute the value in the parent and pass the result as a prop of Doubled.');
+    expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$size = CFG[KEY]', '$size_2 = n * 2']);
+  });
+
+  it('evaluates a member of a module const when a definition runs, and compiles a function returning a function that fetches', () => {
+    const listed = compiler.transform(file('definitions/also/also.ts'))!;
+    expect(listed.diagnostics).toEqual([]);
+    expect(listed.operations.find((operation) => operation.name === 'also_listedQuery')!.variables.map((variable) => `$${variable.name} = ${variable.expr}`))
+      .toEqual(['$limit = page.limit']);
+    // What a caller reads through later()() is a fragment its module makes only when it reads through it: none here.
+    expect(compiler.transform(file('definitions/also/nested.ts'))!.diagnostics).toEqual([]);
+    const project = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2004' || diagnostic.file.includes('/also/'));
+    expect(project).toEqual([]);
+  });
+
+  it('warns when nothing is read from a query a component starts, unless it is handed to something followed', () => {
+    const result = compiler.transform(file('nothing/nothing.tsx'))!;
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.severity} ${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
+      .toEqual(['warning 5:3 NOGQL1175', 'warning 9:17 NOGQL1175']);
+    expect(result.diagnostics[0]!.message).toContain('so nothing_EmptyQuery would ask the server for nothing on every render');
+  });
+
+  it('takes no check of a context holding schema data for a condition of its providers\' queries', () => {
+    const result = compiler.transform(file('context/checked/checked.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.variables).toEqual([]);
+    expect(result.operations[0]!.document).not.toContain('@include');
+  });
+
+  it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
+    const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
+    // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.
+    expect(diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
+      ['NOGQL1137', 'providers_OwnerQuery', 'providers.tsx:13:10'],
+      ['NOGQL1137', 'providers_BetweenQuery', 'providers.tsx:18:10'],
+      ['NOGQL1137', 'providers_useTodoQuery', 'providers.tsx:31:10'],
+      ['NOGQL1137', 'providers_HelperQuery', 'providers.tsx:36:10'],
+      ['NOGQL1137', 'providers_ChildrenQuery', 'providers.tsx:46:10'],
+    ]);
+    // Above the query, or around something else: fine.
+    expect(compiler.transform(file('ambient/providers/fine.tsx'))!.diagnostics).toEqual([]);
   });
 
   it('reports ambient values that a query cannot compute where it starts', () => {
@@ -3077,6 +3259,410 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
     // A feed passed whole to a component.
     expect(diagnostics.find((diagnostic) => diagnostic.line === 105)!.message).toContain('it is what startPages() returned, not data');
+  });
+
+  describe('feeds whose first page comes with their parent', () => {
+    it('selects page one in the parent, specialized per spread, and later pages through node(id:)', () => {
+      expect(documents('pages/nested.tsx')).toMatchInlineSnapshot(`
+        "query nested_UserTodos_feedPagesQuery($id: ID!, $first: Int!, $after: String) {
+          node_ddac779b: node(id: $id) {
+            __typename
+            ... on User {
+              __typename
+              id
+              todoPages_6ff4bf27: todoPages(after: $after, first: $first) {
+                __typename
+                edges {
+                  __typename
+                  cursor
+                  node {
+                    __typename
+                    ...TodoItem_todo
+                  }
+                }
+                pageInfo {
+                  __typename
+                  endCursor
+                  hasNextPage
+                }
+              }
+            }
+          }
+        }
+
+        fragment TodoItem_Author_user on User {
+          __typename
+          name
+        }
+
+        fragment TodoItem_todo on Todo {
+          __typename
+          author {
+            __typename
+            ...TodoItem_Author_user
+          }
+          done
+          text
+        }
+
+        query nested_ProfileQuery {
+          viewer {
+            __typename
+            ...nested_UserTodos_user_15c6be2b
+          }
+        }
+
+        fragment TodoItem_Author_user on User {
+          __typename
+          name
+        }
+
+        fragment TodoItem_todo on Todo {
+          __typename
+          author {
+            __typename
+            ...TodoItem_Author_user
+          }
+          done
+          text
+        }
+
+        fragment nested_UserTodos_user_15c6be2b on User {
+          __typename
+          id
+          todoPages_6ff4bf27: todoPages(after: null, first: 5) {
+            __typename
+            edges {
+              __typename
+              cursor
+              node {
+                __typename
+                ...TodoItem_todo
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+        }
+
+        query nested_AuthorsQuery {
+          todos_63f06fd0: todos(limit: 3) {
+            __typename
+            author {
+              __typename
+              ...nested_UserTodos_user_8976684a
+            }
+          }
+        }
+
+        fragment TodoItem_Author_user on User {
+          __typename
+          name
+        }
+
+        fragment TodoItem_todo on Todo {
+          __typename
+          author {
+            __typename
+            ...TodoItem_Author_user
+          }
+          done
+          text
+        }
+
+        fragment nested_UserTodos_user_8976684a on User {
+          __typename
+          id
+          todoPages_6ff4bf27: todoPages(after: null, first: 20) {
+            __typename
+            edges {
+              __typename
+              cursor
+              node {
+                __typename
+                ...TodoItem_todo
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+        }
+
+        query nested_useUserTodosPagesQuery($id: ID!, $after: String) {
+          node_ddac779b: node(id: $id) {
+            __typename
+            ... on User {
+              __typename
+              id
+              todoPages_de729563: todoPages(after: $after, first: 3, status: OPEN) {
+                __typename
+                edges {
+                  __typename
+                  node {
+                    __typename
+                    text
+                  }
+                }
+                pageInfo {
+                  __typename
+                  endCursor
+                }
+              }
+            }
+          }
+        }
+
+        query nested_RootTodosQuery {
+          todoPages_2e050dfb: todoPages(after: null, first: 10) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                done
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+          viewer {
+            __typename
+            name
+          }
+        }
+
+        query nested_RootTodos_feedPagesQuery($after: String) {
+          todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                done
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+              hasNextPage
+            }
+          }
+        }
+
+        query nested_BoardTodos_feedPagesQuery($name: String!, $after: String) {
+          board_023fdf6d: board(name: $name) {
+            __typename
+            todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+              __typename
+              edges {
+                __typename
+                node {
+                  __typename
+                  text
+                }
+              }
+              pageInfo {
+                __typename
+                endCursor
+              }
+            }
+          }
+        }
+
+        query nested_BoardsQuery {
+          boards {
+            __typename
+            name
+            ...nested_BoardTodos_board
+          }
+        }
+
+        fragment nested_BoardTodos_board on Board {
+          __typename
+          name
+          todoPages_2e050dfb: todoPages(after: null, first: 10) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                text
+              }
+            }
+            pageInfo {
+              __typename
+              endCursor
+            }
+          }
+        }
+
+        query nested_MineQuery {
+          viewer {
+            __typename
+            ...nested_OpenTodos_user
+          }
+        }
+
+        fragment nested_OpenTodos_user on User {
+          __typename
+          todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {
+            __typename
+            edges {
+              __typename
+              node {
+                __typename
+                text
+              }
+            }
+          }
+          ...nested_useUserTodos_user
+        }
+
+        fragment nested_useUserTodos_user on User {
+          __typename
+          id
+          todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {
+            __typename
+            pageInfo {
+              __typename
+              endCursor
+            }
+          }
+        }
+        "
+      `);
+    });
+
+    it('passes the source and the page variables to startPages()', () => {
+      const calls = body('pages/nested.tsx').split('\n').filter((line) => line.includes('startPages($nogql'));
+      expect(calls.join('\n')).toMatchInlineSnapshot(`
+        "  const feed = startPages($nogql_nested_UserTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, first: first, after: $nogql_param }, $nogql_param], user,
+          return startPages($nogql_nested_useUserTodosPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, after: $nogql_param }, $nogql_param], user,
+          const feed = startPages($nogql_nested_RootTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param }, $nogql_param], query,
+          const feed = startPages($nogql_nested_BoardTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ name: board.name, after: $nogql_param }, $nogql_param], board,"
+      `);
+    });
+
+    it('tells the runtime how to find the entity in a later page', () => {
+      const { code } = compiler.transform(file('pages/nested.tsx'))!;
+      const feeds = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"feed":(\{[^}]*\})/g)].map(([, name, feed]) => `${name} ${feed}`);
+      expect(feeds).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
+          "nested_useUserTodosPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
+          "nested_RootTodos_feedPagesQuery {"path":[],"keys":[],"type":"Query","via":"root"}",
+          "nested_BoardTodos_feedPagesQuery {"path":["board_023fdf6d"],"keys":[],"type":"Board","via":"refetchFrom"}",
+        ]
+      `);
+    });
+
+    it('notes both places for nogql print, without changing the document sent', () => {
+      const operations = compiler.transform(file('pages/nested.tsx'))!.operations;
+      const notes = operations.flatMap((operation) =>
+        (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
+      expect(notes).toMatchInlineSnapshot(`
+        [
+          "nested_ProfileQuery: todoPages_6ff4bf27: todoPages(after: null, first: 5) {  # first page of nested_UserTodos_feedPagesQuery",
+          "nested_AuthorsQuery: todoPages_6ff4bf27: todoPages(after: null, first: 20) {  # first page of nested_UserTodos_feedPagesQuery",
+          "nested_RootTodosQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_RootTodos_feedPagesQuery",
+          "nested_BoardsQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_BoardTodos_feedPagesQuery",
+          "nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of nested_useUserTodosPagesQuery",
+        ]
+      `);
+      for (const operation of operations) expect(operation.annotated?.replace(/ {2}# .*$/gm, '') ?? operation.document).toBe(operation.document);
+      expect(operations.flatMap((operation) => (operation.feed ? [`${operation.name} ${JSON.stringify(operation.feed)}`] : []))).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery {"type":"User","via":"node","parent":"nested_UserTodos_user"}",
+          "nested_useUserTodosPagesQuery {"type":"User","via":"node","parent":"nested_useUserTodos_user"}",
+          "nested_RootTodos_feedPagesQuery {"type":"Query","via":"root","parent":"nested_RootTodosQuery"}",
+          "nested_BoardTodos_feedPagesQuery {"type":"Board","via":"refetchFrom","parent":"nested_BoardTodos_board"}",
+        ]
+      `);
+    });
+
+    it('shows page one and later pages in why', () => {
+      const lines = readFileSync(file('pages/nested.tsx'), 'utf8').split('\n');
+      const line = lines.findIndex((text) => text.includes('user.todoPages({ first, after })')) + 1;
+      const result = why(compiler, file('pages/nested.tsx'), line, lines[line - 1]!.indexOf('user.todoPages') + 1)!;
+      expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')])).toMatchInlineSnapshot(`
+        [
+          [
+            "nested_UserTodos_feedPagesQuery",
+            "node_ddac779b.todoPages_6ff4bf27",
+          ],
+          [
+            "nested_ProfileQuery",
+            "viewer.todoPages_6ff4bf27",
+          ],
+          [
+            "nested_AuthorsQuery",
+            "todos_63f06fd0.author.todoPages_6ff4bf27",
+          ],
+        ]
+      `);
+    });
+
+    it('reports what a nested feed cannot compile', () => {
+      const { diagnostics } = compiler.transform(file('pages/nestedErrors.tsx'))!;
+      // One diagnostic for each mistake: no NOGQL1001 for reads of a source that is not traced.
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
+        [
+          "16:18 NOGQL1166 refetchFrom must return the Board the list belongs to, read from the query it is given, and returns User. Read it by a root field: refetchFrom: (query) => query.board({ ... }).",
+          "24:107 NOGQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
+          "30:63 NOGQL1168 The page parameter "after" needs a literal default: the first page is part of the parent's query with the page parameter at its default, which is written into that document, and "start()" is not a literal. Write (user, after: string | null = null) => ... for a cursor, = 0 for an offset.",
+          "36:27 NOGQL1169 "current" is not schema data Picked received, so startPages() cannot read its first page from the query it comes from. Pass a parameter or prop typed with a schema type (issue: Issue), data from startQuery() in Picked, or the query root; for a list of its own, leave it out: startPages((query, after = null) => query.field({ ..., after }), next).",
+          "42:116 NOGQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Read what you need of it outside the page function and pass the value in as a prop.",
+          "9:16 NOGQL1165 Later pages of this list are read from Board again by its key, and the compiler finds no way to: Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+        ]
+      `);
+    });
+
+    it('compiles insert: { into: feed } of a nested feed as of any feed', () => {
+      const { code, diagnostics } = compiler.transform(file('pages/nestedInsert.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      expect(code).toContain('insert: { into: { feed: feed, type: "Todo", edge: "TodoEdge" }');
+    });
+
+    it("reads a type again through the config's refetch field", async () => {
+      const configured = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, refetch: { Board: 'board' } }));
+      try {
+        const result = configured.transform(file('pages/nestedErrors.tsx'))!;
+        expect(result.diagnostics.filter((diagnostic) => diagnostic.line === 9)).toEqual([]);
+        const pages = result.operations.find((operation) => operation.name === 'nestedErrors_NoPath_feedPagesQuery')!;
+        expect(pages.document).toMatchInlineSnapshot(`
+          "query nestedErrors_NoPath_feedPagesQuery($name: String!, $after: String) {
+            board_023fdf6d: board(name: $name) {
+              __typename
+              name
+              todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+                __typename
+                pageInfo {
+                  __typename
+                  endCursor
+                }
+              }
+            }
+          }
+          "
+        `);
+        expect(pages.feed).toEqual({ type: 'Board', via: 'config:board', parent: 'nestedErrors_NoPath_board' });
+      } finally {
+        configured.close();
+      }
+    });
+
+    it("rejects a config refetch field that does not fit the schema", async () => {
+      await expect(Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'boards' } }))).rejects.toThrowErrorMatchingInlineSnapshot(`[Error: nogql: NOGQL1171 the config's refetch does not fit the schema. refetch: { Board: 'boards' }: Query.boards returns a list, [Board!]!, not one Board. Each entry names a Query field that returns the type and takes its key fields as arguments.]`);
+    });
   });
 
   describe('query definitions', () => {
@@ -3521,8 +4107,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/ and src/context/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/ and src/named/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -3634,8 +4220,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nearDuplicates_maybeOneRowQuery',
       'nearDuplicates_nextRowsQuery',
       'nearDuplicates_oneRowQuery',
+      'nestedErrors_Computed_feedPagesQuery',
+      'nestedErrors_Filtered_feedPagesQuery',
+      'nestedErrors_Foreign_feedPagesQuery',
+      'nestedErrors_NoPath_feedPagesQuery',
+      'nestedErrors_Picked_feedPagesQuery',
+      'nestedErrors_WrongType_feedPagesQuery',
+      'nestedInsert_UserTodosAdd_feedPagesQuery',
+      'nestedInsert_add_addTodoMutation',
       'nestedQuery',
       'nestedQuery2',
+      'nested_AuthorsQuery',
+      'nested_BoardTodos_feedPagesQuery',
+      'nested_BoardsQuery',
+      'nested_MineQuery',
+      'nested_ProfileQuery',
+      'nested_RootTodosQuery',
+      'nested_RootTodos_feedPagesQuery',
+      'nested_UserTodos_feedPagesQuery',
+      'nested_useUserTodosPagesQuery',
       'pagesErrors_AccumulatedQuery',
       'pagesErrors_DataParameter_feedPagesQuery',
       'pagesErrors_Escapes_feedPagesQuery',
@@ -3718,7 +4321,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([176, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([192, 11, 6]);
   });
 });
 
@@ -3758,8 +4361,14 @@ describe('schema module', () => {
        * Reads one list page by page. \`page\` reads one page from its query, given the page
        * parameter (the first page gets the parameter's default); \`next\` returns the parameter
        * of the page after a page, or \`null\` or \`undefined\` when there is none. Write both inline.
+       * Given schema data first (\`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)\`),
+       * the first page comes with the query that data comes from, and later pages are read through the entity's
+       * key: \`node(id:)\`, the config's \`refetch\` field for its type, or \`refetchFrom\`.
        */
-      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions) => Pages<ReturnType<F>> = $startPages as never;
+      export const startPages: {
+        <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions): Pages<ReturnType<F>>;
+        <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+      } = $startPages as never;
 
       /**
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
@@ -3805,7 +4414,7 @@ describe('schema module', () => {
     // A schema type called `Pages` keeps its name.
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
     expect(clash).not.toMatch(/export type Pages/);
-    expect(clash).toMatch(/=> \$Pages<ReturnType<F>>/);
+    expect(clash).toMatch(/\): \$Pages<ReturnType<F>>;/);
   });
 
   it('exports a type for each custom scalar the config types', () => {

@@ -74,6 +74,15 @@ export async function interact(): Promise<Record<string, string>> {
   snapshots.detailsFallback = String(detailsFallback);
   snapshots.detailsRequests = String(detailsRequests());
 
+  // The author's todos belong to the author: their first page came with the details, so
+  // first paint sent nothing more. "More" asks for the next page, once.
+  const authorPages = () => requests.filter((request) => request.variables?.id === 'u1');
+  snapshots.authorPagesAtFirstPaint = String(authorPages().length);
+  container.querySelector<HTMLButtonElement>('aside > button')!.click();
+  await until(() => container.querySelector('aside ol')!.textContent!.includes('Take a nap'), 'the author\'s next page');
+  snapshots.authorMore = container.querySelector('aside ol')!.innerHTML;
+  snapshots.authorPages = JSON.stringify(authorPages().map((request) => request.variables));
+
   // Load the next page of every todo: the first stays on screen, no fallback.
   const button = (label: string) =>
     [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label) as HTMLButtonElement | undefined;

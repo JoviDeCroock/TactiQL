@@ -292,6 +292,13 @@ export function onAnswer(client: Client, key: number, listener: (result: Operati
  * until an answer from the network without errors replaces them.
  */
 const networkErrors = new WeakMap<Client, Map<number, CombinedError>>();
+/**
+ * Of those, the errors that came with data: the ones a cache can have lost while keeping
+ * the data. A request that failed without data (the network was down during a refresh)
+ * left the cache as it was: what it still holds is an earlier answer, which that failure
+ * says nothing about, so it is shown as it was and the query asks again.
+ */
+const partialErrors = new WeakMap<Client, Map<number, CombinedError>>();
 /** Results already counted, so a result handed out again (a hook renders again) does not count twice. */
 const noted = new WeakSet<OperationResult>();
 /** Results with the errors they carry again, so a result keeps one identity across renders. */
@@ -310,16 +317,24 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
       // A cache exchange marks what it passes on to the network (`miss`); nothing marks it without one.
       if (!cachelessClients.has(client)) cachelessClients.set(client, result.operation.context.meta?.cacheOutcome === undefined);
       let byKey = networkErrors.get(client);
+      let partial = partialErrors.get(client);
       if (result.error) {
         if (!byKey) networkErrors.set(client, (byKey = new Map()));
         byKey.set(key, result.error);
-      } else if (result.data != null) byKey?.delete(key);
+        if (result.data != null) {
+          if (!partial) partialErrors.set(client, (partial = new Map()));
+          partial.set(key, result.error);
+        }
+      } else if (result.data != null) {
+        byKey?.delete(key);
+        partial?.delete(key);
+      }
       for (const listener of [...(listeners.get(client)?.get(key) ?? [])]) listener(result);
       for (const listener of [...answerListeners]) listener(client);
     }
     return result;
   }
-  const error = result.error ? undefined : networkErrors.get(client)?.get(key);
+  const error = result.error ? undefined : partialErrors.get(client)?.get(key);
   if (!error) return result;
   const known = carriedFor.get(result);
   if (known?.error === error) return known.result as R;
