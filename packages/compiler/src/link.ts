@@ -60,6 +60,7 @@ import {
   type SpreadNode,
   type VariableDef,
   type AmbientValue,
+  type AmbientLive,
   ambientKey,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
@@ -876,8 +877,35 @@ class OperationLink {
         { file: outside.file, start: outside.start, end: outside.end },
         [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }]);
     }
-    for (const value of fragment.ambient ?? []) env.set(value.name, value.contexts.length && outside ? undefined : this.ambientVariable(value, own));
+    for (const value of fragment.ambient ?? []) {
+      const self = this.ownLive(value);
+      if (self) env.set(value.name, value.guard ? TRUE : this.ownLiveArgument(value, self));
+      else env.set(value.name, value.contexts.length && outside ? undefined : this.ambientVariable(value, own));
+    }
     return env;
+  }
+
+  /**
+   * The live query running this operation, when an ambient value reads one of its signals
+   * (`current.loading.value`, `current.data.value?.done`). The operation cannot compute it:
+   * the live query computes its variables before it has a result (and a query cannot depend
+   * on its own), so a condition on it selects the field unconditionally, and an argument is
+   * an error (`ownLiveArgument`).
+   */
+  private ownLive(value: AmbientValue): AmbientLive | undefined {
+    const operation = this.operation;
+    if (operation.definition === undefined) return undefined;
+    return value.lives?.find((live) => live.file === operation.file && live.at >= operation.start && live.at < operation.end);
+  }
+
+  /** NOGQL1149: a field argument computed from the live query whose operation selects the field. */
+  private ownLiveArgument(value: AmbientValue, live: AmbientLive): undefined {
+    this.problem(codes.liveOwnResult,
+      `"${value.text}" is read from ${live.name}, and ${this.operation.name}, which ${live.name} runs, would need it to start: a query ` +
+      `cannot depend on its own result. Make a second definition that takes the value as its argument, and run it on ${live.name}'s ` +
+      `data: export const second = api.live(secondQuery, computed(() => ${value.text})).`,
+      { file: value.file, start: value.start, end: value.end });
+    return undefined;
   }
 
   private ambientVariable(value: AmbientValue, hidden: ReadonlySet<string>): ArgValue | undefined {

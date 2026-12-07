@@ -2287,6 +2287,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1146 | The argument of a live query is neither a value nor a signal | Pass the signal itself, or `computed(() => ...)` |
 | NOGQL1147 | `api.live()` needs `signals: true` | Set `signals: true` in `nogql.config.ts` |
 | NOGQL1148 | A live query is handed somewhere the compiler cannot follow | Read `todo.data.value` where it is used; hand on a `computed()` projection of what is needed |
+| NOGQL1149 | A field argument computed from the live query that fetches it | Fetch the field with a second definition taking the value as its argument: `api.live(second, computed(() => current.data.value?.tags.length))` |
 | NOGQL1160 | Schema data is typed `any` (an annotation, a cast, a parameter that gets it): the fields read from it are not fetched | Leave the annotation or cast out, or type it with the generated type |
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |

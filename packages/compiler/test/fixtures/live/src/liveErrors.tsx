@@ -27,3 +27,8 @@ function Comments({ data }: { data: ReadonlySignal<Todo | undefined> }) {
 }
 // A plain object in a signal cannot answer a read with arguments: mock() can.
 export const plain = <Comments data={signal({ text: 'x' } as Todo)} />;
+
+// A field argument computed from the live query's own data: a query cannot depend on its own result.
+export function counted() {
+  return derived.data.value?.comments({ first: derived.data.value?.tags.length }).length;
+}

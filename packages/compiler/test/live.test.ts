@@ -169,6 +169,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       '23:12 NOGQL1148',
       // A plain object in a signal, given to a component that reads a field with arguments.
       '29:38 NOGQL1110',
+      // A field argument computed from the live query's own data.
+      '33:48 NOGQL1149',
     ]);
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(13)).toContain('Bind api.live() to a module-level const');
@@ -178,6 +180,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(message(21)).toContain('"todo.data" is passed to register(), which is not a function of the project');
     expect(message(22)).toContain('"todo[key]" reads it under a key the compiler cannot tell');
     expect(message(23)).toContain('"changing" is a variable that can be changed');
+    expect(message(33)).toContain('"derived.data.value?.tags.length" is read from derived, and liveErrors_errorQueryQuery, which derived runs, would need it to start: a query cannot depend on its own result');
+    expect(message(33)).toContain('api.live(secondQuery, computed(() => derived.data.value?.tags.length))');
     // Each suggests what to hand on instead.
     expect(message(20)).toContain('computed(() => ({ text: todo.data.value?.text }))');
     // Through a namespace import too.
@@ -259,6 +263,156 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     });
     const detail = compiler.analyze(file('Detail.tsx'))!;
     expect(detail.ownerOf(detail.fragments.get('Detail_List_list')!)).toMatchObject({ function: 'List', live: 'list' });
+  });
+});
+
+/**
+ * A live query has no render to compute its variables in: they are computed where it runs,
+ * and it follows the signals they read (see the runtime's live tests). Its own signals are
+ * never variables of its own operation: a condition on them selects the field, an argument
+ * computed from them is NOGQL1149 (in liveErrors.tsx above).
+ */
+describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on %s', (backend) => {
+  const vars = join(here, 'fixtures', 'live-vars');
+  const source = (name: string) => join(vars, 'src', name);
+  let compiler: Compiler;
+
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: vars, schema: 'schema.graphql', backend, keyFields: false, signals: true }));
+  });
+  afterAll(() => compiler.close());
+
+  const transformed = () => compiler.transform(source('queries.ts'))!;
+  const document = (name: string) => transformed().operations.find((operation) => operation.name === name)!.document;
+
+  it('compiles every case without a diagnostic', () => {
+    expect(compiler.check().diagnostics).toEqual([]);
+  });
+
+  it('keeps a condition on another signal as a variable the live query computes, in a function, two functions down, on peek() and a computed', () => {
+    expect(document('queries_includeQueryQuery')).toMatchInlineSnapshot(`
+      "query queries_includeQueryQuery($id: ID!, $details: Boolean!, $not_details: Boolean!, $more: Boolean!) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          ...include_Tags_todo
+          ...include_nested_todo
+          ...include_row_todo
+        }
+      }
+
+      fragment include_Tags_todo on Todo {
+        __typename
+        done @include(if: $details)
+        id
+      }
+
+      fragment include_nested_todo on Todo {
+        __typename
+        author {
+          __typename
+          ...include_who_user
+        }
+        id @include(if: $not_details)
+        note @include(if: $more)
+        tags @include(if: $details)
+      }
+
+      fragment include_row_todo on Todo {
+        __typename
+        author @include(if: $details) {
+          __typename
+          name
+        }
+        text
+      }
+
+      fragment include_who_user on User {
+        __typename
+        avatar_25c64879: avatar(size: 8) @include(if: $details)
+        id @include(if: $not_details)
+      }
+      "
+    `);
+    // Computed where the definition runs: read as `.value` (peek() too), so the live query follows each.
+    expect(transformed().code).toContain('details: !!(details.value), not_details: !(details.value), more: !!(more.value) }');
+  });
+
+  it('selects a field under a condition on the live query\'s own loading, error or data unconditionally', () => {
+    expect(document('queries_loadingQueryQuery')).toMatchInlineSnapshot(`
+      "query queries_loadingQueryQuery($id: ID!) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          ...loading_Tags_todo
+          ...loading_row_todo
+        }
+      }
+
+      fragment loading_Tags_todo on Todo {
+        __typename
+        tags
+      }
+
+      fragment loading_row_todo on Todo {
+        __typename
+        id
+        text
+      }
+      "
+    `);
+    expect(document('queries_dataGuardQueryQuery')).toMatchInlineSnapshot(`
+      "query queries_dataGuardQueryQuery($id: ID!) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          done
+          ...dataGuard_row_todo
+        }
+      }
+
+      fragment dataGuard_row_todo on Todo {
+        __typename
+        tags
+      }
+      "
+    `);
+  });
+
+  it('computes a field argument from a module-level signal or object where the definition runs', () => {
+    expect(document('queries_argumentQueryQuery')).toMatchInlineSnapshot(`
+      "query queries_argumentQueryQuery($id: ID!, $locale: String, $size: Int) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          note_e7ebe99e: note(locale: $locale)
+          ...argument_first_todo
+        }
+      }
+
+      fragment argument_first_todo on Todo {
+        __typename
+        comments_0148f628: comments(first: $size) {
+          __typename
+        }
+      }
+      "
+    `);
+    expect(transformed().code).toContain("locale: config.locale, size: size.value }");
+  });
+
+  it('widens a condition on a reader component\'s own props or state', () => {
+    expect(document('queries_propsQueryQuery')).toMatchInlineSnapshot(`
+      "query queries_propsQueryQuery($id: ID!) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          note
+          ...props_Tags_todo_f21e3326
+        }
+      }
+
+      fragment props_Tags_todo_f21e3326 on Todo {
+        __typename
+        tags
+      }
+      "
+    `);
   });
 });
 

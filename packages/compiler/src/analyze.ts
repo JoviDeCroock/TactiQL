@@ -44,6 +44,7 @@ import {
   type SlotDefaults,
   type VariableDef,
   type AmbientBinding,
+  type AmbientLive,
   type AmbientSource,
   type ProviderSite,
   ambientBindingKey,
@@ -640,6 +641,8 @@ export interface AmbientValueRead {
   bindings: AmbientBinding[];
   contexts: string[];
   contextKeys: string[];
+  /** The live queries it reads a signal of (see `AmbientValue.lives`). */
+  lives: AmbientLive[];
 }
 
 export type AmbientRead = AmbientValueRead | { fail: AmbientFail };
@@ -6591,7 +6594,7 @@ export class ModuleAnalysis {
         const { read, node, positive } = guard.ambient;
         const template = joinParts([positive ? '!!(' : '!(', ...read.template, ')']);
         const text = `${positive ? '!!' : '!'}(${this.text(node)})`;
-        return this.ambientArgument(fragment, { ...read, template }, node, 'Boolean!', (positive ? '' : 'not_') + (this.nameOfValue(node) ?? 'shown'), text);
+        return this.ambientArgument(fragment, { ...read, template }, node, 'Boolean!', (positive ? '' : 'not_') + (this.nameOfValue(node) ?? 'shown'), text, true);
       }
       if (!guard || !guard.defaults) return undefined;
       return this.guardArgument(fragment, guard, guard.defaults);
@@ -7323,7 +7326,7 @@ export class ModuleAnalysis {
    * An ambient value used in a fragment's field arguments or guards: a variable of the
    * fragment that each operation including it binds to one of its own (see `link.ts`).
    */
-  private ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr = this.text(expression)): string {
+  private ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr = this.text(expression), guard = false): string {
     const ambient = (root.ambient ??= []);
     const key = ambientKey({ template: read.template, bindings: read.bindings, type });
     const existing = ambient.find((value) => ambientKey(value) === key);
@@ -7342,6 +7345,8 @@ export class ModuleAnalysis {
       bindings: read.bindings,
       contexts: read.contexts,
       contextKeys: read.contextKeys,
+      ...(read.lives.length ? { lives: read.lives } : {}),
+      ...(guard ? { guard } : {}),
       file: this.file,
       start: node.getStart(this.sourceFile),
       end: node.end,
@@ -7401,8 +7406,13 @@ export class ModuleAnalysis {
     const bindings: AmbientBinding[] = [];
     const contexts: string[] = [];
     const contextKeys: string[] = [];
+    const lives: AmbientLive[] = [];
     let fail: AmbientFail | undefined;
-    const bind = (binding: AmbientBinding): number => {
+    const bind = (binding: AmbientBinding, declaration?: Ast.VariableDeclaration): number => {
+      const live = declaration && this.liveBehind(declaration);
+      if (live && !lives.some((other) => other.name === live.name && other.at === live.fn.pos)) {
+        lives.push({ name: live.name, file: live.fn.getSourceFile().fileName, at: live.fn.pos });
+      }
       const id = ambientBindingKey(binding);
       const index = bindings.findIndex((other) => ambientBindingKey(other) === id);
       if (index >= 0) return index;
@@ -7419,7 +7429,7 @@ export class ModuleAnalysis {
     let result: AmbientRead | undefined;
     if (fail) result = { fail };
     // Literals alone are constants, folded before this is asked.
-    else if (parts && bindings.length) result = { template: joinParts(parts), bindings, contexts, contextKeys };
+    else if (parts && bindings.length) result = { template: joinParts(parts), bindings, contexts, contextKeys, lives };
     this.ambientReads.set(key, result);
     return result;
   }
@@ -7428,7 +7438,7 @@ export class ModuleAnalysis {
   private ambientParts(
     node: Ast.Node,
     depth: number,
-    bind: (binding: AmbientBinding) => number,
+    bind: (binding: AmbientBinding, declaration?: Ast.VariableDeclaration) => number,
     context: (context: { key: string; name: string }) => void,
     fail: (problem: AmbientFail) => void,
     build: (node: Ast.Node, depth: number) => (string | number)[] | undefined,
@@ -7471,9 +7481,12 @@ export class ModuleAnalysis {
       case k.CallExpression: {
         const call = node as Ast.CallExpression;
         if (this.signalRead(call)) {
+          // Where the query starts, the value is read as a tracked `.value`: a component starting
+          // it renders again when it changes, a live query runs again (the reader's `.peek()`
+          // only keeps the reader itself from following it).
           const callee = this.skipOuter(call.expression) as Ast.PropertyAccessExpression;
           const base = sub(callee.expression);
-          return base && [...base, '.peek()'];
+          return base && [...base, '.value'];
         }
         const hook = this.contextHook(call);
         if (!hook) return undefined;
@@ -7543,7 +7556,7 @@ export class ModuleAnalysis {
   private ambientName(
     name: Ast.Identifier,
     depth: number,
-    bind: (binding: AmbientBinding) => number,
+    bind: (binding: AmbientBinding, declaration?: Ast.VariableDeclaration) => number,
     build: (node: Ast.Node, depth: number) => (string | number)[] | undefined,
   ): (string | number)[] | undefined {
     const k = this.kind;
@@ -7554,7 +7567,7 @@ export class ModuleAnalysis {
       if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name)) return undefined;
       if (this.isModuleLevel(variable) || isExternalPath(declaration.getSourceFile().fileName)) {
         const binding = this.moduleBinding(name, variable);
-        return binding ? [bind(binding)] : undefined;
+        return binding ? [bind(binding, variable)] : undefined;
       }
       // A local `const` holding an ambient value is that value, wherever it is computed.
       const inner = variable.initializer && build(variable.initializer, depth + 1);
@@ -7734,6 +7747,24 @@ export class ModuleAnalysis {
       }
     }
     return out;
+  }
+
+  /**
+   * The live query a module-level `const` holds, or one of its signals through module-level
+   * aliases (`export const data = current.data`), wherever it is declared.
+   */
+  private liveBehind(variable: Ast.VariableDeclaration, depth = 0): LiveQuery | undefined {
+    const k = this.kind;
+    if (depth > 8 || variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || isExternalPath(variable.getSourceFile().fileName)) return undefined;
+    if (this.looksLive(variable)) return variable.getSourceFile().fileName === this.file ? this.liveOf(variable) : this.host.liveOf(variable);
+    const initializer = (variable as Ast.VariableDeclaration).initializer;
+    let node = initializer && this.skipOuter(initializer);
+    while (node?.kind === k.PropertyAccessExpression) node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    if (node?.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    return declaration?.kind === k.VariableDeclaration && this.isModuleLevel(declaration as Ast.VariableDeclaration)
+      ? this.liveBehind(declaration as Ast.VariableDeclaration, depth + 1)
+      : undefined;
   }
 
   /** The live query a name refers to, wherever it is declared. */

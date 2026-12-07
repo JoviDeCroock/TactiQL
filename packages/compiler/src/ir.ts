@@ -262,6 +262,20 @@ export interface AmbientValue extends AmbientSource {
   readonly expr: string;
   /** The name of the operation variable it becomes, before uniquing. */
   readonly hint: string;
+  /** Set for the condition of an `@include` (`!!(details.value)`), not a field argument. */
+  readonly guard?: boolean | undefined;
+  /**
+   * The live queries (`api.live()`) it reads a signal of: their own operation cannot compute
+   * it (a query cannot depend on its own result), see `link.ts`.
+   */
+  readonly lives?: readonly AmbientLive[] | undefined;
+}
+
+/** A live query an ambient value reads: its name, and where its definition's callback starts. */
+export interface AmbientLive {
+  readonly name: string;
+  readonly file: string;
+  readonly at: number;
 }
 
 /** Identifies an ambient value: the same expression of the same bindings, of the same type. */
