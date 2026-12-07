@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { ARGS, cells } from './matrix.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', 'soundness', name);
@@ -138,6 +139,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   const run = async (name: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const { code, diagnostics } = compile(name, true);
     expect(failures(diagnostics)).toEqual([]);
+    return runCode(code!, fn, ...args);
+  };
+  /** `run` for a module already compiled. */
+  const runCode = async (code: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const sent: Run['sent'] = [];
     const execute = (artifact: Artifact, variables: Record<string, unknown> | undefined) => {
       // As urql serializes them: undefined values are left out.
@@ -194,6 +199,61 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, ...Object.values(hooks))[fn](...args);
     return { value, sent };
   };
+
+  it('compiles every passed value against every kind of child argument to a document that reads what is asked, or names what to change', async () => {
+    const native = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' }));
+    const path = file('matrixCell.ts');
+    const original = readFileSync(path, 'utf8');
+    const problems: string[] = [];
+    const advice = /\b(Pass|pass|Use|use|Read|read|Compute|compute|Change|Move|Make|Give|give|Declare|Call|Write|Narrow|Provide|render)\b/;
+    try {
+      for (const cell of cells()) {
+        for (const [mode, each] of [['inline', compiler], ['native', native]] as const) {
+          let result;
+          try {
+            result = each.transform(path, cell.code, { verify: true })!;
+          } catch (error) {
+            problems.push(`${cell.id} (${mode}): the compiler throws ${(error as Error).message}`);
+            continue;
+          }
+          const errors = failures(result.diagnostics);
+          for (const error of errors) {
+            if (error.code === 'NOGQL2003') problems.push(`${cell.id} (${mode}): NOGQL2003 ${error.message}`);
+            else if (!advice.test(error.message)) problems.push(`${cell.id} (${mode}): ${error.code} says nothing to change: ${error.message}`);
+          }
+          if (cell.error) {
+            if (!errors.length) problems.push(`${cell.id} (${mode}): compiles, but no query can compute the value passed`);
+            continue;
+          }
+          if (errors.length) {
+            problems.push(`${cell.id} (${mode}): ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);
+            continue;
+          }
+          // Native fragment arguments are checked by parsing; the executor runs the inline documents.
+          if (mode === 'native' || cell.compileOnly) {
+            for (const operation of result.operations) {
+              try {
+                parse(operation.document, { experimentalFragmentArguments: true });
+              } catch (error) {
+                problems.push(`${cell.id} (native): the document does not parse: ${(error as Error).message}`);
+              }
+            }
+            continue;
+          }
+          try {
+            const { value } = await runCode(result.code!, 'Run', ...ARGS);
+            if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
+          } catch (error) {
+            problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
+          }
+        }
+      }
+    } finally {
+      compiler.transform(path, original);
+      native.close();
+    }
+    expect(problems).toEqual([]);
+  });
 
   it('rewrites computed field keys at their brackets, keeping keys with effects', async () => {
     expect((await run('rewrites.ts', 'BracketInKey')).value).toBe('todo 1');
