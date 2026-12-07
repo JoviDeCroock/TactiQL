@@ -420,6 +420,7 @@ export function connect(client: Client): Api {
           // follows the first-load rule (a failure throws to its boundary).
           // A failure without data is not cached either; one with data may be.
           (result) => {
+            optimism.fetched(client, key, result);
             if (result.data == null) consumePreload(client, key);
             else recordPreload(client, key, result.error ? 'failed' : Date.now());
           },

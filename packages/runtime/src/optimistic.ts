@@ -631,7 +631,8 @@ function apply(
           out[name] = typeof value.__typename === 'string' ? value.__typename : type;
           continue;
         }
-        const given = value[name];
+        // `in` first: a value may be query data, whose development guard throws on fields it does not select.
+        const given = name in value ? value[name] : undefined;
         if (given === undefined) {
           missing ??= name;
           return undefined;
@@ -642,7 +643,10 @@ function apply(
         if (given === null) out[name] = null;
         else if (form) {
           if (!isObject(given)) return undefined;
-          const built = build(given, form, child, typeof given.__typename === 'string' ? given.__typename : '') ?? found(given, form);
+          // Query data with another selection (the viewer, read elsewhere) is the same object where this data has it.
+          const before = missing;
+          let built = build(given, form, child, typeof given.__typename === 'string' ? given.__typename : '');
+          if (!built && (built = found(given, form))) missing = before;
           if (!built) return undefined;
           out[name] = built;
         } else if (Array.isArray(nested) && nested.some((item) => isObject(item)) && !(Array.isArray(given) && !given.length)) {
@@ -1004,6 +1008,12 @@ export function answered(client: Client, key: number, result: Received): void {
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
   const state = keyState(store, key);
   state.inCache.push(stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at) : -1);
+}
+
+/** A result fetched outside any view (a preload): as new as every patch so far, so a view that mounts on it need not ask again. */
+export function fetched(client: Client, key: number, result: Received): void {
+  const store = stores.get(client);
+  if (store) fresh(store, key, result);
 }
 
 /** Data from the network is as new as every patch so far: the staleness of cached results (see `watch`). */

@@ -30,6 +30,10 @@ const TODO = { Todo: { keys: ['id'], fields: ['done'] } } as const;
 
 const todosQuery = query('TodosQuery', 'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
 const firstQuery = query('FirstQuery', 'query FirstQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
+const authorsQuery = query(
+  'AuthorsQuery',
+  'query AuthorsQuery($limit: Int) { todos(limit: $limit) { __typename id done author { __typename id name } } }',
+);
 const feedQuery = query(
   'Feed_feedPagesQuery',
   'query Feed_feedPagesQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename ' +
@@ -140,6 +144,10 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
     );
     seen.feed = feed;
     return h('p', null, `feed ${show(feed.pages.flatMap((page) => page.edges).map((edge) => edge.node))}`);
+  }
+  function Authors() {
+    const data = startQuery(authorsQuery, { limit: run }) as unknown as { todos: (Todo & { author: { name: string } | null })[] };
+    return h('p', null, data.todos.map((todo) => `${todo.id}:${todo.author?.name ?? '-'}`).join(' '));
   }
   function Mutator() {
     seen.mutate = startMutation();
@@ -439,6 +447,33 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
     await expect(done).rejects.toThrow();
     expect(seen.texts.every((shown) => !shown.includes('temporary'))).toBe(true);
     expect(warn.mock.calls.flat().join('\n')).toMatch(/the list's items select "done", which insert.value does not have/);
+  });
+
+  it('inserts a value holding query data with a smaller selection: the object as the list has it, without reading what is not selected', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const server = createServer();
+    for (const todo of server.todos) todo.author = { id: 'u1', name: 'Ada' };
+    const held = gate();
+    server.hold = (request) => (request.operation === 'AddMutation' ? held.promise : undefined);
+    const client = start(server.client(), h(Authors, { key: 'authors' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('t1:Ada t2:Ada t3:Ada t4:Ada t5:Ada'));
+    // The viewer, from a query that selects only its id: in development, reading anything
+    // else of it throws, as the runtime's guard of query data does.
+    const viewer = new Proxy({ __typename: 'User', id: 'u1' } as Record<string, unknown>, {
+      get: (target, name) => {
+        if (typeof name === 'string' && !(name in target)) throw new Error(`"${name}" is not selected`);
+        return target[name as string];
+      },
+    });
+    const id = temporaryId();
+    const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+      insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false, author: viewer } },
+    });
+    await until(() => expect(text()).toBe(`${id}:Ada t1:Ada t2:Ada t3:Ada t4:Ada t5:Ada`));
+    held.release();
+    await done;
+    await until(() => expect(plain(client)).toBe(true), 1000);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('patches the screen with subscription events and refetches nothing, unless the subscription names types', async () => {
