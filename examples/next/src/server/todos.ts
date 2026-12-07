@@ -72,6 +72,8 @@ export interface Logged {
   /** The document text, when the request had one. */
   query?: string;
   documentId?: string;
+  /** Whether it carried the server's credentials: a server component's api sent it, not the browser or the server's HTML pass. */
+  credentials: boolean;
 }
 
 // Kept on globalThis: Next can load this module once per route bundle.
@@ -96,11 +98,12 @@ interface Body {
  * Answers one GraphQL request: its text, or an id of the manifest the build wrote (production
  * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary.
  */
-export async function execute(body: Body): Promise<unknown> {
+export async function execute(body: Body, authorization: string | null = null): Promise<unknown> {
   const source = body.query ?? (body.documentId ? manifest()[body.documentId] : undefined);
   if (!source) return { errors: [{ message: `No document for the id ${body.documentId}`, extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } }] };
   const operation = body.operationName ?? /^(?:query|mutation|subscription) (\w+)/.exec(source)?.[1] ?? '';
-  const entry: Logged = { operation, variables: body.variables ?? {}, persisted: body.query === undefined };
+  const credentials = authorization === `Bearer ${process.env.API_TOKEN ?? 'server-token'}`;
+  const entry: Logged = { operation, variables: body.variables ?? {}, persisted: body.query === undefined, credentials };
   if (body.query !== undefined) entry.query = body.query;
   if (body.documentId !== undefined) entry.documentId = body.documentId;
   state.log.push(entry);

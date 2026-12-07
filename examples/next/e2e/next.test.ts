@@ -27,6 +27,195 @@ interface Logged {
   persisted: boolean;
   query?: string;
   documentId?: string;
+  /** Sent with the server's credentials: by a server component's api (not the HTML pass, not the browser). */
+  credentials: boolean;
+}
+
+/**
+ * Routes of the test only (not of the example), written before anything builds and removed
+ * after: they show how hydration behaves (see `FIXTURES`).
+ */
+const FIXTURES_DIR = 'src/app/e2e';
+const FIXTURES: Record<string, string> = {
+  'Live.tsx': `'use client';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { startQuery } from '../../graphql';
+import { allTodos, todoById } from '../../queries';
+
+/** Live data: a definition a server component may have fetched, under its <Hydrate>. */
+export function LiveTodo({ id, name }: { id: string; name: string }) {
+  return <span id={name}>{startQuery(todoById, id)?.status}</span>;
+}
+
+/** A definition without an argument. */
+export function LiveCount({ name }: { name: string }) {
+  return <span id={name}>{startQuery(allTodos).length}</span>;
+}
+
+export function Refresh({ next }: { next: string }) {
+  const router = useRouter();
+  return <><button id="refresh" onClick={() => router.refresh()}>Refresh</button><Link id="navigate" href={next} prefetch={false}>Next</Link></>;
+}
+`,
+  // A boundary that streams later fetches the same definition and argument again, after it changed.
+  'nested/page.tsx': `import { Suspense } from 'react';
+import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+import { LiveTodo } from '../Live';
+
+export const dynamic = 'force-dynamic';
+
+async function Later() {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const api = getApi();
+  await api.mutation.toggleTodo({ id: 't3' });
+  const todo = await api.fetch(todoById, 't3');
+  return <Hydrate api={api} url="/graphql"><p id="second-server">{todo?.status}</p><LiveTodo id="t3" name="second-live" /></Hydrate>;
+}
+
+export default async function NestedPage() {
+  const api = getApi();
+  const todo = await api.fetch(todoById, 't3');
+  return (
+    <Hydrate api={api} url="/graphql">
+      <p id="first-server">{todo?.status}</p><LiveTodo id="t3" name="first-live" />
+      <Suspense fallback={<p>Later</p>}><Later /></Suspense>
+    </Hydrate>
+  );
+}
+`,
+  // router.refresh() and a navigation render the server components again.
+  'refresh/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+import { LiveTodo, Refresh } from '../Live';
+
+export const dynamic = 'force-dynamic';
+
+export default async function RefreshPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+  const { view = '1' } = await searchParams;
+  const api = getApi();
+  const todo = await api.fetch(todoById, 't4');
+  return (
+    <Hydrate api={api} url="/graphql">
+      <p id="view">{view}</p><p id="server">{todo?.status}</p><LiveTodo id="t4" name="live" />
+      <Refresh next={\`/e2e/refresh?view=\${Number(view) + 1}\`} />
+    </Hydrate>
+  );
+}
+`,
+  // An api whose client asks the network first: what <Hydrate> sends is still what renders first.
+  'policy/page.tsx': `import { cache } from 'react';
+import { Hydrate } from '@nogql/runtime/react';
+import { connect, QueryBoundary } from '../../../graphql';
+import { todoById } from '../../../queries';
+import { LiveCount, LiveTodo } from '../Live';
+import { allTodos } from '../../../queries';
+
+export const dynamic = 'force-dynamic';
+
+const getApi = cache((requestPolicy: 'network-only' | 'cache-and-network') =>
+  connect({
+    url: \`http://localhost:\${process.env.PORT ?? 3000}/graphql\`,
+    preferGetMethod: false,
+    requestPolicy,
+    fetchOptions: { headers: { authorization: \`Bearer \${process.env.API_TOKEN ?? 'server-token'}\` } },
+  }),
+);
+
+export default async function PolicyPage({ searchParams }: { searchParams: Promise<{ policy?: string }> }) {
+  const { policy } = await searchParams;
+  const api = getApi(policy === 'cache-and-network' ? 'cache-and-network' : 'network-only');
+  const [todo, todos] = await Promise.all([api.fetch(todoById, 't5'), api.fetch(allTodos)]);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <p id="server">{todo?.status}</p><p id="server-count">{todos.length}</p><LiveCount name="live-count" />
+      <LiveTodo id="t5" name="live" />
+      <QueryBoundary fallback={<p>Failed</p>}><LiveTodo id="t5" name="bounded" /></QueryBoundary>
+    </Hydrate>
+  );
+}
+`,
+  // A query only a client component runs: the server's HTML pass fetches it, the browser does not again.
+  'client-only/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { QueryBoundary } from '../../../graphql';
+import { LiveTodo } from '../Live';
+
+export const dynamic = 'force-dynamic';
+
+export default function ClientOnlyPage() {
+  return (
+    <Hydrate api={getApi()} url="/graphql">
+      <QueryBoundary pending={<p>Loading</p>} fallback={<p>Failed</p>}><LiveTodo id="t2" name="live" /></QueryBoundary>
+    </Hydrate>
+  );
+}
+`,
+};
+function writeFixtures(): void {
+  for (const [file, text] of Object.entries(FIXTURES)) {
+    mkdirSync(dirname(join(root, FIXTURES_DIR, file)), { recursive: true });
+    writeFileSync(join(root, FIXTURES_DIR, file), text);
+  }
+}
+writeFixtures();
+
+/** GraphQL requests the browser (happy-dom) sent, by operation name. */
+const browserRequests: string[] = [];
+
+function newBrowser(): Browser {
+  return new Browser({
+    settings: {
+      enableJavaScriptEvaluation: true,
+      suppressInsecureJavaScriptEnvironmentWarning: true,
+      fetch: {
+        interceptor: {
+          async beforeAsyncRequest({ request }) {
+            if (new URL(request.url).pathname !== '/graphql' || request.method !== 'POST') return;
+            try {
+              browserRequests.push(((await request.clone().json()) as unknown as { operationName: string }).operationName);
+            } catch {}
+          },
+        },
+      },
+    },
+  });
+}
+
+/** The operations of a page load: what server components asked (with the server's credentials), the server's HTML pass, the browser. */
+interface Requests {
+  server: string[];
+  html: string[];
+  browser: string[];
+}
+
+async function requestsOf(server: Server): Promise<Requests> {
+  const entries = await log(server);
+  const browser = [...browserRequests];
+  // The browser's requests reach the same log, without credentials: the rest is the HTML pass.
+  const html = entries.filter((entry) => !entry.credentials).map((entry) => entry.operation);
+  for (const operation of browser) html.splice(html.indexOf(operation), 1);
+  return { server: entries.filter((entry) => entry.credentials).map((entry) => entry.operation), html, browser };
+}
+
+/** Loads a page in the browser, waits until it hydrated and anything it would ask for after, and returns what it asked for. */
+async function load(server: Server, browser: Browser, path: string, ready: (page: BrowserPage) => boolean): Promise<{ page: BrowserPage; requests: Requests }> {
+  await clear(server);
+  browserRequests.length = 0;
+  const page = await open(browser, server.url + path, ready);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  return { page, requests: await requestsOf(server) };
+}
+
+async function toggle(server: Server, id: string): Promise<void> {
+  await fetch(`${server.url}/graphql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query: `mutation e2e_toggle { toggleTodo(id: "${id}") { id status } }` }),
+  });
 }
 
 function freePort(): Promise<number> {
@@ -296,6 +485,7 @@ async function visit(server: Server, path: string): Promise<{ status: number; ht
 afterAll(async () => {
   for (const server of [...running]) await server.stop();
   rmSync(join(root, ADDED), { recursive: true, force: true });
+  rmSync(join(root, FIXTURES_DIR), { recursive: true, force: true });
   rmSync(join(root, UNCHECKED), { recursive: true, force: true });
   rmSync(join(root, ISLAND), { recursive: true, force: true });
   restoreTsconfig();
@@ -315,6 +505,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
+      // A route of the test (see FIXTURES).
+      'page_Later_toggleTodoMutation',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
       'queries_searchForQuery',
@@ -324,7 +516,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     // What the client component Author reads of the server's snapshot is in the server's query.
     expect(Object.values(manifest).find((document) => document.includes('queries_todoByIdQuery'))).toMatch(/avatar_\w+: avatar\(size: 32\)/);
     server = await serve('start', bundler, distDir);
-    browser = new Browser({ settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+    browser = newBrowser();
   });
 
   it('renders server components with the data of the operations it sends, by id', async () => {
@@ -385,6 +577,61 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await page.close();
   });
 
+  it('asks for each query once per page: server components, the HTML pass and the browser', async () => {
+    const pages: [string, (page: BrowserPage) => boolean, Requests][] = [
+      ['/', (page) => isHydrated($(page, '#feed')), { server: ['queries_allTodosQuery'], html: ['Feed_feedPagesQuery'], browser: [] }],
+      [
+        '/todos/t1',
+        (page) => isHydrated($(page, '#toggle')) && isHydrated($(page, '#open')),
+        { server: ['queries_todoByIdQuery', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery'], html: [], browser: [] },
+      ],
+      ['/search?q=a', (page) => isHydrated($(page, '#results')), { server: ['queries_searchForQuery', 'queries_allTodosQuery'], html: [], browser: [] }],
+      ['/e2e/client-only', (page) => isHydrated($(page, '#live')), { server: [], html: ['queries_todoByIdQuery'], browser: [] }],
+    ];
+    for (const [path, ready, expected] of pages) {
+      const { page, requests } = await load(server, browser, path, ready);
+      expect({ path, ...requests }).toEqual({ path, ...expected });
+      expect(page.virtualConsolePrinter.readAsString(), path).not.toMatch(/error|hydrat/i);
+      await page.close();
+    }
+  });
+
+  it('a <Hydrate> in a boundary that streams later gives its readers the newer result, and every reader shows it', async () => {
+    const { page, requests } = await load(server, browser, '/e2e/nested', (page) => isHydrated($(page, '#second-live')));
+    const first = text(page, '#first-server');
+    const second = text(page, '#second-server');
+    expect(first).not.toBe(second);
+    expect(text(page, '#second-live')).toBe(second);
+    expect(text(page, '#first-live')).toBe(second);
+    expect(requests).toEqual({ server: ['queries_todoByIdQuery', 'page_Later_toggleTodoMutation', 'queries_todoByIdQuery'], html: [], browser: [] });
+    await page.close();
+  });
+
+  it('router.refresh() and a navigation give the live readers what the server components show, without a request', async () => {
+    const { page } = await load(server, browser, '/e2e/refresh', (page) => isHydrated($(page, '#refresh')));
+    expect(text(page, '#live')).toBe(text(page, '#server'));
+    for (const action of ['#refresh', '#navigate']) {
+      const before = text(page, '#server');
+      await toggle(server, 't4');
+      browserRequests.length = 0;
+      click(page, action);
+      await until(() => text(page, '#server') !== before, 10_000, () => `${action}: ${text(page, '#server')}`);
+      await until(() => text(page, '#live') === text(page, '#server'), 5_000, () => `${action}: live ${text(page, '#live')}, server ${text(page, '#server')}`);
+      expect(browserRequests, action).toEqual([]);
+    }
+    expect(text(page, '#view')).toBe('2');
+    await page.close();
+  });
+
+  it.each(['network-only', 'cache-and-network'])('renders what <Hydrate> sent first under %s, on the server and in the browser', async (policy) => {
+    const { page, requests } = await load(server, browser, `/e2e/policy?policy=${policy}`, (page) => isHydrated($(page, '#live')) && isHydrated($(page, '#bounded')));
+    expect(text(page, '#live')).toBe(text(page, '#server'));
+    expect(text(page, '#bounded')).toBe(text(page, '#server'));
+    expect(text(page, '#live-count')).toBe(text(page, '#server-count'));
+    expect({ ...requests, server: requests.server.sort() }).toEqual({ server: ['queries_allTodosQuery', 'queries_todoByIdQuery'], html: [], browser: [] });
+    await page.close();
+  });
+
   it('builds again with the cache after a client component reads more: no stale document', async () => {
     await browser?.close();
     await server?.stop();
@@ -417,6 +664,22 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 });
 
 describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
+  it.each(['network-only', 'cache-and-network'])('renders what <Hydrate> sent under %s in the HTML, without asking again', async (policy) => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await fetch(`${server.url}/e2e/policy?policy=${policy}`);
+      await clear(server);
+      const html = await (await fetch(`${server.url}/e2e/policy?policy=${policy}`)).text();
+      const value = (id: string) => new RegExp(`id="${id}">([A-Z]+)<`).exec(html)?.[1];
+      expect(value('server')).toBeDefined();
+      expect([value('live'), value('bounded')]).toEqual([value('server'), value('server')]);
+      expect(/id="live-count">(\d+)</.exec(html)?.[1]).toBe(/id="server-count">(\d+)</.exec(html)?.[1]);
+      expect(names(await log(server)).sort()).toEqual(['queries_allTodosQuery', 'queries_todoByIdQuery']);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('passes a fetched list of union members to a client component: React reads its development probes of the data', async () => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {
