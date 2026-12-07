@@ -153,13 +153,12 @@ export class ServerGraph {
     return this.directiveOf(sourceFile) === 'use client';
   }
 
-  /** The hooks a server module calls, and a module-level `connect()` in it. */
-  findings(sourceFile: Ast.SourceFile): ServerFinding[] {
-    const reached = this.serverModules().get(sourceFile.fileName);
-    const via = reached ?? undefined;
-    if (reached === undefined) return [];
+  /**
+   * The calls in a module that may be one of the generated module's hooks or `connect`: by
+   * name, or by a name the module imports one under. `top`: at the module's top level.
+   */
+  private named(sourceFile: Ast.SourceFile): { node: Ast.Node; call: Ast.CallExpression; top: boolean }[] {
     const k = this.kind;
-    // Names that may be one of the generated module's hooks or `connect`: by name, or imported under another one.
     const names = new Set<string>([...HOOKS, CONNECT]);
     const candidates: { node: Ast.Node; call: Ast.CallExpression; top: boolean }[] = [];
     const visit = (node: Ast.Node, top: boolean) => {
@@ -177,7 +176,25 @@ export class ServerGraph {
       node.forEachChild((child) => visit(child, inner));
     };
     sourceFile.forEachChild((child) => visit(child, true));
-    const named = candidates.filter((candidate) => names.has((candidate.node as Ast.Identifier).text));
+    return candidates.filter((candidate) => names.has((candidate.node as Ast.Identifier).text));
+  }
+
+  /**
+   * Whether what this module compiles to can depend on which modules import it: it calls
+   * something that may be a hook or `connect`, which is a finding when a server module
+   * reaches it with no `'use client'` module on the way (see `findings`). Its own text
+   * says so.
+   */
+  dependsOnImporters(sourceFile: Ast.SourceFile): boolean {
+    return this.named(sourceFile).length > 0;
+  }
+
+  /** The hooks a server module calls, and a module-level `connect()` in it. */
+  findings(sourceFile: Ast.SourceFile): ServerFinding[] {
+    const reached = this.serverModules().get(sourceFile.fileName);
+    const via = reached ?? undefined;
+    if (reached === undefined) return [];
+    const named = this.named(sourceFile);
     if (!named.length) return [];
     const symbols = this.host.checker.getSymbolAtLocation(named.map((candidate) => candidate.node));
     const { SymbolFlags } = this.host.backend.sync;

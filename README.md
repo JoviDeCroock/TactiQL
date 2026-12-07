@@ -128,8 +128,10 @@ await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugi
 Options: `config` (the config file), `root` (where to look for it; the bundler's working
 directory by default) and `production` (for `stripDocuments: 'production'`; by default
 webpack's and Rspack's `mode`, esbuild's `define` of `process.env.NODE_ENV`, else
-`NODE_ENV`). In watch mode, a change to a module also recompiles the modules whose
-queries include its reads.
+`NODE_ENV`). In watch mode, a change to any file also recompiles the modules whose output
+it changes (see [Build caches](#build-caches)), and a module created in the project (where
+the tsconfig's `include` looks) or deleted from it counts as a change though nothing
+imports it.
 
 Without a bundler plugin API (`tsc`, a custom pipeline), compile the sources first:
 
@@ -165,23 +167,35 @@ operations of both graphs. Options: `config`, `root` (the directory `next` runs 
 
 #### Build caches
 
-A module's compiled output depends on other files: a query's document holds what the
-modules reading its data read (a definition's readers, a hook's callers) and the fragments
-of the components it renders, and every compiled module depends on the schema. A cache
-that keys a module by its own text alone would serve an old document. The plugins take
-part in each cache, nothing to configure:
+A module's compiled output depends on other files. A query's document holds what the
+modules reading its data read (a definition's readers, a context's readers, a hook's
+callers) and the fragments of the components it renders; and what the compiler makes of
+any of those modules is what the type checker says about it, which can come from any file
+it imports, values or types: the constant a key is (`user[key]`), an interface a helper
+takes, a `Pick<Todo, ...>` alias, a constant argument folded into the document, a union
+of field names. So the output of a module depends on:
+
+- every project file reachable through imports from it and from each module whose reads
+  its operations hold, and the files that declare globals or augment modules;
+- the schema, the generated module and the tsconfig (which says what the project's files are).
+
+That bounds what a change can alter. After a change, the plugins compile again the modules
+within the bound (and the operations a module importing the changed file can start
+feeding), and report only those whose output did change: a dev server updates those
+modules and nothing else. A cache that keys a module by its own text alone would serve an
+old document. The plugins take part in each cache, nothing to configure:
 
 | Tool | Cache | How it stays correct |
 | --- | --- | --- |
-| Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules it recompiles |
-| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
-| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files; a module that starts reading a definition recompiles it |
+| Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
+| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
+| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files, and so are the project's directories: a module created there, even one the bundle does not import, recompiles the definitions and providers it reads |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project. Each Turbopack worker compares the files' modification times before it compiles |
 
-`nogql transform --json` lists each module's `dependencies` and `dependents` for a
-pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
+`nogql transform --json` lists each module's `dependencies` (the files above) and
+`dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
 (a task runner caching a build, a custom transform cache) must key on every source of the
 TypeScript project and the schema, not on one module.
 
@@ -2213,8 +2227,9 @@ Add the Vite plugin to `vitest.config.ts` (or keep it in `vite.config.ts`, which
 reads). Tests run in a Vite dev server, so the argument check (`verify`) is on and documents
 are kept; pass `verify: true` only when tests run compiled output of another build. Vitest's
 module cache (`fsModuleCache`, on by default) needs no setting: the plugin makes the compiled
-output part of each module's key, so editing a reader changes the cached definition too,
-and `vitest --watch` reruns the tests of every module a change recompiles.
+output part of each module's key, so editing a reader (or a type it imports) changes the
+cached definition too, and `vitest --watch` reruns the tests of every module whose output a
+change alters.
 
 ```ts fragment
 // vitest.config.ts
@@ -2400,9 +2415,11 @@ fragment of the modules asked for as written (`document`)
 and as the operations that include it send it (`sent`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
-`dependencies` are the files a module's output is computed from (modules whose reads or
-fragments its documents hold, the schema), `dependents` the modules whose output its reads
-are part of, also those that do not list it yet (a definition it starts running).
+`dependencies` are the files a module's output is computed from (what it and the modules
+whose reads or fragments its documents hold import, files declaring globals, the schema,
+the generated module, the tsconfig), `dependents` the modules whose output its reads, or the
+reads of a module importing it, are part of, also those that do not list it yet (a
+definition it starts running).
 
 `why --json` returns a `kind`, the `read`, its `landings` (fragment or
 operation, type, field, response key and path) and every operation that includes it

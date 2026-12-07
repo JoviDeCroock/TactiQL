@@ -133,9 +133,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
   });
 
   it('recompiles the module of a live query when a module reads it, through a computed of another module too', () => {
-    expect(compiler.transform(file('queries.ts'))!.dependencies).toEqual(
+    // Among everything the module's output depends on (see `Compiler.dependenciesOf`): the readers.
+    expect(compiler.transform(file('queries.ts'))!.dependencies).toEqual(expect.arrayContaining(
       ['Detail.tsx', 'Header.tsx', 'derived.ts', 'flows.tsx', 'liveErrors.tsx', 'namespaced.ts', 'soundness.ts'].map(file),
-    );
+    ));
     expect(compiler.dependentsOf(file('Detail.tsx'))).toEqual([file('queries.ts')]);
     expect(compiler.dependentsOf(file('flows.tsx'))).toEqual([file('derived.ts'), file('queries.ts')]);
     const later = file('later.tsx');

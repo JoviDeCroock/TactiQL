@@ -1,4 +1,5 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
+import { relative, isAbsolute } from 'node:path';
 import { BuildSession, type BuildOptions, type Diagnostic } from '@nogql/compiler';
 import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig } from 'vite';
 
@@ -16,15 +17,30 @@ interface VitestContext {
 export default function nogql(options: NogqlPluginOptions = {}): Plugin {
   const session = new BuildSession(options);
   let vite: ResolvedConfig;
-  /** The last change of each file the compiler heard of: several hooks and watchers report the same one. */
-  const heard = new Map<string, string>();
+  /** The root the dev server watches, by its real path (the compiler's names for files). */
+  let root = '';
+  /**
+   * The last change of each file the compiler heard of, and the modules whose output it
+   * changed: several hooks and watchers report the same one (`hotUpdate` runs once per
+   * environment), and each must get the same modules, also after another environment
+   * compiled them again.
+   */
+  const heard = new Map<string, { stamp: string; affected: string[] }>();
 
   /** Tells the compiler about a change once; returns the modules whose output changes with it. */
   function changed(file: string, event: ChangeEvent): string[] {
     const stamp = `${event}@${event === 'delete' ? '' : mtime(file)}`;
-    if (heard.get(file) === stamp) return session.affected([file]);
-    heard.set(file, stamp);
-    return session.changed([{ file, event }]);
+    const last = heard.get(file);
+    if (last?.stamp === stamp) return last.affected;
+    const affected = session.changed([{ file, event }]);
+    heard.set(file, { stamp, affected });
+    return affected;
+  }
+
+  /** Whether the dev server's own watcher sees a file: under its root, outside `node_modules`. */
+  function watchedByServer(file: string): boolean {
+    const path = relative(root, file);
+    return !!path && !path.startsWith('..') && !isAbsolute(path) && !file.includes('/node_modules/');
   }
 
   const plugin: Plugin & { configureVitest(context: VitestContext): void } = {
@@ -33,14 +49,25 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
 
     configResolved(resolved) {
       vite = resolved;
+      root = realpath(resolved.root);
     },
 
     async buildStart() {
-      // Vite's `isProduction` is what its client builds define `NODE_ENV` as: stripping
-      // documents follows the mode the runtime will see.
-      await session.start(vite.root, { serve: vite.command === 'serve', production: vite.isProduction });
-      heard.clear();
+      const watch = vite.command === 'build' && !!this.meta.watchMode;
+      if (watch && session.compiler) {
+        // `vite build --watch`: the compiler stays up between builds, and each catches up
+        // with what changed on disk (the bundler transforms the modules again).
+        session.rebuild();
+      } else {
+        // Vite's `isProduction` is what its client builds define `NODE_ENV` as: stripping
+        // documents follows the mode the runtime will see.
+        await session.start(vite.root, { serve: vite.command === 'serve', production: vite.isProduction });
+        heard.clear();
+      }
+      // Watch files are per build. A build watches only the files it read, and a module it
+      // does not bundle can feed a definition or context it does: the project's directories too.
       for (const file of session.schemaFiles) this.addWatchFile(file);
+      if (watch) for (const directory of session.watchDirectories()) this.addWatchFile(directory);
     },
 
     transform(code, id) {
@@ -53,7 +80,12 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       };
       for (const diagnostic of result.warnings) this.warn(message(diagnostic));
       if (result.errors.length) this.error(message(result.errors[0]!));
-      for (const dependency of result.dependencies) this.addWatchFile(dependency);
+      // The files its output depends on. The dev server watches its root itself and hears
+      // of a change through `hotUpdate`, which names the modules whose output it changes: a
+      // watch file there would make Vite compile again every module that lists it.
+      for (const dependency of result.dependencies) {
+        if (vite.command !== 'serve' || !watchedByServer(dependency)) this.addWatchFile(dependency);
+      }
       if (result.code === undefined) return;
       return { code: result.code, map: result.map as never };
     },
@@ -63,9 +95,16 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       const affected = changed(file, type);
       if (!affected.length) return;
       // A fragment change alters the query text embedded in the modules that spread it.
-      const modules = new Set<EnvironmentModuleNode>(this.environment.moduleGraph.getModulesByFile(file));
+      const graph = this.environment.moduleGraph;
+      const modules = new Set<EnvironmentModuleNode>(graph.getModulesByFile(file));
       for (const dependent of affected) {
-        for (const module of this.environment.moduleGraph.getModulesByFile(dependent) ?? []) modules.add(module);
+        for (const module of graph.getModulesByFile(dependent) ?? []) {
+          // Vite keeps the result of a transform that started before an HMR update and ends
+          // after it (it compares with the time of the last other invalidation): that result
+          // was compiled before the change. Vite invalidates the changed file itself this way.
+          graph.invalidateModule(module);
+          modules.add(module);
+        }
       }
       return [...modules];
     },
@@ -109,10 +148,22 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     },
 
     closeBundle() {
-      if (vite.command === 'build') session.close();
+      if (vite.command === 'build' && !this.meta.watchMode) session.close();
+    },
+
+    closeWatcher() {
+      session.close();
     },
   };
   return plugin;
+}
+
+function realpath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 function mtime(file: string): number | undefined {

@@ -20,7 +20,10 @@ interface Output {
   compiled: boolean;
   /** Other files its output is computed from: transform it again when one changes. */
   dependencies: readonly string[];
-  /** Modules whose output its reads are part of, also those not listing it yet. */
+  /**
+   * Modules whose output its reads, or those of a module importing it, are part of: also
+   * those that do not list it yet.
+   */
   dependents: readonly string[];
 }
 
@@ -59,9 +62,9 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     diagnostics.push(...(result?.diagnostics ?? []));
     operations.push(...(result?.operations ?? []));
     const path = relative(root, file);
-    // As the bundler plugins register them (see BuildSession): output also depends on the schema.
-    const dependencies = result && (result.code !== undefined || result.diagnostics.length) ? [...new Set([...result.dependencies, ...config.schema])] : [];
-    const dependents = result ? compiler.dependentsOf(file) : [];
+    // What the bundler plugins follow too (see `Compiler.dependenciesOf` and `affectedBy`).
+    const dependencies = result?.dependencies ?? [];
+    const dependents = result ? compiler.affectedBy([file]) : [];
     if (result?.code === undefined) {
       outputs.push({ file: path, code, map: undefined, compiled: false, dependencies, dependents });
       continue;

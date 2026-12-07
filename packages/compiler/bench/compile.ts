@@ -2,7 +2,9 @@
  * Compiler benchmark: generates an app of `--features` features (five modules each: a
  * page with a query and a mutation, a list item and an author component with
  * fragments, a module of hooks, and plain utility code that never touches the
- * schema) and measures a cold `check()` and an edit-and-recompile cycle.
+ * schema) and measures a cold `check()` and an edit-and-recompile cycle, of the compiler
+ * and of a build session (what the bundler plugins run: after an edit, the modules whose
+ * output changes are found and compiled again).
  *
  *   node packages/compiler/bench/compile.ts [--features 100] [--runs 3] [--backend typescript|tsrs] [--json]
  *
@@ -15,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { BuildSession, Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 
 const { values } = parseArgs({
   options: {
@@ -155,6 +157,42 @@ try {
       compiler.close();
     }
   }
+
+  // The same edits through a build session that handed out every module, as a dev server
+  // that loaded the whole app: `changed` finds the modules whose output changes, and the
+  // edited module and those are compiled again. A leaf component that reads one more
+  // field, a utility module the feature imports (no document changes), and a global
+  // declaration file every module sees.
+  const sessionEdits: Record<string, { file: string; from: string; to: string; ms: number[]; recompiled: number }> = {
+    component: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.id}', ms: [], recompiled: 0 },
+    utility: { file: join('f0', 'util0.ts'), from: 'slice(0, 80)', to: 'slice(0, 81)', ms: [], recompiled: 0 },
+    global: { file: 'jsx.d.ts', from: '', to: '\n// edited\n', ms: [], recompiled: 0 },
+  };
+  for (let run = 0; run < runs; run++) {
+    const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+    await session.start(root, { serve: true, production: false });
+    try {
+      const sources = session.compiler!.sourceFiles();
+      for (const file of sources) session.transform(file, readFileSync(file, 'utf8'));
+      for (const edit of Object.values(sessionEdits)) {
+        const path = join(root, 'src', edit.file);
+        const original = readFileSync(path, 'utf8');
+        writeFileSync(path, edit.from ? original.replace(edit.from, edit.to) : original + edit.to);
+        const start = performance.now();
+        const affected = session.changed([{ file: path, event: 'update' }]);
+        for (const file of [path, ...affected]) if (sources.includes(file)) session.transform(file, readFileSync(file, 'utf8'));
+        edit.ms.push(performance.now() - start);
+        edit.recompiled = affected.length;
+        writeFileSync(path, original);
+        for (const file of [path, ...session.changed([{ file: path, event: 'update' }])]) {
+          if (sources.includes(file)) session.transform(file, readFileSync(file, 'utf8'));
+        }
+      }
+    } finally {
+      session.close();
+    }
+  }
+
   const total = [...requests.values()].reduce((sum, count) => sum + count, 0);
   const report = {
     backend,
@@ -162,6 +200,8 @@ try {
     operations,
     coldCheckMs: { min: Math.round(Math.min(...cold)), median: Math.round(median(cold)) },
     editMs: { min: Math.round(Math.min(...edit)), median: Math.round(median(edit)) },
+    sessionEditMs: Object.fromEntries(Object.entries(sessionEdits).map(([name, { ms, recompiled }]) =>
+      [name, { min: Math.round(Math.min(...ms)), median: Math.round(median(ms)), affected: recompiled }])),
     checkerRequests: total,
     requestsByMethod: Object.fromEntries([...requests].sort((a, b) => b[1] - a[1])),
   };
@@ -171,6 +211,9 @@ try {
     console.log(`${report.modules} modules, ${operations} operations, ${backend}, ${runs} run(s)`);
     console.log(`cold check   min ${report.coldCheckMs.min}ms  median ${report.coldCheckMs.median}ms`);
     console.log(`edit cycle   min ${report.editMs.min}ms  median ${report.editMs.median}ms`);
+    for (const [name, { min, median, affected }] of Object.entries(report.sessionEditMs)) {
+      console.log(`session edit of a ${name.padEnd(9)} min ${min}ms  median ${median}ms  (${affected} other module(s) reported)`);
+    }
     console.log(`checker requests in a cold check: ${total} (${(total / report.modules).toFixed(1)} per module)`);
     for (const [method, count] of [...requests].sort((a, b) => b[1] - a[1]).slice(0, 8)) console.log(`  ${method.padEnd(32)} ${count}`);
   }
