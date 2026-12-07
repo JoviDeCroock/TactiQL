@@ -470,6 +470,43 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('returnedGetter.ts', 'ConditionalGetter', false)).value).toBe('todo 2');
   });
 
+  it('runs each form of the registries and hidden calls with an ambient value, a context, a computed argument, an action, a Map and a feed', async () => {
+    // Each form combined with one feature (sweep*.ts): every export compiles and runs, and every guard widens.
+    // In sweepHiddenAction.ts only the action runs the hidden function.
+    const forms = ['Destructured', 'Index', 'ComputedKey', 'Values', 'Entries', 'MappedOut', 'Filtered', 'Helper', 'Conditional', 'Methods'];
+    const single = new Set(['Index', 'Conditional']);
+    const expected: Record<string, [unknown, unknown, unknown[]]> = {
+      Ambient: [['todo 1', 'avatar-40'], 'avatar-40', []],
+      Context: [['todo 1', 'avatar-24'], 'avatar-24', []],
+      Computed: [['todo 1', 6], 6, [3]],
+      Action: [true, true, []],
+      Map: [[['todo 1', 'user 1'], ['todo 2', 'user 2']], ['user 1', 'user 2'], []],
+      Feed: [[['todo 01', 'user 1'], ['todo 02', 'user 2'], ['todo 03', 'user 3']], ['user 1', 'user 2', 'user 3'], []],
+    };
+    for (const [feature, [all, one, args]] of Object.entries(expected)) {
+      const name = `sweepRegistries${feature}.ts`;
+      expect(compile(name).diagnostics).toEqual([]);
+      expect(exported(name).sort()).toEqual([...forms].sort());
+      for (const form of forms) {
+        const want = form === 'Conditional' && feature === 'Map' ? ['user 1', 'todo 2'] : single.has(form) ? one : all;
+        expect([feature, form, (await run(name, form, ...args)).value]).toEqual([feature, form, want]);
+      }
+    }
+    const hidden = ['ForEach', 'Executor', 'Memo', 'Handlers', 'Let', 'Getter'];
+    for (const guard of ['Ambient', 'Context', 'Action', 'Map']) {
+      const name = `sweepHidden${guard}.ts`;
+      // A guard read through a Map is decided after the query starts, which the compiler says; the others widen silently.
+      const warned = guard === 'Map' ? hidden.map(() => 'warning NOGQL1101') : [];
+      expect(compile(name).diagnostics.map((d) => `${d.severity} ${d.code}`)).toEqual(warned);
+      expect(exported(name).sort()).toEqual([...hidden].sort());
+      expect(Object.values(documents(name)).join('\n')).not.toContain('@include');
+      for (const form of hidden) {
+        const p = { on: false };
+        expect([guard, form, (await run(name, form, p, () => { p.on = true; })).value]).toEqual([guard, form, 'user 0']);
+      }
+    }
+  });
+
   it('runs the generic holders and formatters of the registry fixtures', async () => {
     // A formatter written here or made by a call holds no data; a holder holds what it was made with.
     expect((await run('../registry/generics.ts', 'Formatted')).value).toBe('xtodo 1');
