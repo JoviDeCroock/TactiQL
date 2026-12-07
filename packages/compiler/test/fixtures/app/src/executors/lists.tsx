@@ -1,4 +1,4 @@
-import { startMutation, startPages, startQuery, startSubscription, temporaryId, type Todo } from '../graphql';
+import { startMutation, startPages, startQuery, startSubscription, temporaryId, useAction, type Todo } from '../graphql';
 
 // A payload wrapper is the path to the keyed objects inside it.
 export function Wrapper(props: { id: string }) {
@@ -45,6 +45,17 @@ export function InsertShown({ limit }: { limit: number }) {
   const todos = query.todos({ limit });
   const add = (text: string) => mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false } } });
   return [todos.length, add];
+}
+
+// useAction tracks a mutation with every option: the call inside it compiles as any other.
+export function InsertAction({ limit }: { limit: number }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const todos = query.todos({ limit });
+  const [add, adding] = useAction(async (text: string) =>
+    (await mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false } }, refetch: false })).id);
+  const [drop] = useAction((id: string) => mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id }, refetch: ['User'] }));
+  return [todos.length, add, adding, drop];
 }
 
 // Events patch what is on screen too: the keyed objects in them select what other queries read.

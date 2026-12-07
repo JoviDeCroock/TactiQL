@@ -185,6 +185,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "into: { parent: viewer, key: "todos", type: "Todo" }",
         "into: { feed: feed, type: "Todo", edge: "TodoEdge" }",
         "into: { parent: null, key: "todos_10fafee0", type: "Todo" }",
+        "into: { parent: null, key: "todos_10fafee0", type: "Todo" }",
       ]
     `);
     // A list read with runtime arguments is read like the list on screen: one field, one response key.
