@@ -3,13 +3,13 @@
  * client component `HydrateClient` with the results, which restores them into the tab's client.
  */
 import { createElement, type ReactNode } from 'react';
-import type { Api } from './client.ts';
+import type { Client } from '@urql/core';
 import { HydrateClient } from './hydrate-client.ts';
 import { settled, takeHydration } from './hydration.ts';
 
 export interface HydrateProps {
   /** The request's api, made by `connect(options)`. */
-  api: Api;
+  api: { readonly client: Client };
   /**
    * The GraphQL endpoint as the browser reaches it, when the server uses another one (an
    * address inside the network). By default the `url` the api was made with.

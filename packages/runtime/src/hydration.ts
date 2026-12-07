@@ -24,6 +24,11 @@ import {
  */
 export interface BrowserClientConfig {
   url: string;
+  /**
+   * The api's own url, when `<Hydrate url>` gives the browser another one: what the server
+   * uses while it renders client components to HTML (a relative url cannot be fetched there).
+   */
+  serverUrl?: string;
   preferGetMethod?: boolean | 'force' | 'within-url-limit';
   requestPolicy?: RequestPolicy;
 }
@@ -115,7 +120,8 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
     hydration.sent.add(key);
     results[key] = result;
   }
-  return { results, config: url ? { ...hydration.config, url } : hydration.config };
+  const config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
+  return { results, config };
 }
 
 /** Restores results into a client made here; a client of your own without `ssrExchange` cannot take them. */
@@ -141,9 +147,10 @@ const tabClients = new Map<string, Client>();
  * to HTML) every call makes a new one: a module-level client would share data between requests.
  */
 export function tabClient(config: BrowserClientConfig): Client {
-  if (typeof window === 'undefined') return createClient(config, true);
-  const id = JSON.stringify(config);
+  const { serverUrl, ...browser } = config;
+  if (typeof window === 'undefined') return createClient({ ...browser, url: serverUrl ?? browser.url }, true);
+  const id = JSON.stringify(browser);
   let client = tabClients.get(id);
-  if (!client) tabClients.set(id, (client = createClient(config, true)));
+  if (!client) tabClients.set(id, (client = createClient(browser, true)));
   return client;
 }

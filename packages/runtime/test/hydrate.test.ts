@@ -63,7 +63,7 @@ describe('connect(options) and <Hydrate> on the server', () => {
     await api.fetch(todos, 1);
     const second = payloadOf(await Hydrate({ api, url: '/graphql' }));
     expect(Object.keys(second.results)).toEqual([keyOf(1)]);
-    expect(second.config.url).toBe('/graphql');
+    expect(second.config).toEqual({ url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false });
     sent = first;
   });
 
