@@ -10682,6 +10682,10 @@ export class ModuleAnalysis {
     const generated = node.kind === this.kind.CallExpression ? this.generatedEntry(node as Ast.CallExpression) : undefined;
     if (generated === REFETCH || generated === ERRORS_OF || generated === IS_STALE) return this.checkRefetch(node as Ast.CallExpression, generated);
     if (generated === START_QUERY || generated === START_PAGES) return;
+    // A provider of a context that carries schema data: its readers' fragments are spread
+    // on its value (see `spreadContextReaders`).
+    const provided = this.providerNamed(node);
+    if (provided && this.dataContext(provided)) return;
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
     // A callback parameter called with schema data: what the functions bound to it read.

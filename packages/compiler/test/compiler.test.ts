@@ -3343,8 +3343,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       } finally {
         own.close();
       }
-      // Three checks of the whole fixture project on a compiler of its own.
-    }, 30_000);
+    });
   });
 
   it('produces a persisted operation manifest for the project', () => {
