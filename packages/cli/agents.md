@@ -327,7 +327,7 @@ getApi().fetch(def, arg)`, `getApi = cache(() => connect({ url }))` (NOGQL1186),
   context (pattern 9); casts, `any`, `unknown` cast back and module variables cannot be traced (NOGQL1001, NOGQL1160, NOGQL1215).
 - Write field arguments as an object literal, or a value typed with only those arguments (NOGQL1002, NOGQL1003).
   Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback
-  written inline or by name, and call it, not a copy kept for later (NOGQL1055).
+  written inline or by name, and call it (or a list's, `cells[key](todo)`), not a copy kept for later (NOGQL1055).
 
 ## Workflow
 

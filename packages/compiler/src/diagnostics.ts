@@ -566,7 +566,10 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'component called through a variable or a wrapper written in the project, or passed on through too many components ' +
       'cannot be found that way, so what it reads would not be fetched. Nor can a function in the items of a list the code ' +
       'calls with schema data (`columns.map((column) => column.cell(todo))`) when the list is not a `const` holding a list ' +
-      'written out that nothing adds to, or a list of another module handed to a table that calls its functions.',
+      'written out that nothing adds to, or a list of another module handed to a table that calls its functions. A call with ' +
+      'schema data of a function that may be one of several (`cells[key](todo)`) selects what each reads; one whose functions ' +
+      'the compiler cannot follow (returned by a call, held in a `Map`, called through `.call`/`.apply`, given to a callback ' +
+      'by a function of the project) is this error, rather than a call of the first of them.',
     recipes: [
       {
         title: 'Pass a function written here, or declared in the project',
@@ -582,6 +585,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Render the component by its name',
         before: 'const Item = pickRow(kind);\nreturn <Item todo={todo} onSelect={(t) => select(t.id)} />;',
         after: 'return <Row todo={todo} onSelect={(t) => select(t.id)} />;',
+      },
+      {
+        title: 'Call the function where its list or object is iterated, or by its key',
+        before: 'const render = pickCell(key);\nreturn render(todo);',
+        after: 'return cells[key](todo);',
       },
     ],
   },

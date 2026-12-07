@@ -329,6 +329,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, args, value] of table) expect([fn, (await run('reboxed.ts', fn, ...args)).value]).toEqual([fn, value]);
   });
 
+  it('selects what each function of a list or object written out may read wherever a call reaches it, or reports the call', async () => {
+    // However a call reaches a function held in a list or an object of the project, what
+    // every function it may run reads is selected (the development guard passes on each),
+    // or the call is an error: never a call that selects what only some of them read.
+    const table: [string, unknown[], unknown][] = [
+      ['Destructured', [], ['todo 1', 'user 1']], ['Alias', [], ['todo 1', 'user 1']], ['Index', [], ['todo 1', 'user 1']],
+      ['LiteralIndex', [], 'user 1'], ['ComputedKey', ['author'], 'user 1'], ['Keys', [['text', 'author', 'done']], ['todo 1', 'user 1', false]],
+      ['Values', [], ['todo 1', 'user 1', false]], ['Entries', [], ['text=todo 1', 'author=user 1', 'done=false']],
+      ['EntriesLoop', [], ['todo 1', 'user 1', false]], ['MappedOut', [], ['todo 1', 'user 1']], ['Remapped', [], ['todo 1', 'user 1']],
+      ['Filtered', ['x'], ['todo 1', 'user 1']], ['Found', ['Author'], 'user 1'], ['Helper', [], ['todo 1', 'user 1']],
+      ['Optional', [], ['todo 1', 'user 1']], ['DestructuredLoop', [], ['todo 1', 'user 1']], ['FirstOf', [], 'todo 1'],
+      ['Conditional', [false], 'user 1'], ['Methods', [], ['todo 1', false]], ['SpreadInto', [], ['todo 1', 'user 1', false]],
+      ['Imported', ['author'], ['u1', 'todo 1', 'u1', false, 'user 1']],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('registries.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, (await run('registries.ts', fn, ...args)).value]).toEqual([fn, value]);
+    // A key computed from a prop selects what each function it may name reads.
+    expect(documents('registries.ts').registries_ComputedKeyQuery).toMatch(/author \{[^}]*\bname\b[^]*\bdone\b[^]*\btext\b/);
+    // `.call`, `.apply`, `.bind`, a function a call returns, one a `Map` holds, a callback a function of the project calls.
+    expect(errors('registryErrors.ts')).toEqual(['30:34 NOGQL1055', '35:34 NOGQL1055', '40:62 NOGQL1007', '44:10 NOGQL1055', '49:10 NOGQL1055', '55:40 NOGQL1055']);
+    expect(exported('registryErrors.ts')).toHaveLength(6);
+  });
+
   it('selects what callbacks in the items of a list read, where the callee calls them', async () => {
     expect((await run('columns.ts', 'Inline')).value).toEqual([['todo 1', 'user 1'], ['todo 2', 'user 2']]);
     expect((await run('columns.ts', 'Named')).value).toEqual([[false, 1]]);

@@ -954,6 +954,8 @@ export class Compiler implements AnalysisHost {
     const found = new Map<string, FnNode>();
     const seen = new Set<string>();
     let overflow = false;
+    let unknown: Ast.Node | undefined;
+    const k = this.backend.ast.SyntaxKind;
     // Callbacks passed on (`<Row onSelect={onSelect} />`) lead to the callers of the component passing them.
     const visit = (callee: FnNode, at: number, into: readonly string[], hops: number) => {
       const id = `${callee.getSourceFile().fileName}:${callee.pos}:${at}:${into.join('.')}`;
@@ -963,10 +965,16 @@ export class Compiler implements AnalysisHost {
         overflow = true;
         return;
       }
-      for (const site of this.callSitesOf(callee)) {
-        const passed = this.analysisOf(site.getSourceFile().fileName)?.callbacksPassed(site, at, into);
+      const sites = this.callSitesOf(callee);
+      const passes = sites.map((site) => this.analysisOf(site.getSourceFile().fileName)?.callbacksPassed(site, at, into));
+      // A function literal nothing names: the call it is handed to calls it (`columns.map((column) => ...)`).
+      if (!sites.length && (callee.kind === k.ArrowFunction || callee.kind === k.FunctionExpression)) {
+        passes.push(this.analysisOf(callee.getSourceFile().fileName)?.literalBinders(callee, at, into));
+      }
+      for (const passed of passes) {
         for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
         for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
+        unknown ??= passed?.unknown;
       }
     };
     visit(fn, index, path, 0);
@@ -975,7 +983,7 @@ export class Compiler implements AnalysisHost {
       const [fa, fb] = [a.getSourceFile().fileName, b.getSourceFile().fileName];
       return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
     });
-    const binders: Binders = { fns, overflow };
+    const binders: Binders = { fns, overflow, unknown };
     this.binders.set(key, binders);
     return binders;
   }

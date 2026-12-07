@@ -897,6 +897,15 @@ table component (`<Table rows={todos} columns={todoColumns} />`, `table(todos, t
 follows the columns it is handed, written in the module that renders it or a registry of
 another module that no module writes to, on the rows handed with them.
 
+However the call reaches a function of such a list or object, what every function it may run
+reads is selected: destructured (`({ cell }) => cell(todo)`), named (`const render = column.cell`),
+by index (`todoColumns[i].cell(todo)`) or computed key (`cells[key](todo)`: each property `key` may
+name), through `Object.values`/`Object.entries`, `filter`, `slice`, `find`, a spread into another
+list, mapped out (`todoColumns.map((column) => column.cell)`), or handed to a function of the
+project that calls it. A call with data of a function the compiler cannot follow to every
+function it may be is NOGQL1055, never a call of the first one: a function a call returns, one a
+`Map` holds, `.call`/`.apply`, a callback a function of the project calls with the items.
+
 ### Assumptions
 
 What the compiler cannot see, it assumes. Code that breaks these assumptions compiles, but may fetch with stale arguments or skip a conditional field:
@@ -2555,7 +2564,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
 | NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
 | NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
-| NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name |
+| NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name; call the function where its list or object is iterated, or by its key |
 | NOGQL1056 | A callback returns data it does not get through its parameters | Return data from the parameters; read the fields in the callback instead |
 | NOGQL1060 | `startPages()` is not given two inline functions | Write the page function and the next-parameter function inline in the call |
 | NOGQL1061 | An operation is started inside a `startPages()` function | Read the data from the page's query, or start the operation in the component |
