@@ -1,16 +1,34 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useState, type FormEvent } from 'react';
 import { useClient } from 'urql';
 import { todoDetails } from './details';
-import { connect, refetch, startQuery } from './graphql';
+import { connect, refetch, startMutation, startQuery, temporaryId } from './graphql';
 import { TodoDetails } from './TodoDetails';
 import { TodoItem } from './TodoItem';
 
 export function TodoList({ limit, showComments }: { limit: number; showComments: boolean }) {
   const query = startQuery();
+  const mutation = startMutation();
   const todos = query.todos({ limit });
   const [toggled, setToggled] = useState<string>();
   const [details, setDetails] = useState<string>();
+  const [status, setStatus] = useState('');
   const api = connect(useClient());
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const text = String(new FormData(form).get('text')).trim();
+    form.reset();
+    // Arguments are evaluated right here, when the mutation runs. The new todo shows on
+    // top of the list at once (the server puts it there too); the list is refetched with
+    // the server's todo when the mutation returns.
+    const todo = await mutation.addTodo(
+      { text },
+      { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } },
+    );
+    // What is read from the result is what the mutation selects.
+    setStatus(`Added “${todo.text}” for ${todo.author.name}`);
+  }
 
   return (
     <section>
@@ -23,7 +41,9 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
           // Hovering starts the details' request, so a click usually shows them at once.
           <li key={todo.id} onMouseEnter={() => void api.preload(todoDetails, todo.id)}>
             <TodoItem todo={todo} onToggle={(t) => setToggled(`Marked “${t.text}” ${t.status === 'OPEN' ? 'done' : 'open'}`)} />{' '}
-            <button onClick={() => setDetails(todo.id)}>Details</button>
+            <button onClick={() => setDetails(todo.id)}>Details</button>{' '}
+            {/* deleteTodo returns a Boolean: remove names the todo it takes off every list while it runs. */}
+            <button onClick={() => void mutation.deleteTodo({ id: todo.id }, { remove: todo })}>Delete</button>
             {showComments && (
               <ul>
                 {todo.comments({ first: 2 }).map((comment) => (
@@ -36,6 +56,9 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
           </li>
         ))}
       </ul>
+      <form onSubmit={onSubmit}>
+        <input name="text" placeholder="What needs doing?" required /> <button>Add</button> <output>{status}</output>
+      </form>
       {toggled && <p>{toggled}</p>}
       {details && (
         <Suspense fallback={<p>Loading details…</p>}>

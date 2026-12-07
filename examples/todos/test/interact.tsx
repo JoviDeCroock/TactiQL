@@ -42,17 +42,6 @@ export async function interact(): Promise<Record<string, string>> {
   await until(() => searchedTry() === 1 && !text().includes('Searching'), 'the empty search');
   snapshots.searched = container.innerHTML;
 
-  // Add a todo: the mutation runs, its result is read, and the subscription hears of it.
-  const form = container.querySelector('form')!;
-  form.querySelector('input')!.value = '  Try mutations  ';
-  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-  await until(() => text().includes('Added “Try mutations” for Ada'), 'the mutation result');
-  await until(() => text().includes('1 added, latest:'), 'the subscription event');
-  // The search query lists Todo among its typenames, so adding one refetched it.
-  await until(() => text().includes('Todo: Try mutations'), 'the search to refetch');
-  snapshots.added = container.innerHTML;
-  snapshots.searchRequests = String(searchedTry());
-
   // Toggle the first todo while the server's answer is held back: the optimistic value
   // shows at once. Then the list query is refetched with the new status.
   const listRequests = () => requests.filter((request) => request.variables?.limit === 3).length;
@@ -109,6 +98,38 @@ export async function interact(): Promise<Record<string, string>> {
   await until(watching(() => allTodos().textContent!.includes('Wire up urql, twice')), 'the refetched pages');
   snapshots.refreshedAll = allTodos().innerHTML;
   snapshots.fallback = String(fallback);
+
+  // Add a todo while the server's answer is held back: it shows on top of the list at
+  // once. Then the mutation's result is read, the list is refetched with the server's
+  // todo, and the subscription hears of it.
+  const list = () => container.querySelector('section')!;
+  const form = container.querySelector('form')!;
+  form.querySelector('input')!.value = '  Try mutations  ';
+  const holdAdd = holdResponses();
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => list().querySelector('ul > li')!.textContent!.includes('Try mutations'), 'the inserted todo');
+  snapshots.inserted = list().innerHTML;
+  holdAdd();
+  await until(() => text().includes('Added “Try mutations” for Ada'), 'the mutation result');
+  await until(() => text().includes('1 added, latest:'), 'the subscription event');
+  // The search query lists Todo among its typenames, so adding one refetched it.
+  await until(() => text().includes('Todo: Try mutations'), 'the search to refetch');
+  await until(() => heldResponses() === 0 && list().textContent!.includes('3 todos'), 'the refetched list');
+  snapshots.added = container.innerHTML;
+  snapshots.searchRequests = String(searchedTry());
+
+  // Delete it while the server's answer is held back: it leaves the list at once, and the
+  // list is refetched without it when the server answers.
+  const holdDelete = holdResponses();
+  [...list().querySelectorAll('button')].find((candidate) => candidate.textContent === 'Delete')!.click();
+  await until(() => !list().querySelector('ul')!.textContent!.includes('Try mutations'), 'the removed todo');
+  snapshots.removed = list().querySelector('ul')!.innerHTML;
+  const listedBeforeDelete = listRequests();
+  holdDelete();
+  await until(() => heldResponses() === 0 && listRequests() > listedBeforeDelete, 'the refetched list');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  snapshots.deleted = list().innerHTML;
+  snapshots.deletedItems = list().querySelector('ul')!.innerHTML;
 
   root.unmount();
   return snapshots;

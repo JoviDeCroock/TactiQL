@@ -55,10 +55,12 @@ enum Status {
 }
 
 type Mutation {
-  """Adds a todo, written by the viewer."""
+  """Adds a todo, written by the viewer, on top of the list."""
   addTodo(text: String!): Todo!
   """Marks an open todo done, or a done one open again."""
   toggleTodo(id: ID!): Todo!
+  """Deletes a todo. True when there was one to delete."""
+  deleteTodo(id: ID!): Boolean!
 }
 
 type Subscription {

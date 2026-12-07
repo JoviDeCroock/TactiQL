@@ -137,8 +137,9 @@ describe('example app, compiled by the vite plugin', () => {
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
     expect(Object.values(documents.manifest).map((document) => /^\w+ \w+/.exec(document)![0]).sort()).toEqual([
-      'mutation AddTodo_onSubmit_addTodoMutation',
       'mutation TodoItem_toggleTodoMutation',
+      'mutation TodoList_deleteTodoMutation',
+      'mutation TodoList_onSubmit_addTodoMutation',
       'query AllTodos_feedPagesQuery',
       'query SearchQuery',
       'query TodoListQuery',
@@ -157,10 +158,11 @@ describe('example app, compiled by the vite plugin', () => {
     // typenames reach urql's cache as additionalTypenames.
     expect(result.searched).not.toContain('Todo: Try mutations');
     expect(result.added).toContain('<li>Todo: Try mutations</li>');
-    expect(result.searchRequests).toBe('2');
+    // Once searched, once refetched after the toggle (it changed a Todo), once after the add.
+    expect(result.searchRequests).toBe('3');
     // The mutation's arguments were evaluated at the call, and its result read.
     expect(result.added).toContain('Added “Try mutations” for Ada');
-    const [added] = find(requests, documents.manifest, 'mutation AddTodo_onSubmit_addTodoMutation');
+    const [added] = find(requests, documents.manifest, 'mutation TodoList_onSubmit_addTodoMutation');
     expect(added!.variables).toEqual({ text: 'Try mutations' });
     // Both subscriptions heard of it: the latest event, rendered by a fragment
     // component, and the reducer's count.
@@ -193,6 +195,20 @@ describe('example app, compiled by the vite plugin', () => {
     expect(result.refreshedAll).toContain('Wire up urql, twice');
     expect(result.refreshedAll.match(/<li>/g)).toHaveLength(4);
     expect(result.fallback).toBe('false');
+
+    // insert: the new todo showed on top of the list while the server's answer was held
+    // back, then the refetched list had the server's todo in its place.
+    expect(result.inserted).toMatch(/^<p>Signed in as Ada, 4 todos/);
+    expect(result.inserted.indexOf('Try mutations')).toBeLessThan(result.inserted.indexOf('Write the compiler'));
+    expect(result.added).toContain('Signed in as Ada, 3 todos');
+    // remove: deleting it took it off the list before the server answered, and the
+    // refetched list agrees.
+    expect(result.removed).not.toContain('Try mutations');
+    const [deleted] = find(requests, documents.manifest, 'mutation TodoList_deleteTodoMutation');
+    expect(deleted!.variables).toEqual({ id: 't6' });
+    expect(result.deleted).toContain('Signed in as Ada, 3 todos');
+    expect(result.deleted).toContain('Write the compiler');
+    expect(result.deletedItems).not.toContain('Try mutations');
   });
 
   it('sends only ids when documents are stripped', async () => {

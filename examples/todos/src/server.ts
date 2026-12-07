@@ -30,6 +30,8 @@ function createTodo(text: string, index: number, author = users[index % users.le
 type Todo = ReturnType<typeof createTodo>;
 
 const todos = texts.map((text, index) => createTodo(text, index));
+/** The index of the next todo, for its id: deleting one never frees an id. */
+let created = todos.length;
 
 /** Who is listening for new todos: one callback per running subscription. */
 const listeners = new Set<(todo: Todo) => void>();
@@ -84,9 +86,10 @@ const rootValue = {
   todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
   viewer: () => users[0],
   addTodo: ({ text }: { text: string }) => {
-    const todo = createTodo(text, todos.length, users[0]);
+    const todo = createTodo(text, created++, users[0]);
     todo.status = 'OPEN';
-    todos.push(todo);
+    // The newest todo comes first.
+    todos.unshift(todo);
     for (const listener of listeners) listener(todo);
     return todo;
   },
@@ -95,6 +98,11 @@ const rootValue = {
     if (!todo) throw new Error(`No todo with id ${id}`);
     todo.status = todo.status === 'DONE' ? 'OPEN' : 'DONE';
     return todo;
+  },
+  deleteTodo: ({ id }: { id: string }) => {
+    const index = todos.findIndex((todo) => todo.id === id);
+    if (index >= 0) todos.splice(index, 1);
+    return index >= 0;
   },
   todoAdded: todoAddedEvents,
 };
