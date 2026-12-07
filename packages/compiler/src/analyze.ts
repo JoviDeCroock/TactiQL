@@ -168,6 +168,8 @@ export interface AnalysisHost {
   computedOf(declaration: Ast.VariableDeclaration): FnNode | undefined;
   /** What a function declared anywhere in the project writes, by property name (see `FieldWrites`). */
   fieldWritesFor(fn: FnNode): FieldWrites;
+  /** The writes to module-level values a function declared anywhere in the project does while it renders (see `ModuleAnalysis.renderWrites`). */
+  renderWritesFor(fn: FnNode): readonly AmbientWrite[];
   /** Whether running a function declared anywhere in the project may call code out of sight (see `ModuleAnalysis.runsOpaque`). */
   opaqueFor(fn: FnNode, depth: number): OpaqueRun;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
@@ -1193,6 +1195,11 @@ export class ModuleAnalysis {
   private consumers = new Map<FragmentIR, string>();
   /** Consumer fragments of what a definition returns. */
   private definitionConsumers = new Set<FragmentIR>();
+  /**
+   * Where a consumer fragment's data reaches the function reading it (see `readerWindow`):
+   * the call of the hook whose query it reads, or the context read (`useContext(Ctx)`).
+   */
+  private readerStarts = new Map<FragmentIR, { node: Ast.Node; context: boolean }>();
   /** `ambientOf` by expression. */
   private ambientReads = new Map<string, AmbientRead | undefined>();
   /** Reader fragments of contexts that carry schema data, by the context's name (see `contextFragment`). */
@@ -8111,23 +8118,43 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1004 at a write, in the function a fragment belongs to, that runs while it
+   * Where what a fragment reads runs after its query started, while it renders: the
+   * function the fragment belongs to, from its start; for what a hook's caller reads, the
+   * caller from the call of the hook; for a context's reader, the reader from its start
+   * (the providers' queries started above it).
+   */
+  private readerWindow(root: FragmentIR): { boundary: Ast.Node; from: number } | undefined {
+    const fn = this.fragmentFns.get(root);
+    if (fn) return { boundary: fn, from: fn.pos };
+    const start = this.readerStarts.get(root);
+    const boundary = start && this.functionOf(start.node);
+    if (!start || !boundary) return undefined;
+    return { boundary, from: start.context ? boundary.pos : start.node.getStart(this.sourceFile) };
+  }
+
+  /**
+   * NOGQL1004 at a write, in the function reading a fragment's data, that runs while it
    * renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size:
    * CFG.size })`): every query including the fragment computes the value where it
    * starts, before this function runs, so it would send the value from before the write.
-   * Writes in event handlers and effects run after rendering, and are not counted.
+   * The same in a hook's caller after the call, and in a context's reader. Writes in event
+   * handlers and effects run after rendering, and are not counted.
    */
   private ambientWritten(expression: Ast.Node, root: FragmentIR): boolean {
-    const fn = this.fragmentFns.get(root);
-    const boundary = fn && within(expression, fn) ? fn : this.functionOf(expression);
+    const window = this.readerWindow(root);
+    const inside = window && within(expression, window.boundary) ? window : undefined;
+    const boundary = inside?.boundary ?? this.functionOf(expression);
     if (!boundary) return false;
-    const meta: OperationMeta = { call: expression as Ast.CallExpression, callStart: boundary.pos, boundary, render: true };
+    const meta: OperationMeta = { call: expression as Ast.CallExpression, callStart: inside?.from ?? boundary.pos, boundary, render: true };
     const written = this.writtenAfter(expression, meta, 'argument');
     if (!written) return false;
-    const owner = (fn && this.functionName(fn)) ?? 'this component';
+    const owner = this.functionName(boundary as FnNode) ?? 'this component';
+    const start = inside && this.readerStarts.get(root);
+    const where = !start ? `each query including ${owner} starts, before ${owner} renders`
+      : start.context ? `each query providing ${this.contextReaders.get(root)} starts, before ${owner} renders`
+      : `${this.consumers.get(root)}() starts its query, before ${owner} reads what it returns`;
     this.report('error', codes.notHoistable, written.site.at,
-      `"${this.text(expression)}" is computed where each query including ${owner} starts, before ${owner} renders, but ` +
-      `${this.describeStale(written)}`,
+      `"${this.text(expression)}" is computed where ${where}, but ${this.describeStale(written)}`,
       { related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the read of "${this.text(expression)}" it makes stale`)] });
     return true;
   }
@@ -8191,20 +8218,34 @@ export class ModuleAnalysis {
    */
   private writesBefore(site: Ast.Node, root: RootIR): AmbientWrite[] {
     const meta = root.kind === 'operation' ? this.operationMeta.get(root) : undefined;
-    const boundary = meta ? meta.boundary : root.kind === 'fragment' ? this.fragmentFns.get(root) : undefined;
+    const window = meta ? { boundary: meta.boundary, from: meta.callStart } : root.kind === 'fragment' ? this.readerWindow(root) : undefined;
+    const boundary = window?.boundary;
     if (!boundary || !within(site, boundary)) return [];
-    const from = meta ? meta.callStart : boundary.pos;
+    const from = window!.from;
     // An element renders after the function returns: every write while it renders comes before.
     const k = this.kind;
     let element = false;
     for (let node: Ast.Node | undefined = site; node && !same(node, boundary) && !this.isFunctionBoundary(node); node = node.parent) {
       if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement || node.kind === k.JsxElement) { element = true; break; }
     }
+    return this.ambientWritesIn(boundary, from, (write) => (!!meta && within(write.site, meta.call)) || (!element && write.site.pos >= site.pos));
+  }
+
+  /**
+   * The writes to module-level values a function does while it renders, anywhere in it:
+   * for an element rendered through it (a component it is the children of, a function it
+   * is handed to), which renders after it returns (see `renderedAround`).
+   */
+  renderWrites(fn: FnNode): AmbientWrite[] {
+    if (!fn.body) return [];
+    return this.ambientWritesIn(fn, fn.pos, () => false).map((write) => ({ ...write, file: this.file }));
+  }
+
+  /** The writes to module-level values in `boundary` from `from` on, while it renders, but those `skip` leaves out. */
+  private ambientWritesIn(boundary: Ast.Node, from: number, skip: (write: FieldSite) => boolean): AmbientWrite[] {
     const out: AmbientWrite[] = [];
     for (const write of this.fieldSitesIn(boundary).sites) {
-      if (write.binding || write.assumed || write.later || !within(write.site, boundary) || write.site.pos < from) continue;
-      if (meta && within(write.site, meta.call)) continue;
-      if (!element && write.site.pos >= site.pos) continue;
+      if (write.binding || write.assumed || write.later || !within(write.site, boundary) || write.site.pos < from || skip(write)) continue;
       if (this.runsAfterRender(write.at, boundary)) continue;
       const place = this.sitePlace(write);
       const binding = place && this.moduleBindingKey(place);
@@ -8219,6 +8260,26 @@ export class ModuleAnalysis {
   }
 
   /**
+   * What is on the way from where `root`'s query starts to what renders at `site`, for
+   * the ambient values a fragment spread there reads: the context providers it renders
+   * inside (see `providersAround`), the writes `root`'s function does after the start
+   * and before it (see `writesBefore`), and the writes of the functions it is rendered
+   * through, which run before it renders (see `renderWrites`). One walk for NOGQL1137
+   * and NOGQL1004 (see `checkProviders` and `checkWrites` in link.ts).
+   */
+  private renderedAround(site: Ast.Node, root: RootIR): { providers: ProviderSite[]; writes: AmbientWrite[] } {
+    const through: FnNode[] = [];
+    const providers = this.providersAround(site, 0, through);
+    const writes = this.writesBefore(site, root);
+    for (const fn of through) {
+      for (const write of this.host.renderWritesFor(fn)) {
+        if (!writes.some((other) => other.start === write.start && (other.file ?? this.file) === (write.file ?? this.file))) writes.push(write);
+      }
+    }
+    return { providers, writes };
+  }
+
+  /**
    * The context providers a call or JSX element is rendered inside: in the function it is
    * written in (callbacks included), and, where the compiler can see it, in what renders
    * it there: a project function it is handed to (`wrap(element)`), a component it is
@@ -8226,7 +8287,7 @@ export class ModuleAnalysis {
    * `<Ctx.Provider value>` and `<Ctx value>` of a module-level context (see
    * `checkProviders` in link.ts).
    */
-  private providersAround(site: Ast.Node, depth = 0): ProviderSite[] {
+  private providersAround(site: Ast.Node, depth = 0, through: FnNode[] = []): ProviderSite[] {
     const k = this.kind;
     const out: ProviderSite[] = [];
     const add = (more: readonly ProviderSite[]) => {
@@ -8240,12 +8301,12 @@ export class ModuleAnalysis {
       if (depth < 4 && node.kind === k.VariableDeclaration && same((node as Ast.VariableDeclaration).initializer, child)) {
         // Rendered where the `const` holding it is used.
         const name = (node as Ast.VariableDeclaration).name;
-        if (name.kind === k.Identifier && this.isConstName(name)) for (const use of this.usesOf(name as Ast.Identifier)) add(this.providersAround(use, depth + 1));
+        if (name.kind === k.Identifier && this.isConstName(name)) for (const use of this.usesOf(name as Ast.Identifier)) add(this.providersAround(use, depth + 1, through));
         break;
       }
       if (depth < 4 && node.kind === k.CallExpression) {
         const index = (node as Ast.CallExpression).arguments.findIndex((arg) => same(arg, child));
-        if (index >= 0) for (const fn of this.calleeBodies(node as Ast.CallExpression)) add(this.providersOfParameter(fn, index, false, depth + 1));
+        if (index >= 0) for (const fn of this.calleeBodies(node as Ast.CallExpression)) add(this.providersOfParameter(fn, index, false, depth + 1, through));
         continue;
       }
       if (node.kind !== k.JsxElement || same(child, (node as Ast.JsxElement).openingElement) || same(child, (node as Ast.JsxElement).closingElement)) continue;
@@ -8257,7 +8318,7 @@ export class ModuleAnalysis {
         // A component it is the children of, which renders them inside a provider.
         const component = depth < 4 && (tag.kind !== k.Identifier || /^[A-Z]/.test((tag as Ast.Identifier).text));
         const fn = component ? this.functionFromExpression(tag) : undefined;
-        if (fn) add(this.providersOfParameter(fn, 0, true, depth + 1));
+        if (fn) add(this.providersOfParameter(fn, 0, true, depth + 1, through));
         continue;
       }
       if (tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider') tag = (tag as Ast.PropertyAccessExpression).expression;
@@ -8273,10 +8334,11 @@ export class ModuleAnalysis {
   }
 
   /** The providers a function renders a parameter inside (its `children`, for a component): see `providersAround`. */
-  private providersOfParameter(fn: FnNode, index: number, children: boolean, depth: number): ProviderSite[] {
+  private providersOfParameter(fn: FnNode, index: number, children: boolean, depth: number, through: FnNode[]): ProviderSite[] {
     const k = this.kind;
     const parameter = fn.parameters[index];
     if (!parameter || !fn.body) return [];
+    if (!through.some((other) => same(other, fn))) through.push(fn);
     const sites: Ast.Node[] = [];
     if (children && parameter.name.kind === k.ObjectBindingPattern) {
       for (const element of (parameter.name as Ast.ObjectBindingPattern).elements) {
@@ -8292,7 +8354,7 @@ export class ModuleAnalysis {
       }
     }
     const out: ProviderSite[] = [];
-    for (const site of sites) for (const provider of this.providersAround(site, depth)) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
+    for (const site of sites) for (const provider of this.providersAround(site, depth, through)) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
     return out;
   }
 
@@ -9606,6 +9668,7 @@ export class ModuleAnalysis {
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, context.name);
       this.contextReaders.set(fragment, context.name);
+      this.readerStarts.set(fragment, { node, context: true });
       this.contextReaderPaths.set(fragment, path.join('.'));
       // Editing what this reads changes the queries of the providers.
       for (const file of this.host.contextProvidersOf(context.declaration)) if (file !== this.file) this.feeds.add(file);
@@ -9665,10 +9728,17 @@ export class ModuleAnalysis {
               // the same data on the way down, which every provider above already selects all readers' fields on.
               if (target.set === target.root.set && target.root.kind === 'fragment' && this.contextReaders.get(target.root) === context.name &&
                   this.contextReaderPaths.get(target.root) === path.join('.')) continue;
+              // On the way from the query's start to the readers: the providers and writes around this one.
+              const around = readers.length ? this.renderedAround(element, target.root) : undefined;
               for (const reader of readers) {
                 const name = consumerName(reader.base, path);
                 const key = `${reader.file}#${name}`;
-                if (!target.set.spreads.has(key)) target.set.spreads.set(key, { name, file: reader.file, cond: null, passed: NOTHING_PASSED, start, end: element.end });
+                if (!target.set.spreads.has(key)) {
+                  target.set.spreads.set(key, {
+                    name, file: reader.file, cond: null, passed: NOTHING_PASSED, start, end: element.end,
+                    ...(around?.providers.length ? { providers: around.providers } : {}), ...(around?.writes.length ? { writes: around.writes } : {}),
+                  });
+                }
               }
             }
           } else if (item.kind === 'object') {
@@ -12222,6 +12292,7 @@ export class ModuleAnalysis {
       };
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, fragment.consumer!);
+      this.readerStarts.set(fragment, { node: call, context: false });
       if (this.isDefinitionCallback(fn)) this.definitionConsumers.add(fragment);
       this.feeds.add(fn.getSourceFile().fileName);
     }
@@ -12304,14 +12375,16 @@ export class ModuleAnalysis {
     const consumers = this.host.consumersOf(fn);
     for (const { path, targets, site } of own.values()) {
       const start = site.getStart(this.sourceFile);
-      for (const consumer of consumers) {
-        const name = consumerName(consumer.base, path);
-        for (const target of targets) {
+      for (const target of targets) {
+        // Writes in the function after its query starts, before it returns the data, come before what callers read.
+        const writes = consumers.length ? this.writesBefore(site, target.root) : [];
+        for (const consumer of consumers) {
+          const name = consumerName(consumer.base, path);
           const key = `${consumer.file}#${name}`;
           if (!target.set.spreads.has(key)) {
             target.set.spreads.set(key, {
               name, file: consumer.file, cond: null, passed: NOTHING_PASSED, start, end: site.end,
-              ...(path.includes(CALLED) ? { optional: true as const } : {}),
+              ...(path.includes(CALLED) ? { optional: true as const } : {}), ...(writes.length ? { writes } : {}),
             });
           }
         }
@@ -13755,13 +13828,12 @@ export class ModuleAnalysis {
       const id = `${entry.file}#${slot.fragment}`;
       const key = passedId ? `${id}(${passedId})` : id;
       const existing = target.set.spreads.get(key);
-      const providers = this.providersAround(site);
-      const writes = this.writesBefore(site, target.root);
+      const { providers, writes } = this.renderedAround(site, target.root);
       if (existing) {
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
         if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
-        const added = writes.filter((write) => !existing.writes?.some((other) => other.start === write.start));
+        const added = writes.filter((write) => !existing.writes?.some((other) => other.start === write.start && other.file === write.file));
         if (added.length) existing.writes = [...(existing.writes ?? []), ...added];
       } else {
         const start = site.getStart(this.sourceFile);

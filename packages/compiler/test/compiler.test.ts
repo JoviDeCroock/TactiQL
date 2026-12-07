@@ -2858,6 +2858,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('ambient/writes/fine.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('rejects a write to an ambient value on the way to the read wherever the read is merged from', () => {
+    const { diagnostics } = compiler.transform(file('ambient/writes/way.tsx'))!;
+    const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.related?.[0]?.line}`;
+    // A hook's caller (a guard, an argument), a context's reader (both), the hook after its
+    // query starts, the provider's function before the provider, a hook's caller before the
+    // element it hands the data to, a component the reader is the children of (here and
+    // in another module): each at the write, with the read it makes stale.
+    expect(diagnostics.map(at).sort()).toEqual([
+      '15:3 NOGQL1004 16', '20:3 NOGQL1004 21', '28:3 NOGQL1004 29', '37:3 NOGQL1004 38', '47:3 NOGQL1004 51',
+      '57:3 NOGQL1004 61', '73:3 NOGQL1004 66', '79:3 NOGQL1004 66', '6:3 NOGQL1004 66',
+    ].sort());
+    const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(message(15)).toContain('"shown.on" is computed where useTodos() starts its query, before CallerGuard reads what it returns, but `shown.on = true` at line 15');
+    expect(message(28)).toContain('"shown.on" is computed where each query providing Todos starts, before GuardReader renders');
+    expect(message(47)).toContain('"shown.on" is computed where way_useWrittenQuery starts its query');
+    expect(message(79)).toContain('`Object.assign(CFG, { size: 16 })` changes it after that');
+    const imported = diagnostics.find((diagnostic) => diagnostic.line === 6)!;
+    expect(imported.file).toMatch(/ambient\/writes\/shell\.tsx$/);
+    // The advice applied: set before the query starts, a copy changed, a write in an effect.
+    expect(compiler.transform(file('ambient/writes/wayFine.tsx'))!.diagnostics).toEqual([]);
+  });
+
   it('says that a context holding schema data in a Map, a Set or a record is not followed, and what to provide', () => {
     const { diagnostics } = compiler.transform(file('context/collections/collections.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/holds schema data in ([^,]+)/)?.[1]}`)).toEqual([

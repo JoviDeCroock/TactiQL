@@ -1087,7 +1087,7 @@ class OperationLink {
       if (stack.includes(spread.name)) continue;
       const child = this.host.fragmentOf(spread);
       if (!child) continue;
-      const around = [...writes, ...(spread.writes ?? []).map((write) => ({ ...write, file: root.file }))];
+      const around = [...writes, ...(spread.writes ?? []).map((write) => ({ ...write, file: write.file ?? root.file }))];
       for (const value of around.length ? child.ambient ?? [] : []) {
         const write = around.find((each) => value.places?.some((place) => writeReaches(each, place)));
         if (!write) continue;

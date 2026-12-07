@@ -494,17 +494,19 @@ names the prop).
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
 which starts it again with the new value, once (`keepPrevious: true` keeps the page on
-screen meanwhile). The value is computed before the reader renders, so a write to it the
-compiler can see while a component on the way renders is an error at the write (NOGQL1004,
-the read related): in the reader before the read (`CFG.size = 64`, `currency.value = 'USD'`,
-through an alias, `++`, `Object.assign`, `delete`, a project function that does one), in the
-component that starts the query after `startQuery()`, and in a component between them. A
-write in an event handler or an effect runs after rendering and is fine; set a signal
-there. A context is read again where the query starts, which gives the reader
-the same value unless a provider of that context sits between the two: where the compiler
-sees one, that is an error (NOGQL1137): in the component that starts the query, a component
-between, a hook's caller, a project function the element is handed to (`wrap(element)`), a
-component it is the children of (`<Layout>{element}</Layout>`). Otherwise the development
+screen meanwhile). The value is computed before the reader renders, so the compiler checks
+the way from where the query starts to the read: the function that starts it after
+`startQuery()` (a hook until it returns the data, a provider's component until the
+provider), the components between, a component the reader is the children of
+(`<Layout>{element}</Layout>`), a project function the element is handed to
+(`wrap(element)`), and the reader before the read (a hook's caller after the call, a
+context's reader). A write to the value there while rendering is an error at the write
+(NOGQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
+`++`, `Object.assign`, `delete`, a project function that does one. A write in an event
+handler or an effect runs after rendering and is fine; set a signal there. A context is
+read again where the query starts, which gives the reader the same value unless a provider
+of that context sits on that way: where the compiler sees one, that is an error
+(NOGQL1137). Otherwise the development
 check throws at the read, naming the context: the argument check, or, for a condition, the
 read of the field it left out. A context made in a component, or read through anything but a
 module-level `const`, is NOGQL1136. `defineQuery()` runs outside components, where no context

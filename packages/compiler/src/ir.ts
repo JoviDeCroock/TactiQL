@@ -100,6 +100,8 @@ export interface AmbientWrite {
   readonly names: readonly string[] | '*';
   /** The write as written, for messages. */
   readonly text: string;
+  /** Its module, when not the root's: a function the spread is rendered through does it (see `renderedAround`). */
+  readonly file?: string | undefined;
   readonly start: number;
   readonly end: number;
 }

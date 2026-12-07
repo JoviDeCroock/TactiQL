@@ -25,7 +25,7 @@ import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
-import { walkSelectionSets, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
+import { walkSelectionSets, type AmbientWrite, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph } from './server.ts';
@@ -529,6 +529,10 @@ export class Compiler implements AnalysisHost {
 
   fieldWritesFor(fn: FnNode): FieldWrites {
     return this.analysisOf(fn.getSourceFile().fileName)?.fieldWrites(fn) ?? { writes: [], callsNow: [] };
+  }
+
+  renderWritesFor(fn: FnNode): readonly AmbientWrite[] {
+    return this.analysisOf(fn.getSourceFile().fileName)?.renderWrites(fn) ?? [];
   }
 
   opaqueFor(fn: FnNode, depth: number): OpaqueRun {
