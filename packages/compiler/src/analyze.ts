@@ -9010,8 +9010,11 @@ export class ModuleAnalysis {
           if (property.kind === k.ShorthandPropertyAssignment) return part((property as Ast.ShorthandPropertyAssignment).name);
           return true; // methods and accessors: code
         });
-      case k.CallExpression:
-        return this.isMock(node as Ast.CallExpression);
+      case k.CallExpression: {
+        // A fixture in a signal, for a component that takes the signal of its data.
+        const held = this.signalHeld(node);
+        return held ? this.madeHere(held, depth + 1) : this.isMock(node as Ast.CallExpression);
+      }
       case k.ConditionalExpression: {
         const conditional = node as Ast.ConditionalExpression;
         return this.madeHere(conditional.whenTrue, depth + 1) && this.madeHere(conditional.whenFalse, depth + 1);
@@ -9020,11 +9023,31 @@ export class ModuleAnalysis {
     return this.isFunctionLiteral(node);
   }
 
+  /** What `signal(x)` of `@preact/signals` holds: `x`, directly or through a `const` of this module. */
+  private signalHeld(expression: Ast.Node, depth = 0): Ast.Node | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.Identifier && depth < 8) {
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+      const variable = declaration as Ast.VariableDeclaration;
+      return variable.initializer && this.isConstName(variable.name) ? this.signalHeld(variable.initializer, depth + 1) : undefined;
+    }
+    if (node.kind !== k.CallExpression) return undefined;
+    const call = node as Ast.CallExpression;
+    if (this.branchName(call.expression) !== 'signal' || call.arguments.length !== 1) return undefined;
+    const target = this.calleeTarget(call.expression, 'literal');
+    return target?.symbol && this.fromSignals(target.symbol) ? call.arguments[0] : undefined;
+  }
+
   /** What `mock()` returned: the call, or a `const` of this module holding it. */
   private isMockValue(expression: Ast.Node, depth = 0): boolean {
     const k = this.kind;
     const node = this.skipOuter(expression);
-    if (node.kind === k.CallExpression) return this.isMock(node as Ast.CallExpression);
+    if (node.kind === k.CallExpression) {
+      const held = this.signalHeld(node);
+      return held ? this.isMockValue(held, depth + 1) : this.isMock(node as Ast.CallExpression);
+    }
     if (node.kind === k.ConditionalExpression) {
       const conditional = node as Ast.ConditionalExpression;
       return this.isMockValue(conditional.whenTrue, depth + 1) && this.isMockValue(conditional.whenFalse, depth + 1);
@@ -12532,8 +12555,8 @@ export class ModuleAnalysis {
     if (!this.carriedAt(expression).length) return; // null, undefined, ...
     const value = this.resolve(expression);
     if (!value.targets.length) {
-      // Made here, not fetched (a fixture, column definitions): nothing to select.
-      if (!value.why && this.madeHere(expression)) {
+      // Made here, not fetched (a fixture, column definitions, a fixture in a signal): nothing to select.
+      if ((!value.why || this.signalHeld(expression)) && this.madeHere(expression)) {
         const start = expression.getStart(this.sourceFile);
         if (!this.fixtures.some((site) => site.start === start && site.fragment === slot.fragment)) {
           this.fixtures.push({ start, end: expression.end, fragment: slot.fragment, file: entry.file, on: slot.on, callee: entry.name, mock: this.isMockValue(expression) });

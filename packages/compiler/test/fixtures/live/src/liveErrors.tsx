@@ -1,5 +1,5 @@
-import { computed } from '@preact/signals';
-import { connect, defineQuery } from './graphql';
+import { computed, signal, type ReadonlySignal } from '@preact/signals';
+import { connect, defineQuery, type Todo } from './graphql';
 import { client } from './client';
 import { selected, todo } from './queries';
 
@@ -21,3 +21,9 @@ export const holder = { todo };
 register(todo.data);
 export const dynamic = todo[key];
 export let changing = todo;
+
+function Comments({ data }: { data: ReadonlySignal<Todo | undefined> }) {
+  return <p>{data.value?.comments({ first: 1 }).length}</p>;
+}
+// A plain object in a signal cannot answer a read with arguments: mock() can.
+export const plain = <Comments data={signal({ text: 'x' } as Todo)} />;

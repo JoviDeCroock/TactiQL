@@ -10,7 +10,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { guardData } from '../../runtime/src/guard.ts';
+import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
+import { mock } from '../../runtime/src/testing.ts';
 import { Compiler, resolveConfig, SchemaModel, generateSchemaModule, why, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -164,6 +165,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       '21:10 NOGQL1148',
       '22:24 NOGQL1148',
       '23:12 NOGQL1148',
+      // A plain object in a signal, given to a component that reads a field with arguments.
+      '29:38 NOGQL1110',
     ]);
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(13)).toContain('Bind api.live() to a module-level const');
@@ -216,6 +219,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     const without = run(fetched('query Without($id: ID!) { todo_ddac779b: todo(id: $id) { __typename id text } }'));
     expect(without.text!()).toBe('todo 1');
     expect(() => without.authorName!()).toThrow(/author/);
+  });
+
+  it('runs a reader of a live query\'s data signal on a fixture of mock() in a signal, as a test does', () => {
+    const { code, diagnostics } = compiler.transform(file('testing.ts'), undefined, { verify: true })!;
+    expect(diagnostics).toEqual([]);
+    // The compiled read of the response key (with the development check of its arguments), answered from the fixture's field.
+    expect(code).toContain('"comments_253c1bf9"');
+    const source = stripTypeScriptTypes(code!.replace(/import[^;]*;/g, '').replace(/\bexport\s+(?=function|const)/g, ''));
+    const signal = <T>(value: T) => ({ value, peek: () => value });
+    const run = new Function('signal', 'mock', '$nogqlVerify', `${source}\nreturn rendered();`);
+    expect(run(signal, mock, verifyArguments)).toBe('Write tests: 3 comments');
   });
 
   it('why: a read of a live query\'s data lands in the definition\'s operation', () => {
