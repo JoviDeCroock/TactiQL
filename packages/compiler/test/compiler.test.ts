@@ -2550,7 +2550,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" may run "useTodos" (or any function of its type), which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
           "8:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
         ]
       `);

@@ -400,8 +400,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // Advice that applies to a list or object of functions: iterate it, or call by name (was: type the parameter, pass the id).
     const [called, , , returned, , handed] = compile('registryErrors.ts').diagnostics;
     expect(called!.message).toContain('Call it directly: `column.cell(...)`');
-    expect(returned!.message).toContain('"pick(key)" may be any function. Call each function by its name, or where the list or object of the project that holds them is iterated');
+    expect(returned!.message).toContain('"pick(key)" is a function that call returns, which the compiler does not follow to every function it may return. Call each function by its name, or where the list or object of the project that holds them is iterated');
     expect(handed!.message).toContain('the function "({ cell }) => out.push(cell(todo))" gets it from the call it is handed to');
+  });
+
+  it('selects what every function a call may return reads, or reports the call', async () => {
+    // A function a call returns, called with data; a function whose result is read that may
+    // be one of several (a parameter typed by one, a `let`, an object's property, a call's
+    // result): an error naming where the function comes from, never what the first of them reads.
+    expect(errors('returned.ts')).toEqual([
+      '29:58 NOGQL1001', '67:10 NOGQL1001', '71:10 NOGQL1001', '74:10 NOGQL1001', '77:10 NOGQL1001', '85:10 NOGQL1001', '35:10 NOGQL1055',
+      '38:10 NOGQL1055', '41:10 NOGQL1055', '44:10 NOGQL1055', '47:35 NOGQL1007', '47:21 NOGQL1018', '50:10 NOGQL1055', '54:10 NOGQL1055',
+    ]);
+    const messages = compile('returned.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages).toContainEqual(expect.stringContaining('but "pickCond(kind)" is a function that call returns, which the compiler does not follow'));
+    expect(messages).toContainEqual(expect.stringContaining('"cell" may be: it is called with schema data, and what those functions read has to be added to the query, but "pickCond(kind)" is a function that call returns'));
+    expect(messages).toContainEqual(expect.stringContaining('"new Holder()" keeps "author", and the compiler does not follow what the instance calls it with later'));
+    expect(messages).toContainEqual(expect.stringContaining('"get" may run "first" (or any function of its type)'));
+    // A `const` holding either of two: each one's query selects the read.
+    expect((await run('returnedGetter.ts', 'ConditionalGetter', true)).value).toBe('todo 1');
+    expect((await run('returnedGetter.ts', 'ConditionalGetter', false)).value).toBe('todo 2');
   });
 
   it('selects what callbacks in the items of a list read, where the callee calls them', async () => {

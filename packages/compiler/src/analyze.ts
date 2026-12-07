@@ -13264,7 +13264,7 @@ export class ModuleAnalysis {
         const name = this.functionName(fn) ?? 'the function';
         return {
           targets: EMPTY.targets,
-          why: `"${this.text(call.expression)}" runs "${name}", which returns data of its own query, and only calls the compiler can follow ` +
+          why: `"${this.text(call.expression)}" may run "${name}" (or any function of its type), which returns data of its own query, and only calls the compiler can follow ` +
             `to it get their reads added to that query: call it by name (${name}(...)), through a const, a property of a const object, or a conditional`,
         };
       }
@@ -15889,6 +15889,13 @@ export class ModuleAnalysis {
           return !expected || !this.isGenericData(expected);
         });
         if (fixed && target) continue;
+        if (fixed && node.kind === k.NewExpression && this.symbolAt((node as Ast.NewExpression).expression)?.declarations.some((d) => !isExternalPath(d.path))) {
+          // A class of the project keeps what it is given, and its methods call it later.
+          this.report('error', codes.callbackData, expression,
+            `"new ${callee}()" keeps "${label}", and the compiler does not follow what the instance calls it with later, so it cannot tell ` +
+            `which query to add the fields "${label}" reads to. Call "${label}" where the data is, or hand the data to the same call.`);
+          return;
+        }
         if (fixed) {
           this.report('error', codes.callbackData, expression,
             `"${callee}" may call "${label}" with ${slot.on} data from anywhere, and its code is out of sight, so the compiler cannot tell ` +
@@ -16364,9 +16371,12 @@ export class ModuleAnalysis {
     const callee = this.text(call.expression);
     const local = unknown.getSourceFile().fileName === this.file;
     const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"${local ? '' : ` (${this.host.position(unknown)})`}`;
+    const returned = this.skipOuter(unknown);
     const why = this.isFunctionLiteral(unknown)
       ? `the function ${what} gets it from the call it is handed to, which the compiler does not follow back to what is passed`
-      : `${what} may be any function`;
+      : returned.kind === this.kind.CallExpression || returned.kind === this.kind.NewExpression
+        ? `${what} is a function that call returns, which the compiler does not follow to every function it may return`
+        : `${what} may be any function`;
     this.report('error', codes.callbackUnbound, call.expression,
       `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
       `query, but ${why}. Call each function by its name, or where the list or object of the project that holds them is iterated: ` +
@@ -16842,9 +16852,20 @@ export class ModuleAnalysis {
       out.fns.push(fn);
       return out;
     }
-    // `null`, `undefined`, a flag: no function.
-    if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= node;
+    // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
+    if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
     return out;
+  }
+
+  /** The call or `new` a `const` is initialized with, for a message that names where its value comes from. */
+  private madeBy(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || !this.isConstName((declaration as Ast.VariableDeclaration).name)) return undefined;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    const inner = initializer && this.skipOuter(initializer);
+    return inner && (inner.kind === k.CallExpression || inner.kind === k.NewExpression) ? inner : undefined;
   }
 
   /**
