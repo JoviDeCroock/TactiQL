@@ -61,11 +61,14 @@ const rootValue = {
   },
 };
 
-/** An operation the server answered: its name, variables, and whether it came as an id of the persisted manifest. */
+/** An operation the server answered: its name, variables, whether it came as an id of the persisted manifest, and what was sent. */
 export interface Logged {
   operation: string;
   variables: Record<string, unknown>;
   persisted: boolean;
+  /** The document text, when the request had one. */
+  query?: string;
+  documentId?: string;
 }
 
 // Kept on globalThis: Next can load this module once per route bundle.
@@ -94,7 +97,10 @@ export async function execute(body: Body): Promise<unknown> {
   const source = body.query ?? (body.documentId ? manifest()[body.documentId] : undefined);
   if (!source) return { errors: [{ message: `No document for the id ${body.documentId}`, extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } }] };
   const operation = body.operationName ?? /^(?:query|mutation|subscription) (\w+)/.exec(source)?.[1] ?? '';
-  state.log.push({ operation, variables: body.variables ?? {}, persisted: body.query === undefined });
+  const entry: Logged = { operation, variables: body.variables ?? {}, persisted: body.query === undefined };
+  if (body.query !== undefined) entry.query = body.query;
+  if (body.documentId !== undefined) entry.documentId = body.documentId;
+  state.log.push(entry);
   if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
   return graphql({ schema, source, rootValue, variableValues: body.variables });
 }

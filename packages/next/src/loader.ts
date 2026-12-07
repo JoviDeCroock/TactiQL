@@ -7,6 +7,7 @@
 import { writeFileSync, readFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { BuildSession, type NogqlConfig } from '@nogql/compiler';
+import { projectFiles, type FileChange } from './project.ts';
 
 /** What `withNogql` passes the loader: plain data, as Turbopack requires. */
 export interface LoaderOptions {
@@ -22,6 +23,8 @@ interface LoaderContext {
   getOptions(): LoaderOptions;
   async(): (error: Error | null, code?: string, map?: string) => void;
   addDependency(file: string): void;
+  /** Turbopack watches the directory with everything in it (`dir/**`), in development and in its file system cache. */
+  addContextDependency(directory: string): void;
   emitWarning(warning: Error): void;
 }
 
@@ -63,16 +66,21 @@ async function runningFor(options: LoaderOptions, production: boolean): Promise<
 
 /**
  * Another process (another worker, the editor) may have changed any module since this one
- * last looked: a module's document holds what other modules read, so the compiler must see
- * them as they are now.
+ * last looked, or created one (a new route reading a definition) or deleted one: a module's
+ * document holds what other modules read, so the compiler must see the project as it is now.
  */
 function catchUp(running: Running): void {
-  const changes: { file: string; event: 'update' | 'delete' }[] = [];
+  const changes: FileChange[] = [];
   for (const [file, before] of running.times) {
     const now = mtime(file);
     if (now === before) continue;
     running.times.set(file, now);
     changes.push({ file, event: now === undefined ? 'delete' : 'update' });
+  }
+  for (const change of projectFiles(running.session).changes()) {
+    if (change.event === 'create') running.times.set(change.file, mtime(change.file));
+    else running.times.delete(change.file);
+    if (!changes.some((known) => known.file === change.file)) changes.push(change);
   }
   if (changes.length) running.session.changed(changes);
 }
@@ -114,8 +122,12 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
       if (!running.times.has(this.resourcePath)) running.times.set(this.resourcePath, mtime(this.resourcePath));
       for (const dependency of result.dependencies) this.addDependency(dependency);
       // A module with operations also holds the reads of modules that only start running them
-      // (a new reader of a definition): it is compiled again when any module of the project changes.
-      if (result.operations.length) for (const file of running.times.keys()) this.addDependency(file);
+      // (a new reader of a definition): it is compiled again when any module of the project
+      // changes, and when one is created in or deleted from the project's directories.
+      if (result.operations.length) {
+        for (const file of running.times.keys()) this.addDependency(file);
+        for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
+      }
       for (const warning of result.warnings) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
       if (result.errors.length) {
         return callback(new Error(result.errors.map((error) => session.message(error, this.resourcePath, code).text).join('\n\n')));

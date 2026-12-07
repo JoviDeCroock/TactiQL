@@ -7,7 +7,7 @@
  * requests the tab makes (the GraphQL server's log, `GET /graphql`).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,8 @@ interface Logged {
   operation: string;
   variables: Record<string, unknown>;
   persisted: boolean;
+  query?: string;
+  documentId?: string;
 }
 
 function freePort(): Promise<number> {
@@ -112,6 +114,8 @@ async function clear(server: Server): Promise<void> {
 }
 
 const names = (entries: Logged[]) => entries.map((entry) => entry.operation);
+/** What the log says of each operation, without the text or id it came with. */
+const calls = (entries: Logged[]) => entries.map(({ operation, variables, persisted }) => ({ operation, variables, persisted }));
 
 /** Opens a page in happy-dom, running its scripts, and waits until React has hydrated it. */
 async function open(browser: Browser, url: string, hydrated: (page: BrowserPage) => boolean): Promise<BrowserPage> {
@@ -146,8 +150,154 @@ const BIGGER = ['by {todo.author.name}', 'by {todo.author.name} <img id="big" sr
 
 type Bundler = 'turbopack' | 'webpack';
 
+/**
+ * A route added while the server runs (or between two builds): a server component fetches
+ * an existing definition and a new client component reads one more field of its data.
+ */
+const ADDED = 'src/app/added';
+function addRoute(): { remove(): void } {
+  mkdirSync(join(root, ADDED), { recursive: true });
+  writeFileSync(
+    join(root, ADDED, 'Reader.tsx'),
+    `'use client';
+import type { Todo } from '../../graphql';
+
+export function Reader({ todo }: { todo: Todo }) {
+  return <p id="added">{todo.author.avatar({ size: 48 })}</p>;
+}
+`,
+  );
+  writeFileSync(
+    join(root, ADDED, 'page.tsx'),
+    `import { getApi } from '../../api';
+import { todoById } from '../../queries';
+import { Reader } from './Reader';
+
+export const dynamic = 'force-dynamic';
+
+export default async function Added() {
+  const todo = await getApi().fetch(todoById, 't1');
+  return todo ? <Reader todo={todo} /> : null;
+}
+`,
+  );
+  return { remove: () => rmSync(join(root, ADDED), { recursive: true, force: true }) };
+}
+const AVATAR_48 = 'avatar(size: 48)';
+
+/**
+ * Routes whose client components read a field through code the compiler cannot follow (a
+ * JavaScript module outside the TypeScript project): the development check must name it,
+ * however the data reached the component.
+ */
+/** A module with a hook that only a client component imports; then a server component imports it too. */
+const ISLAND = 'src/app/island';
+function addIsland(): { serverImports(): void; remove(): void } {
+  const dir = join(root, ISLAND);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, 'Island.tsx'),
+    `import { startQuery } from '../../graphql';
+import { allTodos } from '../../queries';
+
+export function Island() {
+  return <p id="island">{startQuery(allTodos).length}</p>;
+}
+`,
+  );
+  writeFileSync(join(dir, 'Client.tsx'), `'use client';\nimport { Island } from './Island';\n\nexport function Client() {\n  return <Island />;\n}\n`);
+  const page = (direct: boolean) =>
+    `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../api';
+import { QueryBoundary } from '../../graphql';
+${direct ? "import { Island } from './Island';" : "import { Client } from './Client';"}
+
+export const dynamic = 'force-dynamic';
+
+export default function IslandPage() {
+  return <Hydrate api={getApi()} url="/graphql"><QueryBoundary fallback={<p>Failed</p>}>${direct ? '<Island />' : '<Client />'}</QueryBoundary></Hydrate>;
+}
+`;
+  writeFileSync(join(dir, 'page.tsx'), page(false));
+  return {
+    serverImports: () => writeFileSync(join(dir, 'page.tsx'), page(true)),
+    remove: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+const UNCHECKED = 'src/app/unchecked';
+const UNCHECKED_WAYS = ['props', 'list', 'context'] as const;
+function addUnchecked(): { remove(): void } {
+  const dir = join(root, UNCHECKED);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'secret.js'), 'export const secret = (value) => value.secret;\n');
+  writeFileSync(join(dir, 'secret.d.ts'), 'export declare function secret(value: object): string;\n');
+  writeFileSync(
+    join(dir, 'Readers.tsx'),
+    `'use client';
+import { createContext, useContext } from 'react';
+import type { Todo } from '../../graphql';
+import { secret } from './secret.js';
+
+export function Props({ todo }: { todo: Todo }) {
+  return <p>{todo.text}{secret(todo)}</p>;
+}
+
+export function List({ todos }: { todos: readonly Todo[] }) {
+  return <p>{todos.map((todo) => todo.text)}{secret(todos[0]!)}</p>;
+}
+
+const Current = createContext<Todo | null>(null);
+
+function Child() {
+  const todo = useContext(Current);
+  return <p>{todo && secret(todo)}</p>;
+}
+
+export function Context({ todo }: { todo: Todo }) {
+  return <Current.Provider value={todo}><p>{todo.text}</p><Child /></Current.Provider>;
+}
+`,
+  );
+  for (const way of UNCHECKED_WAYS) {
+    mkdirSync(join(dir, way), { recursive: true });
+    const element = way === 'list' ? '<List todos={todos} />' : way === 'props' ? '<Props todo={todo} />' : '<Context todo={todo} />';
+    writeFileSync(
+      join(dir, way, 'page.tsx'),
+      `import { getApi } from '../../../api';
+import { allTodos, todoById } from '../../../queries';
+import { Context, List, Props } from '../Readers';
+
+export const dynamic = 'force-dynamic';
+
+export default async function ${way[0]!.toUpperCase() + way.slice(1)}Page() {
+  const api = getApi();
+  const [todo, todos] = await Promise.all([api.fetch(todoById, 't1'), api.fetch(allTodos)]);
+  if (!todo) return null;
+  void Context; void List; void Props; void todos;
+  return ${element};
+}
+`,
+    );
+  }
+  return { remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** The document the server received for todoById on a request of a page, and what the page answered. */
+async function visit(server: Server, path: string): Promise<{ status: number; html: string; document: string | undefined }> {
+  await clear(server);
+  const response = await fetch(server.url + path);
+  const html = await response.text();
+  const entry = (await log(server)).find((entry) => entry.operation === 'queries_todoByIdQuery');
+  const manifest: Record<string, string> = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8'));
+  return { status: response.status, html, document: entry && (entry.query ?? manifest[entry.documentId!]) };
+}
+
 afterAll(async () => {
   for (const server of [...running]) await server.stop();
+  rmSync(join(root, ADDED), { recursive: true, force: true });
+  rmSync(join(root, UNCHECKED), { recursive: true, force: true });
+  rmSync(join(root, ISLAND), { recursive: true, force: true });
   restoreTsconfig();
   console.log(timings.join('\n'));
 });
@@ -185,7 +335,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(html).toContain('<span id="status">OPEN</span>');
     expect(html).toContain('<li>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
     expect(html).toMatch(/<p id="open-loading">.*<ul id="open"><li>Write the compiler<\/li>/s);
-    expect(await log(server)).toEqual([
+    expect(calls(await log(server))).toEqual([
       { operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true },
       { operation: 'queries_commentsOfQuery', variables: { id: 't1' }, persisted: true },
       { operation: 'queries_slowOpenTodosQuery', variables: {}, persisted: true },
@@ -239,6 +389,21 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       await server.stop();
     }
   });
+
+  it('builds again with the cache after a route is added that reads more of a definition: every route sends the new document', async () => {
+    const route = addRoute();
+    try {
+      await build(bundler, distDir);
+      server = await serve('start', bundler, distDir);
+      const added = await visit(server, '/added');
+      expect(added.html).toContain('<p id="added">https://i.pravatar.cc/48?u=ada</p>');
+      expect(added.document).toContain(AVATAR_48);
+      expect((await visit(server, '/todos/t1')).document).toContain(AVATAR_48);
+    } finally {
+      route.remove();
+      await server.stop();
+    }
+  });
 });
 
 describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
@@ -257,6 +422,68 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       await until(async () => !(await page()).includes('id="big"'), 30_000, () => server.output());
       expect(server.output()).not.toMatch(/NOGQL\d+/);
     } finally {
+      await server.stop();
+    }
+  });
+
+  it('checks what client components read of server data, however it arrives: a field the document lacks throws, naming it', async () => {
+    const routes = addUnchecked();
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      for (const way of UNCHECKED_WAYS) {
+        const before = server.output().length;
+        const response = await fetch(`${server.url}/unchecked/${way}`);
+        const html = await response.text();
+        await until(() => /"secret" was read from the data of \w+ \(props from a server component\)/.test(server.output().slice(before)), 20_000, () => `${way}: ${response.status}\n${server.output().slice(before)}`);
+        // Never the page with the field silently empty.
+        expect(html, way).not.toMatch(/<p>Write the compiler<\/p>/);
+      }
+    } finally {
+      routes.remove();
+      await server.stop();
+    }
+  });
+
+  it('reports NOGQL1185 without a restart when a module with a hook becomes a server module through a new import', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    const island = addIsland();
+    try {
+      let html = '';
+      await until(async () => (html = await (await fetch(`${server.url}/island`)).text()).includes('<p id="island">'), 30_000, () => server.output());
+      expect(html).toContain('<p id="island">5</p>');
+      expect(server.output()).not.toContain('NOGQL1185');
+      island.serverImports();
+      await until(async () => {
+        await fetch(`${server.url}/island`);
+        return server.output().includes('NOGQL1185');
+      }, 30_000, () => server.output());
+    } finally {
+      island.remove();
+      await server.stop();
+    }
+  });
+
+  it('serves a route added while it runs with the current documents, and drops a removed reader', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    const route = addRoute();
+    try {
+      route.remove();
+      const before = await visit(server, '/todos/t1');
+      expect(before.document).toBeDefined();
+      expect(before.document).not.toContain(AVATAR_48);
+      addRoute();
+      // Each answer is the new field or an error naming it; never the page without it.
+      let added = await visit(server, '/added');
+      await until(async () => (added = await visit(server, '/added')).status !== 404, 30_000, () => server.output());
+      expect({ status: added.status, document: added.document?.includes(AVATAR_48) }).toEqual({ status: 200, document: true });
+      expect(added.html).toContain('<p id="added">https://i.pravatar.cc/48?u=ada</p>');
+      // The route that was there first sends the same document.
+      expect((await visit(server, '/todos/t1')).document).toContain(AVATAR_48);
+      route.remove();
+      await until(async () => !(await visit(server, '/todos/t1')).document?.includes(AVATAR_48), 30_000, () => server.output());
+      expect(server.output()).not.toMatch(/NOGQL\d+/);
+    } finally {
+      route.remove();
       await server.stop();
     }
   });
