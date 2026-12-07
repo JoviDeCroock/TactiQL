@@ -585,7 +585,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(diagnostics[7]!.message).toContain('`bumpOne(p)` at line 58 (it runs `o.n++` at writeErrors.ts:42:3) changes "p.n" after that');
     expect(diagnostics[12]!.message).toContain('`o.n++` at line 90 changes "p.o.n" after that (it writes "n"), so the value sent would be stale where it is read');
     expect(diagnostics[14]!.message).toContain('`defaults.n++` at line 104 changes "defaults.n" after that');
-    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { total: 2 } }]);
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
@@ -806,6 +806,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       }
     }
     expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 22);
+  });
+
+  it('catches at the read a write to what a computed signal out of sight is computed from', async () => {
+    // In sight, the write is NOGQL1004 (signals/signalErrors.tsx); out of sight it compiles.
+    expect(failures(compile('computedSignals.ts').diagnostics)).toEqual([]);
+    const base = signal(1);
+    const total = { get value() { return base.value + 2; }, peek() { return base.value + 2; } };
+    await expect(run('computedSignals.ts', 'HiddenComputed', base, total)).rejects.toThrow(/the value changed after that/);
+    const fine = await run('computedSignals.ts', 'HiddenComputedFine', signal(1), { get value() { return 2; }, peek: () => 2 });
+    expect(fine.value).toBe(2);
+    expect(fine.sent).toEqual([{ operation: 'computedSignals_HiddenComputedFineQuery', variables: { total: 2 } }]);
   });
 
   it('rejects a write of a list\'s length or elements when the other is read', async () => {

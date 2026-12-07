@@ -461,6 +461,8 @@ interface StaleWrite {
   readonly site: FieldSite;
   /** The name written that the read depends on (`*`: one the compiler cannot name). */
   readonly name: string;
+  /** What the write changes, when it is not `reference`: a signal a computed read there is computed from. */
+  readonly through?: Ast.Node | undefined;
 }
 
 /** What makes an object provably another than what a read reaches (see `differs`). */
@@ -4295,28 +4297,77 @@ export class ModuleAnalysis {
    * development check compares the value at the read with the one sent.
    */
   private argumentWrite(reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
+    return this.writeOf(reference, reference, meta) ?? this.computedWrite(reference, reference, meta, new Set());
+  }
+
+  /**
+   * A write in the window of `reference` that lands on what `target` reads: `reference`
+   * itself, or a signal a computed read there is computed from (see `computedWrite`).
+   */
+  private writeOf(target: Ast.Node, reference: Ast.Node, meta: OperationMeta): StaleWrite | undefined {
     // A value with no property on the way or inside (a number) no field write changes.
-    const names = this.namesRead(reference);
+    const names = this.namesRead(target);
     if (!names.names.size && !names.index && !names.any) return undefined;
     // Most functions write nothing after the query starts: then where the value is does not matter.
-    const sites = this.windowSites(this.readRoots(reference), meta.boundary).filter((site) => !site.binding && !site.assumed);
+    const sites = this.windowSites(this.readRoots(target), meta.boundary).filter((site) => !site.binding && !site.assumed);
     if (!sites.length) return undefined;
-    const read = this.placeOf(reference);
+    const read = this.placeOf(target);
     if (!read) return undefined;
     const once = this.readOnce(reference, meta);
     let inside: PropertyNames | undefined;
     for (const site of sites) {
       const written = this.sitePlace(site);
       if (!written || written.root !== read.root) continue;
-      const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(reference)));
+      const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(target)));
       if (name === undefined || !this.inWindow(site, reference, meta, once, 'argument')) continue;
       // Some elements only (`rows[index]`, a write under a condition in a callback of
       // `map`): maybe not the one read, which the development check compares at the read.
       const shared = Math.min(written.path.length, read.path.length);
       if (written.path.slice(0, shared).some((step, index) => step === '*' || read.path[index] === '*') && this.partialWrite(site)) continue;
-      return { reference, site, name };
+      return { reference, site, name, ...(same(target, reference) ? {} : { through: target }) };
     }
     return undefined;
+  }
+
+  /**
+   * A write that lands on a signal a computed signal read by `target` is computed from:
+   * `const total = computed(() => a.value + b.value)`, then `a.value = 6` before the read
+   * of `total.value` changes what it reads (must-alias, through the computed's body, and
+   * through computeds it reads in turn). Only where the body is in sight: a computed made
+   * out of sight is the development check's, which compares the value at the read.
+   */
+  private computedWrite(reference: Ast.Node, target: Ast.Node, meta: OperationMeta, seen: Set<string>): StaleWrite | undefined {
+    const body = this.computedBody(target);
+    if (!body || seen.has(keyOf(body)) || seen.size > 16) return undefined;
+    seen.add(keyOf(body));
+    for (const dependency of this.referencesIn(body)) {
+      const found = this.writeOf(dependency, reference, meta) ?? this.computedWrite(reference, dependency, meta, seen);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /**
+   * The body of the computed signal a read is of (`total.value`, `total.peek()` with
+   * `const total = computed(() => ...)` or `useComputed(() => ...)`, in sight), or undefined.
+   */
+  private computedBody(read: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(read);
+    if (node.kind !== k.PropertyAccessExpression || !this.isSignalMember((node as Ast.PropertyAccessExpression).name)) return undefined;
+    const receiver = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    if (receiver.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(receiver);
+    if (!declaration || declaration.kind !== k.VariableDeclaration) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer) return undefined;
+    const call = this.skipOuter(variable.initializer);
+    if (call.kind !== k.CallExpression) return undefined;
+    const callee = this.nameNodeOf((call as Ast.CallExpression).expression);
+    if (!callee || (this.text(callee) !== 'computed' && this.text(callee) !== 'useComputed')) return undefined;
+    const fn = (call as Ast.CallExpression).arguments[0];
+    const literal = fn && this.skipOuter(fn);
+    return literal && this.isFunctionLiteral(literal) ? (literal as FnNode).body : undefined;
   }
 
   /**
@@ -4641,10 +4692,13 @@ export class ModuleAnalysis {
 
   /** What `writtenAfter` says about a write that makes an argument stale, for messages. */
   private describeStale(stale: StaleWrite): string {
-    const { reference, site, name } = stale;
+    const { reference, site, name, through } = stale;
     const runs = site.inner ? ` (it runs ${site.inner})` : '';
     const what = name === '*' ? 'a property it does not name' : `"${name}"`;
-    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} changes "${this.text(reference)}" after that ` +
+    const called = (node: Ast.Node) =>
+      node.parent?.kind === this.kind.CallExpression && same((node.parent as Ast.CallExpression).expression, node) ? node.parent : node;
+    const changes = through ? `"${this.text(through)}", which "${this.text(called(reference))}" is computed from,` : `"${this.text(reference)}"`;
+    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} changes ${changes} after that ` +
       `(it writes ${what}), so the value sent would be stale where it is read. ` +
       'Compute the final value first, pass it in as it should be sent, or change a copy ({ ...x }) instead.';
   }
