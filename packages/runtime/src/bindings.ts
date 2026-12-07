@@ -171,25 +171,38 @@ interface Moment {
 }
 
 /**
- * One context per artifact, request policy and Suspense mode: urql restarts a query
- * whose context object changes.
- */
-/**
  * Clients on which a query committed. Before that, urql's cache holds only what server
  * rendering put there (urql's `ssrExchange` restores it), so a first render that finds data
  * in it is hydrating what the server rendered.
  */
 const committed = new WeakSet<Client>();
 
-const queryContexts = new WeakMap<OperationArtifact, Map<string, Partial<OperationContext>>>();
+/**
+ * The client a call site's request was made for, in the context urql copies into every
+ * operation of it: urql's hook carries the previous client's result over when its client
+ * changes (the state of a `Provider` switch merges with it), and this tells it apart.
+ */
+const CLIENT = Symbol('nogql.client');
 
-function queryContext(artifact: OperationArtifact, requestPolicy?: QueryOptions['requestPolicy'], suspense = true): Partial<OperationContext> {
-  let byPolicy = queryContexts.get(artifact);
-  if (!byPolicy) queryContexts.set(artifact, (byPolicy = new Map()));
+/** The client an operation's context names (see `CLIENT`), if it names one. */
+const clientOf = (operation: Operation | undefined): Client | undefined =>
+  (operation?.context as { [CLIENT]?: Client } | undefined)?.[CLIENT];
+
+/**
+ * One context per client, artifact, request policy and Suspense mode: urql restarts a
+ * query whose context object changes.
+ */
+const queryContexts = new WeakMap<Client, WeakMap<OperationArtifact, Map<string, Partial<OperationContext>>>>();
+
+function queryContext(client: Client, artifact: OperationArtifact, requestPolicy?: QueryOptions['requestPolicy'], suspense = true): Partial<OperationContext> {
+  let byArtifact = queryContexts.get(client);
+  if (!byArtifact) queryContexts.set(client, (byArtifact = new WeakMap()));
+  let byPolicy = byArtifact.get(artifact);
+  if (!byPolicy) byArtifact.set(artifact, (byPolicy = new Map()));
   const id = `${suspense} ${requestPolicy ?? ''}`;
   let context = byPolicy.get(id);
   if (!context) {
-    context = withTypenames(artifact, requestPolicy ? { suspense, requestPolicy } : { suspense })!;
+    context = withTypenames(artifact, requestPolicy ? { suspense, requestPolicy, [CLIENT]: client } : { suspense, [CLIENT]: client })!;
     byPolicy.set(id, context);
   }
   return context;
@@ -205,8 +218,22 @@ interface Fetch {
   context: Partial<OperationContext>;
 }
 
-/** A `startQuery()` call site: what it asks for now, and the last data it showed. */
+/**
+ * A `startQuery()` call site across clients: what it remembers on each client it rendered
+ * with since its last commit, and the one on screen. Everything it remembers belongs to
+ * one client: rendered under another (a `Provider` switch: logging out and in as someone
+ * else), it starts from nothing there, and once that render commits the others are dropped.
+ */
+interface QueryOwner {
+  byClient: Map<Client, QuerySite>;
+  /** The site of the render committed last. */
+  current: QuerySite | undefined;
+}
+
+/** A `startQuery()` call site on one client: what it asks for now, and the last data it showed. */
 interface QuerySite {
+  /** The call site this is part of, on this client. */
+  owner: QueryOwner;
   /** Committed and not unmounted since. */
   live: boolean;
   /**
@@ -229,11 +256,10 @@ interface QuerySite {
   /**
    * The request the call site mounted with while its client was hydrating (no query on it
    * had committed yet): `cache-and-network` and `network-only`, the call's or the client's,
-   * read it as `cache-first`. Cleared when the variables or the client change.
+   * read it as `cache-first`. Cleared when the variables change; a site made for another
+   * client (see `QueryOwner`) is not hydrating.
    */
   hydrating: number | undefined;
-  /** The client `hydrating` was on: under another one the call site is not hydrating. */
-  hydratingOn: Client;
   /** What was handed out of `good`: the data with any optimistic overlays applied. */
   handed: unknown;
   /** Renders the call site again, when overlays change what it shows. */
@@ -574,7 +600,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     awaitResult,
     release,
     handOut,
-    queryContext: (artifact) => queryContext(artifact),
+    queryContext: (client, artifact) => queryContext(client, artifact),
     toDocument: (artifact) => toDocument(artifact),
     skipped: skippedBy,
     sameShape,
@@ -742,21 +768,34 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const requested = createRequest(query, variables);
     const { key } = requested;
     const [, setVersion] = hooks.useState(() => 0);
-    const [site] = hooks.useState<QuerySite>(() => ({
-      live: false,
-      request: undefined,
-      good: undefined,
-      shown: undefined,
-      empty: undefined,
-      last: undefined,
-      loading: false,
-      hydrating: committed.has(client) ? undefined : key,
-      hydratingOn: client,
-      handed: undefined,
-      update: () => setVersion((version) => version + 1),
-      heard: undefined,
-    }));
-    if (site.hydrating !== key || site.hydratingOn !== client) site.hydrating = undefined;
+    const [owner] = hooks.useState<QueryOwner>(() => ({ byClient: new Map(), current: undefined }));
+    let created = owner.byClient.get(client);
+    if (!created) {
+      // Only a call site's first render can hydrate: under another client it is not mounting.
+      const mounting = !owner.current && !owner.byClient.size;
+      created = {
+        owner,
+        live: false,
+        request: undefined,
+        good: undefined,
+        shown: undefined,
+        empty: undefined,
+        last: undefined,
+        loading: false,
+        hydrating: mounting && !committed.has(client) ? key : undefined,
+        handed: undefined,
+        update: () => setVersion((version) => version + 1),
+        heard: undefined,
+      };
+      owner.byClient.set(client, created);
+    }
+    const site = created;
+    useLayoutEffect(() => {
+      owner.current = site;
+      for (const other of owner.byClient.keys()) if (other !== client) owner.byClient.delete(other);
+      return () => {};
+    }, [owner, site]);
+    if (site.hydrating !== key) site.hydrating = undefined;
     // The first render after a preload of this request on this client reads what the
     // preload brought, whatever the policy (the call's or the client's): requesting it again
     // would wait for the network a second time. After a preload that failed it asks again,
@@ -791,7 +830,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const held = !skipped && (policy ?? requestPolicyOf(client, requested, undefined)) === 'cache-first' && cacheless(client, query, variables);
     // With `keepPrevious` urql's hook must not suspend for new variables: the call site
     // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
-    const context = queryContext(artifact, policy, keep ? false : (hooks.suspense ?? true));
+    const context = queryContext(client, artifact, policy, keep ? false : (hooks.suspense ?? true));
     useLayoutEffect(() => {
       if (preload) consumePreload(client, key);
       shot.client = override ? client : undefined;
@@ -801,14 +840,17 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }, [client, key, override, preload]);
     // A skipped query keeps its hook, paused: hooks are called in the same order every render.
     const [hooked] = hooks.useQuery({ query, variables, context, pause: skipped || held });
+    // urql's hook carries what it held over to a new client, the result of the previous one
+    // merged in (its data, its operation) until the new client answers: not this client's.
+    const hookedOwn = hooked.operation && (clientOf(hooked.operation) ?? client) !== client ? PAUSED : hooked;
     // Held: what the call site heard of last, or what the request it sent brought.
-    const mine = held ? (site.heard?.operation.key === key ? site.heard : (awaited.get(client)?.get(key)?.result ?? PAUSED)) : hooked;
+    const mine = held ? (site.heard?.operation.key === key ? site.heard : (awaited.get(client)?.get(key)?.result ?? PAUSED)) : hookedOwn;
     // A `cache-only` read of the same request that missed answers nothing this call site asked:
     // urql hands it to every reader of the request (see `readCache`). The call site goes on as
     // it would without a result: what it had, or it waits for one.
-    const own = missedElsewhere(mine, policy ?? requestPolicyOf(client, requested, undefined)) ? PAUSED : mine;
+    const answer = missedElsewhere(mine, policy ?? requestPolicyOf(client, requested, undefined)) ? PAUSED : mine;
     // A cache that kept the data of a result with errors hands them out again (see `carried`).
-    const result = (own.operation ? carried(client, own as OperationResult) : own) as typeof hooked;
+    const result = (answer.operation ? carried(client, answer as OperationResult) : answer) as typeof hooked;
     const request: Fetch | undefined = skipped ? undefined : { artifact, client, query, variables, key, context };
     // `refetch` acts on what is on screen: the request is registered when the render commits.
     useLayoutEffect(() => {
@@ -1054,9 +1096,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         );
       }
       // What each call site showing this data asks for now: a handler from an earlier
-      // render refreshes what is on screen. Without one, the request that produced it.
+      // render refreshes what is on screen, on the client it shows it with now (another one
+      // after a `Provider` switch). Without one, the request that produced it.
       const requests = new Map<Client, Map<number, Fetch>>();
-      const live = [...root.sites].filter((site) => site.live && site.request).map((site) => site.request!);
+      const live = [...new Set([...root.sites].map((site) => site.owner.current ?? site))]
+        .filter((site) => site.live && site.request)
+        .map((site) => site.request!);
       // A skipped query sent nothing, and has nothing to refresh.
       for (const request of live.length ? live : root.request ? [root.request] : []) {
         let byKey = requests.get(request.client);

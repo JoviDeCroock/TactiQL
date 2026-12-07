@@ -15,6 +15,9 @@
  * told not to treat as schema data (`{ scalars: ['price'] }`). A type the compiler
  * cannot make a value of (a class of the project) is printed as `undefined as never`, and
  * `needs` says the fixture needs a value there.
+ *
+ * A function that reads a live query itself gets `mockLive(current, mock<Todo>({ ... }))`
+ * with what it and the children it hands the data to read.
  */
 import { getNamedType, getNullableType, isEnumType, isListType, isNonNullType, type GraphQLOutputType } from 'graphql';
 import type { Compiler } from './compiler.ts';
@@ -61,22 +64,30 @@ export function fixturesOf(compiler: Compiler, name: string, options: FixtureOpt
     const analysis = compiler.analyze(file);
     if (!analysis) continue;
     for (const fragment of analysis.fragments.values()) {
-      if (fragment.consumer) continue;
       const owner = analysis.ownerOf(fragment);
       // A callback written in the component (`onSelect={(x) => x.author.name}`) is not a
       // parameter of it: what it reads is part of the fixture of the data it is called with.
       if (owner.function !== name || owner.calledBy) continue;
-      out.push(fixtureOf(compiler, fragment, options, name));
+      // What the function reads of a live query itself: the call that puts the fixture in it.
+      const live = fragment.consumer ? analysis.liveFixtureOf(fragment) : undefined;
+      if (fragment.consumer && !live) continue;
+      out.push(fixtureOf(compiler, fragment, options, name, live));
     }
   }
   return out.sort((a, b) => (a.fragment < b.fragment ? -1 : a.fragment > b.fragment ? 1 : 0));
 }
 
 /** The fixture of one fragment of a function (see `fixturesOf`). */
-export function fixtureOf(compiler: Compiler, fragment: FragmentIR, options: FixtureOptions = {}, component?: string): Fixture {
+export function fixtureOf(
+  compiler: Compiler,
+  fragment: FragmentIR,
+  options: FixtureOptions = {},
+  component?: string,
+  live?: { live: string; list: boolean },
+): Fixture {
   const analysis = compiler.analyze(fragment.file);
-  const slot = analysis?.fixtureSlotOf(fragment);
-  const { code, types, needs } = printFixture(compiler, fragment, options, slot?.list ?? 0);
+  const slot = live ? undefined : analysis?.fixtureSlotOf(fragment);
+  const { code, types, needs } = printFixture(compiler, fragment, options, slot?.list ?? 0, live);
   return {
     component: component ?? analysis?.ownerOf(fragment).function ?? '',
     fragment: fragment.name,
@@ -111,13 +122,28 @@ interface Collecting {
   needs: string[];
 }
 
-function printFixture(compiler: Compiler, fragment: FragmentIR, options: FixtureOptions, list: number): { code: string; types: string[]; needs: string[] } {
+function printFixture(
+  compiler: Compiler,
+  fragment: FragmentIR,
+  options: FixtureOptions,
+  list: number,
+  live?: { live: string; list: boolean },
+): { code: string; types: string[]; needs: string[] } {
   const root = new Map<string, Value>();
   const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap([[root, new Set([fragment.name])]]), types: new Set(), needs: [] };
   collect(context, fragment.set, root, [fragment.name], fragment.file, []);
+  const scalarsOf = (value: Value) => {
+    const scalars = scalarPaths(value, []);
+    return scalars.length ? `, { scalars: [${scalars.map(quote).join(', ')}] }` : '';
+  };
+  if (live) {
+    // A list of one item, read through the fragment like each item of the definition's list.
+    const value: Value = { kind: 'object', fields: root, list: live.list ? 1 : 0 };
+    const code = `mockLive(${live.live}, mock<${fragment.on}${live.list ? '[]' : ''}>(${print(value, '')}${scalarsOf(value)}))`;
+    return { code, types: [...context.types].sort(), needs: context.needs };
+  }
   const value: Value = { kind: 'object', fields: root, list: 0 };
-  const scalars = scalarPaths(value, []);
-  let code = `mock<${fragment.on}>(${print(value, '')}${scalars.length ? `, { scalars: [${scalars.map(quote).join(', ')}] }` : ''})`;
+  let code = `mock<${fragment.on}>(${print(value, '')}${scalarsOf(value)})`;
   for (let level = 0; level < list; level++) code = `[${code}]`;
   // A component that takes the signal of its data (a live query's `data`) gets it in a signal of @preact/signals.
   const signal = compiler.analyze(fragment.file)?.takesSignal(fragment);

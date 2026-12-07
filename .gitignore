@@ -9,3 +9,4 @@ packages/vite-plugin/test/.scratch
 packages/runtime/test/.scratch
 examples/todos/test/printed/src/graphql.ts
 examples/todos/test/flows/src/graphql.ts
+packages/compiler/test/.scratch

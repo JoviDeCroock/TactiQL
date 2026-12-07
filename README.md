@@ -80,7 +80,10 @@ Wrap the app in urql's `Provider` (re-exported from `@nogql/runtime/react`) and 
 components that call `startQuery()` under a `QueryBoundary` from the generated module
 (`nogql init` writes `src/QueryRoot.tsx` with one): `Suspense` and an error boundary in one,
 which shows a first load that fails, with a retry ([Errors](#errors)). Subscriptions need
-urql's `subscriptionExchange` in the client. For Preact, set
+urql's `subscriptionExchange` in the client. A component rendered under another client (a
+`Provider` with a new `value`: signing out and in as someone else) starts over there: nothing
+it showed, held or polled on the previous client stays on screen or is sent to it, its first
+load suspends and a failure goes to its boundary, also with `keepPrevious`. For Preact, set
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
@@ -125,8 +128,10 @@ await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugi
 Options: `config` (the config file), `root` (where to look for it; the bundler's working
 directory by default) and `production` (for `stripDocuments: 'production'`; by default
 webpack's and Rspack's `mode`, esbuild's `define` of `process.env.NODE_ENV`, else
-`NODE_ENV`). In watch mode, a change to a module also recompiles the modules whose
-queries include its reads.
+`NODE_ENV`). In watch mode, a change to any file also recompiles the modules whose output
+it changes (see [Build caches](#build-caches)), and a module created in the project (where
+the tsconfig's `include` looks) or deleted from it counts as a change though nothing
+imports it.
 
 Without a bundler plugin API (`tsc`, a custom pipeline), compile the sources first:
 
@@ -162,23 +167,35 @@ operations of both graphs. Options: `config`, `root` (the directory `next` runs 
 
 #### Build caches
 
-A module's compiled output depends on other files: a query's document holds what the
-modules reading its data read (a definition's readers, a hook's callers) and the fragments
-of the components it renders, and every compiled module depends on the schema. A cache
-that keys a module by its own text alone would serve an old document. The plugins take
-part in each cache, nothing to configure:
+A module's compiled output depends on other files. A query's document holds what the
+modules reading its data read (a definition's readers, a context's readers, a hook's
+callers) and the fragments of the components it renders; and what the compiler makes of
+any of those modules is what the type checker says about it, which can come from any file
+it imports, values or types: the constant a key is (`user[key]`), an interface a helper
+takes, a `Pick<Todo, ...>` alias, a constant argument folded into the document, a union
+of field names. So the output of a module depends on:
+
+- every project file reachable through imports from it and from each module whose reads
+  its operations hold, and the files that declare globals or augment modules;
+- the schema, the generated module and the tsconfig (which says what the project's files are).
+
+That bounds what a change can alter. After a change, the plugins compile again the modules
+within the bound (and the operations a module importing the changed file can start
+feeding), and report only those whose output did change: a dev server updates those
+modules and nothing else. A cache that keys a module by its own text alone would serve an
+old document. The plugins take part in each cache, nothing to configure:
 
 | Tool | Cache | How it stays correct |
 | --- | --- | --- |
-| Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules it recompiles |
-| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
-| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files; a module that starts reading a definition recompiles it |
+| Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
+| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
+| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files, and so are the project's directories: a module created there, even one the bundle does not import, recompiles the definitions and providers it reads |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project. Each Turbopack worker compares the files' modification times before it compiles |
 
-`nogql transform --json` lists each module's `dependencies` and `dependents` for a
-pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
+`nogql transform --json` lists each module's `dependencies` (the files above) and
+`dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
 (a task runner caching a build, a custom transform cache) must key on every source of the
 TypeScript project and the schema, not on one module.
 
@@ -1632,7 +1649,12 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   lower cap), the list is cut or reloaded from the first page whose parameter differs.
 - `refetch(feed)` loads the pages again from the first, one after the other, up to as many
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
-  Calls while one runs share it. When it fails it rejects, and the list stays as it was.
+  Calls while one runs share it. When it fails it rejects, and the list stays as it was. It
+  resolves only on answers to requests sent since it started (never on what a cache had),
+  whenever it is called, a layout effect right after mount included. A `loadMore()` started
+  meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
+  when it came from before the refresh): a list on screen never mixes pages from before and
+  after. A new argument, or unmounting, resolves both.
 - Costs: one request per page, and with urql's document cache a mutation that returns a
   type the pages contain refetches every loaded page (see
   [Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
@@ -1803,10 +1825,10 @@ query queries_todoQuery($id: ID!) {
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
-| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), and with the error of a default that throws |
+| `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
+| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
-| `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`, `settings?.limit`, `settings['limit']`, `settings!.limit`, `const { limit } = settings`) are copied at the call, and so is every binding it uses as a value (an initializer, a default, a shorthand property, a template, an argument), so calls in flight at once each get their own (an object it uses whole is the object itself) |
+| `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`) are copied at the call, so calls in flight at once each get their own (an object it uses whole is the object itself) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
 | `subscription.field(args)` | an async iterable of the events, read with `for await`; leaving the loop unsubscribes |
 | `live(definition, arg, options?)` | with `signals: true`: the result as signals `{ data, loading, error }`, see [Queries as signals](#queries-as-signals) |
@@ -1848,6 +1870,13 @@ export async function firstAdded(client: Client): Promise<string> {
 }
 ```
 
+- Cancelling: `preload`, `fetch` and `query` take `{ signal }` (an `AbortSignal`; urql's
+  `context.fetchOptions.signal` works too). When it aborts, the promise rejects with its
+  reason (an `AbortError`) at once and the request is let go: urql tears it down when no
+  component or watcher reads it too, which aborts the fetch, and an answer that comes anyway
+  reaches nothing of the call. An aborted signal sends nothing. `api.watch` stops with
+  `stop()`. Mutations take no signal: urql never tears a mutation down, so its request
+  cannot be aborted once sent.
 - In a route loader, start the preload and return: `void api.preload(todo, params.id)`.
   Awaiting it holds the navigation until the data is in; without, the page renders at
   once and suspends on the request in flight. The preload is used when the render passes
@@ -1907,7 +1936,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 ```
 
 - `data`, `loading` and `error` are signals, changed together in one `batch`, and
-  `dispose()` stops the live query for good. They follow the rules of
+  `dispose()` stops the live query for good (the signals keep what they show, `loading`
+  false). They follow the rules of
   [Errors](#errors): on the first load `data` is `undefined` and `loading` is `true`; a first
   load that fails, or answers with GraphQL errors, sets `error` and leaves `data`
   `undefined`, unless `{ partial: true }` (then `errorsOf(current.data.value)` lists them); a
@@ -1920,12 +1950,28 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   (read once, when the module loads: NOGQL1146); derive one with `computed(() => ...)`. A
   definition whose reads are all excluded for an argument sends nothing and is not loading:
   `data` is what its callback returns on the empty root.
+- Readers may read a field with an argument or under a condition that reads any signal
+  (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`): the live
+  query computes every variable of its operation where it runs and follows the signals they
+  read as it follows the argument. When one changes it runs again, once per batch, and an
+  answer for the old variables is dropped. Meanwhile the argument's data stays, with
+  `loading` true and `isStale(current)` true; a field only the new variables select reads
+  `undefined` until the answer is in, so read it with `?.` (or check `isStale`).
+- A condition on the live query's own `loading`, `error` or `data` selects the field
+  whatever it says. A field argument computed from its own data is an error (NOGQL1149):
+  a query cannot depend on its own result. Make a second definition that follows the first,
+  `api.live(comments, computed(() => current.data.value?.tags.length))`.
+- A value that is not a signal (a property of a module-level object, `config.locale`) is
+  read each time the live query runs, but a change of it is not followed: make it a signal,
+  or call `refetch(current)` after changing it. A condition on a reader component's own
+  props or state is no variable: the field is fetched whatever it says.
 - Lazy and shared: the request starts when the first effect, component or `computed` that
   is watched reads a signal, and the live query stops a microtask after the last one goes
   (so StrictMode's second mount, or a component replacing another, keeps it). `.peek()`
   and a `computed` nobody watches read without starting anything. However many read it,
   there is one request. With the data in the cache, the first value is there at once, not
-  loading; `api.preload(definition, arg)` (finished or in flight) is used by the first live
+  loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
+  put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
   answer is in and rejects when it fails. `refetch`, `errorsOf` and `isStale` also take
   `current.data.value`.
@@ -1933,12 +1979,16 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 - The compiler follows the live query wherever it is read: `current.data.value?.text` and
   `.peek()`, destructured (`const { data } = current`), in components, hooks, effects,
   functions, `computed()` and `useComputed()` of any module that imports it (also through a
-  re-export, or a module-level `computed()` of another module), and handed to a component as
-  the data (`current.data.value`) or its signal (`current.data`, typed
-  `ReadonlySignal<Todo | undefined>`). It must be a module-level `const` (NOGQL1145): with a
-  client per request (a server), run the definition there instead (`api.fetch()`,
-  `startQuery()`). Where it goes out of sight (an object, a `let`, a package's function, a
-  computed key) it is an error that names the hop (NOGQL1148): hand on only what is needed,
+  re-export, or a module-level `computed()` of another module), through module-level
+  aliases read in other modules (`export const data = current.data`, `export const { data }
+  = current`, a `computed()` that maps the data, `export { queries }` of a namespace import),
+  handed to a component as the data (`current.data.value`) or its signal (`current.data`,
+  typed `ReadonlySignal<Todo | null | undefined>` when the definition's field is nullable),
+  and given as the value of a context of the project. It must be a module-level `const`
+  (NOGQL1145): with a client per request (a server), run the definition there instead
+  (`api.fetch()`, `startQuery()`). Where it goes out of sight (an object, a `let`, a class
+  field, a package's function, a computed key) it is an error that names the hop
+  (NOGQL1148): hand on only what is needed,
   `computed(() => ({ name: current.data.value?.author.name }))`.
 - React components need `@preact/signals-react` to re-render on a signal they read: its
   Babel transform, or `useSignals()` at the top of the component. A server render does not
@@ -2198,13 +2248,16 @@ export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Wr
 A plain object passed to a component that reads a field with arguments cannot answer that
 read, and is an error (NOGQL1110); one that reads none may be a plain object.
 
-A component that reads a [live query](#queries-as-signals) is tested through a component
-that takes the signal of its data as a prop (`<TodoView data={todo.data} />`, typed
-`ReadonlySignal<Todo | undefined>`), rendered with a fixture in a signal:
-`<TodoView data={signal(mock<Todo>({ text: 'Write tests' }))} />` (`nogql print --fixture`
-prints it in a signal). A component that reads
-the module's live query itself can be rendered with the module replaced
-(`vi.mock('./queries', ...)`) by `{ data, loading, error }` signals holding a fixture.
+A component that takes the signal of a [live query](#queries-as-signals)'s data as a prop
+(`<TodoView data={todo.data} />`, typed `ReadonlySignal<Todo | null | undefined>`) is
+rendered with a fixture in a signal: `<TodoView data={signal(mock<Todo>({ text: 'Write
+tests' }))} />` (`nogql print --fixture` prints it in a signal). For a component that reads
+the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` of
+`@nogql/runtime/testing` puts the fixture in its `data` (`loading` false; a third argument
+`{ loading, error }` sets those) without a client, and nothing is requested until it is
+undone: by the function it returns, `restoreLive()`, or after each test when the runner has
+a global `afterEach` (else `afterEach(restoreLive)`). `nogql print --fixture TodoTitle`
+prints that call, with what the component and the children it hands the data to read.
 
 ### With Vitest
 
@@ -2212,8 +2265,9 @@ Add the Vite plugin to `vitest.config.ts` (or keep it in `vite.config.ts`, which
 reads). Tests run in a Vite dev server, so the argument check (`verify`) is on and documents
 are kept; pass `verify: true` only when tests run compiled output of another build. Vitest's
 module cache (`fsModuleCache`, on by default) needs no setting: the plugin makes the compiled
-output part of each module's key, so editing a reader changes the cached definition too,
-and `vitest --watch` reruns the tests of every module a change recompiles.
+output part of each module's key, so editing a reader (or a type it imports) changes the
+cached definition too, and `vitest --watch` reruns the tests of every module whose output a
+change alters.
 
 ```ts fragment
 // vitest.config.ts
@@ -2399,9 +2453,11 @@ fragment of the modules asked for as written (`document`)
 and as the operations that include it send it (`sent`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
-`dependencies` are the files a module's output is computed from (modules whose reads or
-fragments its documents hold, the schema), `dependents` the modules whose output its reads
-are part of, also those that do not list it yet (a definition it starts running).
+`dependencies` are the files a module's output is computed from (what it and the modules
+whose reads or fragments its documents hold import, files declaring globals, the schema,
+the generated module, the tsconfig), `dependents` the modules whose output its reads, or the
+reads of a module importing it, are part of, also those that do not list it yet (a
+definition it starts running).
 
 `why --json` returns a `kind`, the `read`, its `landings` (fragment or
 operation, type, field, response key and path) and every operation that includes it
@@ -2544,6 +2600,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1146 | The argument of a live query is neither a value nor a signal | Pass the signal itself, or `computed(() => ...)` |
 | NOGQL1147 | `api.live()` needs `signals: true` | Set `signals: true` in `nogql.config.ts` |
 | NOGQL1148 | A live query is handed somewhere the compiler cannot follow | Read `todo.data.value` where it is used; hand on a `computed()` projection of what is needed |
+| NOGQL1149 | A field argument computed from the live query that fetches it | Fetch the field with a second definition taking the value as its argument: `api.live(second, computed(() => current.data.value?.tags.length))` |
 | NOGQL1160 | Schema data is typed `any` (an annotation, a cast, a parameter that gets it): the fields read from it are not fetched | Leave the annotation or cast out, or type it with the generated type |
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |

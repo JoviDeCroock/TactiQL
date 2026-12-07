@@ -1,0 +1,26 @@
+type Query {
+  viewer: User
+  todos(status: Status, first: Int): [Todo!]!
+}
+
+enum Status {
+  OPEN
+  DONE
+}
+
+type User {
+  id: ID!
+  name: String!
+  email: String!
+  handle: String!
+  avatar: String!
+}
+
+type Todo {
+  id: ID!
+  text: String!
+  done: Boolean!
+  note: String!
+  due: String!
+  author: User!
+}

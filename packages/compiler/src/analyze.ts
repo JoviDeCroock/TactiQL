@@ -47,6 +47,7 @@ import {
   type SlotDefaults,
   type VariableDef,
   type AmbientBinding,
+  type AmbientLive,
   type AmbientSource,
   type ProviderSite,
   type AmbientPlace,
@@ -367,6 +368,11 @@ interface SignalSite {
   /** The named function around the reference, which names its fragment. */
   readonly owner: string | undefined;
   readonly live?: LiveQuery | undefined;
+  /**
+   * For a module-level alias of another module (`export const data = current.data`), the
+   * members of the live query it holds: `['data']`, `['loading']`, or none for the live query.
+   */
+  readonly path?: readonly string[] | undefined;
   /** The function of the `computed()`. */
   readonly computed?: FnNode | undefined;
 }
@@ -723,6 +729,8 @@ export interface AmbientValueRead {
   bindings: AmbientBinding[];
   contexts: string[];
   contextKeys: string[];
+  /** The live queries it reads a signal of (see `AmbientValue.lives`). */
+  lives: AmbientLive[];
 }
 
 export type AmbientRead = AmbientValueRead | { fail: AmbientFail };
@@ -7744,7 +7752,7 @@ export class ModuleAnalysis {
         if (this.ambientWritten(node, fragment)) return undefined;
         const template = joinParts([positive ? '!!(' : '!(', ...read.template, ')']);
         const text = `${positive ? '!!' : '!'}(${this.text(node)})`;
-        return this.ambientArgument(fragment, { ...read, template }, node, 'Boolean!', (positive ? '' : 'not_') + (this.nameOfValue(node) ?? 'shown'), text);
+        return this.ambientArgument(fragment, { ...read, template }, node, 'Boolean!', (positive ? '' : 'not_') + (this.nameOfValue(node) ?? 'shown'), text, true);
       }
       if (!guard || !guard.defaults) return undefined;
       return this.guardArgument(fragment, guard, guard.defaults);
@@ -8035,13 +8043,18 @@ export class ModuleAnalysis {
     }
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
-    // Read from what a definition returns: its query starts with the definition's argument and nothing else.
-    const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
-    if (!param && definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
-    // Computed from this function's own props (`n={count + 1}`): computed again by whoever spreads it.
-    const over = !param && fn ? this.computedOver(fn, node) : undefined;
-    if (over && 'computed' in over) return { kind: 'computed', computed: over.computed, timely };
-    if (!param) return this.unknownPassed('local', node);
+    if (!param) {
+      // Read from a live query: what it reads is computed where the live query runs.
+      const live = this.liveReaders.get(root as FragmentIR);
+      if (live) return { ...this.unknownPassed('local', node), live } as PassedValue;
+      // Read from what a definition returns: its query starts with the definition's argument and nothing else.
+      const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
+      if (definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
+      // Computed from this function's own props (`n={count + 1}`): computed again by whoever spreads it.
+      const over = fn ? this.computedOver(fn, node) : undefined;
+      if (over && 'computed' in over) return { kind: 'computed', computed: over.computed, timely };
+      return this.unknownPassed('local', node);
+    }
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
   }
@@ -8612,7 +8625,7 @@ export class ModuleAnalysis {
     return true;
   }
 
-  private ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr = this.text(expression)): string {
+  private ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr = this.text(expression), guard = false): string {
     const ambient = (root.ambient ??= []);
     const key = ambientKey({ template: read.template, bindings: read.bindings, type });
     const existing = ambient.find((value) => ambientKey(value) === key);
@@ -8631,6 +8644,8 @@ export class ModuleAnalysis {
       bindings: read.bindings,
       contexts: read.contexts,
       contextKeys: read.contextKeys,
+      ...(read.lives.length ? { lives: read.lives } : {}),
+      ...(guard ? { guard } : {}),
       file: this.file,
       start: node.getStart(this.sourceFile),
       end: node.end,
@@ -8810,8 +8825,13 @@ export class ModuleAnalysis {
     const bindings: AmbientBinding[] = [];
     const contexts: string[] = [];
     const contextKeys: string[] = [];
+    const lives: AmbientLive[] = [];
     let fail: AmbientFail | undefined;
-    const bind = (binding: AmbientBinding): number => {
+    const bind = (binding: AmbientBinding, declaration?: Ast.VariableDeclaration): number => {
+      const live = declaration && this.liveBehind(declaration);
+      if (live && !lives.some((other) => other.name === live.name && other.at === live.fn.pos)) {
+        lives.push({ name: live.name, file: live.fn.getSourceFile().fileName, at: live.fn.pos });
+      }
       const id = ambientBindingKey(binding);
       const index = bindings.findIndex((other) => ambientBindingKey(other) === id);
       if (index >= 0) return index;
@@ -8828,7 +8848,7 @@ export class ModuleAnalysis {
     let result: AmbientRead | undefined;
     if (fail) result = { fail };
     // Literals alone are constants, folded before this is asked.
-    else if (parts && bindings.length) result = { template: joinParts(parts), bindings, contexts, contextKeys };
+    else if (parts && bindings.length) result = { template: joinParts(parts), bindings, contexts, contextKeys, lives };
     this.ambientReads.set(key, result);
     return result;
   }
@@ -8837,7 +8857,7 @@ export class ModuleAnalysis {
   private ambientParts(
     node: Ast.Node,
     depth: number,
-    bind: (binding: AmbientBinding) => number,
+    bind: (binding: AmbientBinding, declaration?: Ast.VariableDeclaration) => number,
     context: (context: { key: string; name: string }) => void,
     fail: (problem: AmbientFail) => void,
     build: (node: Ast.Node, depth: number) => (string | number)[] | undefined,
@@ -8959,7 +8979,7 @@ export class ModuleAnalysis {
   private ambientName(
     name: Ast.Identifier,
     depth: number,
-    bind: (binding: AmbientBinding) => number,
+    bind: (binding: AmbientBinding, declaration?: Ast.VariableDeclaration) => number,
     build: (node: Ast.Node, depth: number) => (string | number)[] | undefined,
   ): (string | number)[] | undefined {
     const k = this.kind;
@@ -8970,7 +8990,7 @@ export class ModuleAnalysis {
       if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name)) return undefined;
       if (this.isModuleLevel(variable) || isExternalPath(declaration.getSourceFile().fileName)) {
         const binding = this.moduleBinding(name, variable);
-        return binding ? [bind(binding)] : undefined;
+        return binding ? [bind(binding, variable)] : undefined;
       }
       // A local `const` holding an ambient value is that value, wherever it is computed.
       const inner = variable.initializer && build(variable.initializer, depth + 1);
@@ -9152,6 +9172,24 @@ export class ModuleAnalysis {
     return out;
   }
 
+  /**
+   * The live query a module-level `const` holds, or one of its signals through module-level
+   * aliases (`export const data = current.data`), wherever it is declared.
+   */
+  private liveBehind(variable: Ast.VariableDeclaration, depth = 0): LiveQuery | undefined {
+    const k = this.kind;
+    if (depth > 8 || variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || isExternalPath(variable.getSourceFile().fileName)) return undefined;
+    if (this.looksLive(variable)) return variable.getSourceFile().fileName === this.file ? this.liveOf(variable) : this.host.liveOf(variable);
+    const initializer = (variable as Ast.VariableDeclaration).initializer;
+    let node = initializer && this.skipOuter(initializer);
+    while (node?.kind === k.PropertyAccessExpression) node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    if (node?.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    return declaration?.kind === k.VariableDeclaration && this.isModuleLevel(declaration as Ast.VariableDeclaration)
+      ? this.liveBehind(declaration as Ast.VariableDeclaration, depth + 1)
+      : undefined;
+  }
+
   /** Whether an expression reads a live query (`current.loading.value`), by its name or through a const taken from it. */
   private readsLive(node: Ast.Node, depth: number): boolean {
     const k = this.kind;
@@ -9178,6 +9216,63 @@ export class ModuleAnalysis {
     };
     visit(node);
     return found;
+  }
+
+  /**
+   * A module-level `const` of another module that holds a live query or one of its signals,
+   * the README's advice for handing it on: `export const data = current.data`,
+   * `export const { data, loading } = current`, `export const same = current`.
+   */
+  private liveAliasAt(node: Ast.Node): { live: LiveQuery; path: readonly string[] } | undefined {
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName === this.file || this.looksLive(declaration)) return undefined;
+    return this.liveAlias(declaration, 0);
+  }
+
+  /** The live query a module-level alias holds (see `liveAliasAt`), for finding the modules that read it. */
+  liveAliasOf(declaration: Ast.Node): LiveQuery | undefined {
+    return this.looksLive(declaration) ? undefined : this.liveAlias(declaration, 0)?.live;
+  }
+
+  /** The live query a declaration holds, and the members of it it holds (see `liveAliasAt`). */
+  private liveAlias(declaration: Ast.Node, depth: number): { live: LiveQuery; path: readonly string[] } | undefined {
+    const k = this.kind;
+    if (depth > 8 || isExternalPath(declaration.getSourceFile().fileName)) return undefined;
+    const path: string[] = [];
+    let variable: Ast.Node = declaration;
+    // `const { data: shown } = current`: the member each binding takes.
+    while (variable.kind === k.BindingElement) {
+      const element = variable as Ast.BindingElement;
+      if (element.dotDotDotToken || element.initializer || element.parent.kind !== k.ObjectBindingPattern) return undefined;
+      const key = this.nameOfProperty(element.propertyName ?? element.name);
+      if (key === undefined) return undefined;
+      path.unshift(key);
+      variable = element.parent.parent;
+    }
+    if (variable.kind !== k.VariableDeclaration) return undefined;
+    const holder = variable as Ast.VariableDeclaration;
+    if (!this.isModuleLevel(holder) || !holder.initializer || (holder.name.kind === k.Identifier && !this.isConstName(holder.name))) return undefined;
+    if (holder.name.kind !== k.Identifier && !path.length) return undefined;
+    if (this.looksLive(holder)) {
+      const live = holder.getSourceFile().fileName === this.file ? this.liveOf(holder) : this.host.liveOf(holder);
+      return live && path.length <= 1 ? { live, path } : undefined;
+    }
+    let node = this.skipOuter((holder as Ast.VariableDeclaration).initializer!);
+    const members: string[] = [];
+    while (node.kind === k.PropertyAccessExpression) {
+      const access = node as Ast.PropertyAccessExpression;
+      if (access.name.kind !== k.Identifier) return undefined;
+      members.unshift((access.name as Ast.Identifier).text);
+      node = this.skipOuter(access.expression);
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const inner = this.declarationOf(node);
+    const found = inner && this.liveAlias(inner, depth + 1);
+    if (!found) return undefined;
+    const full = [...found.path, ...members, ...path];
+    // The live query, or one of its three signals.
+    if (full.length > 1 || (full.length === 1 && full[0] !== 'data' && full[0] !== 'loading' && full[0] !== 'error')) return undefined;
+    return { live: found.live, path: full };
   }
 
   /** The live query a name refers to, wherever it is declared. */
@@ -9218,11 +9313,25 @@ export class ModuleAnalysis {
     }
     if (!names.size && !namespaces.size) return sites;
     const references: Ast.Identifier[] = [];
+    // A name imported from a module that re-exports a namespace (`export { queries }` of `import * as queries`).
+    const namespaceNames = new Map<string, boolean>();
+    const isNamespace = (name: Ast.Identifier) => {
+      let known = namespaceNames.get(name.text);
+      if (known === undefined) {
+        const declaration = this.declarationOf(name);
+        known = !!declaration && (declaration.kind === k.NamespaceImport || declaration.kind === k.SourceFile);
+        namespaceNames.set(name.text, known);
+      }
+      return known;
+    };
     const visit = (node: Ast.Node) => {
       if (node.kind === k.Identifier && names.has((node as Ast.Identifier).text) && this.isReference(node)) references.push(node as Ast.Identifier);
       if (node.kind === k.PropertyAccessExpression) {
         const { expression, name } = node as Ast.PropertyAccessExpression;
-        if (expression.kind === k.Identifier && namespaces.has((expression as Ast.Identifier).text) && name.kind === k.Identifier) references.push(name as Ast.Identifier);
+        if (expression.kind === k.Identifier && name.kind === k.Identifier) {
+          const text = (expression as Ast.Identifier).text;
+          if (namespaces.has(text) || (names.has(text) && isNamespace(expression as Ast.Identifier))) references.push(name as Ast.Identifier);
+        }
       }
       node.forEachChild(visit);
     };
@@ -9231,7 +9340,8 @@ export class ModuleAnalysis {
     this.prefetchSymbols(references);
     const bases = new Map<string, string>();
     for (const node of references) {
-      const live = this.liveAt(node);
+      const alias = this.liveAt(node) ? undefined : this.liveAliasAt(node);
+      const live = alias?.live ?? this.liveAt(node);
       const computed = live ? undefined : this.foreignComputed(node);
       if (!live && !computed) continue;
       let owner: FnNode | undefined;
@@ -9240,7 +9350,7 @@ export class ModuleAnalysis {
       const name = owner && this.functionName(owner);
       let base = bases.get(group);
       if (!base) bases.set(group, (base = `${this.qualifiedName(name)}_${graphqlName(node.text)}`));
-      sites.set(keyOf(node), live ? { node, base, owner: name, live } : { node, base, owner: name, computed: computed! });
+      sites.set(keyOf(node), live ? { node, base, owner: name, live, ...(alias ? { path: alias.path } : {}) } : { node, base, owner: name, computed: computed! });
     }
     return sites;
   }
@@ -9256,12 +9366,13 @@ export class ModuleAnalysis {
       case k.NamespaceImport:
       case k.ExportSpecifier:
       case k.PropertySignature:
-      case k.PropertyDeclaration:
       case k.MethodDeclaration:
       case k.QualifiedName:
       case k.TypeReference:
       case k.JsxAttribute:
         return false;
+      case k.PropertyDeclaration:
+        return (parent as Ast.PropertyDeclaration).initializer === node;
       case k.PropertyAssignment:
         return (parent as Ast.PropertyAssignment).initializer === node;
       case k.PropertyAccessExpression:
@@ -9459,20 +9570,23 @@ export class ModuleAnalysis {
     const site = this.signalSites().get(keyOf(node));
     if (!site?.computed) return undefined;
     const fn = site.computed;
-    return this.signalOf(memo(() => this.fromSignalShape(this.host.summaryFor(fn), (path, on) => {
-      const name = consumerName(site.base, path);
-      let fragment = this.fragments.get(name);
-      if (fragment && !this.signalReaders.has(fragment)) {
-        this.report('error', codes.duplicateName, site.node,
-          `The fragment for what this reads from ${site.node.text} is named "${name}", like another fragment of this module. Rename the function.`);
-        return undefined;
-      }
-      if (!fragment) {
-        fragment = this.signalFragment(site, name, on, site.node.text);
-        this.feeds.add(fn.getSourceFile().fileName);
-      }
-      return fragment;
-    }, [])));
+    return this.signalOf(memo(() => this.fromSignalShape(this.host.summaryFor(fn), (path, on) => this.computedFragment(site, fn, path, on), [])));
+  }
+
+  /** The consumer fragment a reference to a computed of another module reads its data at a member path through. */
+  private computedFragment(site: SignalSite, fn: FnNode, path: readonly string[], on: string): FragmentIR | undefined {
+    const name = consumerName(site.base, path);
+    let fragment = this.fragments.get(name);
+    if (fragment && !this.signalReaders.has(fragment)) {
+      this.report('error', codes.duplicateName, site.node,
+        `The fragment for what this reads from ${site.node.text} is named "${name}", like another fragment of this module. Rename the function.`);
+      return undefined;
+    }
+    if (!fragment) {
+      fragment = this.signalFragment(site, name, on, site.node.text);
+      this.feeds.add(fn.getSourceFile().fileName);
+    }
+    return fragment;
   }
 
   /** Every reference to a live query or a computed of another module needs its reader fragments, read from or not. */
@@ -9482,7 +9596,11 @@ export class ModuleAnalysis {
       if (seen.has(site.base)) continue;
       seen.add(site.base);
       if (site.live) this.visitQueryReturns(this.host.summaryFor(site.live.fn), [], (path, on) => this.liveFragment(site, path, on));
-      else this.resolve(site.node).lazy?.get('value')?.();
+      else if (site.computed) {
+        // Every path, read here or not: the computed's module spreads them all.
+        const fn = site.computed;
+        this.visitQueryReturns(this.host.summaryFor(fn), [], (path, on) => this.computedFragment(site, fn, path, on));
+      }
     }
   }
 
@@ -9526,7 +9644,45 @@ export class ModuleAnalysis {
       this.report('error', codes.liveArgument, arg,
         `The argument of api.live() is a value or a signal, and "${this.text(arg)}" is a function. To derive it from signals, pass ` +
         `computed(() => ...) (import computed from @preact/signals): the query runs again when it changes.`);
+      return;
     }
+    // A signal read anywhere in the argument (`{ limit: n.value }`, `` `${sel.value}` ``): read once, too.
+    const read = this.signalReadIn(value);
+    if (read) {
+      const body = value.kind === k.ObjectLiteralExpression ? `(${this.text(value)})` : this.text(value);
+      const fixed = `computed(() => ${body})`;
+      const computed = this.importedFromSignals('computed');
+      this.report('error', codes.liveArgument, arg,
+        `"${this.text(arg)}" reads ${this.text(read)} once, when the module loads, so the query would never follow it. Compute the ` +
+        `argument in a signal: api.live(${this.text(use.arg)}, ${fixed})${computed ? '' : ' (import computed from @preact/signals)'}, ` +
+        'and the query runs again when it changes.',
+        computed ? { fix: { description: 'Compute the argument with computed()', edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: fixed }] } } : undefined);
+    }
+  }
+
+  /** The first signal read (`.value`, `.peek()`) in an expression, outside the functions written in it (`computed(() => ...)`). */
+  private signalReadIn(expression: Ast.Node): Ast.Node | undefined {
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || this.isFunctionLiteral(node)) return;
+      if (this.signalRead(node)) found = node;
+      else node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** Whether this module imports `name` (unrenamed) from `@preact/signals`, so a fix may call it. */
+  private importedFromSignals(name: string): boolean {
+    const k = this.kind;
+    return this.sourceFile.statements.some((statement) => {
+      if (statement.kind !== k.ImportDeclaration) return false;
+      const declaration = statement as Ast.ImportDeclaration;
+      const bindings = declaration.importClause?.namedBindings;
+      if (bindings?.kind !== k.NamedImports || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
+      if (!SIGNAL_MODULE.test((declaration.moduleSpecifier as Ast.StringLiteral).text)) return false;
+      return (bindings as Ast.NamedImports).elements.some((element) => !element.isTypeOnly && !element.propertyName && element.name.text === name);
+    });
   }
 
   /** Whether a type is a signal of `@preact/signals` (its `value` is a signal member). */
@@ -9546,7 +9702,9 @@ export class ModuleAnalysis {
       // `queries.todo` for a member of a namespace import.
       const parent = site.node.parent;
       const start = parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, site.node) ? parent : site.node;
-      const at = this.liveHandoff(start, 'live', 0);
+      // An alias of `loading` or `error` holds no data.
+      if (site.path?.length && site.path[0] !== 'data') continue;
+      const at = this.liveHandoff(start, site.path?.length ? 'data' : 'live', 0);
       if (!at || reported.has(keyOf(at.node))) continue;
       reported.add(keyOf(at.node));
       this.report('error', codes.liveHandoff, at.node,
@@ -9606,6 +9764,8 @@ export class ModuleAnalysis {
         if (same(call.expression, node)) return { node, what: `"${text}" is called,` };
         const entry = this.generatedEntry(call);
         if (kind === 'live' && (entry === REFETCH || entry === ERRORS_OF || entry === IS_STALE)) return undefined;
+        // `mockLive(current, fixture)` of @nogql/runtime/testing reads nothing of it.
+        if (kind === 'live' && same(call.arguments[0], node) && this.isMock(call, 'mockLive')) return undefined;
         const fn = this.calleeFunction(call);
         if (fn && !isExternalPath(fn.getSourceFile().fileName)) return undefined;
         return { node, what: `"${text}" is passed to ${this.text(call.expression)}(), which is not a function of the project,` };
@@ -9616,6 +9776,9 @@ export class ModuleAnalysis {
           const element = attribute.parent?.parent;
           const fn = element && (element.kind === k.JsxOpeningElement || element.kind === k.JsxSelfClosingElement) ? this.calleeFunction(element as CallLike) : undefined;
           if (fn && !isExternalPath(fn.getSourceFile().fileName)) return undefined;
+          // `<Ctx.Provider value={current.data}>` of a context of the project: its readers' reads are followed.
+          const named = element && this.providerNamed(element);
+          if (named && this.nameOfProperty((attribute as Ast.JsxAttribute).name) === 'value' && this.dataContext(named)) return undefined;
           return { node, what: `"${text}" is passed to an element that is not a component of the project,` };
         }
         return { node, what: `"${text}" is rendered as it is,` };
@@ -9635,6 +9798,8 @@ export class ModuleAnalysis {
         return { node, what: `"${text}" is put in an object or a list that can be changed or passed on,` };
       case k.BinaryExpression:
         return { node, what: `"${text}" is stored,` };
+      case k.PropertyDeclaration:
+        return { node, what: `"${text}" is kept in a class field,` };
     }
     return { node, what: `"${text}" is used as a value here,` };
   }
@@ -10751,6 +10916,7 @@ export class ModuleAnalysis {
   private union(nodes: readonly (Ast.Node | undefined)[]): Value {
     const present = nodes.filter((node): node is Ast.Node => !!node);
     const values = present.map((node) => this.resolve(node));
+    // An object or a list the code made (`todos.map((todo) => ({ todo }))`) is followed by its members.
     const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param;
     this.prefetchTypes(present.filter((_, index) => lost(values[index]!)));
     for (let index = 0; index < present.length; index++) {
@@ -10761,7 +10927,10 @@ export class ModuleAnalysis {
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };
       }
     }
-    return this.mergeValues(values);
+    // A list of objects the code makes, or nothing (`todos?.map((todo) => ({ todo })) ?? []`), is still that list.
+    const merged = this.mergeValues(values);
+    const made = values.filter((value, index) => value !== CYCLE && !this.isEmptyLiteral(present[index]!));
+    return made.length && made.every((value) => value.page) && !merged.page ? { ...merged, page: true } : merged;
   }
 
   /**
@@ -11009,9 +11178,9 @@ export class ModuleAnalysis {
   }
 
   /** A call of `mock()` from `@nogql/runtime/testing`, recognised by the module that declares it. */
-  private isMock(call: Ast.CallExpression): boolean {
+  private isMock(call: Ast.CallExpression, name = 'mock'): boolean {
     const target = this.calleeTarget(call.expression);
-    if (!target?.symbol || target.symbol.name !== 'mock') return false;
+    if (!target?.symbol || target.symbol.name !== name) return false;
     return target.symbol.declarations.some((declaration) => MOCK_PATH.test(declaration.path) || this.declaredInModule(declaration, MOCK_MODULE));
   }
 
@@ -11081,6 +11250,9 @@ export class ModuleAnalysis {
         if (!declaration) return EMPTY;
         // A live query, in this module or another: its data is read through fragments of this module.
         if (this.looksLive(declaration) && this.signalSites().get(keyOf(node))?.live) return this.liveValue(node);
+        // A module-level alias of a live query or its signal, of another module.
+        const alias = this.signalSites().get(keyOf(node));
+        if (alias?.live && alias.path) return alias.path.reduce((value, member) => value.lazy?.get(member)?.() ?? EMPTY, this.liveValue(node));
         if (declaration.getSourceFile().fileName !== this.file) return this.foreignComputedValue(node) ?? EMPTY;
         return this.resolveDeclaration(declaration);
       }
@@ -14331,6 +14503,8 @@ export class ModuleAnalysis {
           this.spreadPassThrough(input, new Set(), context);
           continue;
         }
+        // A fixture of mock() (`mockLive(current, mock<Todo>({ ... }))`) selects nothing wherever it goes.
+        if (this.isMockValue(input.expression)) continue;
         this.sinkInput(input, context);
       }
     }
@@ -17103,6 +17277,29 @@ export class ModuleAnalysis {
       ...(this.contextReaders.has(fragment) ? { context: true as const } : {}),
       ...(this.liveReaders.has(fragment) ? { live: this.liveReaders.get(fragment)! } : this.signalReaders.has(fragment) ? { signal: true as const } : {}),
     };
+  }
+
+  /**
+   * For what a function reads of a live query as a whole (the fragment of `current.data.value`):
+   * the live query as the function names it (`current`, `queries.current`) and whether its data
+   * is a list, for `mockLive(current, mock<Todo>(...))` of `print --fixture`. Undefined for any
+   * other fragment, and for a part of what the definition returns.
+   */
+  liveFixtureOf(fragment: FragmentIR): { live: string; list: boolean } | undefined {
+    if (!this.liveReaders.has(fragment) || !this.wholeResults.has(fragment)) return undefined;
+    const find = (node: Ast.Node): Ast.Node | undefined => {
+      if (node.getStart(this.sourceFile) === fragment.start && node.end === fragment.end) return node;
+      if (node.getStart(this.sourceFile) > fragment.start || node.end < fragment.end) return undefined;
+      return node.forEachChild(find);
+    };
+    let node = find(this.sourceFile);
+    if (!node) return undefined;
+    // `queries.current` for a member of a namespace import.
+    const parent = node.parent;
+    if (parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) node = parent;
+    const data = this.checker.getTypeOfPropertyOfType(this.typeAt(node), 'data');
+    const value = data && this.checker.getTypeOfPropertyOfType(data, 'value');
+    return { live: this.text(node), list: !!value && this.facts.isList(this.withoutNullish(value)) };
   }
 
   /** Every read that starts in a range of this module (a line), in source order. */

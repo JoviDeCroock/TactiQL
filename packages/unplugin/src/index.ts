@@ -113,19 +113,25 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
 
     async buildStart(this: UnpluginBuildContext) {
       if (session.compiler) {
-        // A rebuild in watch mode: catch up with what changed on disk.
-        session.rebuild();
-        return;
+        // A rebuild in watch mode (or of an esbuild context): catch up with what changed on
+        // disk, files created in the project and deleted from it included.
+        for (const module of session.rebuild()) stale.add(module);
+      } else {
+        let started = shared && starting.get(shared);
+        if (!started) {
+          started = session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
+          if (shared) starting.set(shared, started);
+        }
+        await started;
+        compiled.clear();
       }
-      let started = shared && starting.get(shared);
-      if (!started) {
-        started = session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
-        if (shared) starting.set(shared, started);
-      }
-      await started;
-      compiled.clear();
-      // esbuild only watches files from `transform` (below).
+      // esbuild only watches files from `transform` (below). Watch files are per build.
       if (framework !== 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
+      // Rollup and Rolldown watch only the files a build read, and a module they do not
+      // bundle can feed a definition or context they do: the project's directories too.
+      if ((framework === 'rollup' || framework === 'rolldown') && (this as { meta?: { watchMode?: boolean } }).meta?.watchMode) {
+        for (const directory of session.watchDirectories()) this.addWatchFile(directory);
+      }
     },
 
     transform: {

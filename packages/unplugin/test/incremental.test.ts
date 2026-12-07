@@ -31,10 +31,14 @@ function project(name: string): string {
 const entries = ['name', 'contact', 'card', 'settings'];
 const config = { schema: 'schema.graphql' };
 
+/** When the last edit was made: a build that started before it does not show it. */
+let edited = 0;
+
 function edit(root: string, file: string, from: string, to: string): void {
   const path = join(root, file);
   const text = readFileSync(path, 'utf8');
   expect(text).toContain(from);
+  edited = Date.now();
   writeFileSync(path, text.replace(from, to));
 }
 
@@ -107,46 +111,28 @@ function capture() {
 }
 
 /**
- * A function that waits for a build of the project as it is now and returns its output:
- * the first build that started after the call (after the edit made before it), once the
- * watcher is idle. One write can start two builds (the watcher sees two changes), and
- * the next edit must not land in the middle of the second: that build may have read the
- * file before it, and no build after it would have the edit. Counting builds that end,
- * the second build of one edit would pass for the build of the next one.
+ * A function that waits for a build that started after the last edit, and for the watcher
+ * to go quiet, and returns the output: one edit can start more than one build (a schema
+ * change rewrites the generated module, which the bundle imports).
  */
 function builds(watcher: Watcher, output: () => string): () => Promise<string> {
-  let started = 0;
-  let ended = 0;
-  let running = false;
-  let endedAt = 0;
+  const history: { started: number; ended?: number }[] = [];
   let failure: unknown;
   watcher.on('event', (event) => {
-    if (event.code === 'START') {
-      started++;
-      running = true;
-    }
-    if (event.code === 'END' || event.code === 'ERROR') {
-      ended = started;
-      running = false;
-      endedAt = Date.now();
-    }
+    if (event.code === 'START') history.push({ started: Date.now() });
+    if (event.code === 'END') (history.at(-1) ?? { ended: 0 }).ended = Date.now();
     if (event.code === 'ERROR') failure = event.error;
     void event.result?.close();
   });
-  let first = true;
   return async () => {
-    // The first build starts by itself, perhaps before this call; later ones once the watcher sees the edit.
-    const after = first ? 0 : started;
-    first = false;
-    // Idle: no build running, and none started in the moment after the last one ended (a
-    // change seen while a build runs starts the next one right after it).
-    const idle = () => !running && Date.now() - endedAt > 150;
-    for (const since = Date.now(); ended <= after || !idle();) {
+    // The first build starts by itself; later ones once the watcher sees the edit.
+    for (const started = Date.now(); ;) {
       if (failure) throw failure;
-      if (Date.now() - since > 60_000) throw new Error(`no build after ${after}`);
+      const last = history.at(-1);
+      if (last?.ended && Date.now() - last.ended > 1000 && history.some((build) => build.started >= edited)) return output();
+      if (Date.now() - started > 60_000) throw new Error(`no build after ${edited}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    return output();
   };
 }
 

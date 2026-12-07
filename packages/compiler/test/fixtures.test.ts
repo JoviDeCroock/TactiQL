@@ -326,6 +326,44 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
   });
 });
 
+/**
+ * A function that reads a live query itself gets `mockLive(current, mock<Todo>(...))`: the
+ * fixture answers everything the function and the children it hands the data to select.
+ */
+describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of readers of live queries on %s', (backend) => {
+  let compiler: Compiler;
+  const live = join(here, 'fixtures', 'live');
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: live, schema: 'schema.graphql', backend, keyFields: false, signals: true }));
+  });
+  afterAll(() => compiler.close());
+
+  it('answer everything each reader of a live query selects', () => {
+    const failures: Record<string, string[]> = {};
+    let checked = 0;
+    for (const file of compiler.sourceFiles()) {
+      const analysis = compiler.analyze(file)!;
+      for (const fragment of analysis.fragments.values()) {
+        const owner = analysis.ownerOf(fragment);
+        if (!owner.live || !owner.function || !analysis.liveFixtureOf(fragment)) continue;
+        const printed = fixturesOf(compiler, owner.function).find((fixture) => fixture.fragment === fragment.name)!;
+        const call = /^mockLive\(([\w$.]+), (mock<[\s\S]*>\([\s\S]*\))\)$/.exec(printed.code);
+        if (!call) {
+          failures[fragment.name] = [`not a mockLive() call: ${printed.code}`];
+          continue;
+        }
+        checked++;
+        const data = new Function('mock', `return ${stripTypeScriptTypes(call[2]!)}`)((value: unknown) => value);
+        // A list is the definition's list: each item answers the fragment.
+        const problems = (Array.isArray(data) ? data : [data]).flatMap((item) => missing(compiler, fragment, item));
+        if (problems.length) failures[`${fragment.name} ${printed.code}`] = problems;
+      }
+    }
+    expect(checked).toBeGreaterThan(5);
+    expect(failures).toEqual({});
+  });
+});
+
 describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of custom scalars on %s', (backend) => {
   let root: string;
   let compiler: Compiler;

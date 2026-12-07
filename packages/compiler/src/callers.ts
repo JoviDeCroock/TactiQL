@@ -204,6 +204,36 @@ export class CallerIndex {
     return importers ? importers.byFile.get(file) ?? NONE : this.allFiles();
   }
 
+  /**
+   * The project files a project file imports directly: statically, dynamically, in a type
+   * (`import type`, `typeof import('./x')`) or to re-export. Undefined when resolution
+   * failed: then any file can be one of them.
+   */
+  importsOf(file: string): readonly string[] | undefined {
+    if (this.resolveImporters() === null) return undefined;
+    const targets = this.resolutions.get(file)?.targets ?? NONE;
+    return targets.filter((target): target is string => !!target && this.files.has(target));
+  }
+
+  /**
+   * Project files whose declarations other files see without importing them: scripts
+   * (their declarations are global), and modules that declare globals, augment a module
+   * or declare an ambient one (`declare global`, `declare module 'x'`). A change in one
+   * can change the types of any file.
+   */
+  globalFiles(): string[] {
+    const files: string[] = [];
+    for (const [file, { source }] of this.files) {
+      if (!source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length) files.push(file);
+    }
+    return files;
+  }
+
+  /** Every project file of the program. */
+  projectFiles(): Iterable<string> {
+    return this.files.keys();
+  }
+
   /** Files that import a specifier matching an ambient module's name (`virtual:*` is a pattern). */
   importersOfSpecifier(name: string): Iterable<string> {
     const importers = this.resolveImporters();

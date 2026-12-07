@@ -86,6 +86,39 @@ describe('vite dev server', { timeout: 180_000 }, () => {
     }
   });
 
+  it('a live query: a reader edited in another module changes its document, and the module as loaded again asks for the new field', async () => {
+    const root = project('signals');
+    writeFileSync(join(root, 'nogql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@nogql/runtime', signals: true };\n");
+    writeFileSync(join(root, 'src', 'live.ts'), [
+      "import { connect } from './graphql';",
+      "import { viewer } from './queries';",
+      "import { client } from './server';",
+      'export const current = connect(client()).live(viewer);',
+      '',
+    ].join('\n'));
+    writeFileSync(join(root, 'src', 'liveReader.ts'), "import { current } from './live';\nexport const read = () => current.data.value?.name;\n");
+    const server = await serve(root);
+    // What a page holds: the reader module, and through it the live query, run in the dev server.
+    const load = async () => {
+      const reader = (await server.ssrLoadModule('/src/liveReader.ts')) as { read(): unknown };
+      const { current } = (await server.ssrLoadModule('/src/live.ts')) as { current: { data: { subscribe(fn: () => void): () => void }; loading: { value: boolean } } };
+      const stop = current.data.subscribe(() => {});
+      for (const started = Date.now(); current.loading.value && Date.now() - started < 30_000;) await new Promise((resolve) => setTimeout(resolve, 20));
+      const value = reader.read();
+      stop();
+      return value;
+    };
+    try {
+      expect(await document(server, 'queries.ts')).toContain('name');
+      expect(await load()).toBe('Ada');
+      edit(root, 'liveReader.ts', 'current.data.value?.name', 'current.data.value?.email');
+      expect(await until(() => document(server, 'queries.ts'), 'email')).toContain('email');
+      expect(await load()).toBe('ada@example.com');
+    } finally {
+      await server.close();
+    }
+  });
+
   it('transforms the modules again when the schema changes', async () => {
     const root = project('schema');
     const server = await serve(root);

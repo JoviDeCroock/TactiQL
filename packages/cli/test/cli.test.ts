@@ -217,6 +217,8 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
     expect(JSON.parse(reader.stdout).fragments[0]).toMatchObject({ name: 'Header_current', live: 'todo', definition: true, mergedInto: 'todoQuery' });
     const why = JSON.parse(run('why', 'src/Header.tsx:5:77', '--json').stdout);
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'queries_todoQueryQuery', file: 'src/queries.ts' }) })]);
+    // A component that reads the live query itself: the fixture to put in it, for a test.
+    expect(run('print', '--fixture', 'Header').stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
   });
 
   it('print: comments what a mutation selects for the cache and for other queries, which is never sent', () => {
@@ -516,8 +518,8 @@ describe('nogql transform', () => {
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
     expect(json.files).toEqual(expect.arrayContaining([
-      { file: 'src/app.ts', compiled: true, dependencies: ['src/todo.ts', 'schema.graphql'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
-      { file: 'src/todo.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/todo.ts' },
+      { file: 'src/app.ts', compiled: true, dependencies: ['schema.graphql', 'src/graphql.ts', 'src/todo.ts', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
+      { file: 'src/todo.ts', compiled: false, dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: [], output: 'out/src/todo.ts' },
       { file: 'src/graphql.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/graphql.ts' },
     ]));
     const compiled = readFileSync(join(root, 'out', 'src', 'app.ts'), 'utf8');
@@ -544,12 +546,14 @@ describe('nogql transform', () => {
     const { status, json } = nogqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
     expect(status).toBe(0);
     expect(json.files.map(({ file, dependencies, dependents }: Record<string, unknown>) => ({ file, dependencies, dependents }))).toEqual([
-      // The definition holds what its readers read; the parent, its child's fragment.
-      { file: 'src/queries.ts', dependencies: ['src/contact.ts', 'src/name.ts', 'src/settings.ts', 'schema.graphql'], dependents: [] },
-      { file: 'src/card.ts', dependencies: ['src/badge.ts', 'schema.graphql'], dependents: [] },
+      // The definition holds what its readers read; the parent, its child's fragment. Every
+      // output depends on the schema, the generated module, the tsconfig and what it imports.
+      { file: 'src/queries.ts', dependencies: ['schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: [] },
+      { file: 'src/card.ts', dependencies: ['schema.graphql', 'src/badge.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: [] },
       // A reader: when it changes, the definition is transformed again, also before it lists it.
-      { file: 'src/contact.ts', dependencies: ['schema.graphql'], dependents: ['src/queries.ts'] },
-      { file: 'src/badge.ts', dependencies: [], dependents: [] },
+      { file: 'src/contact.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'src/queries.ts', 'tsconfig.json'], dependents: ['src/queries.ts'] },
+      // A child: its parent lists it already.
+      { file: 'src/badge.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: [] },
     ]);
   });
 

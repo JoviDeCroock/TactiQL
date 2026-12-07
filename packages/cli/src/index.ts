@@ -79,7 +79,8 @@ const COMMANDS: Record<string, Command> = {
       'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
-      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test. A value of\n' +
+      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
+      'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
       'an interface or union is printed as one of its object types (the first one the component narrows to), with\n' +
       'that type\'s fields; a comment names the others, and --type <Name> prints that one instead. A list prop is\n' +
       'printed as a list ([mock<Todo>(...)]); a custom scalar as a value of its configured type, listed in\n' +
@@ -114,7 +115,8 @@ const COMMANDS: Record<string, Command> = {
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
       '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".\n' +
       "A module's output depends on other files: a query's document holds what the modules that read its data read\n" +
-      'and the fragments of the components it renders, and every compiled module the schema. A pipeline that keeps\n' +
+      'and the fragments of the components it renders, and the compiler follows the types those modules import (a\n' +
+      'constant used as a key, an interface, a Pick<> alias), the schema and the tsconfig. A pipeline that keeps\n' +
       'outputs between runs keys each module on its own text and its --json "dependencies", and when a file changes\n' +
       'transforms again: that file, the modules whose dependencies list it, and the modules in its "dependents" as the\n' +
       'run after the change reports them (a module that starts running a definition is not among its dependencies yet).',
@@ -591,10 +593,10 @@ function explain(context: Context, code: string | undefined): number {
   return 0;
 }
 
-/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data. */
+/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data, a `mockLive()` call per live query it reads. */
 function printFixture(context: Context, compiler: Compiler, component: string, type: string | undefined): number {
   const fixtures = fixturesOf(compiler, component, { type });
-  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type.`);
+  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type, or that reads a live query.`);
   if (type !== undefined && !fixtures.some((fixture) => fixture.types?.includes(type))) {
     const types = [...new Set(fixtures.flatMap((fixture) => fixture.types ?? []))];
     throw new UsageError(

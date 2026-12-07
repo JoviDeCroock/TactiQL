@@ -196,13 +196,16 @@ describe('webpack and Rspack', () => {
         return { dependencies: loader.dependencies.map((file) => file.slice(root.length + 1)).sort(), cacheable: loader.cacheable };
       };
       try {
-        // The definition: its readers and the schema.
-        expect(transform('queries.ts')).toEqual({ dependencies: ['schema.graphql', 'src/contact.ts', 'src/name.ts', 'src/settings.ts'], cacheable: [false] });
+        // Every output depends on the schema, the generated module and the tsconfig, and on
+        // what the checker says about the modules it imports.
+        const always = ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'];
+        // The definition: its readers.
+        expect(transform('queries.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.ts', 'src/settings.ts'].sort(), cacheable: [false] });
         // The parent: its child.
-        expect(transform('card.ts')).toEqual({ dependencies: ['schema.graphql', 'src/badge.ts'], cacheable: [false] });
-        // A reader holds no operation: its output is its own.
-        expect(transform('name.ts')).toEqual({ dependencies: ['schema.graphql'], cacheable: [] });
-        expect(transform('badge.ts')).toEqual({ dependencies: [], cacheable: [] });
+        expect(transform('card.ts')).toEqual({ dependencies: [...always, 'src/badge.ts'].sort(), cacheable: [false] });
+        // A reader holds no operation: the modules it imports.
+        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/queries.ts'].sort(), cacheable: [] });
+        expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
       } finally {
         taps.get('done')!();
       }
