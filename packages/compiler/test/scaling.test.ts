@@ -1,7 +1,9 @@
 /**
  * Scaling: compile time grows linearly with the size of a module and of the project.
- * The budgets are generous (about five times what a laptop needs); work that grows
- * with the square of the number of calls blows through them at these sizes.
+ * Each test compiles two sizes, one twice the other, and compares them: linear work
+ * takes about twice as long and asks the checker about twice as often (less, with what
+ * is cached), work that grows with the square takes four times as long. A ratio does
+ * not depend on how fast the machine is, or on what else runs on it.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,30 +36,69 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     return { root, compiler: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })) };
   };
 
+  /** Counts the synchronous round trips to the checker process from here on. */
+  const countRequests = (compiler: Compiler) => {
+    const counter = { requests: 0 };
+    const transport = (compiler as unknown as { api: { client: { transport: { requestSync: (...args: unknown[]) => unknown } } } }).api.client.transport;
+    const send = transport.requestSync.bind(transport);
+    transport.requestSync = (...args: unknown[]) => (counter.requests++, send(...args));
+    return counter;
+  };
+
+  /**
+   * Compiles the project `files(size)` makes at `size` and at twice that, `run` doing the
+   * work measured, after a first run of a small size warms up the code: the time and
+   * the round trips of the larger over those of the smaller. The fastest of three runs
+   * of each size counts, so that a pause of the machine does not.
+   */
+  const growth = async (files: (size: number) => Record<string, string>, size: number, run: (compiler: Compiler, root: string) => void) => {
+    const measure = async (n: number) => {
+      let best = { ms: Infinity, requests: 0 };
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { root, compiler } = await compilerFor(files(n));
+        try {
+          const counter = countRequests(compiler);
+          const start = performance.now();
+          run(compiler, root);
+          const ms = performance.now() - start;
+          if (ms < best.ms) best = { ms, requests: counter.requests };
+        } finally {
+          compiler.close();
+        }
+      }
+      return best;
+    };
+    await measure(Math.max(1, Math.floor(size / 8)));
+    const small = await measure(size);
+    const large = await measure(size * 2);
+    return { time: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
+  };
+
   it('compiles a module with thousands of calls of a hook in linear time', async () => {
-    // 4000 calls in 600 functions: each call's reads are merged into the hook's query.
-    const functions = Array.from({ length: 600 }, (_, n) => {
-      const calls = Array.from({ length: n < 400 ? 7 : 6 }, () => 'useData().text');
-      return `export function f${n}() { return [${calls.join(', ')}]; }`;
-    });
-    const { root, compiler } = await compilerFor({
+    // Up to 4000 calls in 600 functions: each call's reads are merged into the hook's query.
+    const files = (count: number) => ({
       'Owner.ts': HOOK,
-      'Bulk.ts': `import { useData } from './Owner';\n${functions.join('\n')}\n`,
+      'Bulk.ts': `import { useData } from './Owner';\n${Array.from({ length: count }, (_, n) =>
+        `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`).join('\n')}\n`,
     });
+    const { root, compiler } = await compilerFor(files(600));
     try {
-      const start = performance.now();
       const owner = compiler.transform(join(root, 'src', 'Owner.ts'))!;
       compiler.transform(join(root, 'src', 'Bulk.ts'));
-      const elapsed = performance.now() - start;
       // Every caller's reads are merged into the hook's selection: one field, no fragments.
       expect(owner.diagnostics).toEqual([]);
       expect(owner.operations[0]!.document).not.toContain('fragment');
       expect(owner.operations[0]!.document).toMatch(/\btext\b/);
       expect(owner.operations[0]!.fragments).toHaveLength(4000);
-      expect(elapsed).toBeLessThan(5_000);
     } finally {
       compiler.close();
     }
+    const growing = await growth(files, 300, (compiler, root) => {
+      compiler.transform(join(root, 'src', 'Owner.ts'));
+      compiler.transform(join(root, 'src', 'Bulk.ts'));
+    });
+    expect(growing.time, JSON.stringify(growing)).toBeLessThan(3);
+    expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
 
   it('asks the checker about a module in a few round trips, not one per call', async () => {
@@ -118,44 +159,49 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
   it('compiles a thousand optional reads in one expression without asking for the type of each value', async () => {
     // Each type the checker computes here walks the control flow of every `?.` before it,
     // so asking for one per read, or per receiver of one, takes time quadratic in their
-    // number (2.5 s for these on the typescript backend).
-    const reads = Array.from({ length: 1600 }, (_, n) => (n % 2 ? 'q.viewer?.name' : 'q.viewer?.todos.length')).join(', ');
-    const { root, compiler } = await compilerFor({
-      'Many.ts': `import { startQuery } from './graphql';\nexport function Many() { const q = startQuery(); return [${reads}]; }\n`,
+    // number (2.5 s for 1600 of them on the typescript backend).
+    const files = (count: number) => ({
+      'Many.ts': `import { startQuery } from './graphql';\nexport function Many() { const q = startQuery(); return [${
+        Array.from({ length: count }, (_, n) => (n % 2 ? 'q.viewer?.name' : 'q.viewer?.todos.length')).join(', ')}]; }\n`,
     });
+    const { root, compiler } = await compilerFor(files(1600));
     try {
-      const start = performance.now();
       const result = compiler.transform(join(root, 'src', 'Many.ts'))!;
-      const elapsed = performance.now() - start;
       expect(result.diagnostics).toEqual([]);
       expect(result.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/viewer \{ __typename id name todos \{ __typename id \} \}/);
-      expect(elapsed).toBeLessThan(1_000);
     } finally {
       compiler.close();
     }
+    // Not a request per read: as many for twice as many reads. The checker's own pass over
+    // the expression grows faster than linearly (about 3x for twice the reads), so the time
+    // is held only to a bound that rules out work growing faster than that.
+    const growing = await growth(files, 800, (compiler, root) => compiler.transform(join(root, 'src', 'Many.ts')));
+    expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
+    expect(growing.time, JSON.stringify(growing)).toBeLessThan(6);
   });
 
   it('recompiles a hook used by hundreds of modules in linear time when one caller changes', async () => {
-    const files: Record<string, string> = { 'Owner.ts': HOOK };
-    for (let n = 0; n < 200; n++) files[`Consumer${n}.ts`] = `import { useData } from './Owner';\nexport function C() { return useData().text; }\n`;
-    const { root, compiler } = await compilerFor(files);
-    const path = (name: string) => join(root, 'src', name);
-    try {
-      const start = performance.now();
+    const files = (count: number) => {
+      const out: Record<string, string> = { 'Owner.ts': HOOK };
+      for (let n = 0; n < count; n++) out[`Consumer${n}.ts`] = `import { useData } from './Owner';\nexport function C() { return useData().text; }\n`;
+      return out;
+    };
+    const recompile = (count: number) => (compiler: Compiler, root: string) => {
+      const path = (name: string) => join(root, 'src', name);
       compiler.transform(path('Owner.ts'));
-      for (let n = 0; n < 200; n++) compiler.transform(path(`Consumer${n}.ts`));
+      for (let n = 0; n < count; n++) compiler.transform(path(`Consumer${n}.ts`));
       // One caller reads another field: the hook's query changes.
       writeFileSync(path('Consumer0.ts'), `import { useData } from './Owner';\nexport function C() { const data = useData(); return [data.text, data.done]; }\n`);
       compiler.update({ changed: [path('Consumer0.ts')] });
       compiler.transform(path('Consumer0.ts'));
       const owner = compiler.transform(path('Owner.ts'))!;
-      const elapsed = performance.now() - start;
       expect(owner.diagnostics).toEqual([]);
       expect(owner.code).toBeDefined();
       expect(owner.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/todo[^{]*\{[^}]*\bdone\b/);
-      expect(elapsed).toBeLessThan(5_000);
-    } finally {
-      compiler.close();
-    }
+    };
+    let size = 0;
+    const growing = await growth((count) => ((size = count), files(count)), 100, (compiler, root) => recompile(size)(compiler, root));
+    expect(growing.time, JSON.stringify(growing)).toBeLessThan(3);
+    expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
 });
