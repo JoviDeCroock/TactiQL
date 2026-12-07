@@ -16,6 +16,7 @@ import {
   type OperationResult,
   type RequestPolicy,
 } from '@urql/core';
+import { filter, map, pipe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, trackDefinition, type ConnectOptions } from './hydration.ts';
@@ -146,13 +147,44 @@ function abortReason(signal: AbortSignal): unknown {
 }
 
 /**
- * The first result of a query that is final (not stale, nothing more to come), as urql's
- * `toPromise()` gives it. With a signal that aborts first it rejects with the signal's reason
- * and lets go of the request: urql tears it down when nothing else reads it, which aborts the
- * fetch. A result after that reaches nothing of this call.
+ * Whether a result is what a cache made of the part of a query it has: Graphcache, given the
+ * schema, hands out what it has with `null` where it lacks a nullable field, marked
+ * `partial`. It is not the query's answer: only a query that asked for `partial: true`
+ * shows it; under `cache-only` it is what is not in the cache (see `answerOf`).
  */
-function firstResult(source: { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void }; toPromise(): Promise<OperationResult> }, signal: AbortSignal | undefined): Promise<OperationResult> {
-  if (!signal) return source.toPromise();
+export const cachePartial = (result: { error?: unknown; operation?: Operation | undefined }): boolean =>
+  !result.error && result.operation?.context?.meta?.cacheOutcome === 'partial';
+
+/**
+ * A result as an answer to its query: a cache's partial result under `cache-only` is a miss
+ * (no data, no error), which is what that policy hands out for a request the cache lacks.
+ */
+export function answerOf<R extends OperationResult>(result: R): R {
+  return cachePartial(result) && result.operation.context.requestPolicy === 'cache-only' ? { ...result, data: undefined } : result;
+}
+
+/** Whether a result is a query's final answer: not stale, nothing more to come, not a cache's partial result (see `cachePartial`). */
+export const finalAnswer = (result: OperationResult): boolean =>
+  !result.stale && !result.hasNext && (!cachePartial(result) || result.operation.context.requestPolicy === 'cache-only');
+
+type ResultSource = { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void } };
+
+/**
+ * The first final answer of a query (see `finalAnswer`), or undefined when its source ends
+ * without one (another reader tore the request down). urql's `toPromise()` would take a
+ * cache's partial result for it.
+ */
+export function completeResult(source: ResultSource): Promise<OperationResult | undefined> {
+  return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(finalAnswer), map(answerOf), take(1)));
+}
+
+/**
+ * The first final answer of a query (see `completeResult`). With a signal that aborts first it
+ * rejects with the signal's reason and lets go of the request: urql tears it down when nothing
+ * else reads it, which aborts the fetch. A result after that reaches nothing of this call.
+ */
+function firstResult(source: ResultSource, signal: AbortSignal | undefined): Promise<OperationResult> {
+  if (!signal) return completeResult(source) as Promise<OperationResult>;
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(abortReason(signal));
     let done = false;
@@ -169,9 +201,9 @@ function firstResult(source: { subscribe(onResult: (result: OperationResult) => 
     };
     signal.addEventListener('abort', abort, { once: true });
     subscription = source.subscribe((result) => {
-      if (done || result.stale || result.hasNext) return;
+      if (done || !finalAnswer(result)) return;
       finish();
-      resolve(result);
+      resolve(answerOf(result));
     });
     // Answered while subscribing (the cache had it): let go of it now.
     if (done) subscription.unsubscribe();
@@ -720,7 +752,8 @@ export function connect(client: Client | ConnectOptions): Api {
       // After a failure the cache is not read (see `readCache`): it may hold an older result.
       const failedBefore = !!networkErrors.get(client)?.has(key);
       const cached = readCache(client, query, variables, context);
-      if (cached && cached.data != null && !cached.error) {
+      // What a cache has of the query in part is not in the cache (see `cachePartial`).
+      if (cached && cached.data != null && !cached.error && !cachePartial(cached)) {
         // Found: the next render reads it, even one whose policy asks the network.
         recordPreload(client, key, Date.now());
         trackDefinition(client, key);
@@ -830,7 +863,9 @@ export function connect(client: Client | ConnectOptions): Api {
         });
         const subscription = client.query(query, variables, context).subscribe((answer) => {
           if (missedElsewhere(answer, asked)) return;
-          const result = carried(client, answer);
+          // What a cache has of the query in part is no answer: the rest is on its way (see `cachePartial`).
+          if (cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;
+          const result = carried(client, answerOf(answer));
           if (stopped || current !== watched) return;
           optimism.received(client, key, result);
           loading = !!(result.stale || (result as { fetching?: boolean }).fetching);

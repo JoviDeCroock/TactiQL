@@ -1298,6 +1298,13 @@ updates them.
   of the types in that data: urql's document cache invalidates by the typenames it finds
   in the response before the runtime rejects it. Graphcache writes the partial data
   instead and refetches nothing.
+- **What a cache has of a query in part is not its answer.** Graphcache given the schema
+  hands out what it has of a query, with `null` where it lacks a nullable field, marked
+  `partial`. A query, a feed's page, `api.fetch`, `api.preload`, `api.watch` and `api.live`
+  wait for the whole result instead (Suspense, `loading`), or for the error of its request,
+  which a first load throws to the `QueryBoundary`; such a result never replaces a whole
+  one. With `partial: true` the part shows while the rest loads. Under `cache-only` it is
+  what is not in the cache.
 - **With the document cache, `refetch: false` is not always free.** urql's
   `cacheExchange` drops its cached results of the types in a mutation's result whatever
   the option says; a query that subscribes again (Preact's bindings do after a re-render)

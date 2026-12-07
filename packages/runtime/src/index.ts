@@ -1,5 +1,6 @@
 import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
 import type { NullableShape, OptimisticShape } from './optimistic.ts';
+import { completeResult } from './client.ts';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -284,9 +285,10 @@ export async function fetchQuery<Data = unknown>(
   variables?: Record<string, unknown>,
   context?: Partial<OperationContext>,
 ): Promise<Data> {
-  const result = await client.query(toDocument<Data>(artifact), variables ?? {}, withTypenames(artifact, context)).toPromise();
-  if (result.error) throw result.error;
-  return result.data as Data;
+  // The query's answer, not what a cache has of it in part (see `cachePartial`).
+  const result = await completeResult(client.query(toDocument<Data>(artifact), variables ?? {}, withTypenames(artifact, context)));
+  if (result?.error) throw result.error;
+  return result?.data as Data;
 }
 
 /**

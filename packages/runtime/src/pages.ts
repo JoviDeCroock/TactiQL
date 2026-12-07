@@ -8,7 +8,7 @@
  * page ahead of it.
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import { carried, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
+import { answerOf, cachePartial, carried, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
@@ -692,8 +692,12 @@ export function createPages(host: PagesHost) {
     if (!feed.refresh || page.more) feed.error = error;
   };
 
-  const receive = (feed: Feed, page: Page, result: OperationResult) => {
-    if (result.stale) {
+  const receive = (feed: Feed, page: Page, received: OperationResult) => {
+    // Under `cache-only`, what a cache has of the page in part is not in the cache.
+    const result = feed.partial ? received : answerOf(received);
+    // What a cache has of the page in part is not its answer, unless the feed shows partial
+    // data (see `cachePartial`): the request for the rest is on its way, as for a stale result.
+    if (result.stale || (!feed.partial && cachePartial(result) && result.operation.context.requestPolicy !== 'cache-only')) {
       // Optimistic overlays let go by which request a result answers, so they see each one.
       optimism.received(feed.client, page.key, result);
       // urql hands out what a page has again, marked stale, when a request for it is

@@ -23,6 +23,8 @@ import {
 } from './index.ts';
 import {
   addRenderCheck,
+  cachePartial,
+  completeResult,
   carried,
   completes,
   consumePreload,
@@ -479,7 +481,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   /** A result for exactly this request in urql's cache, read without sending anything. */
   const readCached = (client: Client, query: DocumentInput, variables: Record<string, unknown>, context: Partial<OperationContext>) => {
     const cached = readCache(client, query, variables, context);
-    return cached && cached.data != null && !cached.error ? cached : undefined;
+    // What a cache has of a query in part is not in the cache (see `cachePartial`).
+    return cached && cached.data != null && !cached.error && !cachePartial(cached) ? cached : undefined;
   };
 
   /**
@@ -539,9 +542,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }
     if (!entry) {
       const started: Awaited = { result: undefined, promise: undefined! };
-      started.promise = client
-        .query(query, variables, context)
-        .toPromise()
+      // The query's answer: not a cache's partial result (see `cachePartial`).
+      started.promise = completeResult(client.query(query, variables, context))
         .then((result: OperationResult | undefined) => {
           // Ended without a result: another reader of the request (urql's hook, unmounting or
           // suspending) tore it down, which ends every source of it. The next render asks again.
@@ -994,7 +996,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // A result of the hook without data or an error is no answer (between requests): it
     // counts as one for other variables, so what the call site had stays, or the request's
     // own answer is awaited. Every snapshot below has data (see `Snapshot`).
-    const answered = result.operation?.key === key && (result.data != null || !!result.error);
+    // So is what a cache has of the query in part, unless the call site shows partial data.
+    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result));
     if (!answered && had) {
       // Rendered again before the hook caught up (it does once the render commits): the
       // result this call site already received. `awaitResult` hands a result over once,
