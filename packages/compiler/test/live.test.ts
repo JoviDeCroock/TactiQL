@@ -162,6 +162,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       // The signal read once, and a function.
       '16:42 NOGQL1146',
       '17:44 NOGQL1146',
+      // The signal read once inside an expression, an object, a call; another live query's data read once.
+      '38:47 NOGQL1146',
+      '39:47 NOGQL1146',
+      '40:47 NOGQL1146',
+      '41:47 NOGQL1146',
+      '42:46 NOGQL1146',
       // Put in an object, given to a function out of sight, read under a key, kept in a let.
       '20:25 NOGQL1148',
       '21:10 NOGQL1148',
@@ -182,6 +188,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(message(23)).toContain('"changing" is a variable that can be changed');
     expect(message(33)).toContain('"derived.data.value?.tags.length" is read from derived, and liveErrors_errorQueryQuery, which derived runs, would need it to start: a query cannot depend on its own result');
     expect(message(33)).toContain('api.live(secondQuery, computed(() => derived.data.value?.tags.length))');
+    expect(message(41)).toBe(
+      '"{ id: selected.value }" reads selected.value once, when the module loads, so the query would never follow it. Compute the argument in a ' +
+        'signal: api.live(objectQuery, computed(() => ({ id: selected.value }))), and the query runs again when it changes.',
+    );
+    expect(message(40)).toContain('reads selected.peek() once');
+    expect(message(42)).toContain('reads derived.data.value once');
+    // The module imports computed: the fix wraps the argument in it.
+    const objected = diagnostics.find((diagnostic) => diagnostic.line === 41)!;
+    expect(objected.fix?.edits.map((edit) => edit.text)).toEqual(['computed(() => ({ id: selected.value }))']);
     // Each suggests what to hand on instead.
     expect(message(20)).toContain('computed(() => ({ text: todo.data.value?.text }))');
     // Through a namespace import too.

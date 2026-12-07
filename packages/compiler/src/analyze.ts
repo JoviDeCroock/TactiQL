@@ -9010,7 +9010,45 @@ export class ModuleAnalysis {
       this.report('error', codes.liveArgument, arg,
         `The argument of api.live() is a value or a signal, and "${this.text(arg)}" is a function. To derive it from signals, pass ` +
         `computed(() => ...) (import computed from @preact/signals): the query runs again when it changes.`);
+      return;
     }
+    // A signal read anywhere in the argument (`{ limit: n.value }`, `` `${sel.value}` ``): read once, too.
+    const read = this.signalReadIn(value);
+    if (read) {
+      const body = value.kind === k.ObjectLiteralExpression ? `(${this.text(value)})` : this.text(value);
+      const fixed = `computed(() => ${body})`;
+      const computed = this.importedFromSignals('computed');
+      this.report('error', codes.liveArgument, arg,
+        `"${this.text(arg)}" reads ${this.text(read)} once, when the module loads, so the query would never follow it. Compute the ` +
+        `argument in a signal: api.live(${this.text(use.arg)}, ${fixed})${computed ? '' : ' (import computed from @preact/signals)'}, ` +
+        'and the query runs again when it changes.',
+        computed ? { fix: { description: 'Compute the argument with computed()', edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: fixed }] } } : undefined);
+    }
+  }
+
+  /** The first signal read (`.value`, `.peek()`) in an expression, outside the functions written in it (`computed(() => ...)`). */
+  private signalReadIn(expression: Ast.Node): Ast.Node | undefined {
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || this.isFunctionLiteral(node)) return;
+      if (this.signalRead(node)) found = node;
+      else node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** Whether this module imports `name` (unrenamed) from `@preact/signals`, so a fix may call it. */
+  private importedFromSignals(name: string): boolean {
+    const k = this.kind;
+    return this.sourceFile.statements.some((statement) => {
+      if (statement.kind !== k.ImportDeclaration) return false;
+      const declaration = statement as Ast.ImportDeclaration;
+      const bindings = declaration.importClause?.namedBindings;
+      if (declaration.importClause?.isTypeOnly || bindings?.kind !== k.NamedImports || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
+      if (!SIGNAL_MODULE.test((declaration.moduleSpecifier as Ast.StringLiteral).text)) return false;
+      return (bindings as Ast.NamedImports).elements.some((element) => !element.isTypeOnly && !element.propertyName && element.name.text === name);
+    });
   }
 
   /** Whether a type is a signal of `@preact/signals` (its `value` is a signal member). */
