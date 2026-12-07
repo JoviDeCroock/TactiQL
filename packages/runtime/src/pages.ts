@@ -303,7 +303,12 @@ export function createPages(host: PagesHost) {
     void feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
   };
 
-  /** A request for a page failed. Its failure surfaces in `feed.error`, or as the rejection of the `refetch` that caused it. */
+  /**
+   * A request for a page failed. Its failure surfaces in `feed.error`, and rejects a
+   * running `refetch(feed)`: a failed page stops the chain until `loadMore()` or another
+   * refetch asks for it, so the refetch could not complete otherwise. A page `loadMore()`
+   * asked for again settles that call too (`deliver`), and the error shows in `feed.error`.
+   */
   const fail = (feed: Feed, page: Page, failure: CombinedError) => {
     const error = queryError(feed.artifact, feed.query, failure);
     feed.failedKeys.add(page.key);
@@ -315,8 +320,8 @@ export function createPages(host: PagesHost) {
       // A page of the list on screen: that list stays, all of it, until the page is in.
       page.failed = error;
     }
-    if (feed.refresh && !page.more) feed.refresh.error ??= error;
-    else feed.error = error;
+    if (feed.refresh) feed.refresh.error ??= error;
+    if (!feed.refresh || page.more) feed.error = error;
   };
 
   const receive = (feed: Feed, page: Page, result: OperationResult) => {

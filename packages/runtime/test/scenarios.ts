@@ -850,6 +850,23 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(view.text()).toBe('t1,t2 +');
   });
 
+  it('a refetch that overlaps loadMore asking again for a shown page that failed rejects when that page fails again', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.partialFailure = true;
+    await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'QueryError' });
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    server.delay = () => 30;
+    const more = seen.feed!.loadMore().then(() => 'settled');
+    const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
+    const outcome = (promise: Promise<string>) => Promise.race([promise, sleep(400).then(() => 'pending')]);
+    expect(await Promise.all([outcome(more), outcome(refreshed)])).toEqual(['settled', 'rejected']);
+    expect(view.text()).toMatch(/^t1,t2,t3,t4 \+/);
+  });
+
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();
     start(server, h(Feed, null));
