@@ -30,9 +30,11 @@ import {
   guardUncompiled,
   cachelessFrom,
   isDefinition,
+  missedElsewhere,
   mutationExecutor,
   onAnswer,
   preloaded,
+  readCache,
   requestPolicyOf,
   skippedBy,
   type CompiledDefinition,
@@ -323,7 +325,9 @@ function cacheless(client: Client, query: DocumentInput, variables: Record<strin
   if (known !== undefined) return known;
   const read = (values: Record<string, unknown>) => client.readQuery(query, values, { requestPolicy: 'cache-only' });
   let answer = read(variables);
-  if (answer && answer.operation.context.meta?.cacheOutcome === 'hit') answer = read({ ...variables, $nogqlProbe: true });
+  // Nothing answered also when a request for these variables is on its way (urql does not
+  // send the read then): asked again with variables nothing is sent for.
+  if (!answer || answer.operation.context.meta?.cacheOutcome === 'hit') answer = read({ ...variables, $nogqlProbe: true });
   known = answer === null;
   cachelessFrom(client, known);
   return known;
@@ -439,7 +443,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
 
   /** A result for exactly this request in urql's cache, read without sending anything. */
   const readCached = (client: Client, query: DocumentInput, variables: Record<string, unknown>, context: Partial<OperationContext>) => {
-    const cached = carried(client, client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' }));
+    const cached = readCache(client, query, variables, context);
     return cached && cached.data != null && !cached.error ? cached : undefined;
   };
 
@@ -799,7 +803,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // A skipped query keeps its hook, paused: hooks are called in the same order every render.
     const [hooked] = hooks.useQuery({ query, variables, context, pause: skipped || held });
     // Held: what the call site heard of last, or what the request it sent brought.
-    const own = held ? (site.heard?.operation.key === key ? site.heard : (awaited.get(client)?.get(key)?.result ?? PAUSED)) : hooked;
+    const mine = held ? (site.heard?.operation.key === key ? site.heard : (awaited.get(client)?.get(key)?.result ?? PAUSED)) : hooked;
+    // A `cache-only` read of the same request that missed answers nothing this call site asked:
+    // urql hands it to every reader of the request (see `readCache`). The call site goes on as
+    // it would without a result: what it had, or it waits for one.
+    const own = missedElsewhere(mine, policy ?? requestPolicyOf(client, requested, undefined)) ? PAUSED : mine;
     // A cache that kept the data of a result with errors hands them out again (see `carried`).
     const result = (own.operation ? carried(client, own as OperationResult) : own) as typeof hooked;
     const request: Fetch | undefined = skipped ? undefined : { artifact, client, query, variables, key, context };

@@ -9,7 +9,9 @@ import {
   createRequest,
   type Client,
   type CombinedError,
+  type DocumentInput,
   type GraphQLRequest,
+  type Operation,
   type OperationContext,
   type OperationResult,
   type RequestPolicy,
@@ -185,6 +187,9 @@ function recordPreload(client: Client, key: number, outcome: number | 'failed'):
  * cache: urql's document cache and Graphcache mark what they hand out of the cache.
  */
 export const fromNetwork = (result: OperationResult): boolean => {
+  // A `cache-only` read never reaches the network; urql hands its answer, a miss too, to
+  // everything subscribed to the same request (see `readCache`).
+  if (result.operation?.context.requestPolicy === 'cache-only') return false;
   const outcome = result.operation?.context.meta?.cacheOutcome;
   return outcome !== 'hit' && outcome !== 'partial';
 };
@@ -263,6 +268,28 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
   carriedFor.set(result, { error, result: withError });
   return withError as R;
 }
+
+/**
+ * Reads what the cache holds for a request without sending anything, or nothing when that
+ * read could do harm. urql hands the answer of a `cache-only` read to everything subscribed
+ * to the same request: a miss replaces what a mounted hook holds (a failure, most of all,
+ * which a cache does not keep) with an answer without data or error. After a failure from
+ * the network there is nothing to read (an answer of the cache would carry the error again,
+ * see `carried`), so it is not read.
+ */
+export function readCache(client: Client, query: DocumentInput, variables: Record<string, unknown>, context?: Partial<OperationContext>): OperationResult | null {
+  const { key } = createRequest(query, variables);
+  if (networkErrors.get(client)?.has(key)) return null;
+  return carried(client, client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' }));
+}
+
+/**
+ * The answer of a `cache-only` read that missed, handed to a reader that asked with another
+ * policy: urql hands it to everything subscribed to the same request (see `readCache`). It
+ * has neither data nor error, and answers nothing that reader asked.
+ */
+export const missedElsewhere = (result: { operation?: Operation | undefined; data?: unknown; error?: unknown }, asked: RequestPolicy | undefined): boolean =>
+  !!result.operation && result.data == null && !result.error && result.operation.context.requestPolicy === 'cache-only' && asked !== 'cache-only';
 
 /** The request policy a query of this client gets when the call names none: the client's default. */
 export function requestPolicyOf(client: Client, request: GraphQLRequest, policy: RequestPolicy | undefined): RequestPolicy {
@@ -507,7 +534,9 @@ export function connect(client: Client): Api {
       const query = toDocument(compiled.artifact);
       const context = withTypenames(compiled.artifact, undefined);
       const { key } = createRequest(query, variables);
-      const cached = carried(client, client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' }));
+      // After a failure the cache is not read (see `readCache`): it may hold an older result.
+      const failedBefore = !!networkErrors.get(client)?.has(key);
+      const cached = readCache(client, query, variables, context);
       if (cached && cached.data != null && !cached.error) {
         // Found: the next render reads it, even one whose policy asks the network.
         recordPreload(client, key, Date.now());
@@ -526,7 +555,8 @@ export function connect(client: Client): Api {
           (answer) => {
             const result = carried(client, answer);
             optimism.fetched(client, key, result);
-            const kept = result.data != null || client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' })?.data != null;
+            // Not read again now: a render subscribed to this request would get the read's answer (see `readCache`).
+            const kept = result.data != null || cached?.data != null || failedBefore;
             if (!result.error) recordPreload(client, key, Date.now());
             else if (kept) recordPreload(client, key, 'failed');
             else consumePreload(client, key);
@@ -557,6 +587,7 @@ export function connect(client: Client): Api {
       const { artifact } = compiled;
       const query = toDocument(artifact);
       const context = withTypenames(artifact, undefined);
+      const asked = requestPolicyOf(client, createRequest(query, {}), undefined);
       let state: WatchState<unknown> = { data: undefined, loading: true, error: undefined };
       let stopped = false;
       let current: { key: number; param: unknown; variables: Record<string, unknown>; raw: unknown; shown: unknown; stop: () => void } | undefined;
@@ -608,6 +639,7 @@ export function connect(client: Client): Api {
           },
         });
         const subscription = client.query(query, variables, context).subscribe((answer) => {
+          if (missedElsewhere(answer, asked)) return;
           const result = carried(client, answer);
           if (stopped || current !== watched) return;
           optimism.received(client, key, result);

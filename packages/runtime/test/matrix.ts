@@ -402,6 +402,65 @@ export function matrixScenarios(view: View, bindings: any) {
      * data uses it as it is, whatever the policy and wherever it comes from (the call or the
      * client's default); the policy applies from the next request on.
      */
+    describe('retry after a failed preload', () => {
+      const returns = {
+        object: (root: any) => ({ name: root.user_12345678.name }),
+        scalar: (root: any) => root.user_12345678.name,
+        root: (root: any) => root.user_12345678,
+      };
+      const cases = Object.keys(returns).flatMap((shape) => [
+        ...['pending', 'settled'].flatMap((when) => [false, true].map((polling) => [shape, when, polling] as const)),
+      ]);
+      it.each(cases)('%s definition, preload %s when the render starts, polling %s', async (shape, when, polling) => {
+        const { client, responses, requests } = server();
+        const read = returns[shape as keyof typeof returns];
+        const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read };
+        let failures = 2;
+        responses.A = (id) => (failures-- > 0 ? networkError() : healthy(id));
+        function Definition({ id }: { id: string }) {
+          const value = bindings.startQuery(def, id, polling ? { pollInterval: 5000 } : undefined);
+          return h('span', null, typeof value === 'object' ? value.name : value);
+        }
+        const preload = connect(client).preload(def as never, 'A' as never);
+        if (when === 'settled') await preload;
+        view.render(bounded(client, h(Definition, { id: 'A' })));
+        await until(() => expect(view.text()).toBe('QueryError ReviewQuery failed: offline'));
+        await preload;
+        await wait(40);
+        // Pending: the render shares the preload's request and throws its failure: one request.
+        // Settled: the render asks again after the failed preload, and that fails too.
+        expect(requests).toEqual(when === 'pending' ? ['A'] : ['A', 'A']);
+        if (when === 'pending') {
+          // The second failure answers the first retry.
+          retry!();
+          await until(() => expect(requests).toEqual(['A', 'A']));
+          await until(() => expect(view.text()).toBe('QueryError ReviewQuery failed: offline'));
+          await wait(40);
+        }
+        retry!();
+        await until(() => expect(view.text()).toBe('A'));
+        await wait(40);
+        expect(view.text()).toBe('A');
+        expect(requests).toEqual(['A', 'A', 'A']);
+      });
+    });
+
+    // Without a cache exchange urql sends a `cache-only` read to the network: the watch hears a real answer.
+    it.skipIf(cache === 'none')('a cache read of a request that failed leaves api.watch with the failure', async () => {
+      const { client, responses } = server();
+      responses.A = networkError;
+      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      const states: any[] = [];
+      const stop = connect(client).watch(def as never, 'A' as never, (state: any) => states.push(state));
+      await until(() => expect(states.at(-1)?.error?.message).toBe('[Network] offline'));
+      const seen = states.length;
+      // What another part of the app may do: urql hands the answer to every reader of the request.
+      client.readQuery(toDocument(query), { id: 'A' }, { requestPolicy: 'cache-only' });
+      await wait(20);
+      stop();
+      expect(states.length).toBe(seen);
+    });
+
     describe('requests', () => {
       it('a first mount sends one', async () => {
         const { client, requests } = server();
