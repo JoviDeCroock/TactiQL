@@ -165,6 +165,8 @@ export interface AnalysisHost {
   computedOf(declaration: Ast.VariableDeclaration): FnNode | undefined;
   /** What a function declared anywhere in the project writes, by property name (see `FieldWrites`). */
   fieldWritesFor(fn: FnNode): FieldWrites;
+  /** Whether running a function declared anywhere in the project may call code out of sight (see `ModuleAnalysis.runsOpaque`). */
+  opaqueFor(fn: FnNode, depth: number): OpaqueRun;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
   batch<T>(requests: readonly Generator<unknown, T, any>[]): T[];
   /**
@@ -481,6 +483,26 @@ interface Place {
   readonly root: string;
   readonly path: readonly string[];
 }
+
+/**
+ * Whether running a function may call code the compiler cannot see into (see
+ * `ModuleAnalysis.runsOpaque`). `pending`: functions still being answered, or the depth
+ * limit, whose unfinished answer this one used: it is not kept.
+ */
+export interface OpaqueRun {
+  readonly opaque: boolean;
+  readonly pending?: ReadonlySet<string>;
+}
+
+/**
+ * Code that runs other code where it is written (see `ModuleAnalysis.windowCallsIn`): a call,
+ * `new`, a tagged template, a `for...of` and a spread (`[...items]`), which run what the
+ * iterable's iterator does, and a property read or write a project getter or setter handles.
+ */
+type WindowCall = Ast.CallExpression | Ast.NewExpression | Ast.TaggedTemplateExpression | Ast.ForOfStatement | Ast.SpreadElement | Ast.PropertyAccessExpression;
+
+/** How deep `runsOpaque` follows callees: further, a call counts as one it cannot see into. */
+const OPAQUE_DEPTH = 12;
 
 /** Which question a write is asked about a hoisted value (see `writtenAfter`). */
 type WriteRule = 'argument' | 'guard';
@@ -1124,9 +1146,14 @@ export class ModuleAnalysis {
   private containedBindings = new Map<string, boolean>();
   private staleWrites = new Map<string, StaleWrite | null>();
   /** The calls a function makes while it runs, by function (see `callsIn`). */
-  private windowCalls = new Map<string, readonly { call: Ast.CallExpression | Ast.NewExpression; site: Ast.Node }[]>();
+  private windowCalls = new Map<string, readonly { call: WindowCall; site: Ast.Node }[]>();
   /** Whether a local object never escaped, by declaration (see `neverEscaped`). */
   private escapes = new Map<string, boolean>();
+  /** The paths below a local object that are assigned new objects, by declaration (see `neverEscaped`). */
+  private replacedPaths = new Map<string, readonly (readonly string[])[]>();
+  /** Whether running a function may call code out of sight, and those being answered (see `runsOpaque`). */
+  private opaqueRuns = new Map<string, boolean>();
+  private opaqueComputing = new Set<string>();
   /** Places of expressions, by node and path (see `placeOf`). */
   private places = new Map<string, Place | null>();
   /** Whether a property name (`value`, `peek`) is a member of a signal (see `isSignalMember`). */
@@ -4767,7 +4794,15 @@ export class ModuleAnalysis {
       const verdict = this.callLeaves(call, roots);
       if (verdict === 'leaves') continue;
       if (verdict === 'opaque') {
-        local ??= [...roots].every((root) => this.neverEscaped(this.rootDeclarations.get(root), boundary));
+        // Every object on the way to the value read, not only the first (`local.settings.on`).
+        local ??= (() => {
+          const { root, steps } = this.chainOf(reference);
+          const first = root.kind === this.kind.Identifier ? this.declarationOf(root) : undefined;
+          return [...roots].every((key) => {
+            const declaration = this.rootDeclarations.get(key);
+            return this.neverEscaped(declaration, boundary, first && same(first, declaration!) ? steps : []);
+          });
+        })();
         if (local) continue;
       }
       return { reference, site: pseudo, name: '*' };
@@ -4775,13 +4810,17 @@ export class ModuleAnalysis {
     return undefined;
   }
 
-  /** The calls `fn` makes while it runs, with where each runs: in it, or in a callback a call there runs right away (see `opaqueCall`). */
-  private windowCallsIn(fn: Ast.Node): readonly { call: Ast.CallExpression | Ast.NewExpression; site: Ast.Node }[] {
+  /**
+   * The calls `fn` makes while it runs (see `WindowCall`), with where each runs: in it, or
+   * in a callback a call there runs right away (see `opaqueCall`).
+   */
+  private windowCallsIn(fn: Ast.Node): readonly { call: WindowCall; site: Ast.Node }[] {
     const key = keyOf(fn);
     const known = this.windowCalls.get(key);
     if (known) return known;
     const k = this.kind;
-    const out: { call: Ast.CallExpression | Ast.NewExpression; site: Ast.Node }[] = [];
+    const out: { call: WindowCall; site: Ast.Node }[] = [];
+    const accesses: { call: WindowCall; site: Ast.Node }[] = [];
     const visit = (node: Ast.Node, site: Ast.Node | undefined) => {
       if (!same(node, fn)) {
         if (this.isFunctionBoundary(node)) {
@@ -4792,35 +4831,78 @@ export class ModuleAnalysis {
         }
         if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
       }
-      if (node.kind === k.CallExpression || node.kind === k.NewExpression) out.push({ call: node as Ast.CallExpression, site: site ?? node });
+      if (node.kind === k.CallExpression || node.kind === k.NewExpression || node.kind === k.TaggedTemplateExpression || node.kind === k.ForOfStatement ||
+          node.kind === k.SpreadElement) {
+        out.push({ call: node as WindowCall, site: site ?? node });
+      } else if (node.kind === k.PropertyAccessExpression) {
+        accesses.push({ call: node as Ast.PropertyAccessExpression, site: site ?? node });
+      }
       node.forEachChild((child) => visit(child, site));
     };
     visit(fn, undefined);
+    // A getter or setter of the project runs where its property is read or written.
+    this.prefetchSymbols(accesses.map(({ call }) => (call as Ast.PropertyAccessExpression).name));
+    const { SymbolFlags } = this.host.backend.sync;
+    for (const access of accesses) {
+      const symbol = this.symbolAt((access.call as Ast.PropertyAccessExpression).name);
+      if (symbol && symbol.flags & SymbolFlags.Accessor && symbol.declarations.some((handle) => !isExternalPath(handle.path))) out.push(access);
+    }
+    out.sort((a, b) => a.call.pos - b.call.pos);
     this.windowCalls.set(key, out);
     return out;
   }
 
   /**
    * What a call does to the objects of `roots`: `leaves` them alone (a function the
-   * compiler follows, a built-in of the language, a hook, the generated module, a library
-   * function not handed one), `touches` them (a library function handed one), or is
-   * `opaque` (a function it cannot see, which may hold any of them).
+   * compiler follows and that calls nothing out of sight, see `followedOpaque`, a
+   * built-in of the language, a hook, the generated module, a library function not
+   * handed one), `touches` them (a library function handed one), or is `opaque` (a
+   * function it cannot see, which may hold any of them). `any` for roots the caller does
+   * not know (see `runsOpaque`): a library function handed any object touches.
    */
-  private callLeaves(call: Ast.CallExpression | Ast.NewExpression, roots: ReadonlySet<string>): 'leaves' | 'touches' | 'opaque' {
+  private callLeaves(
+    call: WindowCall,
+    roots: ReadonlySet<string> | 'any',
+    owner?: FnNode,
+    depth = 0,
+    pending?: Set<string>,
+  ): 'leaves' | 'touches' | 'opaque' {
     const k = this.kind;
+    if (call.kind === k.ForOfStatement) return this.iterationLeaves((call as Ast.ForOfStatement).expression);
+    if (call.kind === k.SpreadElement) return this.iterationLeaves((call as Ast.SpreadElement).expression);
+    if (call.kind === k.PropertyAccessExpression) return this.accessorLeaves(call as Ast.PropertyAccessExpression, owner, depth, pending);
     if (call.kind === k.CallExpression && this.generatedEntry(call as Ast.CallExpression)) return 'leaves';
-    const target = this.calleeTarget(call.expression);
+    // A tagged template calls its tag with the strings and the values.
+    const tagged = call.kind === k.TaggedTemplateExpression ? call as Ast.TaggedTemplateExpression : undefined;
+    const callee = tagged ? tagged.tag : (call as Ast.CallExpression).expression;
+    const args: readonly Ast.Node[] = tagged
+      ? tagged.template.kind === k.TemplateExpression ? (tagged.template as Ast.TemplateExpression).templateSpans.map((span) => span.expression) : []
+      : (call as Ast.CallExpression).arguments ?? [];
+    const target = this.calleeTarget(callee);
     const handles = target?.symbol?.declarations ?? [];
     if (handles.some((handle) => handle.path === this.host.generatedPath)) return 'leaves';
-    if (this.invokedBy(call) || this.calleeBodies(call).length) return 'leaves';
-    if (call.kind === k.NewExpression && this.classesOf(this.skipOuter(call.expression)).length) return 'leaves';
-    if (!handles.length || !handles.every((handle) => isExternalPath(handle.path))) return 'opaque';
-    if (handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return 'leaves';
+    // `super(...)` and `new C(...)` of project classes: their constructors and field initializers run.
+    const made = call.kind === k.NewExpression ? this.classesOf(this.skipOuter(callee))
+      : this.skipOuter(callee).kind === k.SuperKeyword ? this.baseClassesOf(call) : undefined;
+    if (made?.length) return this.constructedOpaque(made, args, owner, depth, pending) ? 'opaque' : 'leaves';
+    const invoked = tagged ? undefined : this.invokedBy(call as Ast.CallExpression);
+    const bodies = tagged ? this.functionsOf(callee) : invoked ? this.functionsOf(invoked.fn) : this.calleeBodies(call as Ast.CallExpression);
+    // The tag gets the strings first: what it calls of its arguments is not known.
+    if (bodies.length) return this.followedOpaque(bodies, tagged ? undefined : invoked ? invoked.args : args, owner, depth, pending) ? 'opaque' : 'leaves';
+    // `f.call(self, ...)` of a function out of sight: as a call of it.
+    const handled = invoked ? this.calleeTarget(invoked.fn)?.symbol?.declarations ?? [] : handles;
+    if (!handled.length || !handled.every((handle) => isExternalPath(handle.path))) return 'opaque';
+    if (handled.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return 'leaves';
+    if (invoked) return 'opaque';
     if (/^use[A-Z]/.test(target!.symbol!.name)) return 'leaves';
     // A library function sees what it is given: an object of `roots`, or something holding one.
-    const given = [...(call.arguments ?? []), ...(target?.receiver ? [target.receiver] : [])];
+    const given = [...args, ...(target?.receiver ? [target.receiver] : [])];
     for (const value of given) {
       for (const chain of this.referencesIn(value)) {
+        if (roots === 'any') {
+          if (this.mayBeObject(this.typeAt(chain))) return 'touches';
+          continue;
+        }
         const root = this.rootOf(chain);
         const declaration = root.kind === k.Identifier ? this.declarationOf(root) : undefined;
         if (declaration && roots.has(keyOf(declaration)) && this.mayBeObject(this.typeAt(chain))) return 'touches';
@@ -4830,22 +4912,189 @@ export class ModuleAnalysis {
   }
 
   /**
+   * What a `for...of` or a spread runs as it iterates: nothing out of sight over a list,
+   * a string, a `Map` or a `Set`, or what a call there returns (the call is judged itself,
+   * and a generator it makes runs its body there); else an iterator made elsewhere, which
+   * may run anything (a generator's body).
+   */
+  private iterationLeaves(expression: Ast.Node): 'leaves' | 'opaque' {
+    const { TypeFlags } = this.host.backend.sync;
+    const iterated = this.skipOuter(expression);
+    if (iterated.kind === this.kind.CallExpression || iterated.kind === this.kind.ArrayLiteralExpression) return 'leaves';
+    const type = this.checker.getNonNullableType(this.typeAt(iterated));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const plain = (member: Sync.Type) => !!(member.flags & TypeFlags.StringLike) || this.facts.isList(member) ||
+      ['Map', 'Set', 'ReadonlyMap', 'ReadonlySet'].includes(member.getSymbol()?.name ?? '');
+    return members.every(plain) ? 'leaves' : 'opaque';
+  }
+
+  /**
+   * What reading or writing a property a project getter or setter handles runs: the
+   * getter, or the setter with the value assigned (see `followedOpaque`).
+   */
+  private accessorLeaves(access: Ast.PropertyAccessExpression, owner: FnNode | undefined, depth: number, pending: Set<string> | undefined): 'leaves' | 'opaque' {
+    const k = this.kind;
+    const parent = access.parent;
+    const assigned = parent && this.isAssignment(parent) && same(parent.left, access) ? parent : undefined;
+    const kinds = assigned ? (assigned.operatorToken.kind === k.EqualsToken ? [k.SetAccessor] : [k.GetAccessor, k.SetAccessor]) : [k.GetAccessor];
+    const bodies = (this.symbolAt(access.name)?.declarations ?? [])
+      .filter((handle) => kinds.includes(handle.kind) && !isExternalPath(handle.path))
+      .flatMap((handle) => {
+        const accessor = handle.resolve() as FnNode | undefined;
+        return accessor?.body ? [accessor] : [];
+      });
+    return this.followedOpaque(bodies, assigned ? [assigned.right] : [], owner, depth, pending) ? 'opaque' : 'leaves';
+  }
+
+  /**
+   * Whether a call of project functions (`bodies`, with `args`; undefined: not known)
+   * may run code the compiler cannot see: in what they run (see `runsOpaque`), or a
+   * callback they call right away (`FieldWrites.callsNow`) that the call hands them and
+   * that is out of sight. A callback held in a parameter of `owner` is for the callers
+   * of `owner` to check: `owner` calls it right away too.
+   */
+  private followedOpaque(bodies: readonly FnNode[], args: readonly Ast.Node[] | undefined, owner: FnNode | undefined, depth: number, pending: Set<string> | undefined): boolean {
+    const k = this.kind;
+    const runs = (fn: FnNode) => {
+      const answer = this.host.opaqueFor(fn, depth + 1);
+      for (const key of answer.pending ?? []) pending?.add(key);
+      return answer.opaque;
+    };
+    for (const body of bodies) {
+      if (runs(body)) return true;
+      for (const { index, path } of this.host.fieldWritesFor(body).callsNow) {
+        if (!args || args.slice(0, index + 1).some((arg) => arg.kind === k.SpreadElement)) return true;
+        let value: Ast.Node | undefined = args[index];
+        for (const step of path) {
+          const literal: Ast.Node | undefined = value && this.skipOuter(value);
+          if (literal?.kind !== k.ObjectLiteralExpression) return true;
+          const properties = (literal as Ast.ObjectLiteralExpression).properties;
+          if (properties.some((property) => property.kind === k.SpreadAssignment || this.nameOfProperty((property as Ast.PropertyAssignment).name) === undefined)) return true;
+          const property = properties.findLast((candidate) => this.nameOfProperty((candidate as Ast.PropertyAssignment).name) === step);
+          value = !property ? undefined
+            : property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+            : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+            : property.kind === k.MethodDeclaration ? property : undefined;
+          if (!value) break;
+        }
+        if (!value) continue;
+        const node = this.skipOuter(value);
+        // Written there, it runs where it is passed: its calls are the caller's own (see `windowCallsIn`).
+        if (this.isFunctionLiteral(node) || node.kind === k.MethodDeclaration) continue;
+        if (owner && !path.length) {
+          const param = this.paramPathOf(node);
+          if (param && same(param.fn, owner)) continue;
+        }
+        const fns = this.functionsOf(node);
+        // A function out of sight, or one that calls what it is given, with what this call cannot tell.
+        if (!fns.length || fns.some((fn) => runs(fn) || this.host.fieldWritesFor(fn).callsNow.length > 0)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** The project classes `super(...)` in a constructor runs: the base class and those it extends. */
+  private baseClassesOf(call: WindowCall): Ast.ClassLikeDeclaration[] {
+    const k = this.kind;
+    let node: Ast.Node | undefined = call.parent;
+    while (node && node.kind !== k.ClassDeclaration && node.kind !== k.ClassExpression) node = node.parent;
+    const heritage = (node as Ast.ClassLikeDeclaration | undefined)?.heritageClauses?.find((clause) => clause.token === k.ExtendsKeyword);
+    const base = (heritage?.types[0] as Ast.ExpressionWithTypeArguments | undefined)?.expression;
+    return base ? this.classesOf(base) : [];
+  }
+
+  /**
+   * Whether making an instance of project classes (a class and those it extends) may run
+   * code the compiler cannot see: in a field initializer of any, or in the first
+   * constructor written, which gets the arguments.
+   */
+  private constructedOpaque(classes: readonly Ast.ClassLikeDeclaration[], args: readonly Ast.Node[], owner: FnNode | undefined, depth: number, pending: Set<string> | undefined): boolean {
+    const k = this.kind;
+    // A class declared only (`declare class`), or one that extends a library class: its constructor is out of sight.
+    const ambient = (made: Ast.ClassLikeDeclaration) => made.getSourceFile().isDeclarationFile || !!made.modifiers?.some((modifier) => modifier.kind === k.DeclareKeyword);
+    if (classes.some(ambient)) return true;
+    const base = (classes.at(-1)!.heritageClauses?.find((clause) => clause.token === k.ExtendsKeyword)?.types[0] as Ast.ExpressionWithTypeArguments | undefined)?.expression;
+    if (base) {
+      const handles = this.calleeTarget(base)?.symbol?.declarations ?? [];
+      if (!handles.length || !handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return true;
+    }
+    for (const made of classes) {
+      const answer = this.host.opaqueFor(made as unknown as FnNode, depth + 1);
+      for (const key of answer.pending ?? []) pending?.add(key);
+      if (answer.opaque) return true;
+    }
+    const constructor = classes.flatMap((made) => made.members.filter((member) => member.kind === k.Constructor && (member as Ast.ConstructorDeclaration).body))[0];
+    return !!constructor && this.followedOpaque([constructor as unknown as FnNode], args, owner, depth, pending);
+  }
+
+  /**
+   * Whether running a function of this module may call code the compiler cannot see
+   * into (see `callLeaves`), in its body, in callbacks it runs right away, or in what
+   * they call, followed as deep as `OPAQUE_DEPTH`. A callback it is handed and calls
+   * right away is for each of its callers to check (see `followedOpaque`). For a class,
+   * its field initializers.
+   */
+  runsOpaque(fn: FnNode, depth: number): OpaqueRun {
+    const k = this.kind;
+    const key = keyOf(fn);
+    const known = this.opaqueRuns.get(key);
+    if (known !== undefined) return { opaque: known };
+    if (depth > OPAQUE_DEPTH) return { opaque: true, pending: new Set(['depth']) };
+    // Recursion: what it calls is being answered further up.
+    if (this.opaqueComputing.has(key)) return { opaque: false, pending: new Set([key]) };
+    this.opaqueComputing.add(key);
+    const pending = new Set<string>();
+    try {
+      let opaque = false;
+      const node = fn as Ast.Node;
+      if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) {
+        for (const member of (node as Ast.ClassLikeDeclaration).members) {
+          if (member.kind !== k.PropertyDeclaration || !(member as Ast.PropertyDeclaration).initializer) continue;
+          if ((member as Ast.PropertyDeclaration).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword)) continue;
+          opaque = this.windowCallsIn(member).some(({ call }) => this.callLeaves(call, 'any', undefined, depth, pending) !== 'leaves');
+          if (opaque) break;
+        }
+      } else {
+        const callsNow = this.fieldWrites(fn).callsNow;
+        opaque = this.windowCallsIn(fn).some(({ call }) => {
+          if (call.kind === k.CallExpression) {
+            // A callback of its own it calls right away: its callers check what they hand it.
+            const callee = this.skipOuter((call as Ast.CallExpression).expression);
+            const own = callee.kind === k.ElementAccessExpression ? this.elementParamPath(callee as Ast.ElementAccessExpression) : this.paramPathOf(callee);
+            if (own && same(own.fn, fn) && callsNow.some((entry) => entry.index === own.index && entry.path.join('\0') === own.path.join('\0'))) return false;
+          }
+          return this.callLeaves(call, 'any', fn, depth, pending) !== 'leaves';
+        });
+      }
+      pending.delete(key);
+      if (!pending.size) this.opaqueRuns.set(key, opaque);
+      return { opaque, ...(pending.size ? { pending } : {}) };
+    } finally {
+      this.opaqueComputing.delete(key);
+    }
+  }
+
+  /**
    * Whether a local object (`const o = { ... }` in `boundary`) never escaped: every use is
    * a property of it read or written there, never the object (or one inside it) handed on,
-   * stored, returned, or used in a function made there.
+   * stored, returned, or used in a function made there. With `path` (the names read below
+   * it, `settings.on`), the objects on the way must be made in its literal too, never
+   * replaced, and each name read a property it holds, not a getter: an object held
+   * elsewhere, or what a getter reads, may change as anything else may.
    */
-  private neverEscaped(declaration: Ast.Node | undefined, boundary: Ast.Node): boolean {
+  private neverEscaped(declaration: Ast.Node | undefined, boundary: Ast.Node, path: readonly string[] = []): boolean {
     const k = this.kind;
     if (!declaration || declaration.kind !== k.VariableDeclaration) return false;
     const key = keyOf(declaration);
     const known = this.escapes.get(key);
-    if (known !== undefined) return !known;
+    if (known !== undefined) return !known && this.ownedPath(declaration as Ast.VariableDeclaration, path);
     const variable = declaration as Ast.VariableDeclaration;
     const initializer = variable.initializer && this.skipOuter(variable.initializer);
     let escaped = !initializer || (initializer.kind !== k.ObjectLiteralExpression && initializer.kind !== k.ArrayLiteralExpression) ||
       variable.name.kind !== k.Identifier || !same(this.functionOf(declaration), boundary);
     const symbol = escaped ? undefined : this.symbolAt(variable.name);
     if (!escaped && !symbol) escaped = true;
+    const replaced: string[][] = [];
     if (!escaped) {
       for (const handle of this.checker.getReferencesToSymbolInFile(this.file, symbol!)) {
         const use = handle.resolve();
@@ -4859,10 +5108,48 @@ export class ModuleAnalysis {
         const written = parent && this.isAssignment(parent) && same(parent.left, top);
         const called = parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, top);
         if (called || (!written && this.mayBeObject(this.typeAt(top)))) { escaped = true; break; }
+        if (written) replaced.push(this.chainOf(top).steps);
       }
     }
     this.escapes.set(key, escaped);
-    return !escaped;
+    this.replacedPaths.set(key, replaced);
+    return !escaped && this.ownedPath(variable, path);
+  }
+
+  /**
+   * Whether each name of `path` read below a local object is a property its literal
+   * holds (not a getter), with an object made in the literal at each step on the way
+   * (`{ settings: { on } }`, not `{ settings }`), and no write puts another there.
+   */
+  private ownedPath(variable: Ast.VariableDeclaration, path: readonly string[]): boolean {
+    const k = this.kind;
+    let value = this.skipOuter(variable.initializer!);
+    for (const [index, step] of path.entries()) {
+      let next: Ast.Node | undefined;
+      if (value.kind === k.ObjectLiteralExpression) {
+        const properties = (value as Ast.ObjectLiteralExpression).properties;
+        // A spread or a name not written may be the one: what it holds is not known.
+        if (properties.some((property) => property.kind === k.SpreadAssignment || this.nameOfProperty((property as Ast.PropertyAssignment).name) === undefined)) return false;
+        const property = properties.findLast((candidate) => this.nameOfProperty((candidate as Ast.PropertyAssignment).name) === step);
+        if (property && property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return false;
+        next = property?.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : property;
+        if (!property && index < path.length - 1) return false;
+      } else if (value.kind === k.ArrayLiteralExpression && INDEX_NAME.test(step)) {
+        const elements = (value as Ast.ArrayLiteralExpression).elements;
+        if (elements.slice(0, Number(step) + 1).some((element) => element.kind === k.SpreadElement)) return false;
+        next = elements[Number(step)];
+      } else if (index < path.length - 1) {
+        return false;
+      }
+      if (index === path.length - 1) break;
+      if (!next || next.kind === k.ShorthandPropertyAssignment) return false;
+      value = this.skipOuter(next);
+      if (value.kind !== k.ObjectLiteralExpression && value.kind !== k.ArrayLiteralExpression) return false;
+    }
+    // `o.settings = other`: from then on, an object held elsewhere.
+    const objects = path.slice(0, -1);
+    const replaced = this.replacedPaths.get(keyOf(variable)) ?? [];
+    return !replaced.some((steps) => steps.length <= objects.length && steps.every((step, index) => step === '*' || step === objects[index]));
   }
 
   /** Whether a reference is read in the function that starts the query, once (not in a loop or a function made there). */
@@ -4883,7 +5170,9 @@ export class ModuleAnalysis {
     const inside = owner ? same(owner, boundary) : !boundary;
     if (inside && !site.later) {
       if (site.site.pos < meta.callStart) return false;
-      if (once && (site.site.pos >= reference.end || this.leavesBefore(site.site, reference, boundary!) || this.exclusive(site.site, reference, boundary!))) return false;
+      if (once && (site.site.pos >= reference.end || this.exclusive(site.site, reference, boundary!))) return false;
+      // Leaving what the read is in, and every loop around it, holds on any round of a loop.
+      if (boundary && same(this.functionOf(reference), boundary) && this.leavesBefore(site.site, reference, boundary)) return false;
     }
     // A signal written in an event handler or an effect: that runs after rendering, and
     // renders the component again, which starts the query again with the new value.
@@ -4959,7 +5248,10 @@ export class ModuleAnalysis {
   /**
    * Whether every way on from `site` leaves the function before `reference`: `site` is
    * in a block that `reference` is not in, and a `return` or `throw` follows it at the
-   * block's own level. Not inside a `try`, whose `finally` or `catch` may still read.
+   * block's own level, or a `break` out of a statement that holds `reference` and no
+   * loop around it (one out of a statement that does not hold it goes on after that
+   * statement, as if `site` were its last). Not past a `continue`, which goes round
+   * again, nor inside a `try`, whose `finally` or `catch` may still read.
    */
   private leavesBefore(site: Ast.Node, reference: Ast.Node, boundary: Ast.Node): boolean {
     const k = this.kind;
@@ -4981,9 +5273,33 @@ export class ModuleAnalysis {
       if (parent.kind !== k.Block && parent.kind !== k.CaseClause && parent.kind !== k.DefaultClause) continue;
       const statements = (parent as Ast.Block).statements;
       const at = statements.findIndex((statement) => same(statement, child));
-      if (at >= 0 && statements.slice(at).some((statement) => statement.kind === k.ReturnStatement || statement.kind === k.ThrowStatement)) return true;
+      if (at < 0) continue;
+      const jump = statements.slice(at).find((statement) => statement.kind === k.ReturnStatement || statement.kind === k.ThrowStatement ||
+        statement.kind === k.BreakStatement || statement.kind === k.ContinueStatement);
+      if (!jump) continue;
+      if (jump.kind === k.ReturnStatement || jump.kind === k.ThrowStatement) return true;
+      const target = jump.kind === k.BreakStatement ? this.breakTarget(jump as Ast.BreakStatement) : undefined;
+      if (!target) return false;
+      if (within(reference, target)) return !this.inLoop(target, boundary);
+      // On after the statement it leaves, as if `site` were its last.
+      parent = target;
     }
     return false;
+  }
+
+  /** The statement a `break` leaves: the one with its label, or the innermost loop or `switch` around it. */
+  private breakTarget(jump: Ast.BreakStatement): Ast.Node | undefined {
+    const k = this.kind;
+    const label = jump.label?.text;
+    for (let node = jump.parent; node && !this.isFunctionBoundary(node); node = node.parent) {
+      if (label !== undefined) {
+        if (node.kind === k.LabeledStatement && (node as Ast.LabeledStatement).label.text === label) return node;
+      } else if (node.kind === k.ForStatement || node.kind === k.ForInStatement || node.kind === k.ForOfStatement ||
+        node.kind === k.WhileStatement || node.kind === k.DoStatement || node.kind === k.SwitchStatement) {
+        return node;
+      }
+    }
+    return undefined;
   }
 
   /** Where a write lands (see `placeOf`), or undefined: on an object the compiler cannot name. */
@@ -14566,21 +14882,38 @@ export class ModuleAnalysis {
           const name = (node as Ast.Identifier).text;
           let root = roots.get(name);
           if (!root) roots.set(name, (root = { declaration, whole: false, written: false, paths: [] }));
-          // The longest chain of plain property reads from the name: `settings.nested.size`.
+          // The longest chain of property reads from the name, with a name each: `settings.nested.size`,
+          // `settings?.size`, `settings['size']`, `settings!.size`, `(settings as S).size`. The copy
+          // keeps a null or undefined on the way, so an optional read stops where it stopped.
           let top: Ast.Node = node;
           const path: string[] = [];
-          while (top.parent?.kind === k.PropertyAccessExpression && same((top.parent as Ast.PropertyAccessExpression).expression, top) &&
-            !(top.parent as Ast.PropertyAccessExpression).questionDotToken) {
-            top = top.parent;
-            path.push((top as Ast.PropertyAccessExpression).name.text);
+          for (let parent = top.parent; parent; parent = top.parent) {
+            if (this.isWrapper(parent)) top = parent;
+            else if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, top)) {
+              path.push((parent as Ast.PropertyAccessExpression).name.text);
+              top = parent;
+            } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, top)) {
+              const key = this.literalKey((parent as Ast.ElementAccessExpression).argumentExpression);
+              if (key === undefined) break;
+              path.push(key);
+              top = parent;
+            } else break;
           }
           // A method called on the chain gets the object it is called on: the chain stops before it.
           if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
+          // `const { limit, nested: { size } } = settings`: the names the pattern reads.
+          const declared = top.parent?.kind === k.VariableDeclaration && same((top.parent as Ast.VariableDeclaration).initializer, top)
+            ? this.patternPaths((top.parent as Ast.VariableDeclaration).name)
+            : undefined;
           if (written(top) || (top !== node && written(node))) {
             if (top === node) root.written = true;
             else root.whole = true;
-          } else if (!path.length) root.whole = true;
-          else root.paths.push(path);
+          } else {
+            const read = declared ? declared.map((names) => [...path, ...names]) : [path];
+            // `const copy = settings`: the object itself.
+            if (read.some((names) => !names.length)) root.whole = true;
+            else root.paths.push(...read);
+          }
         }
       }
       node.forEachChild(visit);
@@ -14597,6 +14930,27 @@ export class ModuleAnalysis {
   }
 
   /**
+   * The property paths an object binding pattern reads of what it destructures, or
+   * undefined when it may read any (a rest element, a computed key, an array pattern,
+   * which iterates).
+   */
+  private patternPaths(pattern: Ast.Node): string[][] | undefined {
+    const k = this.kind;
+    if (pattern.kind === k.Identifier) return [[]];
+    if (pattern.kind !== k.ObjectBindingPattern) return undefined;
+    const out: string[][] = [];
+    for (const element of (pattern as Ast.ObjectBindingPattern).elements) {
+      if (element.dotDotDotToken) return undefined;
+      const name = element.name;
+      const key = element.propertyName ? this.nameOfProperty(element.propertyName) : name?.kind === k.Identifier ? (name as Ast.Identifier).text : undefined;
+      const inner = key === undefined || !name ? undefined : this.patternPaths(name);
+      if (!inner) return undefined;
+      out.push(...inner.map((names) => [key!, ...names]));
+    }
+    return out;
+  }
+
+  /**
    * An expression that copies the properties at `paths` of `base` as they are now, in the
    * same nesting: `{ limit: settings.limit, nested: { size: settings.nested.size } }`. A
    * value that is null or undefined on the way is kept as it is (the read finds it so).
@@ -14609,10 +14963,14 @@ export class ModuleAnalysis {
       if (!deeper.has(head!)) deeper.set(head!, []);
       deeper.get(head!)!.push(rest);
     }
-    const entries = [...new Set(paths.map((path) => path[0]!))].map((head) =>
-      `${head}: ${ends.has(head) ? `${base}.${head}` : this.capturedCopy(`${base}.${head}`, deeper.get(head)!)}`);
+    // A name that is not an identifier (`'max-limit'`), and `__proto__`, which a literal would make the prototype.
+    const plain = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== '__proto__';
+    const entries = [...new Set(paths.map((path) => path[0]!))].map((head) => {
+      const member = plain(head) ? `${base}.${head}` : `${base}[${JSON.stringify(head)}]`;
+      return `${plain(head) ? head : `[${JSON.stringify(head)}]`}: ${ends.has(head) ? member : this.capturedCopy(member, deeper.get(head)!)}`;
+    });
     const copy = `${base} == null ? ${base} : { ${entries.join(', ')} }`;
-    return base.includes('.') ? `(${copy})` : copy;
+    return /[.[]/.test(base) ? `(${copy})` : copy;
   }
 
   /** An identifier that names a value where it stands: not a property name, a key or a label. */
@@ -14622,9 +14980,14 @@ export class ModuleAnalysis {
     if (!parent) return false;
     if (parent.kind === k.PropertyAccessExpression) return !same((parent as Ast.PropertyAccessExpression).name, node);
     if (parent.kind === k.PropertyAssignment) return !same((parent as Ast.PropertyAssignment).name, node);
-    if (parent.kind === k.BindingElement) return false;
-    if (parent.kind === k.VariableDeclaration || parent.kind === k.Parameter) return false;
-    if (parent.kind === k.MethodDeclaration || parent.kind === k.PropertyDeclaration || parent.kind === k.PropertySignature) return false;
+    // A name declared is not one read; what it is initialized with, or defaults to, is.
+    if (parent.kind === k.BindingElement) {
+      return !same((parent as Ast.BindingElement).name, node) && !same((parent as Ast.BindingElement).propertyName, node);
+    }
+    if (parent.kind === k.VariableDeclaration || parent.kind === k.Parameter || parent.kind === k.MethodDeclaration ||
+        parent.kind === k.PropertyDeclaration || parent.kind === k.PropertySignature || parent.kind === k.GetAccessor || parent.kind === k.SetAccessor) {
+      return !same((parent as Ast.VariableDeclaration).name, node);
+    }
     if (parent.kind === k.LabeledStatement || parent.kind === k.BreakStatement || parent.kind === k.ContinueStatement) return false;
     if (parent.kind === k.TypeReference || parent.kind === k.QualifiedName || parent.kind === k.TypeQuery) return false;
     if (parent.kind === k.JsxAttribute) return false;

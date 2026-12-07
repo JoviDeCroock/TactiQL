@@ -14,6 +14,7 @@ import {
   type FnNode,
   type FieldWrites,
   type LiveQuery,
+  type OpaqueRun,
   type Returned,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
@@ -489,6 +490,11 @@ export class Compiler implements AnalysisHost {
 
   fieldWritesFor(fn: FnNode): FieldWrites {
     return this.analysisOf(fn.getSourceFile().fileName)?.fieldWrites(fn) ?? { writes: [], callsNow: [] };
+  }
+
+  opaqueFor(fn: FnNode, depth: number): OpaqueRun {
+    // A function no module analysis has: out of sight.
+    return this.analysisOf(fn.getSourceFile().fileName)?.runsOpaque(fn, depth) ?? { opaque: true };
   }
 
   /**

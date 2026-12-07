@@ -853,7 +853,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('guardWrites.ts', 'GuardThroughOther', p, p)).value).toBe('todo 1');
   });
 
-  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, another element, a handler not run', async () => {
+  it('accepts a write no path leads from to the read of an argument: another branch, a finally that returns, a break past it, another element, a handler not run', async () => {
     const rows = () => ({ rows: [{ limit: 1 }, { limit: 2 }, { limit: 3 }] });
     expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: false })).value).toBe(2);
     expect((await run('pathWrites.ts', 'EarlyReturnFinally', { limit: 2, disabled: true })).value).toBe(0);
@@ -867,21 +867,84 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     await expect(run('pathWrites.ts', 'OtherNumericIndex', rows(), 0)).resolves.toBeDefined();
     await expect(run('pathWrites.ts', 'OtherMappedEntry', rows(), 0)).resolves.toBeDefined();
     // Where a path does lead from the write to the read, it is still an error.
-    expect(staleReads('pathWriteErrors.ts')).toEqual(['14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004']);
+    // A `break` that leaves what the read is in, from a block, a switch or a loop the read is in, and on.
+    expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, true)).value).toBe(0);
+    expect((await run('pathWrites.ts', 'LabelBreak', { limit: 2 }, false)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'SwitchBreak', { limit: 2 }, 'a')).value).toBe(0);
+    expect((await run('pathWrites.ts', 'SwitchBreak', { limit: 2 }, 'b')).value).toBe(2);
+    expect((await run('pathWrites.ts', 'LoopBreak', { limit: 2 }, 3)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'DoWhileBreak', { limit: 2 }, false)).value).toBe(2);
+    expect((await run('pathWrites.ts', 'SwitchBreakReturn', { limit: 2 }, 'b')).value).toBe(2);
+    // Where a path does lead from the write to the read, it is still an error: falling
+    // through, a loop around what is left, `continue`, a `finally` that reads, a block left to the read.
+    expect(staleReads('pathWriteErrors.ts')).toEqual([
+      '14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004', '47:31 NOGQL1004', '56:31 NOGQL1004',
+      '74:35 NOGQL1004', '88:31 NOGQL1004', '97:46 NOGQL1004', '111:46 NOGQL1004', '129:32 NOGQL1004', '144:27 NOGQL1004',
+    ]);
   });
 
   it('widens a guard a call it cannot see into may change, unless the guard reads locals that never escaped', async () => {
     const operations = documents('guardCalls.ts');
-    for (const name of ['GuardBound', 'GuardHeld', 'GuardMade']) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
+    for (const name of exported('guardCalls.ts').filter((name) => name !== 'GuardLocal' && name.startsWith('Guard'))) expect(operations[`guardCalls_${name}Query`], name).not.toContain('@include');
     expect((await run('guardCalls.ts', 'GuardBound', { on: false })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardHeld', { on: false, enable(this: { on: boolean }) { this.on = true; } })).value).toBe('user 0');
     expect((await run('guardCalls.ts', 'GuardMade', { on: false }, (o: { on: boolean }) => () => { o.on = true; })).value).toBe('user 0');
+    // A callback out of sight run by a helper the compiler follows; an object on the way to the guard held elsewhere.
+    for (const name of ['GuardThroughHelper', 'GuardNestedAlias', 'GuardConstructor', 'GuardGetter', 'GuardIterated', 'GuardGetterRuns', 'GuardSpread']) {
+      const p = { on: false };
+      expect([name, (await run('guardCalls.ts', name, p, () => { p.on = true; })).value]).toEqual([name, 'user 0']);
+    }
+    // However the call or the object is written.
+    const list: { on: boolean }[] = [];
+    expect((await run('guardCalls.ts', 'GuardStored', list, () => { list[0]!.on = true; })).value).toBe('user 0');
+    const p = { on: false };
+    expect((await run('guardCalls.ts', 'GuardClassHeld', p, class { constructor() { p.on = true; } })).value).toBe('user 0');
+    const items = [{ on: false }];
+    expect((await run('guardCalls.ts', 'GuardEach', items, () => { items[0]!.on = true; })).value).toBe('user 0');
+    const tagged = { on: false };
+    expect((await run('guardCalls.ts', 'GuardTagged', tagged, () => { tagged.on = true; return ''; })).value).toBe('user 0');
+    for (const name of ['GuardOptionalCall', 'GuardInvoked']) {
+      expect([name, (await run('guardCalls.ts', name, { on: false, enable(this: { on: boolean }) { this.on = true; } })).value]).toEqual([name, 'user 0']);
+    }
+    expect((await run('guardCalls.ts', 'GuardClosure', () => {})).value).toBe('user 0');
+    // A library's hook, a declared class: widened. Built-ins, helpers that call nothing out of sight, and JSX keep the guard.
+    for (const [name, document] of Object.entries(documents('guardCallsDeclared.tsx'))) {
+      if (name.includes('_Wide')) expect(document, name).not.toContain('@include');
+      else expect(document, name).toContain('@include');
+    }
     // Nothing but the function that starts the query holds `o`: the guard stays, and is sent.
     expect(operations.guardCalls_GuardLocalQuery).toContain('@include');
     const local = await run('guardCalls.ts', 'GuardLocal', { on: false }, () => {});
     expect(local.value).toBeNull();
     expect(Object.values(local.sent[0]!.variables)).toEqual([false]);
   });
+
+  it.each(readFileSync(file('adhocCaptures.ts'), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []))(
+    'reads what an ad-hoc query captures as of its own call when two are in flight: %s', async (name) => {
+      const { code, diagnostics } = compile('adhocCaptures.ts', true);
+      expect(diagnostics).toEqual([]);
+      const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+      const source = stripTypeScriptTypes(code!
+        .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '')
+        .replace(/\bexport\s+(?=function)/g, ''));
+      const sent: Record<string, unknown>[] = [];
+      // Both calls start before either answers, as overlapping calls of a real client do.
+      const connect = () => ({
+        async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+          const [variableValues, captured] = variables();
+          sent.push(variableValues);
+          await Promise.resolve();
+          const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+          expect(result.errors).toBeUndefined();
+          return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+        },
+      });
+      const settings = { limit: 1, nested: { limit: 1 }, 'max-limit': 1 };
+      const calls = new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined, settings);
+      expect(await Promise.all(calls)).toEqual([{ count: 1, requested: 1 }, { count: 2, requested: 2 }]);
+      // Each call sent its own values: the first 1, the second 2.
+      expect(sent.map((variables) => Object.values(variables))).toEqual([[1], [2]]);
+    });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
     for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
