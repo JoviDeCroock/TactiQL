@@ -62,6 +62,18 @@ const detailQuery: OperationArtifact = {
   guards: ['more'],
 };
 
+/**
+ * `<Price todo={todo} />` reading `todo.price({ currency: useContext(Currency) })` under a
+ * `startQuery().todos({ limit: 3 })`: the compiler makes the context read a variable of the query.
+ */
+const pricesQuery: OperationArtifact = {
+  kind: 'query',
+  name: 'PricesQuery',
+  id: 'prices',
+  document: 'query PricesQuery($currency: String) { todos(limit: 3) { __typename id text price(currency: $currency) } }',
+  typenames: ['Todo'],
+};
+
 const removeMutation: OperationArtifact = {
   kind: 'mutation',
   name: 'RemoveMutation',
@@ -308,6 +320,43 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     await until(() => expect(view.text()).toBe('t1,t2,t3'));
     expect(seen.stale.at(-1)).toBe(false);
     expect(fallbacks).toBe(before);
+  });
+
+  it('a context value every query computes: switching it re-runs the query once, updates every read, and keeps the page on screen', async () => {
+    const { createContext, useContext, useState } = view.hooks!;
+    const server = createServer();
+    const client = server.client();
+    const Currency = createContext('EUR') as { Provider: unknown };
+    let setCurrency!: (value: string) => void;
+    function Settings(props: { children?: unknown }) {
+      const [currency, set] = useState('EUR');
+      setCurrency = set;
+      return h(Currency.Provider, { value: currency }, props.children);
+    }
+    const Price = (props: { todo: Todo & { price: string } }) => h('li', null, props.todo.price);
+    let renders = 0;
+    function Prices() {
+      renders++;
+      // What the compiler writes where the query starts: the context read as a variable.
+      const query = startQuery(pricesQuery, { currency: useContext(Currency) }, { keepPrevious: true });
+      seen.stale.push(isStale(query));
+      return h('ul', null, ...(query.todos as (Todo & { price: string })[]).map((todo) => h(Price, { key: todo.id, todo })));
+    }
+    // The owner is an element made outside `Settings`: only the context re-renders it.
+    view.render(app(client, h(Settings, null, h(Prices, null))));
+    await until(() => expect(view.text()).toBe('1 EUR2 EUR3 EUR'));
+    const before = { requests: server.requests.length, fallbacks, renders };
+    server.delay = () => 40;
+    seen.stale = [];
+    setCurrency('USD');
+    await sleep(10);
+    expect(view.text()).toBe('1 EUR2 EUR3 EUR');
+    expect(seen.stale.at(-1)).toBe(true);
+    expect(renders).toBeGreaterThan(before.renders);
+    await until(() => expect(view.text()).toBe('1 USD2 USD3 USD'));
+    expect(seen.stale.at(-1)).toBe(false);
+    expect(server.requests.slice(before.requests).map((request) => request.variables)).toEqual([{ currency: 'USD' }]);
+    expect(fallbacks).toBe(before.fallbacks);
   });
 
   it('keepPrevious does not keep data across a change of a variable that decides what is selected', async () => {

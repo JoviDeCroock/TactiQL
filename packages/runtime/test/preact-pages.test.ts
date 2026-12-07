@@ -12,6 +12,8 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 
 const { Component, h, render } = await import('preact');
 const { Suspense } = await import('preact/compat');
+const { createContext } = await import('preact');
+const { useContext, useState } = await import('preact/hooks');
 const bindings = await import('../src/preact.ts');
 
 class Boundary extends Component<{ children?: unknown }, { error: Error | undefined }> {
@@ -35,6 +37,7 @@ const view: View = {
     render(tree as never, container);
   },
   text: () => container?.textContent ?? '',
+  hooks: { createContext, useContext, useState } as never,
   unmount() {
     if (container) render(null, container);
     container = undefined;
