@@ -305,6 +305,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('columns.ts', 'Named')).value).toEqual([[false, 1]]);
   });
 
+  it('follows data through the built-ins that box it again, callbacks that make boxes, and lists and collections the code fills', async () => {
+    const table: [string, unknown][] = [
+      ['Entries', 'todo 1'], ['EntriesCallback', ['todo 1']], ['EntriesRoundTrip', 'todo 1'], ['MapFromEntries', 'todo 1'], ['Values', 'todo 1'],
+      ['Clone', 'todo 1'], ['CloneArgument', 'comment 0'],
+      ['ArrayFromSet', 'todo 1'], ['SetIteration', 'todo 1'], ['SetSpread', 'todo 1'], ['SetValues', 'todo 1'],
+      ['ArrayFromMapping', 'todo 1'], ['GroupBy', 'todo 2'], ['MapGroupBy', 'todo 2'], ['FlatMap', 'todo 1'], ['ReduceArray', 'todo 1'],
+      ['ReduceWrapper', 'todo 2'], ['MapSet', 'user 0'], ['Filled', [['todo 2', 'todo 3', 'todo 1'], ['user 2']]],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('boxes.ts').sort());
+    for (const [fn, value] of table) expect([fn, (await run('boxes.ts', fn)).value]).toEqual([fn, value]);
+    // Handed to a project function after it is filled, a list may hold anything: the read says where it went.
+    const [handed] = compile('boxErrors.ts').diagnostics;
+    expect([`${handed!.line}:${handed!.column} ${handed!.code}`, handed!.message]).toEqual([
+      '13:10 NOGQL1001',
+      expect.stringContaining('"list" is filled at line 11, and handed on at line 12 ("fill(list)"), where code may put other data into it.'),
+    ]);
+    expect(compile('boxErrors.ts').diagnostics).toHaveLength(1);
+  });
+
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
     const { optionalArgs_PlainQuery: plain } = documents('optionalArgs.ts');
     expect(plain).toContain('    comments {\n      __typename\n      body\n    }');
