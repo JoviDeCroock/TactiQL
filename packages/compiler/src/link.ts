@@ -772,6 +772,8 @@ class OperationLink {
   private readonly mergedRoots = new Map<string, Set<string>>();
   /** Fields that only callers of a hook read, merged in from consumer fragments (see `isMerged`). */
   private readonly consumerFields = new WeakSet<FieldNode>();
+  /** Fragments that select nothing (see `selectsNothing`). */
+  private readonly empty = new Map<FragmentIR, boolean>();
   /** Each fragment's ambient values, bound to the operation's variables (see `ambientEnv`). */
   private readonly ambientEnvs = new Map<FragmentIR, Map<string, ArgValue | undefined>>();
 
@@ -1717,6 +1719,9 @@ class OperationLink {
         this.inline(child.set, child, ambient, [...stack, child.name], this.mergeTarget(out, child), seen, true);
         continue;
       }
+      // A fragment that selects nothing (a helper that hands its parameters back, `({ viewer, todos })`)
+      // adds only what every selection prints anyway: left out, as the same object written in place.
+      if (this.selectsNothing(child, new Set())) continue;
       this.printedNames.add(child.name);
       const args = this.linker.argumentsOf(child);
       const bindings = this.bindingsOf(spread, child, root);
@@ -1751,6 +1756,22 @@ class OperationLink {
       out.spreads.set(spreadKey(node), node);
     }
     return out;
+  }
+
+  /** Whether a fragment selects no field, at any depth of what it spreads, and takes no argument or value of its own. */
+  private selectsNothing(fragment: FragmentIR, seen: Set<string>): boolean {
+    const known = this.empty.get(fragment);
+    if (known !== undefined) return known;
+    if (seen.has(fragment.name)) return false;
+    seen.add(fragment.name);
+    const { set } = fragment;
+    const empty = !set.fields.size && !set.inline.size && !fragment.ambient?.length && !this.linker.argumentsOf(fragment).length &&
+      [...set.spreads.values()].every((spread) => {
+        const child = this.host.fragmentOf(spread);
+        return !!child && spread.include === undefined && this.selectsNothing(child, seen);
+      });
+    this.empty.set(fragment, empty);
+    return empty;
   }
 
   /**

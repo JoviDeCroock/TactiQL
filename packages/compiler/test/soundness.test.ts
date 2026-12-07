@@ -1209,7 +1209,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // A global declared in a `.d.ts` and implemented in the project is one function to
     // the checker; a module's `.d.ts` stays out of sight.
     expect(errors('declared.ts')).toEqual(['14:23 NOGQL1007']);
-    expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
+    // What it returns is followed: `.text` of the todo it hands back is selected (its own fragment selects nothing, so it is left out).
+    expect(compile('declared.ts').operations[0]!.document).toMatch(/todo\(id: "1"\) \{\n\s+__typename\n\s+text\n/);
   });
 
   it('computes the members of an arguments object under the guards the call is under', async () => {

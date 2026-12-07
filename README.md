@@ -213,7 +213,8 @@ then follows every read:
    destructuring, array methods, callbacks), each property you read adds a field.
 2. **A function parameter typed with a schema type is a fragment**, named
    `Module_function_parameter`. Passing data to that function, as a call or JSX,
-   spreads the fragment where the data came from. Queries are linked across modules.
+   spreads the fragment where the data came from (one that selects nothing, like a helper
+   that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally
    (`{ name: string }`) takes schema data or plain objects and selects exactly the
    fields its type names, where the data is passed.

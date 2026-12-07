@@ -1544,12 +1544,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           author {
             __typename
           }
-          ...reducers_pick__
         }
-      }
-
-      fragment reducers_pick__ on Todo {
-        __typename
       }
 
       subscription reducers_Closure_todoAddedSubscription {
@@ -1559,17 +1554,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         }
       }
 
-      fragment reducers_pick__ on Todo {
-        __typename
-      }
-
       fragment reducers_pick_event on Todo {
         __typename
         author {
           __typename
         }
         done
-        ...reducers_pick__
       }
 
       query reducers_PreviousFromElsewhereQuery {
@@ -2129,21 +2119,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos_c05b16f7: todos(limit: 5) {
           __typename
           text
-          ...helpers_useData_todos
         }
         viewer {
           __typename
           name
-          ...helpers_useData_viewer
         }
-      }
-
-      fragment helpers_useData_todos on Todo {
-        __typename
-      }
-
-      fragment helpers_useData_viewer on User {
-        __typename
       }
 
       query returns_RenderedQuery {
@@ -2986,7 +2966,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(operation!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n(\s+id\n)?\s+name\n\s+todos \{/);
   });
 
-  it('takes a provider value made with useMemo, a const, a spread or a conditional apart by member, like the literal', () => {
+  it('takes a provider value made with useMemo, a const, a spread, a conditional or a helper apart by member, like the literal', () => {
     const result = compiler.transform(file('context/values/values.tsx'))!;
     expect(result.diagnostics).toEqual([]);
     // The document without its name (and the condition the conditional form adds on viewer).
@@ -2994,7 +2974,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const [literal, ...others] = result.operations;
     expect(literal!.name).toBe('values_LiteralQuery');
     expect(literal!.document).not.toMatch(/viewer \{[^}]*todos/);
-    expect(others.map((operation) => operation.name)).toEqual(['values_MemoQuery', 'values_MemoBodyQuery', 'values_HeldQuery', 'values_SpreadQuery', 'values_EitherQuery']);
+    expect(others.map((operation) => operation.name)).toEqual([
+      'values_MemoQuery', 'values_MemoBodyQuery', 'values_HeldQuery', 'values_SpreadQuery', 'values_EitherQuery',
+      'values_DeclaredQuery', 'values_ImportedQuery', 'values_ExtendedQuery', 'values_ReturnedQuery',
+    ]);
     for (const operation of others) expect(body(operation.document)).toBe(body(literal!.document));
   });
 
