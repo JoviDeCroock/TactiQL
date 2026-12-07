@@ -1196,7 +1196,10 @@ export function TodoLines({ limit }: { limit: number }) {
   while the mutation runs, and until those lists have data from after it; it is taken
   back when the mutation fails. With `refetch: false` a delete is one request. A feed
   keeps the pages it has loaded. Mutations apply in the order they were called: removing
-  an object an earlier `insert` still shows hides it too.
+  an object an earlier `insert` still shows hides it too, and so does an optimistic value
+  of it change it. Once the insert's mutation returns, what they do to the inserted object
+  they do to the object the server returned in its place, for as long as they apply: the
+  row stays hidden, or patched, under its new id.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
   (`at: 'start'`, the default) or end. `into` is the list where the code reads it: a
   field of the query root (`query.todos({ limit })`), of an object with key fields

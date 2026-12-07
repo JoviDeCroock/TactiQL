@@ -591,7 +591,7 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
       }
     }
 
-    it.skip(`a pending remove still hides an insert once it is confirmed (${label})`, async () => {
+    it(`a pending remove still hides an insert once it is confirmed (${label})`, async () => {
       const server = createServer();
       const addReply = gate(), removeReply = gate(), listReply = gate();
       server.hold = ({ operation, after }) => {
@@ -623,6 +623,49 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
         removeReply.release();
         listReply.release();
         await Promise.all([added, removed]);
+      }
+    });
+
+    it(`a pending patch of an inserted object stays on the object the server returned for it (${label})`, async () => {
+      const server = createServer();
+      const addReply = gate(), patchReply = gate(), listReply = gate();
+      server.hold = ({ operation, after }) => {
+        if (operation === 'AddMutation') return addReply.promise;
+        if (operation === 'SetDoneOptimistic') return patchReply.promise;
+        if (operation === 'TodosQuery' && after) return listReply.promise;
+      };
+      server.fail = ({ operation }) => operation === 'SetDoneOptimistic';
+      view.render(h(view.StrictMode, null, app(server.client(exchange()), [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })])));
+      await until(() => expect(text()).toBe(ALL));
+      const id = temporaryId();
+      const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+        insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
+        refetch: false,
+      });
+      let patched: Promise<unknown> | undefined;
+      try {
+        await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
+        patched = seen.mutate(setDoneOptimistic, 'setDone', { id, done: true }, { optimistic: { id, done: true }, refetch: false }).catch((error) => error);
+        await until(() => expect(text()).toBe(`${id}:x ${ALL}`));
+        seen.texts = [];
+        addReply.release();
+        expect(await added).toMatchObject({ id: 't6' });
+        // The list's refetch is held: what shows of t6 is the insert's, with the pending patch.
+        await until(() => expect(text()).toBe(`t6:x ${ALL}`));
+        listReply.release();
+        await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+        await sleep(50);
+        expect(text()).toBe(`t6:x ${ALL}`);
+        expect(seen.texts.filter((shown) => shown.includes('t6:o'))).toEqual([]);
+        // The patch fails: taken back, t6 shows what the server has.
+        patchReply.release();
+        await patched;
+        await until(() => expect(text()).toBe(`t6:o ${ALL}`));
+      } finally {
+        addReply.release();
+        patchReply.release();
+        listReply.release();
+        await Promise.all([added, patched]);
       }
     });
 

@@ -290,6 +290,16 @@ interface Store {
   tracking: boolean;
   /** The client's own two entry points for operations, and what replaces them, while they are wrapped (see `instrument`). */
   wrapped: Wrapped | undefined;
+  /** Temporary keys of inserted objects the server returned an object for, while the insert's overlay lives (see `follow`). */
+  readonly aliases: Map<string, Alias>;
+}
+
+/** The object the server returned for an inserted one: its key, and the overlay of the insert. */
+interface Alias {
+  readonly owner: Overlay;
+  readonly typename: string;
+  readonly key: string;
+  readonly keys: Record<string, unknown>;
 }
 
 interface Wrapped {
@@ -352,6 +362,7 @@ function storeOf(client: Client): Store {
       stamping: undefined,
       tracking: false,
       wrapped: undefined,
+      aliases: new Map(),
     };
     stores.set(client, store);
   }
@@ -837,6 +848,8 @@ function apply(
     }
     inserted.shown = true;
     used.push('inserted', inserted.entity, inserted.value, path);
+    // What other mutations write of the object (a patch of the row the insert shows) applies to it too.
+    item = visit(item, path) as Record<string, unknown>;
     return inserted.at === 'end' ? [...list, item] : [item, ...list];
   };
 
@@ -1480,9 +1493,15 @@ function prune(store: Store): boolean {
   const kept = store.overlays.filter((overlay) => !overlay.confirmed || overlay.held.size);
   if (kept.length === store.overlays.length) return false;
   store.overlays = kept;
+  forget(store);
   rebuildTypenames(store);
   if (!kept.length) deactivate(store);
   return true;
+}
+
+/** Aliases of inserts whose overlay is gone. */
+function forget(store: Store): void {
+  for (const [from, alias] of store.aliases) if (!store.overlays.includes(alias.owner)) store.aliases.delete(from);
 }
 
 /** What `patch` returns may have changed: views check, after the current render or event. */
@@ -1601,6 +1620,12 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
       });
     }
   }
+  // A temporary key the server has returned an object for: that object too.
+  for (const [from, alias] of store.aliases) {
+    if (removed.has(from) && !removed.has(alias.key)) removed.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: new Map() });
+    const entity = entities.get(from);
+    if (entity && !entities.has(alias.key)) entities.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: entity.fields });
+  }
   const refetch = request.refetch;
   const overlay: Overlay = {
     seq,
@@ -1686,6 +1711,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       if (!pending) return;
       const covered = coveredBy(store, overlay);
       store.overlays = store.overlays.filter((candidate) => candidate !== overlay);
+      forget(store);
       rebuildTypenames(store);
       if (!store.overlays.length) deactivate(store);
       for (const later of covered) resettle(store, later);
@@ -1724,13 +1750,20 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   else if (overlay.shape && overlay.literal !== undefined) collect(overlay.literal, value, overlay.shape, entities);
   overlay.entities = entities;
   overlay.confirmed = true;
-  if (pending && overlay.inserts.length) overlay.inserts = overlay.inserts.map((inserted) => reconciled(inserted, value, artifact.entities));
+  if (pending && overlay.inserts.length) {
+    overlay.inserts = overlay.inserts.map((inserted) => {
+      const next = reconciled(inserted, value, artifact.entities);
+      if (next.entity !== inserted.entity) follow(store, overlay, inserted.entity, next, artifact.entities);
+      return next;
+    });
+  }
   const types = new Set([...entities.values(), ...overlay.removed.values()].map((entity) => entity.typename));
   for (const inserted of overlay.inserts) types.add(inserted.type);
   if (types.size) patched(store, types);
   if (!changes(overlay)) {
     if (pending) {
       store.overlays = store.overlays.filter((candidate) => candidate !== overlay);
+      forget(store);
       rebuildTypenames(store);
       if (!store.overlays.length) deactivate(store);
       for (const later of covered) resettle(store, later);
@@ -1788,6 +1821,31 @@ function reconciled(inserted: Inserted, value: unknown, fields: EntityFields | u
     return { ...inserted, value: over(inserted.value, candidate), entity: found.key };
   }
   return inserted;
+}
+
+/**
+ * The server returned an object for an inserted one: what other mutations do to the
+ * inserted object (a `remove` of the row the insert showed, a patch of it) is done to the
+ * returned one too, while their overlays live. Mutations called later with the temporary
+ * key get the same while the insert's overlay lives (`aliases`).
+ */
+function follow(store: Store, owner: Overlay, from: string, to: Inserted, fields: EntityFields | undefined): void {
+  const found = keyOf(to.value, fields, to.type);
+  if (!found) return;
+  const alias: Alias = { owner, typename: found.typename, key: found.key, keys: found.keys };
+  store.aliases.set(from, alias);
+  for (const other of store.overlays) if (other !== owner) aliased(other, from, alias);
+}
+
+/** What `follow` adds to one overlay: the returned object, removed or patched as the inserted one is. */
+function aliased(overlay: Overlay, from: string, alias: Alias): void {
+  if (overlay.removed.has(from) && !overlay.removed.has(alias.key)) {
+    overlay.removed.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: new Map() });
+  }
+  const entity = overlay.entities.get(from);
+  if (entity && !overlay.entities.has(alias.key)) {
+    overlay.entities.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: entity.fields });
+  }
 }
 
 /** `base` with what `top` has, nested objects merged the same way. */
