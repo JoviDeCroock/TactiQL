@@ -9,6 +9,7 @@
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachePartial, carried, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
+import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
@@ -54,6 +55,8 @@ export interface PagesHost {
   parentErrors(client: Client, object: object, list: string): { error: CombinedError; entries: readonly QueryErrorEntry[] } | undefined;
   /** Whether the object is part of data a query shows for its previous arguments (`keepPrevious`). */
   parentStale(client: Client, object: object): boolean;
+  /** The `context.nogql.id` of the operation whose answer a query rendered the object from. */
+  parentTag(client: Client, object: object): number | undefined;
 }
 
 interface Deferred<T = void> {
@@ -657,7 +660,30 @@ export function createPages(host: PagesHost) {
     }
   };
 
-  const open = (feed: Feed, page: Page) => {
+  /**
+   * Runs `start` with the operations it starts tagged as a page of the feed, for `why` (see
+   * reasons.ts), or for what the caller is doing (a mount, a `refetch(feed)`).
+   */
+  type Why = Omit<RequestTag, 'id'>;
+  const asking = <T,>(feed: Feed, why: Why | undefined, start: () => T): T =>
+    because({ ...(why ?? currentReason() ?? { reason: 'mount', cause: { name: feed.artifact.name } }), page: true }, start);
+
+  /** Why the page at `index` is asked for again to keep the pages one list, after the page before it changed. */
+  const consistency = (feed: Feed, index: number, rule: string): Why => {
+    const before = feed.pages[index - 1];
+    const after = before?.given ? givenBy(feed) : tagOf(before?.good?.operation)?.id;
+    const refresh = feed.refresh;
+    if (refresh && !refresh.overlap) return { reason: 'refetch', cause: { name: 'refetch' }, after };
+    return { reason: 'consistency', cause: { name: feed.artifact.name, rule: refresh?.overlap ? 'overlap' : rule }, after };
+  };
+
+  /** The operation whose answer brought a nested feed's page one (its parent's). */
+  const givenBy = (feed: Feed): number | undefined => {
+    const original = feed.nested && optimism.unpatched(unguarded(feed.nested.source));
+    return typeof original === 'object' && original !== null ? host.parentTag(feed.client, original) : undefined;
+  };
+
+  const open = (feed: Feed, page: Page, why?: Why) => {
     // A page the parent handed over is subscribed to only once it is asked for through the pages operation.
     if (page.subscription || !feed.active || page.given) return;
     // A page without data was asked for when it was made (the first page's request is sent
@@ -665,7 +691,7 @@ export function createPages(host: PagesHost) {
     // must not take that request's answer for its own.
     if (!page.good) page.running ??= page.opened;
     page.opened = clock;
-    subscribe(feed, page, feed.failedKeys.delete(page.key) ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context);
+    asking(feed, why, () => subscribe(feed, page, feed.failedKeys.delete(page.key) ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context));
   };
 
   const subscribe = (feed: Feed, page: Page, context: Partial<OperationContext>) => {
@@ -685,16 +711,18 @@ export function createPages(host: PagesHost) {
   };
 
   /** Sends a page's request again; its subscription receives the result. */
-  const request = (feed: Feed, page: Page, requestPolicy: RequestPolicy) => {
+  const request = (feed: Feed, page: Page, requestPolicy: RequestPolicy, why?: Why) => {
     page.running ??= clock;
-    if (page.given && !page.subscription) {
-      // Page one of a nested feed, asked for through the pages operation (`refetch(feed)`):
-      // from now on it shows what that request gets, until the parent hands over a newer one.
-      if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
-      return;
-    }
-    // The subscription gets the result too; urql shares a request that is in flight.
-    void feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+    asking(feed, why, () => {
+      if (page.given && !page.subscription) {
+        // Page one of a nested feed, asked for through the pages operation (`refetch(feed)`):
+        // from now on it shows what that request gets, until the parent hands over a newer one.
+        if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
+        return;
+      }
+      // The subscription gets the result too; urql shares a request that is in flight.
+      void feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+    });
   };
 
   /**
@@ -877,13 +905,13 @@ export function createPages(host: PagesHost) {
       // A failed page waits for `loadMore()` or `refetch(feed)`; the list on screen stays.
       if (page.failed) return;
       if (!page.good) {
-        if (page.running === undefined) request(feed, page, policy);
+        if (page.running === undefined) request(feed, page, policy, page.more ? { reason: 'page', cause: { name: feed.artifact.name, param: page.param } } : consistency(feed, index, 'order'));
         return; // the rest is checked once this page is in
       }
       const before = pages[index - 1];
       const behind = before ? page.sent < before.sent : !!refresh && page.sent < refresh.stamp;
       if (behind && page.running === undefined) {
-        request(feed, page, policy);
+        request(feed, page, policy, before ? consistency(feed, index, index === 1 ? 'page one changed' : 'order') : refresh?.overlap ? consistency(feed, index, 'overlap') : undefined);
         return;
       }
       const param = callbacks.next(chainOf(feed, page, callbacks), page.param);
@@ -898,7 +926,7 @@ export function createPages(host: PagesHost) {
         const added = pageFor(feed, param);
         added.more = wanted;
         pages.push(added);
-        open(feed, added);
+        open(feed, added, { reason: 'page', cause: { name: feed.artifact.name, param }, after: tagOf(page.good.operation)?.id });
         return;
       }
       // What a page being refreshed says about the next one waits for the refresh.
@@ -909,7 +937,7 @@ export function createPages(host: PagesHost) {
         replacement.more = following.more;
         close(following);
         pages[index + 1] = replacement;
-        open(feed, replacement);
+        open(feed, replacement, consistency(feed, index + 1, 'next parameter changed'));
         return;
       }
     }
@@ -1140,7 +1168,7 @@ export function createPages(host: PagesHost) {
         // Page one handed over by the parent is the parent's query's to refresh: it is a view
         // of its own, and its new data hands over a new page one (see `adopt`).
         if (page.given) return true;
-        request(feed, page, 'network-only');
+        request(feed, page, 'network-only', currentReason() ?? { reason: 'stale', cause: { name: 'patch' } });
         return true;
       },
     });
@@ -1185,7 +1213,7 @@ export function createPages(host: PagesHost) {
       feed.error = NO_ERROR;
       for (const page of failed) {
         page.failed = undefined;
-        if (feed.active) request(feed, page, 'network-only');
+        if (feed.active) request(feed, page, 'network-only', { reason: 'page', cause: { name: feed.artifact.name, param: page.param } });
       }
       failed[0]!.more = wanted;
     } else {
@@ -1310,7 +1338,12 @@ export function createPages(host: PagesHost) {
     if (!first.good) {
       let result: OperationResult;
       try {
-        result = host.awaitResult(client, query, first.variables, first.key, feed.context);
+        // The call site showed a list of other arguments: its new first page is for them.
+        const earlier = site.feed && site.feed !== feed ? site.feed.pages[0]?.variables : undefined;
+        const why: Why | undefined = earlier
+          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => JSON.stringify(earlier[name]) !== JSON.stringify(first.variables[name])) } }
+          : undefined;
+        result = asking(feed, why, () => host.awaitResult(client, query, first.variables, first.key, feed.context));
       } catch (thrown) {
         // `keepPrevious`: the list of the previous arguments stays while the first page of
         // these loads, when it has the same shape. The site renders again once it is in.

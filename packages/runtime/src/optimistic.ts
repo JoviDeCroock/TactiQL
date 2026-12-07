@@ -58,6 +58,8 @@
 import { makeOperation, stringifyVariables, type Client, type Operation } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 
+import { because, currentReason, tagRequests, type RequestTag } from './reasons.ts';
+
 declare const process: { env: { NODE_ENV?: string } };
 
 /**
@@ -181,6 +183,8 @@ interface Overlay {
   readonly removed: Map<string, Entity>;
   /** Objects hidden from one feed's lists while the overlay applies (`remove: { from: feed, value }`). */
   scoped: Scoped[];
+  /** Why it asks for a key again once confirmed (see reasons.ts): its mutation, as that result settled. */
+  why?: Omit<RequestTag, 'id'> | undefined;
   /** Objects shown in a list while the overlay applies (`insert`): the server's object in place of the value once it returned one. */
   inserts: Inserted[];
   /**
@@ -390,6 +394,8 @@ let sequence = 0;
 function storeOf(client: Client): Store {
   let store = stores.get(client);
   if (!store) {
+    // Before `instrument` wraps the client's entry points: the tags go under its wrappers.
+    tagRequests(client);
     store = {
       client,
       overlays: [],
@@ -1652,10 +1658,14 @@ const covering = (store: Store, overlay: Overlay): boolean =>
   store.overlays.some((other) => other.seq < overlay.seq && !other.confirmed && overlaps(other, overlay));
 
 function reexecute(store: Store, key: number): void {
-  if (!store.reexecuting.has(key)) return;
+  const overlays = store.reexecuting.get(key);
+  if (!overlays) return;
+  // Asked again for one mutation: that is why; for several, the cache's rule asks.
+  const why = overlays.length === 1 ? overlays[0]!.why : undefined;
+  const ask = (view: View) => (why ? because(why, () => view.reexecute(key)) : view.reexecute(key));
   for (const view of store.views) {
     for (const [shown] of view.shown()) {
-      if (shown === key && view.reexecute(key)) return;
+      if (shown === key && ask(view)) return;
     }
   }
   // No view could ask: the next review asks again.
@@ -2035,6 +2045,7 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   else if (overlay.shape && overlay.literal !== undefined) collect(overlay.literal, value, overlay.shape, entities);
   overlay.entities = entities;
   overlay.confirmed = true;
+  overlay.why ??= currentReason();
   if (pending && overlay.inserts.length) {
     overlay.inserts = overlay.inserts.map((inserted) => {
       const next = reconciled(inserted, value, artifact.entities);

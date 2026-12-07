@@ -88,6 +88,7 @@ export type { Api, CompiledDefinition, FetchOptions, PreloadOptions, StreamOptio
 export type { Client } from '@urql/core';
 export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';
+export type { RequestCause, RequestReason, RequestTag } from './reasons.ts';
 export { guardSnapshot } from './snapshot.ts';
 
 declare const process: { env: { NODE_ENV?: string } };

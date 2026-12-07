@@ -2329,6 +2329,53 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
 ```
 
+### Why did it fetch?
+
+Every operation nogql starts carries, in production builds too, why it was started:
+`operation.context.nogql` is `{ id, reason, cause?, after? }`, a small object without the
+variables. An exchange can read it, for example to send it as a header for the server's
+logs. `after` is the `id` of the operation whose answer caused this one.
+
+`requestLog(client)` from `@nogql/runtime/testing` collects them: every operation started
+on the client from then on, by hooks, feeds, live queries and `api.*`, and also what urql's
+cache asks again by itself. Each entry is `{ id, kind, operation, variables, reason, cause?,
+after?, outcome?, detail? }`, where:
+
+- `kind` is `query`, `page`, `mutation` or `subscription`;
+- `operation` is the operation's name; for a mutation it is the field, as the code calls
+  it;
+- `id` counts from 1 in this log, and `after` refers to an entry of this log;
+- `detail` is free text that may change between versions.
+
+An entry means nogql started an operation, not that an HTTP request was sent. A cache may
+answer it. `outcome` is `network`, `cache` or `failed` once its answer arrives, so a test
+that counts requests filters on `network`. `log.lines()` gives each entry as one line in a
+stable form, `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+`requestLog(client, console.log)` prints each line instead of keeping it.
+
+```ts fragment
+const log = requestLog(client);
+await mutation.deleteComment({ id }, { refetch: ['Comment'] });
+expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+  'mutation deleteComment',
+  'query IssueQuery (mutation: deleteComment) after 1',
+  'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
+]);
+```
+
+| Reason | What started it (`cause.name`) | What to change |
+| --- | --- | --- |
+| `mount` | A component, hook or live query mounted (the operation) | Lift the query to a parent that stays mounted, or use `keepPrevious` |
+| `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
+| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or a subscription | Call it less often, or read the data from a query that has it |
+| `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
+| `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
+| `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
+| `stale` | Data older than an optimistic patch, or `cache-and-network` asking the network after the cache answered (`patch`, `cache-and-network`) | Use `cache-first` where data shown from the cache is fine |
+| `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
+
 ## Coming from urql and Graphcache
 
 nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is

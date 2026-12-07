@@ -12,6 +12,7 @@ import { temporaryId, type OperationArtifact, type Pages } from '../src/index.ts
 import { connect } from '../src/client.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { holdFailures } from '../src/bindings.ts';
+import { lineOf, requestLog } from '../src/testing.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
 
@@ -931,6 +932,63 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           expect(view.text()).toBe(rest.join(','));
         });
       }
+    }
+
+    // Why did it fetch? The chains of the app port (edit a draft, approve one, with later pages loaded).
+    for (const action of ['edit', 'approve'] as const) {
+      it(`${cacheName}: the request log tells why each request of ${action === 'edit' ? 'an edit' : 'an approval'} was sent`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        let mutate!: ReturnType<typeof startMutation>;
+        function Mutator() {
+          mutate = startMutation();
+          return null;
+        }
+        view.render(app(client, [h(Mutator, { key: 'mutator' }), h(Issue, { key: 'issue', id: '1' })]));
+        await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+        await seen.feed!.loadMore();
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+        await sleep(20);
+        const log = requestLog(client);
+        const sentBefore = server.requests.length;
+        if (action === 'edit') await mutate(editComment, 'editComment', { id: '1c3', body: 'edited' }, { optimistic: { id: '1c3', body: 'edited' } });
+        else await mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: '1c1' } }, refetch: ['Comment'] });
+        await until(() => expect(view.text()).toBe(action === 'edit' ? '1c1,1c2,edited,1c4,1c5,1c6' : '1c2,1c3,1c4,1c5,1c6'));
+        await sleep(60);
+        log.stop();
+        // What reached the server, and why: the entries the network answered (a cache may answer others).
+        const sent = log.filter((entry) => entry.outcome === 'network');
+        expect(sent.length).toBe(server.requests.length - sentBefore);
+        const [one, two] = cacheName === 'Graphcache' ? [8, 11] : [4, 5];
+        expect(sent.map(lineOf)).toEqual(action === 'edit'
+          ? [
+              'mutation editComment',
+              // The document cache asks again for every list of the type the mutation returned; Graphcache patches the comment.
+              ...(cacheName === 'Graphcache' ? [] : [
+                'query IssueQuery (mutation: editComment) after 1',
+                'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
+                'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
+              ]),
+            ]
+          : [
+              'mutation deleteComment',
+              // refetch: ['Comment'] asks again for the views showing comments: pages two and three, and the issue (page one).
+              'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
+              'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
+              'query IssueQuery (mutation: deleteComment) after 1',
+              // Page one lost 1c1, so it ends at 1c3: page two is asked for after it, and page three after page two.
+              `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${one}`,
+              `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${two}`,
+            ]);
+        const mutation = log[0]!;
+        expect([mutation.kind, mutation.operation, mutation.reason, mutation.cause?.name]).toEqual(['mutation', action === 'edit' ? 'editComment' : 'deleteComment', 'call', action === 'edit' ? 'editComment' : 'deleteComment']);
+        // The consistency requests follow the answers that changed the page before them.
+        if (action === 'approve') {
+          expect(log.find((entry) => entry.id === one)!.operation).toBe('IssueQuery');
+          expect(log.find((entry) => entry.id === two)!.variables).toEqual({ id: '1', after: '1c3' });
+        }
+      });
     }
 
     // The pages after page one are asked for again when page one's members (its items' keys,
