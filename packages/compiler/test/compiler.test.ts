@@ -3970,6 +3970,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(code).toContain('insert: { into: { feed: feed, type: "Todo", edge: "TodoEdge" }');
     });
 
+    it('compiles remove: { from: feed, value } of a nested and a root feed as insert.into is, and reports a list that is not a feed', () => {
+      const { code, diagnostics, operations } = compiler.transform(file('executors/removeFrom.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      const errors = compiler.transform(file('executors/removeFromErrors.tsx'))!.diagnostics;
+      expect(errors.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([
+        'NOGQL1126 "todos" is not what startPages() returned, so deleteTodo() cannot remove from it: remove: { from: feed, value } names a feed; to hide the object from every list, write remove: value.',
+      ]);
+      expect(code!.match(/remove: \{ from: \{ feed: feed, type: "Todo", edge: "TodoEdge" \}/g)).toHaveLength(2);
+      // The key fields of what is removed are selected where it is read.
+      for (const name of ['removeFrom_UserTodosRemove_feedPagesQuery', 'removeFrom_RootTodosRemove_feedPagesQuery']) {
+        const document = operations.find((operation) => operation.name === name)?.document ?? '';
+        expect(document).toMatch(/node \{[^}]*\bid\b/);
+      }
+    });
+
     it("reads a type again through the config's refetch field", async () => {
       const configured = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, refetch: { Board: 'board' } }));
       try {

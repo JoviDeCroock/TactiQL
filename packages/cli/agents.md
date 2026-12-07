@@ -130,7 +130,7 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
 `refetch: ['User']`: those). It selects what other queries read of them (`text`). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
-for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }`,
+for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
 `{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } }`
 (`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field its
 items select). Mistakes: `{ ...todo, status }`, options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding
@@ -342,8 +342,8 @@ the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydr
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
    `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
-6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing` (`nogql print --fixture <Component>`
-   prints one, a list for a list prop; a plain object reading fields with arguments: NOGQL1110). Vitest: `@nogql/vite-plugin`.
+6. Tests: `mock<Todo>({ ... })` from `@nogql/runtime/testing` is a component's data (`nogql print --fixture <Component>` prints one,
+   a list for a list prop; NOGQL1110: fields with arguments need it). Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`.
 
 ## Commands
 

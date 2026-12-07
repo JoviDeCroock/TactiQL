@@ -71,6 +71,6 @@ describe('QueryBoundary, skipping, polling, keepPrevious, useAction and hydratio
   policyScenarios(view, bindings);
 });
 
-describe('feeds whose first page comes with their parent (React)', () => {
+describe('feeds whose first page comes with their parent (Preact)', () => {
   nestedScenarios(view, bindings);
 });

@@ -1084,19 +1084,8 @@ export function AddForm() {
 }
 ```
 
-Preact has neither: keep a pending state (or a signal) around the call.
-
-```tsx fragment
-const [pending, setPending] = useState(false);
-const add = async () => {
-  setPending(true);
-  try {
-    await mutation.addTodo({ text });
-  } finally {
-    setPending(false);
-  }
-};
-```
+Preact has neither: use `useAction` (below), which gives the pending state and the error
+in React and Preact alike.
 
 ### Pending state: `useAction`
 
@@ -1206,7 +1195,10 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   (the pages before it are still on their way) keeps the values on the list it shows
   until it shows the new data. With `keepPrevious`, the previous arguments' data keeps
   them while the new arguments load, and so does the new arguments' data when its
-  request went out before the mutation returned, until it is asked for again.
+  request went out before the mutation returned, until it is asked for again. A list kept
+  on screen (`keepPrevious`, a refresh, pages that overlap) is always the server's pages
+  with the changes pending now: a `remove` or `insert` that fails leaves it there too, and
+  a confirmed `insert` shows the server's object in place of the temporary one.
 - Write it as an object literal in the call, with the fields one by one: the compiler
   has to see them. The options around it are read the same way: options in a variable,
   spread or under a computed name are an error when their type allows `optimistic`,
@@ -1263,6 +1255,12 @@ export function TodoLines({ limit }: { limit: number }) {
   of it change it. Once the insert's mutation returns, what they do to the inserted object
   they do to the object the server returned in its place, for as long as they apply: the
   row stays hidden, or patched, under its new id.
+- `remove: { from: feed, value }` (`value` an object or an array of them, as above) hides
+  them from that feed only, what `startPages()` returned, root or nested (page one in its
+  parent's object, where the parent's query shows it): another list that shows them (a
+  query, another feed) keeps them. Pending and taken back like `remove`; the feed is the
+  list it showed when the mutation was called, as for `insert: { into: feed }`. A `from`
+  that is not a feed is NOGQL1126.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
   (`at: 'start'`, the default) or end. `into` is the list where the code reads it: a
   field of the query root (`query.todos({ limit })`), of an object with key fields
@@ -1276,7 +1274,8 @@ export function TodoLines({ limit }: { limit: number }) {
   when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
   and the object a [list that belongs to something](#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another
-  issue's comments), and shows again when it comes back. A list made in the
+  issue's comments): other readers of that list keep showing it, at the end too, and the
+  call site shows it again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and shows only in lists whose items it has every selected field
@@ -1290,8 +1289,10 @@ export function TodoLines({ limit }: { limit: number }) {
   that data is in. It is taken back when the mutation fails.
 - A connection (`edges { cursor node }`) gets an edge with a cursor of its own
   (`nogql:cursor:...`, never sent). A feed inserts at the start of its first page, and at
-  the end of its last page only once every page is loaded: while `hasMore` is true,
-  `at: 'end'` shows nothing, and the item appears when its page loads.
+  the end of its last page only once every page of the list is loaded: while `hasMore` is
+  true, `at: 'end'` shows nothing, and the item appears when its page loads. That is
+  judged on the feed the mutation named, or once it shows another list, on a mounted feed
+  that still shows that one.
 - Reordering is not a list operation: order the list by a field and patch that field.
   For drag-to-reorder, give each item a `position` and write the new one:
 
@@ -1342,6 +1343,13 @@ updates them.
   of the types in that data: urql's document cache invalidates by the typenames it finds
   in the response before the runtime rejects it. Graphcache writes the partial data
   instead and refetches nothing.
+- **What a cache has of a query in part is not its answer.** Graphcache given the schema
+  hands out what it has of a query, with `null` where it lacks a nullable field, marked
+  `partial`. A query, a feed's page, `api.fetch`, `api.preload`, `api.watch` and `api.live`
+  wait for the whole result instead (Suspense, `loading`), or for the error of its request,
+  which a first load throws to the `QueryBoundary`; such a result never replaces a whole
+  one. With `partial: true` the part shows while the rest loads. Under `cache-only` it is
+  what is not in the cache.
 - **With the document cache, `refetch: false` is not always free.** urql's
   `cacheExchange` drops its cached results of the types in a mutation's result whatever
   the option says; a query that subscribes again (Preact's bindings do after a re-render)
@@ -1425,9 +1433,9 @@ export function InboxScreen() {
   render that asks sends the request again, by a `QueryBoundary` retry; by input from the
   user anywhere in the page (a click, key or pointer press, a form submit, a back or
   forward navigation), which is what resets a hand-written error boundary or mounts the
-  component again; with Preact, by any commit after it; and otherwise a second after the
-  render pass that first threw it has finished (a reset or remount done by code alone, in
-  React, which tells a library nothing when it commits). That second starts once the pass
+  component again; and otherwise a second after the render pass that first threw it has
+  finished (a reset or remount done by code alone). Another component's render or commit
+  never lets it go. That second starts once the pass
   is over, so a render slower than a second does not send the request again before the
   boundary shows the error.
 - An error is never dropped because a cache answered: Graphcache keeps the data of a
@@ -1559,9 +1567,10 @@ development check of arguments does not check reads on stale data.
 
 ### Request policies
 
-`requestPolicy` is passed to urql as written. With `'network-only'` and
-`'cache-and-network'` a component's first mount sends the query twice: the request it
-suspends on and urql's hook subscribing when the component mounts both go to the network.
+`requestPolicy` is passed to urql as written. A mount sends the request once, whatever the
+policy: the component mounts with the result its render waited for (with `'network-only'`
+or `'cache-and-network'` too), and its next request (new variables, a remount, a
+`refetch`) follows the policy.
 
 - **Hydration**: the first client render of server-rendered data uses it as it is; the
   policy applies from the next render on. Until a query on a client has committed, a call
@@ -1694,15 +1703,20 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
-  says there is no more drops the pages after it.
+  says there is no more drops the pages after it. When page one changes its members (the
+  keys of its items, in order: a cache added or removed one), the pages after it are asked
+  for again; when only fields of its items changed (an edit a normalized cache patched in,
+  a refetch that brought the same items), they are not. Items without key fields count as
+  changed when their data did.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different
   lists, so the feed asks for its loaded pages again, once, showing each object once
   meanwhile with `isStale(feed)` true; when they still overlap, that list stays. An offset
   feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
-  one in both pages by design: no overlap, both keep it. Objects of types without key
-  fields show as the server sent them.
+  one in both pages by design: no overlap, both keep it. Which those are is read from the
+  server's pages, so an optimistic `insert` or `remove` changes neither. Objects of types
+  without key fields show as the server sent them.
 - No page is shown from a request sent before the request of a page ahead of it: such a
   page may predate an insertion or removal that moved items across its boundary, so it is
   requested again first. Pages refreshed together (by the cache, after a mutation) are
@@ -1806,9 +1820,10 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   schema data (NOGQL1170).
 - **Page one is the parent's object**: no request at mount, and it updates with the
   parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
-  one refreshed now: the pages after it are requested again with the parameters it gives,
-  and the old list stays until they are consistent with it, as in any feed. A page one
-  with the same data as before changes nothing.
+  one refreshed now: when its members or its next parameter changed, the pages after it are
+  requested again with the parameters it gives, and the old list stays until they are
+  consistent with it, as in any feed. A page one with the same members as before (only
+  fields of its items changed) asks for nothing.
 - `refetch(feed)` reads every page, page one too, through the pages operation, and that
   list is shown until the parent hands over a newer page one. `refetch()` of the parent
   refreshes page one and, through it, the rest.
@@ -1820,7 +1835,7 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   inside its list (not the parent's other errors). Page one with such errors throws to the
   `QueryBoundary`, like a feed's own first page, unless the feed has `partial: true`; then
   `errorsOf(feed)` lists them (the parent's query needs `partial: true` too, or it throws first).
-- Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds. Page one
+- Optimistic values, `remove`, `remove: { from: feed }` and `insert: { into: feed }` apply as in other feeds. Page one
   is the parent's: what is inserted at its start goes into the parent's list and shows until
   the parent's query has the server's data. A parent without key fields (a `refetchFrom`
   type) is found where the parent's query had it when the mutation was called: that
@@ -2375,6 +2390,53 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
 ```
 
+### Why did it fetch?
+
+Every operation nogql starts carries, in production builds too, why it was started:
+`operation.context.nogql` is `{ id, reason, cause?, after? }`, a small object without the
+variables. An exchange can read it, for example to send it as a header for the server's
+logs. `after` is the `id` of the operation whose answer caused this one.
+
+`requestLog(client)` from `@nogql/runtime/testing` collects them: every operation started
+on the client from then on, by hooks, feeds, live queries and `api.*`, and also what urql's
+cache asks again by itself. Each entry is `{ id, kind, operation, variables, reason, cause?,
+after?, outcome?, detail? }`, where:
+
+- `kind` is `query`, `page`, `mutation` or `subscription`;
+- `operation` is the operation's name; for a mutation it is the field, as the code calls
+  it;
+- `id` counts from 1 in this log, and `after` refers to an entry of this log;
+- `detail` is free text that may change between versions.
+
+An entry means nogql started an operation, not that an HTTP request was sent. A cache may
+answer it. `outcome` is `network`, `cache` or `failed` once its answer arrives, so a test
+that counts requests filters on `network`. `log.lines()` gives each entry as one line in a
+stable form, `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+`requestLog(client, console.log)` prints each line instead of keeping it.
+
+```ts fragment
+const log = requestLog(client);
+await mutation.deleteComment({ id }, { refetch: ['Comment'] });
+expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+  'mutation deleteComment',
+  'query IssueQuery (mutation: deleteComment) after 1',
+  'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
+]);
+```
+
+| Reason | What started it (`cause.name`) | What to change |
+| --- | --- | --- |
+| `mount` | A component, hook or live query mounted (the operation) | Lift the query to a parent that stays mounted, or use `keepPrevious` |
+| `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
+| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or a subscription | Call it less often, or read the data from a query that has it |
+| `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
+| `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
+| `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
+| `stale` | Data older than an optimistic patch, or `cache-and-network` asking the network after the cache answered (`patch`, `cache-and-network`) | Use `cache-first` where data shown from the cache is fine |
+| `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
+
 ## Coming from urql and Graphcache
 
 nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
@@ -2406,6 +2468,19 @@ how the cache learns about a mutation.
   has), and `keyFields: false` selects only what the code reads (Graphcache then warns
   about objects without a key). There is no per-type setting yet; Graphcache's own `keys`
   config still decides how it identifies objects.
+- **Give Graphcache the schema when it has interfaces or unions**: without it, Graphcache
+  cannot tell which fragment on an interface or union applies to an object, and warns
+  about heuristic fragment matching. Pass the introspection made from your SDL:
+
+  ```ts fragment
+  import { buildSchema, introspectionFromSchema } from 'graphql';
+  const schema = introspectionFromSchema(buildSchema(sdl));
+  const cache = cacheExchange({ schema });
+  ```
+
+  With the schema Graphcache also answers a query it has only in part (a nullable field
+  it lacks is `null`); nogql shows that only to a query with `partial: true` (see
+  [The cache](#the-cache)).
 
 ## Coming from Relay
 
@@ -2691,7 +2766,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
 | NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Project', id, ...fields }` or an array of those |
-| NOGQL1126 | `remove` does not name an object | Pass the object from the query, or `{ __typename: 'Todo', id }` |
+| NOGQL1126 | `remove` does not name an object, or `remove.from` is not a feed | Pass the object from the query, or `{ __typename: 'Todo', id }`; `from` names what `startPages()` returned |
 | NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`list.todos`, `query.todos()`) or the feed, not an array made in code |
 | NOGQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
 | NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
