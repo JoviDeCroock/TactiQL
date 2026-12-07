@@ -360,6 +360,11 @@ interface SignalSite {
   /** The named function around the reference, which names its fragment. */
   readonly owner: string | undefined;
   readonly live?: LiveQuery | undefined;
+  /**
+   * For a module-level alias of another module (`export const data = current.data`), the
+   * members of the live query it holds: `['data']`, `['loading']`, or none for the live query.
+   */
+  readonly path?: readonly string[] | undefined;
   /** The function of the `computed()`. */
   readonly computed?: FnNode | undefined;
 }
@@ -8664,6 +8669,63 @@ export class ModuleAnalysis {
     return found;
   }
 
+  /**
+   * A module-level `const` of another module that holds a live query or one of its signals,
+   * the README's advice for handing it on: `export const data = current.data`,
+   * `export const { data, loading } = current`, `export const same = current`.
+   */
+  private liveAliasAt(node: Ast.Node): { live: LiveQuery; path: readonly string[] } | undefined {
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName === this.file || this.looksLive(declaration)) return undefined;
+    return this.liveAlias(declaration, 0);
+  }
+
+  /** The live query a module-level alias holds (see `liveAliasAt`), for finding the modules that read it. */
+  liveAliasOf(declaration: Ast.Node): LiveQuery | undefined {
+    return this.looksLive(declaration) ? undefined : this.liveAlias(declaration, 0)?.live;
+  }
+
+  /** The live query a declaration holds, and the members of it it holds (see `liveAliasAt`). */
+  private liveAlias(declaration: Ast.Node, depth: number): { live: LiveQuery; path: readonly string[] } | undefined {
+    const k = this.kind;
+    if (depth > 8 || isExternalPath(declaration.getSourceFile().fileName)) return undefined;
+    const path: string[] = [];
+    let variable: Ast.Node = declaration;
+    // `const { data: shown } = current`: the member each binding takes.
+    while (variable.kind === k.BindingElement) {
+      const element = variable as Ast.BindingElement;
+      if (element.dotDotDotToken || element.initializer || element.parent.kind !== k.ObjectBindingPattern) return undefined;
+      const key = this.nameOfProperty(element.propertyName ?? element.name);
+      if (key === undefined) return undefined;
+      path.unshift(key);
+      variable = element.parent.parent;
+    }
+    if (variable.kind !== k.VariableDeclaration) return undefined;
+    const holder = variable as Ast.VariableDeclaration;
+    if (!this.isModuleLevel(holder) || !holder.initializer || (holder.name.kind === k.Identifier && !this.isConstName(holder.name))) return undefined;
+    if (holder.name.kind !== k.Identifier && !path.length) return undefined;
+    if (this.looksLive(holder)) {
+      const live = holder.getSourceFile().fileName === this.file ? this.liveOf(holder) : this.host.liveOf(holder);
+      return live && path.length <= 1 ? { live, path } : undefined;
+    }
+    let node = this.skipOuter((holder as Ast.VariableDeclaration).initializer!);
+    const members: string[] = [];
+    while (node.kind === k.PropertyAccessExpression) {
+      const access = node as Ast.PropertyAccessExpression;
+      if (access.name.kind !== k.Identifier) return undefined;
+      members.unshift((access.name as Ast.Identifier).text);
+      node = this.skipOuter(access.expression);
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const inner = this.declarationOf(node);
+    const found = inner && this.liveAlias(inner, depth + 1);
+    if (!found) return undefined;
+    const full = [...found.path, ...members, ...path];
+    // The live query, or one of its three signals.
+    if (full.length > 1 || (full.length === 1 && full[0] !== 'data' && full[0] !== 'loading' && full[0] !== 'error')) return undefined;
+    return { live: found.live, path: full };
+  }
+
   /** The live query a name refers to, wherever it is declared. */
   private liveAt(node: Ast.Node): LiveQuery | undefined {
     const declaration = this.declarationOf(node);
@@ -8702,11 +8764,25 @@ export class ModuleAnalysis {
     }
     if (!names.size && !namespaces.size) return sites;
     const references: Ast.Identifier[] = [];
+    // A name imported from a module that re-exports a namespace (`export { queries }` of `import * as queries`).
+    const namespaceNames = new Map<string, boolean>();
+    const isNamespace = (name: Ast.Identifier) => {
+      let known = namespaceNames.get(name.text);
+      if (known === undefined) {
+        const declaration = this.declarationOf(name);
+        known = !!declaration && (declaration.kind === k.NamespaceImport || declaration.kind === k.SourceFile);
+        namespaceNames.set(name.text, known);
+      }
+      return known;
+    };
     const visit = (node: Ast.Node) => {
       if (node.kind === k.Identifier && names.has((node as Ast.Identifier).text) && this.isReference(node)) references.push(node as Ast.Identifier);
       if (node.kind === k.PropertyAccessExpression) {
         const { expression, name } = node as Ast.PropertyAccessExpression;
-        if (expression.kind === k.Identifier && namespaces.has((expression as Ast.Identifier).text) && name.kind === k.Identifier) references.push(name as Ast.Identifier);
+        if (expression.kind === k.Identifier && name.kind === k.Identifier) {
+          const text = (expression as Ast.Identifier).text;
+          if (namespaces.has(text) || (names.has(text) && isNamespace(expression as Ast.Identifier))) references.push(name as Ast.Identifier);
+        }
       }
       node.forEachChild(visit);
     };
@@ -8715,7 +8791,8 @@ export class ModuleAnalysis {
     this.prefetchSymbols(references);
     const bases = new Map<string, string>();
     for (const node of references) {
-      const live = this.liveAt(node);
+      const alias = this.liveAt(node) ? undefined : this.liveAliasAt(node);
+      const live = alias?.live ?? this.liveAt(node);
       const computed = live ? undefined : this.foreignComputed(node);
       if (!live && !computed) continue;
       let owner: FnNode | undefined;
@@ -8724,7 +8801,7 @@ export class ModuleAnalysis {
       const name = owner && this.functionName(owner);
       let base = bases.get(group);
       if (!base) bases.set(group, (base = `${this.qualifiedName(name)}_${graphqlName(node.text)}`));
-      sites.set(keyOf(node), live ? { node, base, owner: name, live } : { node, base, owner: name, computed: computed! });
+      sites.set(keyOf(node), live ? { node, base, owner: name, live, ...(alias ? { path: alias.path } : {}) } : { node, base, owner: name, computed: computed! });
     }
     return sites;
   }
@@ -8740,12 +8817,13 @@ export class ModuleAnalysis {
       case k.NamespaceImport:
       case k.ExportSpecifier:
       case k.PropertySignature:
-      case k.PropertyDeclaration:
       case k.MethodDeclaration:
       case k.QualifiedName:
       case k.TypeReference:
       case k.JsxAttribute:
         return false;
+      case k.PropertyDeclaration:
+        return (parent as Ast.PropertyDeclaration).initializer === node;
       case k.PropertyAssignment:
         return (parent as Ast.PropertyAssignment).initializer === node;
       case k.PropertyAccessExpression:
@@ -8943,20 +9021,23 @@ export class ModuleAnalysis {
     const site = this.signalSites().get(keyOf(node));
     if (!site?.computed) return undefined;
     const fn = site.computed;
-    return this.signalOf(memo(() => this.fromSignalShape(this.host.summaryFor(fn), (path, on) => {
-      const name = consumerName(site.base, path);
-      let fragment = this.fragments.get(name);
-      if (fragment && !this.signalReaders.has(fragment)) {
-        this.report('error', codes.duplicateName, site.node,
-          `The fragment for what this reads from ${site.node.text} is named "${name}", like another fragment of this module. Rename the function.`);
-        return undefined;
-      }
-      if (!fragment) {
-        fragment = this.signalFragment(site, name, on, site.node.text);
-        this.feeds.add(fn.getSourceFile().fileName);
-      }
-      return fragment;
-    }, [])));
+    return this.signalOf(memo(() => this.fromSignalShape(this.host.summaryFor(fn), (path, on) => this.computedFragment(site, fn, path, on), [])));
+  }
+
+  /** The consumer fragment a reference to a computed of another module reads its data at a member path through. */
+  private computedFragment(site: SignalSite, fn: FnNode, path: readonly string[], on: string): FragmentIR | undefined {
+    const name = consumerName(site.base, path);
+    let fragment = this.fragments.get(name);
+    if (fragment && !this.signalReaders.has(fragment)) {
+      this.report('error', codes.duplicateName, site.node,
+        `The fragment for what this reads from ${site.node.text} is named "${name}", like another fragment of this module. Rename the function.`);
+      return undefined;
+    }
+    if (!fragment) {
+      fragment = this.signalFragment(site, name, on, site.node.text);
+      this.feeds.add(fn.getSourceFile().fileName);
+    }
+    return fragment;
   }
 
   /** Every reference to a live query or a computed of another module needs its reader fragments, read from or not. */
@@ -8966,7 +9047,11 @@ export class ModuleAnalysis {
       if (seen.has(site.base)) continue;
       seen.add(site.base);
       if (site.live) this.visitQueryReturns(this.host.summaryFor(site.live.fn), [], (path, on) => this.liveFragment(site, path, on));
-      else this.resolve(site.node).lazy?.get('value')?.();
+      else if (site.computed) {
+        // Every path, read here or not: the computed's module spreads them all.
+        const fn = site.computed;
+        this.visitQueryReturns(this.host.summaryFor(fn), [], (path, on) => this.computedFragment(site, fn, path, on));
+      }
     }
   }
 
@@ -9045,7 +9130,7 @@ export class ModuleAnalysis {
       if (statement.kind !== k.ImportDeclaration) return false;
       const declaration = statement as Ast.ImportDeclaration;
       const bindings = declaration.importClause?.namedBindings;
-      if (declaration.importClause?.isTypeOnly || bindings?.kind !== k.NamedImports || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
+      if (bindings?.kind !== k.NamedImports || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
       if (!SIGNAL_MODULE.test((declaration.moduleSpecifier as Ast.StringLiteral).text)) return false;
       return (bindings as Ast.NamedImports).elements.some((element) => !element.isTypeOnly && !element.propertyName && element.name.text === name);
     });
@@ -9068,7 +9153,9 @@ export class ModuleAnalysis {
       // `queries.todo` for a member of a namespace import.
       const parent = site.node.parent;
       const start = parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, site.node) ? parent : site.node;
-      const at = this.liveHandoff(start, 'live', 0);
+      // An alias of `loading` or `error` holds no data.
+      if (site.path?.length && site.path[0] !== 'data') continue;
+      const at = this.liveHandoff(start, site.path?.length ? 'data' : 'live', 0);
       if (!at || reported.has(keyOf(at.node))) continue;
       reported.add(keyOf(at.node));
       this.report('error', codes.liveHandoff, at.node,
@@ -9138,6 +9225,9 @@ export class ModuleAnalysis {
           const element = attribute.parent?.parent;
           const fn = element && (element.kind === k.JsxOpeningElement || element.kind === k.JsxSelfClosingElement) ? this.calleeFunction(element as CallLike) : undefined;
           if (fn && !isExternalPath(fn.getSourceFile().fileName)) return undefined;
+          // `<Ctx.Provider value={current.data}>` of a context of the project: its readers' reads are followed.
+          const named = element && this.providerNamed(element);
+          if (named && this.nameOfProperty((attribute as Ast.JsxAttribute).name) === 'value' && this.dataContext(named)) return undefined;
           return { node, what: `"${text}" is passed to an element that is not a component of the project,` };
         }
         return { node, what: `"${text}" is rendered as it is,` };
@@ -9157,6 +9247,8 @@ export class ModuleAnalysis {
         return { node, what: `"${text}" is put in an object or a list that can be changed or passed on,` };
       case k.BinaryExpression:
         return { node, what: `"${text}" is stored,` };
+      case k.PropertyDeclaration:
+        return { node, what: `"${text}" is kept in a class field,` };
     }
     return { node, what: `"${text}" is used as a value here,` };
   }
@@ -10236,6 +10328,7 @@ export class ModuleAnalysis {
   private union(nodes: readonly (Ast.Node | undefined)[]): Value {
     const present = nodes.filter((node): node is Ast.Node => !!node);
     const values = present.map((node) => this.resolve(node));
+    // An object or a list the code made (`todos.map((todo) => ({ todo }))`) is followed by its members.
     const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param;
     this.prefetchTypes(present.filter((_, index) => lost(values[index]!)));
     for (let index = 0; index < present.length; index++) {
@@ -10244,7 +10337,10 @@ export class ModuleAnalysis {
         return { targets: EMPTY.targets, why: value.why ?? `"${this.text(present[index]!)}" may be the value here, and it cannot be traced` };
       }
     }
-    return this.mergeValues(values);
+    // A list of objects the code makes, or nothing (`todos?.map((todo) => ({ todo })) ?? []`), is still that list.
+    const merged = this.mergeValues(values);
+    const made = values.filter((value, index) => value !== CYCLE && !this.isEmptyLiteral(present[index]!));
+    return made.length && made.every((value) => value.page) && !merged.page ? { ...merged, page: true } : merged;
   }
 
   /** `[]` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none. */
@@ -10533,6 +10629,9 @@ export class ModuleAnalysis {
         if (!declaration) return EMPTY;
         // A live query, in this module or another: its data is read through fragments of this module.
         if (this.looksLive(declaration) && this.signalSites().get(keyOf(node))?.live) return this.liveValue(node);
+        // A module-level alias of a live query or its signal, of another module.
+        const alias = this.signalSites().get(keyOf(node));
+        if (alias?.live && alias.path) return alias.path.reduce((value, member) => value.lazy?.get(member)?.() ?? EMPTY, this.liveValue(node));
         if (declaration.getSourceFile().fileName !== this.file) return this.foreignComputedValue(node) ?? EMPTY;
         return this.resolveDeclaration(declaration);
       }

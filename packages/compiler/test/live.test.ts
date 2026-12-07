@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -278,6 +278,68 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     });
     const detail = compiler.analyze(file('Detail.tsx'))!;
     expect(detail.ownerOf(detail.fragments.get('Detail_List_list')!)).toMatchObject({ function: 'List', live: 'list' });
+  });
+});
+
+/**
+ * A live query, its data signal or a projection of them kept in a module-level `const`
+ * and read in other modules: the readers of the alias are found as the live query's own,
+ * and what they read is fetched.
+ */
+describe.each<BackendName>(['typescript', 'tsrs'])('aliases of live queries across modules on %s', (backend) => {
+  const root = join(here, 'fixtures', 'live-aliases');
+  const source = (name: string) => join(root, 'src', name);
+  let compiler: Compiler;
+
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, signals: true }));
+  });
+  afterAll(() => compiler.close());
+
+  const document = (name: string) => compiler.transform(source('queries.ts'))!.operations.find((operation) => operation.name === name)!.document;
+
+  it('reports a live query kept in a class field where it is kept, and nothing else', () => {
+    expect(compiler.check().diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      'src/classField.ts:7:12 NOGQL1001',
+      'src/classField.ts:5:10 NOGQL1148',
+    ]);
+  });
+
+  it('fetches what is read through an alias, a destructured signal, a namespace re-export, a provided context and a computed projection', () => {
+    expect(document('queries_todoQueryQuery')).toMatchInlineSnapshot(`
+      "query queries_todoQueryQuery($id: ID!) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          author {
+            __typename
+            id
+            name
+          }
+          comments_8cdfba64: comments(first: 4) {
+            __typename
+          }
+          done
+          note
+          tags
+          text
+        }
+      }
+      "
+    `);
+    expect(document('queries_listQueryQuery')).toMatchInlineSnapshot(`
+      "query queries_listQueryQuery($limit: Int) {
+        todos_10fafee0: todos(limit: $limit) {
+          __typename
+          author {
+            __typename
+            name
+          }
+          id
+          tags
+        }
+      }
+      "
+    `);
   });
 });
 
