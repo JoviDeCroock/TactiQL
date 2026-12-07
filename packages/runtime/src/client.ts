@@ -449,10 +449,12 @@ function observe<T>(source: unknown, push: (value: T) => void, end: () => void):
 /**
  * Whether a subscription result only tells that the stream completed: urql's
  * `subscriptionExchange` ends a stream by handing out the last event again, merged with
- * `hasNext: false` (the same data object). It is not another event.
+ * `hasNext: false` (the same data object). It is not another event. A result with an
+ * error is never only that: a last payload with errors and no data (`hasNext: false`)
+ * comes merged with the previous event's data too, and its error ends the stream.
  */
 export function completes(result: OperationResult, previous: OperationResult | undefined): boolean {
-  return result.hasNext === false && previous !== undefined && result.data === previous.data;
+  return !result.error && result.hasNext === false && previous !== undefined && result.data === previous.data;
 }
 
 /**
