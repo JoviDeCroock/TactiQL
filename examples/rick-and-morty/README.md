@@ -25,9 +25,17 @@ pnpm --filter nogql-example-rick-and-morty check    # nogql check
   spreads its fragment. [`EpisodeRow`](src/EpisodeRow.tsx) and
   [`LocationLink`](src/LocationLink.tsx) (which takes `Location | null`: a character's origin may
   be unknown) do the same on the character page.
-- **A query per page, from an id in the URL.** [`CharacterPage`](src/CharacterPage.tsx),
-  [`EpisodePage`](src/EpisodePage.tsx) and [`LocationPage`](src/LocationPage.tsx) each start
-  their own query; the route is a signal read from `location.hash`.
+- **A query as signals.** [`queries.ts`](src/queries.ts) holds the character on screen as a
+  live query, `api.live(characterDetails, characterId)` (`signals: true` in the config): its
+  argument is a signal that follows the route, and it runs only while a component reads it.
+  [`CharacterPage`](src/CharacterPage.tsx) reads `character.loading`, `character.error` and
+  hands `character.data` to [`CharacterDetails`](src/CharacterDetails.tsx), which takes the
+  signal of its data: what it reads is in the definition's operation. Hovering a
+  [`CharacterCard`](src/CharacterCard.tsx) preloads the character, so the page opens from
+  the cache. The test renders `CharacterDetails` with `signal(mock<Character>(...))`.
+- **A query per page, from an id in the URL.** [`EpisodePage`](src/EpisodePage.tsx) and
+  [`LocationPage`](src/LocationPage.tsx) each start their own query with `startQuery()`; the
+  route is a signal read from `location.hash`.
 
 The API limits requests per IP by their cost (a location with its hundred residents costs 8 of a
 budget of 30, refilled over time). Over the limit it answers 429 without CORS headers, which the
@@ -72,7 +80,8 @@ fragment CharacterCard_character on Character {
 ## Files
 
 - `schema.graphql`: fetched by introspection, `pnpm fetch-schema` refreshes it, then `pnpm codegen`.
-- `src/Root.tsx`: the urql client (`fetchExchange` to the public endpoint) and a `QueryBoundary`
-  with Retry, for when the API cannot be reached.
+- `src/client.ts`: the app's urql client (`fetchExchange` to the public endpoint), which the live
+  query runs on; `src/Root.tsx` provides it, with a `QueryBoundary` and Retry for when the API
+  cannot be reached.
 - `test/`: renders the app in happy-dom against responses recorded from the live API
   (`pnpm record` records them again), so tests never touch the network.

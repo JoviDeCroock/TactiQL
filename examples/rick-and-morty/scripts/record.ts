@@ -11,7 +11,7 @@ const requests: [operation: string, variables: Record<string, unknown>][] = [
   ['CharacterList_feedPagesQuery', { page: 1, filter: all }],
   ['CharacterList_feedPagesQuery', { page: 2, filter: all }],
   ['CharacterList_feedPagesQuery', { page: 1, filter: { ...all, status: 'Dead' } }],
-  ['CharacterPageQuery', { id: '1' }],
+  ['queries_characterDetailsQuery', { id: '1' }],
   ['EpisodePageQuery', { id: '1' }],
   ['LocationPageQuery', { id: '3' }],
 ];
