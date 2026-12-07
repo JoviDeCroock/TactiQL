@@ -357,8 +357,9 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       typenames: artifact.typenames,
       shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
       loading: (shownKey) => shownKey === key && watched.loading,
-      // The request whose answer replaces the kept data: it may predate a mutation that settles meanwhile.
-      replacing: () => (watched.raw === undefined && watched.kept ? [key] : []),
+      // The request whose answer the live query shows next, in place of kept data or of nothing:
+      // sent before a mutation that settles meanwhile, it may answer with data from before it.
+      replacing: () => (watched.raw === undefined ? [key] : []),
       changed: () => {
         if (!current_()) return;
         const kept = watched.raw === undefined && state.stale ? watched.kept : undefined;

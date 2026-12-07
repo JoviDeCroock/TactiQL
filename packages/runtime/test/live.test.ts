@@ -877,6 +877,33 @@ describe('api.live(): kept data shows the overlays pending now', () => {
     }
   });
 
+  it.each(caches)('api.watch: the previous argument\'s data kept while another loads takes back a failed optimistic value (%s)', async (_name, cache) => {
+    const server = createOptimisticServer();
+    const answer = gate();
+    const mutation = gate();
+    server.hold = ({ operation, variables }) => (operation === toggle.name ? mutation.promise : variables.limit === 2 ? answer.promise : undefined);
+    server.fail = ({ operation }) => operation === toggle.name;
+    const api = connect(server.client(cache()));
+    const texts: string[] = [];
+    const watching = api.watch(rows, 1, (state: { data?: unknown }) => texts.push(showTodos((state.data as Row[] | undefined) ?? [])));
+    try {
+      await until(() => expect(texts.at(-1)).toBe('t1:o'));
+      const done = api.mutation(toggle, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } }).catch(() => 'failed');
+      await until(() => expect(texts.at(-1)).toBe('t1:x'));
+      watching.update(2);
+      expect(texts.at(-1)).toBe('t1:x');
+      mutation.release();
+      expect(await done).toBe('failed');
+      await until(() => expect(texts.at(-1)).toBe('t1:o'));
+      answer.release();
+      await until(() => expect(texts.at(-1)).toBe('t1:o t2:o'));
+    } finally {
+      answer.release();
+      mutation.release();
+      watching();
+    }
+  });
+
   it.each(caches)('unwatched: the data kept for a new argument takes back a failed optimistic value (%s)', async (_name, cache) => {
     const server = createOptimisticServer();
     const mutation = gate();
@@ -900,5 +927,95 @@ describe('api.live(): kept data shows the overlays pending now', () => {
     expect(await done).toBe('failed');
     expect(text()).toBe('t1:o');
     live.dispose();
+  });
+});
+
+describe('a response requested before a mutation settled', () => {
+  type Todo = { done: boolean };
+  const pending: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'PendingTodoQuery', id: 'pending-todo', document: 'query PendingTodoQuery { todo { __typename id done } }', typenames: ['Todo'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { todo: Todo }).todo,
+  };
+  const toggle: OperationArtifact = {
+    kind: 'mutation',
+    name: 'ConfirmTodoMutation',
+    id: 'confirm-todo',
+    document: 'mutation ConfirmTodoMutation { toggleTodo { __typename id done } }',
+    typenames: ['Todo'],
+    entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    optimistic: { keys: { Todo: ['id'] } },
+  };
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+  /** The first query is held until `release()`; the server answers it with the state it had when it arrived. */
+  const setup = (cache: () => Exchange) => {
+    const server = { queries: 0, archived: false, release: () => {} };
+    const first = new Promise<void>((resolve) => (server.release = resolve));
+    const todo = (done: boolean) => ({ __typename: 'Todo', id: 't1', done });
+    const api = connect({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      preferGetMethod: false,
+      fetch: async (_url, init) => {
+        if (JSON.parse(String(init?.body)).operationName === toggle.name) {
+          server.archived = true;
+          return Response.json({ data: { toggleTodo: todo(server.archived) } });
+        }
+        const snapshot = todo(server.archived);
+        if (++server.queries === 1) await first;
+        return Response.json({ data: { todo: snapshot } });
+      },
+    });
+    const mutate = () => api.mutation(toggle, 'toggleTodo', {}, { optimistic: { id: 't1', done: true }, refetch: false });
+    return { server, api, mutate };
+  };
+
+  it.each(caches)('a live query\'s first load never shows data older than the mutation\'s result (%s)', async (_name, cache) => {
+    const { server, api, mutate } = setup(cache);
+    const live = api.live(pending);
+    const done = () => (live.data.value as Todo | undefined)?.done;
+    const seen: (boolean | undefined)[] = [];
+    const stop = effect(() => void seen.push(done()));
+    try {
+      await until(() => expect(server.queries).toBe(1));
+      expect(done()).toBeUndefined();
+      await mutate();
+      server.release();
+      await until(() => expect(live.loading.peek()).toBe(false));
+      await until(() => expect(overlayCount(api.client)).toBe(0));
+      await until(() => expect(done()).toBe(true));
+      expect(seen).not.toContain(false);
+    } finally {
+      server.release();
+      stop();
+      live.dispose();
+    }
+  });
+
+  it.each(caches)('api.watch\'s first state never shows data older than the mutation\'s result (%s)', async (_name, cache) => {
+    const { server, api, mutate } = setup(cache);
+    const seen: (boolean | undefined)[] = [];
+    const stop = api.watch(pending, (state: { data?: unknown }) => seen.push((state.data as Todo | undefined)?.done));
+    try {
+      await until(() => expect(server.queries).toBe(1));
+      await mutate();
+      server.release();
+      await until(() => expect(seen.at(-1)).toBe(true));
+      await until(() => expect(overlayCount(api.client)).toBe(0));
+      expect(seen).not.toContain(false);
+    } finally {
+      server.release();
+      stop();
+    }
+  });
+
+  it.each(caches)('api.fetch resolves with data no older than the mutation\'s result (%s)', async (_name, cache) => {
+    const { server, api, mutate } = setup(cache);
+    const fetching = api.fetch(pending);
+    await until(() => expect(server.queries).toBe(1));
+    await mutate();
+    server.release();
+    expect(await fetching).toEqual({ __typename: 'Todo', id: 't1', done: true });
   });
 });

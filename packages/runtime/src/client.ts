@@ -729,7 +729,16 @@ export function connect(client: Client | ConnectOptions): Api {
     if (skippedBy(artifact, variables)) return guardData(emptyRoot(artifact), artifact, variables);
     const context = withTypenames(artifact, { ...options?.context, requestPolicy: options?.requestPolicy ?? 'network-only' });
     const sent = sentVariables(variables);
-    const result = carried(client, await firstResult(client.query(toDocument(artifact), variables, context), signal));
+    const query = toDocument(artifact);
+    const { key } = createRequest(query, variables);
+    let result = carried(client, await firstResult(client.query(query, variables, context), signal));
+    optimism.fetched(client, key, result);
+    // Requested before a mutation (or event) that changed one of its types settled: it may
+    // be older than that result, so the network is asked once more, as a view would.
+    if (!result.error && optimism.outdated(client, key, artifact.typenames)) {
+      result = carried(client, await firstResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), signal));
+      optimism.fetched(client, key, result);
+    }
     if (result.error) throw result.error;
     return guardData(result.data, artifact, sent);
   };
@@ -820,7 +829,8 @@ export function connect(client: Client | ConnectOptions): Api {
       const asked = requestPolicyOf(client, createRequest(query, {}), undefined);
       let state: WatchState<unknown> = { data: undefined, loading: true, error: undefined };
       let stopped = false;
-      let current: { key: number; param: unknown; variables: Record<string, unknown>; raw: unknown; shown: unknown; stop: () => void } | undefined;
+      type Watched = { key: number; param: unknown; variables: Record<string, unknown>; raw: unknown; shown: unknown; kept: Watched | undefined; stop: () => void };
+      let current: Watched | undefined;
 
       let emitted = false;
       const emit = (next: WatchState<unknown>) => {
@@ -829,17 +839,20 @@ export function connect(client: Client | ConnectOptions): Api {
         (listener as (state: WatchState<unknown>) => void)(state);
       };
       /** What the listener gets of the raw data: optimistic values applied, read by the definition. */
-      const show = (watched: NonNullable<typeof current>) => {
+      const show = (watched: Watched) => {
         const patched = optimism.patch(client, watched.key, watched.raw, artifact.nullable);
         watched.shown = patched;
         return compiled.read(guardData(patched, artifact, watched.variables), watched.param);
       };
 
       const start = (arg: unknown) => {
-        current?.stop();
+        const previous = current;
+        previous?.stop();
         const [variables, param] = compiled.variables(arg);
         const { key } = createRequest(query, variables);
-        const watched = { key, param, variables: sentVariables(variables), raw: undefined as unknown, shown: undefined as unknown, stop: () => {} };
+        // The previous argument's data the listener keeps until this one's is in: the overlays patch it meanwhile.
+        const kept = previous?.raw !== undefined ? previous : previous?.kept;
+        const watched: Watched = { key, param, variables: sentVariables(variables), raw: undefined, shown: undefined, kept, stop: () => {} };
         current = watched;
         if (skippedBy(artifact, variables)) {
           // Nothing is sent for this argument: the definition reads the empty root.
@@ -856,11 +869,15 @@ export function connect(client: Client | ConnectOptions): Api {
         let loading = true;
         const unwatch = optimism.watch(client, {
           typenames: artifact.typenames,
-          shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : []),
-          loading: () => loading,
+          shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
+          loading: (shownKey) => shownKey === key && loading,
+          // What the listener gets next, in place of kept data or of nothing: sent before a
+          // mutation that settles meanwhile, it may answer with data from before it.
+          replacing: () => (watched.raw === undefined ? [key] : []),
           changed: () => {
-            if (current !== watched || watched.raw === undefined) return;
-            if (optimism.patch(client, key, watched.raw, artifact.nullable) !== watched.shown) emit({ ...state, data: show(watched) });
+            const on = watched.raw !== undefined ? watched : watched.kept;
+            if (current !== watched || !on) return;
+            if (optimism.patch(client, on.key, on.raw, artifact.nullable) !== on.shown) emit({ ...state, data: show(on) });
           },
           reexecute: () => {
             void client.query(query, variables, { ...context, requestPolicy: 'network-only' }).toPromise()
@@ -877,6 +894,11 @@ export function connect(client: Client | ConnectOptions): Api {
           if (result.data != null && !(result.error && watched.raw !== undefined)) watched.raw = result.data;
           const data = watched.raw !== undefined ? show(watched) : state.data;
           emit({ data, loading, error: result.error });
+          // The kept data is not shown any more: the overlays held over it alone may go.
+          if (watched.raw !== undefined && watched.kept) {
+            watched.kept = undefined;
+            optimism.moved(client);
+          }
         });
         watched.stop = () => {
           subscription.unsubscribe();

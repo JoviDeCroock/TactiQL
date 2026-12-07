@@ -1221,6 +1221,15 @@ export function watch(client: Client, view: View): () => void {
   };
 }
 
+/**
+ * Whether the data a result of this key brought (recorded by `fetched`) is older than the
+ * latest patch of a type its query can contain: the staleness rule, for a caller that is no view.
+ */
+export function outdated(client: Client, key: number, typenames: readonly string[] | undefined): boolean {
+  const store = stores.get(client);
+  return !!store && stale(store, key, typenames);
+}
+
 /** Whether a key's data is older than the latest patch of a type its query can contain. */
 function stale(store: Store, key: number, typenames: readonly string[] | undefined): boolean {
   const fresh = store.freshAt.get(key) ?? -1;
