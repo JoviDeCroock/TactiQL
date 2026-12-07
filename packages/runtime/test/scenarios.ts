@@ -205,6 +205,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     options?: object,
   ) => Pages<T>;
   const errorsOf = bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[];
+  const isStale = bindings.isStale as (target: unknown) => boolean;
   const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;
   const { refetch } = bindings;
 
@@ -637,6 +638,33 @@ export function scenarios(view: View, bindings: Bindings): void {
     // Offsets 2-3 brought t2 again: shown once, where page one has it, until the pages are in again.
     expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual(['t1,t2,t3', 't0,t1,t2,t3']);
     expect(server.requests.map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
+  });
+
+  it('an offset feed that asks for one more than it shows has the extra one in both pages, and asks for nothing again', async () => {
+    const server = createServer();
+    function Ahead() {
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset, limit: 3 }, offset],
+        (query) => (query as { todoList: Todo[] }).todoList,
+        (page, offset) => ((page as Todo[]).length > 2 ? (offset as number) + 2 : undefined),
+      );
+      seen.feed = feed as Pages<unknown>;
+      // One more than shown: a next page exists only when the extra one came back.
+      const ids = feed.pages.flatMap((page) => page.slice(0, 2)).map((todo) => todo.text);
+      seen.renders.push(ids);
+      return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${isStale(feed) ? ' (stale)' : ''}`);
+    }
+    start(server, h(Ahead, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.requests.length = 0;
+    seen.renders = [];
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    await sleep(50);
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    expect(server.requests.map(({ variables }) => variables.offset)).toEqual([2]);
+    expect(seen.renders.every((ids) => ids.join(',').startsWith('t1,t2'))).toBe(true);
   });
 
   it('a cursor feed shows a row once when it moved between its pages, and asks for its pages again', async () => {

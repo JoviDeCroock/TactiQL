@@ -271,6 +271,16 @@ function sameData(a: unknown, b: unknown): boolean {
 }
 
 /** The key of a list item, by the key fields of its type: its own, or for a connection's edge its node's. */
+/**
+ * How many items at the end of an offset page its next page was asked for again: an offset
+ * feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has the
+ * extra one in both pages by design, which is no overlap.
+ */
+function lookahead(param: unknown, next: unknown, length: number): number {
+  if (typeof param !== 'number' || typeof next !== 'number' || next <= param) return 0;
+  return Math.max(0, Math.min(length, length - (next - param)));
+}
+
 function itemKey(keys: Readonly<Record<string, readonly string[]>>, item: unknown): string | undefined {
   const own = keyOfObject(keys, item);
   if (own !== undefined || typeof item !== 'object' || item === null) return own;
@@ -490,11 +500,13 @@ export function createPages(host: PagesHost) {
       const items = path && listAt(data, path);
       if (!items) return;
       const drop: number[] = [];
+      // The items the next page was asked for again (one more than shown) stay where both have them.
+      const ahead = items.length - lookahead(page.param, sources[index + 1]?.page.param, items.length);
       items.forEach((item, at) => {
         const key = itemKey(keys, item);
         if (key === undefined) return;
         if (seen.has(key)) drop.push(at);
-        else seen.add(key);
+        else if (at < ahead) seen.add(key);
       });
       // Page one handed over by the parent is its parent's data: nothing before it.
       if (drop.length && !page.given) values[index] = distinctValue(feed, page, callbacks, data, path!, drop);
@@ -520,17 +532,19 @@ export function createPages(host: PagesHost) {
     const keys = feed.artifact.keys;
     if (!keys) return false;
     const seen = new Set<string>();
-    for (const page of feed.pages) {
+    for (const [index, page] of feed.pages.entries()) {
       if (!page.good) return false;
       const data = page.good.data;
       const path = locate(data, chainOf(feed, page, feed.callbacks));
-      const items = path ? listAt(data, path) : undefined;
+      const items = path ? listAt(data, path) ?? [] : [];
       const own = new Set<string>();
-      for (const item of items ?? []) {
+      // The items the next page was asked for again (one more than shown) are not an overlap.
+      const ahead = items.length - lookahead(page.param, feed.pages[index + 1]?.param, items.length);
+      for (const [at, item] of items.entries()) {
         const key = itemKey(keys, item);
         if (key === undefined) continue;
         if (seen.has(key)) return true;
-        own.add(key);
+        if (at < ahead) own.add(key);
       }
       for (const key of own) seen.add(key);
     }
