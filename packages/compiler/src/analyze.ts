@@ -3780,7 +3780,7 @@ export class ModuleAnalysis {
         // the code reads later.
         const name = (declaration as Ast.VariableDeclaration).name;
         const binding = declaration.kind === k.VariableDeclaration || declaration.kind === k.BindingElement || declaration.kind === k.Parameter;
-        if (binding && name && this.writesOf(name).length) return false;
+        if (binding && name && this.writesOf(name).length && !this.writtenBeforeStart(name, meta)) return false;
         // In a page function, the page parameter is known for each page; its locals are not.
         // A definition's const locals computed from its argument are (see `argumentLocal`).
         if (meta.pages && within(declaration, meta.pages.page)) {
@@ -3869,6 +3869,32 @@ export class ModuleAnalysis {
         return this.checkHoist((node as Ast.ShorthandPropertyAssignment).name, meta);
     }
     return false;
+  }
+
+  /**
+   * Whether every write of a binding is done when `startQuery()` runs, and none comes after
+   * it in that run: each is before the call, in the function that makes it (not in a
+   * function there, which may run later), and the call is not in a loop there.
+   * `let args; if (more) args = { limit: 3 }; else args = { limit: 1 }; const q = startQuery();`
+   */
+  private writtenBeforeStart(name: Ast.Node, meta: OperationMeta): boolean {
+    const k = this.kind;
+    if (meta.pages || meta.executor) return false;
+    const owner = (node: Ast.Node) => {
+      let around: Ast.Node | undefined = node.parent;
+      while (around && !this.isFunctionBoundary(around)) around = around.parent;
+      return around;
+    };
+    const fn = owner(meta.call);
+    if (!fn) return false;
+    for (let node: Ast.Node | undefined = meta.call.parent; node && !same(node, fn); node = node.parent) {
+      const kind = node.kind;
+      if (kind === k.ForStatement || kind === k.ForOfStatement || kind === k.ForInStatement || kind === k.WhileStatement || kind === k.DoStatement) return false;
+    }
+    return this.writesOf(name).every((write) => {
+      const at = 'node' in write ? write.node : 'at' in write ? write.at : write.source;
+      return at.end <= meta.callStart && same(owner(at), fn);
+    });
   }
 
   /** `useContext(Ctx)` or `use(Ctx)` of a library, with `Ctx` a module-level context. */
@@ -8423,6 +8449,16 @@ export class ModuleAnalysis {
   /** Whether an expression may be null or undefined by the types it is declared with. */
   private mayBeNullish(expression: Ast.Node): boolean {
     const { TypeFlags } = this.host.backend.sync;
+    const k = this.kind;
+    // Each side as it is declared: `big ? paging : SMALL` is nullish where `paging` is.
+    const node = this.skipOuter(expression);
+    if (node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      return this.mayBeNullish(conditional.whenTrue) || this.mayBeNullish(conditional.whenFalse);
+    }
+    if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.QuestionQuestionToken) {
+      return this.mayBeNullish((node as Ast.BinaryExpression).right);
+    }
     const type = this.declaredType(expression);
     if (!type) return true;
     const nullish = TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown;
@@ -11411,20 +11447,45 @@ export class ModuleAnalysis {
     const first = call.arguments[0] && this.skipOuter(call.arguments[0]);
     if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return [];
     if (first.kind !== k.ObjectLiteralExpression) return this.argumentsOfObject(field, call, first, root);
-    const pairs: Argument[] = [];
+    // What each argument is, as the object is built: a later property wins over an earlier one.
+    const members = new Map<string, { value: Ast.Node; spread?: boolean }>();
     for (const property of (first as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.SpreadAssignment) {
+        // `{ ...base, offset: 1 }`: each argument the spread object holds, read from it (see `argumentsOfObject`).
+        const spread = (property as Ast.SpreadAssignment).expression;
+        const held = this.objectArguments(field, call, spread, `...${this.text(spread)}`);
+        if (!held) return undefined;
+        for (const [name, optional] of held) {
+          const earlier = members.get(name);
+          if (optional && earlier) {
+            this.report('error', codes.argsNotLiteral, property,
+              `Arguments of "${field.name}": "...${this.text(spread)}" may or may not hold "${name}", which is written before it, so the argument ` +
+              `is one of two values the query cannot tell apart when it starts. Write "${name}" after the spread, choosing there: ` +
+              `{ ...${this.text(spread)}, ${name}: ${/^[\w$.]+$/.test(this.text(spread)) ? this.text(spread) : `(${this.text(spread)})`}.${name} ?? ${earlier.spread ? 'undefined' : this.text(earlier.value)} }.`);
+            return undefined;
+          }
+          members.set(name, { value: spread, spread: true });
+        }
+        continue;
+      }
       const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
       let value: Ast.Node | undefined;
       if (property.kind === k.PropertyAssignment) value = (property as Ast.PropertyAssignment).initializer;
       else if (property.kind === k.ShorthandPropertyAssignment) value = (property as Ast.ShorthandPropertyAssignment).name;
       if (name === undefined || !value) {
         this.report('error', codes.argsNotLiteral, property,
-          `Arguments of "${field.name}" must be plain "name: value" properties.`);
+          `Arguments of "${field.name}" must be "name: value" properties and spreads of objects (a method, an accessor or a computed name ` +
+          `is not one): write "${this.text(property).split('\n')[0]}" as name: value.`);
         return undefined;
       }
+      members.set(name, { value });
+    }
+    const pairs: Argument[] = [];
+    for (const [name, { value, spread }] of members) {
       const definition = field.args.find((arg) => arg.name === name);
       if (!definition) continue; // the type checker reports unknown arguments
-      const printed = this.argumentValue(value, definition.type, [name], root);
+      const printed = spread ? this.dynamicValue(value, definition.type, [name], root, name) : this.argumentValue(value, definition.type, [name], root);
+      if (spread && printed === undefined) return undefined;
       if (printed !== undefined) pairs.push({ name, value: printed });
     }
     // Sorted as printed, so the alias does not depend on the order they are written in.
@@ -11447,54 +11508,149 @@ export class ModuleAnalysis {
 
   /**
    * The arguments of a field called with an object that is not a literal
-   * (`query.repository(repo)`): when its type has only the field's arguments as
-   * properties, each required one among them and not optional, each property is the
-   * argument of its name, as if written `{ owner: repo.owner, name: repo.name }`. Else
-   * an error that shows that call.
+   * (`query.repository(repo)`, `big ? LARGE : SMALL`): each argument it may hold is
+   * read from it, as if written `{ owner: repo.owner, name: repo.name }` (see
+   * `objectArguments`), under the guards of the call. Else an error that shows that call.
    */
   private argumentsOfObject(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, value: Ast.Node, root: RootIR): Argument[] | undefined {
-    const k = this.kind;
-    const { SymbolFlags, TypeFlags } = this.host.backend.sync;
-    const type = this.typeAt(value);
-    const required = field.args.filter((arg) => isNonNullType(arg.type) && arg.defaultValue === undefined);
-    const plain = !(type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter)) &&
-      !!(type.flags & TypeFlags.Object) && !this.checker.getIndexInfosOfType(type).length && !this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length;
-    const properties = plain ? this.checker.getPropertiesOfType(type) : [];
-    const names = new Set(field.args.map((arg) => arg.name));
-    const fits = plain && (value.kind === k.Identifier || value.kind === k.PropertyAccessExpression) &&
-      properties.every((property) => names.has(property.name)) &&
-      required.every((arg) => properties.some((property) => property.name === arg.name && !(property.flags & SymbolFlags.Optional)));
-    if (!fits && this.skipOuter(value).kind === k.CallExpression) {
-      // `q.todos(make(paging))`: calls are not moved to where the query starts; a const holding the result is.
-      const text = this.text(value);
-      const condition = this.argumentGuard(call);
-      this.report('error', codes.argsNotLiteral, value,
-        `Arguments of "${field.name}" are what "${text}" returns, and calls are not moved to where the query starts, where they are needed. ` +
-        (condition
-          ? `Keep the result in a const before ${START_QUERY}() (const args = ${condition} ? ${text} : undefined;) and pass it where it is there: args ? ${this.text(call.expression)}(args) : ...`
-          : `Keep the result in a const before ${START_QUERY}() (const args = ${text};) and pass it: ${this.text(call.expression)}(args)`));
-      return undefined;
-    }
-    if (!fits) {
-      const text = this.text(value);
-      const member = /^[\w$.]+$/.test(text) ? text : `(${text})`;
-      const shown = (properties.length && plain ? properties.map((property) => property.name).filter((name) => names.has(name)) : required.map((arg) => arg.name));
-      const written = `${this.text(call.expression)}({ ${(shown.length ? shown : field.args.slice(0, 2).map((arg) => arg.name)).map((name) => `${name}: ${member}.${name}`).join(', ')} })`;
-      this.report('error', codes.argsNotLiteral, value,
-        `Arguments of "${field.name}" must be an object literal, or a value whose type has only the arguments of "${field.name}" as properties ` +
-        `(${field.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ')}), the required ones not optional, so the compiler can see each argument. ` +
-        `"${text}" is ${this.checker.typeToString(type)}. Write them out: ${written}.`);
-      return undefined;
-    }
+    const held = this.objectArguments(field, call, value, this.text(value));
+    if (!held) return undefined;
     const pairs: Argument[] = [];
-    for (const property of properties) {
-      const definition = field.args.find((arg) => arg.name === property.name)!;
-      const printed = this.dynamicValue(value, definition.type, [property.name], root, property.name);
+    for (const name of held.keys()) {
+      const definition = field.args.find((arg) => arg.name === name)!;
+      const printed = this.dynamicValue(value, definition.type, [name], root, name);
       if (printed === undefined) return undefined;
-      pairs.push({ name: property.name, value: printed });
+      pairs.push({ name, value: printed });
     }
     const sortKey = (arg: Argument) => printArguments([arg]);
     return pairs.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
+  }
+
+  /**
+   * The objects an arguments object may be: each side of `?:` and `??` (`big ? LARGE :
+   * SMALL`), also through a const that holds one, with the value itself. What they hold
+   * together is what may be sent: the type of `?:` keeps only what its sides share
+   * (`{ limit }` for `{ limit }` and `{ limit, offset }`). The left of `??` is not nullish
+   * where it is used.
+   */
+  private argumentObjects(value: Ast.Node, depth = 0, held = false): { node: Ast.Node; type: Sync.Type; held: boolean }[] {
+    const k = this.kind;
+    const node = this.skipOuter(value);
+    const own = { node, type: this.typeAt(node), held };
+    if (depth > 4) return [own];
+    if (node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      return [...this.argumentObjects(conditional.whenTrue, depth + 1, held), ...this.argumentObjects(conditional.whenFalse, depth + 1, held)];
+    }
+    if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.QuestionQuestionToken) {
+      const binary = node as Ast.BinaryExpression;
+      const left = this.argumentObjects(binary.left, depth + 1, held).map((side) => ({ ...side, type: this.checker.getNonNullableType(side.type) }));
+      return [...left, ...this.argumentObjects(binary.right, depth + 1, held)];
+    }
+    if (node.kind === k.Identifier) {
+      // `const args = big ? LARGE : SMALL`: what either side holds, and the declared type (what writes to it may add).
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile() === this.sourceFile) {
+        const variable = declaration as Ast.VariableDeclaration;
+        const initializer = variable.initializer && this.skipOuter(variable.initializer);
+        const branches = initializer && (initializer.kind === k.ConditionalExpression ||
+          (initializer.kind === k.BinaryExpression && (initializer as Ast.BinaryExpression).operatorToken.kind === k.QuestionQuestionToken));
+        // Its sides are computed before the query starts, whatever they are: only what they hold counts.
+        if (branches && this.isConstName(variable.name)) return [own, ...this.argumentObjects(initializer, depth + 1, true)];
+      }
+    }
+    return [own];
+  }
+
+  /**
+   * The sides of an arguments object that may be an object (see `argumentObjects`): one
+   * that is null or undefined holds no argument, and its members are read with `?.`
+   * where it may be (see `memberText`).
+   */
+  private argumentSides(value: Ast.Node): { node: Ast.Node; type: Sync.Type; held: boolean }[] {
+    const { TypeFlags } = this.host.backend.sync;
+    const nullish = TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void;
+    return this.argumentObjects(value)
+      .map((side) => ({ ...side, type: this.checker.getNonNullableType(side.type) }))
+      .filter((side) => !(side.type.flags & nullish) && !(side.type.flags & TypeFlags.Never));
+  }
+
+  /**
+   * The arguments an object that is not a literal holds (each with whether it may be
+   * missing): every object it may be (see `argumentObjects`) has a type with only the
+   * field's arguments as properties, the required ones not optional in it. Else an error
+   * that names the object (`shown`, as written) and says what to write.
+   */
+  private objectArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, value: Ast.Node, shown: string): Map<string, boolean> | undefined {
+    const k = this.kind;
+    const { SymbolFlags, TypeFlags } = this.host.backend.sync;
+    const required = field.args.filter((arg) => isNonNullType(arg.type) && arg.defaultValue === undefined);
+    const names = new Set(field.args.map((arg) => arg.name));
+    const plain = (type: Sync.Type) => !(type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter)) &&
+      !!(type.flags & TypeFlags.Object) && !this.checker.getIndexInfosOfType(type).length && !this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length;
+    const node = this.skipOuter(value);
+    const objects = node.kind === k.CallExpression ? [{ node, type: this.typeAt(node), held: false }] : this.argumentSides(value);
+    const fitting = (object: { node: Ast.Node; type: Sync.Type; held: boolean }) => {
+      const kind = object.node.kind;
+      if (kind === k.ConditionalExpression) return true; // its sides are checked
+      if (!object.held && kind !== k.Identifier && kind !== k.PropertyAccessExpression && kind !== k.ObjectLiteralExpression) return false;
+      if (!plain(object.type)) return false;
+      const properties = this.checker.getPropertiesOfType(object.type);
+      return properties.every((property) => names.has(property.name)) &&
+        required.every((arg) => properties.some((property) => property.name === arg.name && !(property.flags & SymbolFlags.Optional)));
+    };
+    const failed = objects.find((object) => !fitting(object));
+    if (!failed) return this.heldArguments(objects);
+    // The call as it is to be written: the part that fails replaced (a spread of it by its members).
+    const callStart = call.getStart(this.sourceFile);
+    const rewritten = (part: Ast.Node, text: (spread: boolean) => string) => {
+      const spread = part.parent?.kind === k.SpreadAssignment ? part.parent : part.parent && this.isWrapper(part.parent) && part.parent.parent?.kind === k.SpreadAssignment ? part.parent.parent : undefined;
+      const target = spread ?? part;
+      const start = target.getStart(this.sourceFile);
+      if (start < callStart || target.end > call.end) return undefined;
+      const source = this.text(call);
+      return source.slice(0, start - callStart) + text(!!spread) + source.slice(target.end - callStart);
+    };
+    const part = same(failed.node, node) ? '' : ` (in "${shown}")`;
+    if (failed.node.kind === k.CallExpression && !failed.held) {
+      // `q.todos(make(paging))`: calls are not moved to where the query starts; a const holding the result is.
+      const text = this.text(failed.node);
+      const condition = this.argumentGuard(call);
+      const passed = rewritten(failed.node, (spread) => (spread ? '...args' : 'args')) ?? `${this.text(call.expression)}(args)`;
+      this.report('error', codes.argsNotLiteral, failed.node,
+        `Arguments of "${field.name}" are what "${text}" returns${part}, and calls are not moved to where the query starts, where they are needed. ` +
+        (condition
+          ? `Keep the result in a const before ${START_QUERY}() (const args = ${condition} ? ${text} : undefined;) and pass it where it is there: args ? ${passed} : ...`
+          : `Keep the result in a const before ${START_QUERY}() (const args = ${text};) and pass it: ${passed}`));
+      return undefined;
+    }
+    const text = this.text(failed.node);
+    const member = /^[\w$.]+$/.test(text) ? text : `(${text})`;
+    const properties = plain(failed.type) ? this.checker.getPropertiesOfType(failed.type) : [];
+    const shownNames = properties.length ? properties.map((property) => property.name).filter((name) => names.has(name)) : required.map((arg) => arg.name);
+    const listed = (shownNames.length ? shownNames : field.args.slice(0, 2).map((arg) => arg.name)).map((name) => `${name}: ${member}.${name}`).join(', ');
+    const written = (!failed.held && rewritten(failed.node, (spread) => (spread ? listed : `{ ${listed} }`))) || `${this.text(call.expression)}({ ${listed} })`;
+    this.report('error', codes.argsNotLiteral, same(failed.node, node) || failed.held ? value : failed.node,
+      `Arguments of "${field.name}" must be an object literal, or a value whose type has only the arguments of "${field.name}" as properties ` +
+      `(${field.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ')}), the required ones not optional, so the compiler can see each argument. ` +
+      `"${text}"${part} is ${this.checker.typeToString(failed.type)}. Write them out: ${written}.`);
+    return undefined;
+  }
+
+  /** The arguments the objects an arguments object may be hold, each with whether it may be missing (see `objectArguments`). */
+  private heldArguments(objects: readonly { node: Ast.Node; type: Sync.Type }[]): Map<string, boolean> {
+    const k = this.kind;
+    const { SymbolFlags } = this.host.backend.sync;
+    // Each argument any of them holds; missing where one of them may not hold it.
+    const held = new Map<string, boolean>();
+    const sides = objects.filter((object) => object.node.kind !== k.ConditionalExpression);
+    for (const object of sides) {
+      for (const property of this.checker.getPropertiesOfType(object.type)) held.set(property.name, held.get(property.name) || !!(property.flags & SymbolFlags.Optional));
+    }
+    for (const name of held.keys()) {
+      if (sides.some((object) => !this.checker.getPropertyOfType(object.type, name))) held.set(name, true);
+    }
+    return held;
   }
 
   // ---------------------------------------------------------------------------
@@ -18908,6 +19064,9 @@ export class ModuleAnalysis {
             if (top === node) root.written = true;
             else root.whole = true;
             root.use ??= top;
+          } else if (this.argumentObjectRead(top)) {
+            // `query.todos(paging)`, `{ ...paging }`, `big ? large : small`: the arguments it holds.
+            root.paths.push(...this.argumentObjectRead(top)!.map((name) => [...path, name]));
           } else {
             // `const { limit, nested: { size } } = settings`, `const page = settings.page`: what the
             // callback reads of the names it declares.
@@ -18937,6 +19096,37 @@ export class ModuleAnalysis {
     // The read gets the copy under its own name: each `this` it reads becomes that name (see `capturesEdit`).
     if (thisName && roots.has(thisName) && !roots.get(thisName)!.whole) this.thisReads.set(keyOf(callback), { name: thisName, nodes: thisNodes });
     return out;
+  }
+
+  /**
+   * The properties of an object that is an arguments object of a field read, or a side of
+   * one (`query.todos(paging)`, `{ ...paging }`, `big ? large : small`): what the read
+   * takes of it. Undefined when it is used otherwise, or its type is not a plain object.
+   */
+  private argumentObjectRead(node: Ast.Node): string[] | undefined {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    let at = node;
+    for (let parent = at.parent; parent; at = parent, parent = at.parent) {
+      if (this.isWrapper(parent)) continue;
+      if (parent.kind === k.ConditionalExpression && !same((parent as Ast.ConditionalExpression).condition, at)) continue;
+      if (parent.kind === k.BinaryExpression && (parent as Ast.BinaryExpression).operatorToken.kind === k.QuestionQuestionToken) continue;
+      if (parent.kind === k.SpreadAssignment) {
+        parent = parent.parent;
+        at = parent;
+        while (at.parent && this.isWrapper(at.parent)) at = at.parent;
+        parent = at.parent;
+      }
+      if (parent?.kind !== k.CallExpression || !same((parent as Ast.CallExpression).arguments[0], at)) return undefined;
+      const callee = this.skipOuter((parent as Ast.CallExpression).expression);
+      if (callee.kind !== k.PropertyAccessExpression && callee.kind !== k.ElementAccessExpression) return undefined;
+      if (!this.resolve((callee as Ast.PropertyAccessExpression).expression).targets.length) return undefined;
+      break;
+    }
+    const type = this.checker.getNonNullableType(this.typeAt(node));
+    if (!(type.flags & TypeFlags.Object) || this.checker.getIndexInfosOfType(type).length) return undefined;
+    const names = this.checker.getPropertiesOfType(type).map((property) => property.name);
+    return names.length ? names : undefined;
   }
 
   /**

@@ -219,7 +219,10 @@ then follows every read:
    fields its type names, where the data is passed.
 3. **Fields with arguments are methods with an object literal**: `todo.comments({ first: 2 })`,
    or a value whose type has only the field's arguments as properties (`query.repository(repo)`
-   with `repo: { owner: string; name: string }`, the required ones not optional), read member by member.
+   with `repo: { owner: string; name: string }`, the required ones not optional), read member by member;
+   also spread into a literal (`{ ...paging, offset: 1 }`, a later member wins) and one of
+   several (`big ? LARGE : SMALL`, `paging ?? DEFAULT`, sending what either holds). A `let`
+   assigned only before `startQuery()`, in the same function and not in a loop around it, is final there.
    Literals, and arithmetic or concatenation over them and constants (`PAGE + 1`,
    `` `%${PREFIX}%` ``), are inlined; anything else becomes a variable named after what
    it holds (`$continent` for `props.continent`, `$shown` for `shown.value`, else the
@@ -2633,7 +2636,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | --- | --- | --- |
 | NOGQL1001 | Read cannot be traced to a query | Take the data as a parameter, or read it from `startQuery()` |
 | NOGQL1002 | Field with arguments read without calling it | Call it: `todo.comments({ first: 2 })`, or `todo.comments()` when no argument is required |
-| NOGQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before `startQuery()` and pass that (`const args = make(paging)`); the message shows the call to write |
+| NOGQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass (or spread, or pick with `?:`) a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before `startQuery()` and pass that (`const args = make(paging)`); a member a spread may or may not hold goes after it (`{ ...base, offset: base.offset ?? 1 }`); the message shows the call to write |
 | NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` and leave what it reads alone until the read (change a copy), or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
 | NOGQL1006 | Fragment function has no name | Name the function (reserved: today an anonymous function's reads are NOGQL1001) |

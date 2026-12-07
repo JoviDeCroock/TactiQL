@@ -196,7 +196,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'The compiler writes each argument into the document, so it has to see them one by one. A value whose type has only ' +
       'the field\'s arguments as properties, the required ones not optional, is read member by member (`query.todo(args)` ' +
-      'with `args: { id: string }`); any other value hides which arguments are passed.',
+      'with `args: { id: string }`), also spread into a literal or picked with `?:` or `??`; any other value hides which arguments are passed.',
     recipes: [
       {
         title: 'Write the arguments as an object literal, or type the value with only the field\'s arguments',

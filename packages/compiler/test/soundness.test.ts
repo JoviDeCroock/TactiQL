@@ -1305,6 +1305,75 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(fragments).toContain('actions_RenamedToo_rename_todo');
   });
 
+  it('compiles arguments objects in every form, each member computed under the guards of the call', async () => {
+    const ids = async (fn: string, ...args: unknown[]) => (await run('argumentForms.ts', fn, ...args)).value;
+    expect(await ids('Spread', { limit: 1 })).toEqual(['2']);
+    expect(await ids('SpreadGuarded')).toBe('none');
+    expect(await ids('SpreadGuarded', { limit: 2 })).toEqual(['1', '2']);
+    expect(await ids('Either', true)).toEqual(['1', '2', '3']);
+    expect(await ids('Either', false)).toEqual(['1']);
+    // The offset only one side holds is sent: the type of `?:` alone would not have it.
+    expect(await ids('EitherConst', true)).toEqual(['2', '3']);
+    expect(await ids('EitherConst', false)).toEqual(['1']);
+    expect(await ids('EitherGuarded', true)).toBe('none');
+    expect(await ids('EitherGuarded', true, { limit: 2 })).toEqual(['1', '2']);
+    expect(await ids('EitherGuarded', false, { limit: 2 })).toEqual(['1']);
+    expect(await ids('Defaulted')).toEqual(['1', '2']);
+    expect(await ids('Defaulted', { limit: 1, offset: 2 })).toEqual(['3']);
+    expect(await ids('DefaultedMember', {})).toEqual(['1', '2']);
+    expect(await ids('Renamed', { paging: { limit: 1, offset: 1 } })).toEqual(['2']);
+    expect((await run('argumentForms.ts', 'Nested', true)).sent[0]!.variables).toEqual({ done: true });
+    expect((await run('argumentForms.ts', 'NestedConst', true)).sent[0]!.variables).toEqual({ filter: { done: true } });
+    expect(await ids('NestedObject', { done: false })).toEqual(['1', '2']);
+    expect(await ids('AsConst')).toEqual(['1', '2']);
+    expect(await ids('Satisfies', 1)).toEqual(['1']);
+    expect(await ids('SatisfiesConst', 2)).toEqual(['1', '2']);
+    expect(await ids('Assigned', true)).toEqual(['1', '2', '3']);
+    expect(await ids('Assigned', false)).toEqual(['1']);
+    expect(await ids('AssignedLet', true)).toEqual(['1', '2', '3']);
+    expect(await ids('AssignedLet', false)).toEqual(['1']);
+    // What cannot be computed where the query starts names the part, and what the message says to write compiles.
+    expect(errors('argumentFormErrors.ts')).toEqual(['11:31 NOGQL1003', '17:23 NOGQL1003', '23:23 NOGQL1003', '29:24 NOGQL1003', '37:18 NOGQL1004']);
+    const [over, call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(over).toContain('"...base" may or may not hold "offset", which is written before it');
+    expect(over).toContain('{ ...base, offset: base.offset ?? 1 }');
+    expect(call).toContain('(const args = make(paging);) and pass it: q.todos({ ...args, offset: 1 })');
+    expect(wide).toContain('"settings" is Settings. Write them out: q.todos({ limit: settings.limit, offset: 1 })');
+    expect(either).toContain('(in "big ? make(paging) : SMALL")');
+    expect(either).toContain('pass it: q.todos(big ? args : SMALL)');
+    expect(after).toContain('compute the final value before startQuery()');
+    const fine = async (fn: string, ...args: unknown[]) => (await run('argumentFormFine.ts', fn, ...args)).value;
+    expect(await fine('SpreadOver', { limit: 1 })).toEqual(['2']);
+    expect(await fine('SpreadOver', { limit: 2, offset: 0 })).toEqual(['1', '2']);
+    expect(await fine('SpreadCall', { limit: 1 })).toEqual(['2', '3']);
+    expect(await fine('SpreadWide', { limit: 1, theme: 'dark' })).toEqual(['2']);
+    expect(await fine('EitherCall', true, { limit: 1 })).toEqual(['1', '2']);
+    expect(await fine('EitherCall', false, { limit: 1 })).toEqual(['1']);
+    expect(await fine('AssignedAfter', true)).toEqual(['1', '2', '3']);
+  });
+
+  it('copies an arguments object an ad-hoc query reads whole, spreads or picks one of at the call', async () => {
+    const { code, diagnostics } = compile('argumentFormsAdhoc.ts', true);
+    expect(failures(diagnostics)).toEqual([]);
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function)/g, ''));
+    // The response comes in after the function changed the object: the development check compares it as of the call.
+    const connect = () => ({
+      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+        const [variableValues, captured] = variables();
+        await Promise.resolve();
+        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues: JSON.parse(JSON.stringify(variableValues)) });
+        expect(result.errors).toBeUndefined();
+        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+      },
+    });
+    const call = (name: string, ...args: unknown[]) => new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined, ...args);
+    expect(await call('spread')).toEqual(['1']);
+    expect(await call('either', true)).toEqual(['2', '3']);
+    expect(await call('either', false)).toEqual(['1']);
+    expect(await call('whole')).toEqual(['1']);
+  });
+
   it('reads what either of two things a hook returns holds: one of two actions, an early return, own ?? fallback, one of two parameters, its own fields under @include', async () => {
     expect(compile('hookBranches.ts').diagnostics).toEqual([]);
     const sent = async (fn: string, ...args: unknown[]) => {
