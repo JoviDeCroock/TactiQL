@@ -31,7 +31,8 @@ export function Detail() {
 }
 
 export function List() {
-  return <ul>{list.data.value?.map((item) => <li>{item.text}</li>)}</ul>;
+  // Read first in a handler: the fragment is still List's.
+  return <ul onClick={() => void refetch(list)}>{list.data.value?.map((item) => <li>{item.text}</li>)}</ul>;
 }
 
 export function Me() {

@@ -244,6 +244,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       definition: true,
       live: 'todo',
     });
+    const detail = compiler.analyze(file('Detail.tsx'))!;
+    expect(detail.ownerOf(detail.fragments.get('Detail_List_list')!)).toMatchObject({ function: 'List', live: 'list' });
   });
 });
 

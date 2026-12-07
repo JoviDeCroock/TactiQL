@@ -350,6 +350,8 @@ export interface LiveQuery {
 interface SignalSite {
   readonly node: Ast.Identifier;
   readonly base: string;
+  /** The named function around the reference, which names its fragment. */
+  readonly owner: string | undefined;
   readonly live?: LiveQuery | undefined;
   /** The function of the `computed()`. */
   readonly computed?: FnNode | undefined;
@@ -1114,8 +1116,8 @@ export class ModuleAnalysis {
   private lives = new Map<string, LiveQuery | null>();
   /** Reader fragments of live queries, with the name of the live query. */
   private liveReaders = new Map<FragmentIR, string>();
-  /** Fragments reading data through a signal: of live queries, and of `computed()` signals of other modules. */
-  private signalReaders = new Set<FragmentIR>();
+  /** Reader fragments of live queries and of other modules' computed signals, with the named function they are read in. */
+  private signalReaders = new Map<FragmentIR, string | undefined>();
   private signalSiteMap: Map<string, SignalSite> | undefined;
   /** Contexts that carry schema data, by the key of their declaration (`null`: not one). */
   private dataContexts = new Map<string, DataContext | null>();
@@ -7661,9 +7663,10 @@ export class ModuleAnalysis {
       let owner: FnNode | undefined;
       for (let parent = node.parent; parent && !owner; parent = parent.parent) if (this.isFnNode(parent) && this.functionName(parent)) owner = parent;
       const group = `${owner ? keyOf(owner) : ''}:${node.text}`;
+      const name = owner && this.functionName(owner);
       let base = bases.get(group);
-      if (!base) bases.set(group, (base = `${this.qualifiedName(owner && this.functionName(owner))}_${graphqlName(node.text)}`));
-      sites.set(keyOf(node), live ? { node, base, live } : { node, base, computed: computed! });
+      if (!base) bases.set(group, (base = `${this.qualifiedName(name)}_${graphqlName(node.text)}`));
+      sites.set(keyOf(node), live ? { node, base, owner: name, live } : { node, base, owner: name, computed: computed! });
     }
     return sites;
   }
@@ -7805,7 +7808,7 @@ export class ModuleAnalysis {
     };
     this.fragments.set(name, fragment);
     this.consumers.set(fragment, consumer);
-    this.signalReaders.add(fragment);
+    this.signalReaders.set(fragment, site.owner);
     return fragment;
   }
 
@@ -14084,6 +14087,16 @@ export class ModuleAnalysis {
       const callee = this.functionName(bound.callee) ?? this.calleeText(bound.node);
       const as = bound.path.length ? pathText(bound.path) : `argument ${bound.index + 1}`;
       return { function: this.ownerName(fn) ?? this.moduleName, readsFrom, calledBy: { function: callee, as } };
+    }
+    if (!fn && this.signalReaders.has(fragment)) {
+      // One per named function that reads the signal, named for it.
+      const owner = this.signalReaders.get(fragment);
+      return {
+        function: owner,
+        readsFrom,
+        ...(this.definitionConsumers.has(fragment) ? { definition: true as const } : {}),
+        ...(this.liveReaders.has(fragment) ? { live: this.liveReaders.get(fragment)! } : { signal: true as const }),
+      };
     }
     if (!fn) {
       // A consumer fragment spans the call it reads from: the owner is the function around it.
