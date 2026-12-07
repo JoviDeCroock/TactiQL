@@ -675,14 +675,16 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1070: {
-    title: 'The optimistic value is not an object literal the compiler can read',
+    title: 'The optimistic value, remove or insert is not written where the compiler can read it',
     explanation:
       'Every field written in an optimistic value is selected by the mutation, so the server answers with its own value for ' +
       'each of them, and the runtime finds each object written in it by its key fields. The compiler has to see the fields: ' +
       'a variable, a spread or a computed key hides them. A spread would also show everything else the object has. The same ' +
-      'goes for the options around it: options in a variable, a spread or a computed name whose type allows `optimistic` ' +
-      'could hide the value, or replace the one written in the call after the compiler selected its fields. Options whose ' +
-      'type has no `optimistic`, like { context }, can be spread.',
+      'goes for the options around it, for `optimistic`, `remove` and `insert` alike (the compiler selects the key fields of ' +
+      'the objects remove takes, and resolves the list insert names): options in a variable, a spread or a computed name ' +
+      'whose type allows one of them could hide it, or replace the one written in the call after the compiler read it. One ' +
+      'diagnostic names every option such a place may hold. A computed name the checker types as exactly one name ' +
+      "(`const key = 'remove'`) is read as that name. Options whose type has none of them, like { context }, can be spread.",
     recipes: [
       {
         title: 'Write the fields that change, and the id',
@@ -698,6 +700,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Spread only options without an optimistic value',
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true }, ...options })",
         after: "mutation.toggleTodo({ id: todo.id }, { context: options.context, optimistic: { id: todo.id, done: true } })",
+      },
+      {
+        title: 'Write remove and insert in the call',
+        before: "const options = { remove: todo };\nmutation.deleteTodo({ id: todo.id }, options)",
+        after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
     ],
   },
@@ -732,7 +739,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'When the mutation returns an interface or a union, the object could be any of its types, and two types can share an ' +
       'id. The runtime finds the objects to change by typename and key fields, so a value for an abstract type writes its ' +
-      '`__typename`, as a string literal of one of the possible types.',
+      '`__typename`, as a string literal of one of the possible types: a variable, even one typed as a union of names, does ' +
+      'not tell the compiler which fields to select. A mutation that returns a scalar names the type of each object it ' +
+      'changes the same way.',
     recipes: [
       {
         title: 'Write the __typename',
@@ -1094,12 +1103,20 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'A list field with arguments has a list per set of arguments, and the runtime finds the list to insert into by its response key. ' +
       'Literals and constants give that key at compile time; other arguments are read like the query that shows the list reads them, ' +
-      'with the same variables, so the read in insert.into has to be one the compiler traces to that query.',
+      'with the same variables, so the read in insert.into has to be one the compiler traces to that query. The values the call ' +
+      'passes go along, and the runtime inserts only into the lists whose queries have them (two lists with different limits ' +
+      'each get their own inserts). A function call in the arguments is never moved to where a query starts, so no list on ' +
+      'screen was read with its value.',
     recipes: [
       {
         title: 'Name the list the way the component reads it',
         before: "{ insert: { into: project.issues(options), value } }",
         after: "{ insert: { into: project.issues({ first: pageSize }), value } }",
+      },
+      {
+        title: 'Pass the value the list was read with, not a call',
+        before: "{ insert: { into: query.todos({ limit: Math.min(limit, 50) }), value } }",
+        after: "const shown = Math.min(limit, 50); // before startQuery(), and query.todos({ limit: shown }) for the list\n{ insert: { into: query.todos({ limit: shown }), value } }",
       },
     ],
   },

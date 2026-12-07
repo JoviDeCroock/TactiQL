@@ -158,6 +158,64 @@ describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at 
   });
 });
 
+/**
+ * The options of a mutation call, one mistake per program (src/executors/review/, on line 13):
+ * the code, and the text it is reported at. A computed name the checker types as one of
+ * `optimistic`, `remove` or `insert` is read as that name, like any other computed name.
+ */
+describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, one diagnostic, on %s', (backend) => {
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  });
+  afterAll(() => compiler.close());
+
+  const options: [string, string, string][] = [
+    ['01', 'NOGQL1070', 'object }'], // optimistic in a variable
+    ['02', 'NOGQL1070', '...object'], // a spread in the optimistic value
+    ['03', 'NOGQL1071', '{ done: true }'], // no key fields
+    ['04', 'NOGQL1070', 'object }'], // an object in a variable under a payload without keys
+    ['05', 'NOGQL1072', '{ id, done: true }'], // an interface without __typename
+    ['06', 'NOGQL1072', 'typename,'], // __typename not a literal
+    ['07', 'NOGQL1073', "note: 'x'"], // a field with arguments
+    ['08', 'NOGQL1075', "bogus: 'x'"], // a field the type does not have
+    ['09', 'NOGQL1074', '{ id, done: true }'], // a list result
+    ['10', 'NOGQL1125', '{ id }'], // a scalar result without the type
+    ['11', 'NOGQL1126', 'keyless'], // remove of a type without keys
+    ['13', 'NOGQL1070', 'props.removal'], // remove in an options variable
+    ['14', 'NOGQL1070', '...props.removal'], // remove in a spread
+    ['16', 'NOGQL1127', 'todos.slice()'], // a list made in the code
+    ['17', 'NOGQL1128', 'Math.random()'], // a call in the arguments of into
+    ['18', 'NOGQL1129', 'bogus: 1'], // a nested field the type does not have
+    ['19', 'NOGQL1070', 'props.unknown'], // options of type any
+    ['20', 'NOGQL1129', '{ id }'], // a union item without __typename
+  ];
+
+  it.each(options)('Diagnostic%s: %s', (name, code, text) => {
+    const path = file(`executors/review/Diagnostic${name}.tsx`);
+    const diagnostics = compiler.transform(path)!.diagnostics;
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
+    const [diagnostic] = diagnostics;
+    expect(diagnostic!.line).toBe(13);
+    expect(readFileSync(path, 'utf8').split('\n')[12]!.slice(diagnostic!.column - 1)).toMatch(new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    expect(compiler.check([path]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
+  });
+
+  it('names every option that options of type any may hide', () => {
+    const [diagnostic] = compiler.transform(file('executors/review/Diagnostic19.tsx'))!.diagnostics;
+    for (const option of ['optimistic', 'remove', 'insert']) expect(diagnostic!.message).toContain(`{ ${option}: `);
+  });
+
+  it('reads a computed name typed as one option name as that option', () => {
+    const removed = compiler.check([file('executors/review/Diagnostic12.tsx')]);
+    expect(removed.diagnostics).toEqual([]);
+    expect(removed.operations.find((operation) => operation.name === 'Diagnostic12_deleteTodoMutation')!.entities).toEqual({ Todo: { keys: ['id'], fields: [] } });
+    const inserted = compiler.transform(file('executors/review/Diagnostic15.tsx'))!;
+    expect(inserted.diagnostics).toEqual([]);
+    expect(inserted.code).toContain('{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo" }, value: { id } } }');
+  });
+});
+
 describe('an invalid document', () => {
   it('is reported at the read it comes from, not as a compiler bug, when its fields can be traced', async () => {
     // A field two members of a union return with different types: GraphQL rejects
@@ -192,6 +250,11 @@ describe('an invalid document', () => {
   });
 });
 
+/**
+ * Every mutation of the fixture app, with payloads of interfaces and unions, compiles in both
+ * `mutationResults` modes: an abstract payload is selected per type it can be, and a field two
+ * of those types return differently (`Todo.author: User`, `Comment.author: User!`) is left out.
+ */
 describe('README', () => {
   it('lists every documented code in its table of errors', () => {
     const readme = readFileSync(join(root, '..', '..', '..', '..', '..', 'README.md'), 'utf8');
