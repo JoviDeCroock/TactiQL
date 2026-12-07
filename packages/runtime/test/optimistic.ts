@@ -5,7 +5,7 @@
  * arrives and sends the answer after a delay the test picks, so a slow fetch carries
  * data from before a mutation that overtakes it.
  */
-import { Client, cacheExchange, fetchExchange, type CombinedError, type Exchange } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, type CombinedError, type Exchange, type RequestPolicy } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -22,7 +22,7 @@ const schema = buildSchema(`
     todo(id: ID!): Todo
     todoPages(first: Int!, after: String): TodoConnection!
   }
-  type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User }
+  type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String }
   type User { id: ID! name: String! }
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
@@ -75,13 +75,17 @@ export function createServer() {
     ran: [] as Record<string, unknown>[],
     /** Ids `addTodo` gives: t6, t7, ... */
     serial: 5,
+    /** The request policy of the clients it makes. */
+    requestPolicy: 'cache-first' as RequestPolicy,
     client(exchange = cacheExchange, ...more: Exchange[]): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, ...more, fetchExchange], fetch, preferGetMethod: false });
+      return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, ...more, fetchExchange], requestPolicy: server.requestPolicy, fetch, preferGetMethod: false });
     },
   };
   const find = (id: string) => server.todos.find((todo) => todo.id === id) ?? null;
+  // `note(locale)`: a field with arguments, derived from the todo.
+  const note = (todo: Todo) => ({ ...todo, note: ({ locale }: { locale: string }) => `${locale}:${todo.done}` });
   const rootValue = {
-    todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined),
+    todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).map(note),
     todo: ({ id }: { id: string }) => find(id),
     todoPages: ({ first, after }: { first: number; after?: string | null }) => {
       const start = after ? server.todos.findIndex((todo) => todo.id === after) + 1 : 0;
@@ -242,6 +246,19 @@ export function watchdog() {
     original(callback);
   };
   return dog;
+}
+
+/**
+ * With no overlay left, query operations are not stamped any more. The client's entry
+ * points stay wrapped after its first mutation: query operations carry when they went to
+ * the network, for the staleness rule; they still call the client's own.
+ */
+async function expectUnstamped(client: Client, execute: Client['executeRequestOperation'], reexecute: Client['reexecuteOperation']) {
+  expect(client.executeRequestOperation).not.toBe(execute);
+  expect(client.reexecuteOperation).not.toBe(reexecute);
+  const result = await client.query(toDocument(todoQuery), { id: 't1' }, { requestPolicy: 'network-only' }).toPromise();
+  expect(result.operation.context.nogqlStamp).toBeUndefined();
+  expect(result.operation.context.nogqlSent).toMatchObject({ at: expect.any(Number) });
 }
 
 export function optimisticScenarios(view: View, bindings: Bindings): void {
@@ -663,8 +680,7 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
     await until(() => expect(text()).toContain('t1:x'));
     await until(() => expect(todosAfter(server, 1)).toHaveLength(1), 250);
     await until(() => expect(plain(client)).toBe(true), 250);
-    expect(client.executeRequestOperation).toBe(execute);
-    expect(client.reexecuteOperation).toBe(reexecute);
+    await expectUnstamped(client, execute, reexecute);
   });
 
   it('keeps a confirmed value that the screen agrees with when an older request answers after it', async () => {
@@ -719,8 +735,7 @@ export function optimisticScenarios(view: View, bindings: Bindings): void {
       await until(() => expect(server.requests.some(({ variables }) => variables.limit === run)).toBe(true));
       await until(() => expect(text()).toContain('t1:x'));
       await until(() => expect(plain(client)).toBe(true), 500);
-      expect(client.executeRequestOperation).toBe(execute);
-      expect(client.reexecuteOperation).toBe(reexecute);
+      await expectUnstamped(client, execute, reexecute);
     } finally {
       old.release();
     }
