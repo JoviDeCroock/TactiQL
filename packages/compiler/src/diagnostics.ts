@@ -359,8 +359,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'A prop used in a child\'s field argument becomes a fragment argument, bound where the child is rendered. Its value ' +
       'must be known when the query starts: a literal, a value the query can hoist (props or state of the component that ' +
-      'starts the query), or a prop of the parent passed straight through. Query data, values computed in loops and ' +
-      'spread attributes are not. Data read from a definition (`startQuery(todoQuery, id)`) comes from a query that starts ' +
+      'starts the query), a prop of the parent passed straight through, or a value every query can compute for itself (a ' +
+      'module-level const or signal, a context). Query data, a component\'s own state, values computed in loops and ' +
+      'spread attributes are not; such a value read in the child itself, where the child can compute it, needs no prop. Data read from a definition (`startQuery(todoQuery, id)`) comes from a query that starts ' +
       'with the definition\'s argument alone: a value the reader has is not known there.',
     recipes: [
       {

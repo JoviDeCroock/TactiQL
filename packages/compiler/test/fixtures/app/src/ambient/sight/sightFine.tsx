@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { startQuery, type Todo } from '../../graphql';
-import { Locale } from './providers';
+import { Locale } from '../providers/providers';
 
 // sight.tsx with the advice applied: the provider above the component that starts the
 // query, or the value passed as a prop.

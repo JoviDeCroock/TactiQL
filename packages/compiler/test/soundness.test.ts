@@ -434,6 +434,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('sends a value every query computes that a function receiving data passes on as a child\'s argument, and checks it at the read', async () => {
+    provided = undefined;
+    const constant = await run('passedAmbient.ts', 'Const');
+    expect(constant.value).toEqual(['avatar-40', 'avatar-40']);
+    expect(constant.sent).toEqual([{ operation: 'passedAmbient_ConstQuery', variables: { avatar: 40 } }]);
+    const context = await run('passedAmbient.ts', 'Context');
+    expect(context.value).toEqual(['avatar-25', 'avatar-25']);
+    expect(context.sent).toEqual([{ operation: 'passedAmbient_ContextQuery', variables: { size: 25 } }]);
+    try {
+      await expect(run('passedAmbient.ts', 'Provided', provide)).rejects.toThrow(
+        'with $size = 25 for it, read from Theme where the query starts: a provider of Theme between that component and this one gives this read another value',
+      );
+    } finally {
+      provided = undefined;
+    }
+  });
+
   it('fetches what every reader of a context reads in the query of its provider, and a provider out of sight is caught at the read', async () => {
     const provider = compile('contextProvider.tsx');
     expect(failures(provider.diagnostics)).toEqual([]);

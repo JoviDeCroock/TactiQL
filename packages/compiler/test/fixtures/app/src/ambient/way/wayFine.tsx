@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect } from 'react';
 import { startQuery, type Todo, type User } from '../../graphql';
-import { CFG, shown } from './settings';
+import { CFG, shown } from '../writes/settings';
 
 // The same shapes as way.tsx with the advice applied: the value set before the query
 // starts, a copy changed, or the write moved to an effect.

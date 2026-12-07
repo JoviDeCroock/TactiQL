@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { startQuery, type Todo, type User } from '../../graphql';
-import { CFG, shown } from './settings';
+import { CFG, shown } from '../writes/settings';
 import { Shell } from './shell';
 
 // Writes on the way from where the query starts to the read, wherever the read is merged

@@ -46,6 +46,7 @@ import {
   type AmbientBinding,
   type AmbientLive,
   type AmbientSource,
+  type AmbientValue,
   type ProviderSite,
   type AmbientPlace,
   type AmbientWrite,
@@ -7601,10 +7602,18 @@ export class ModuleAnalysis {
       // Read from a live query: what it reads is computed where the live query runs.
       const live = this.liveReaders.get(root as FragmentIR);
       if (live) return { ...this.unknownPassed('local', node), live } as PassedValue;
-      // Read from what a definition returns: its query starts with the definition's argument and nothing else.
+      // A value every query can compute for itself, as when the child reads it (but a context, which a definition cannot read).
       const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
+      const ambient = this.ambientOf(node);
+      if (ambient && !('fail' in ambient) && !(definition !== undefined && ambient.contexts.length)) {
+        // A write before it here is reported at the write; the value still binds the argument.
+        this.ambientWritten(node, root as FragmentIR);
+        return { kind: 'ambient', value: this.ambientSource(root as FragmentIR, ambient, node, this.variableHint(node, [])) };
+      }
+      // Read from what a definition returns: its query starts with the definition's argument and nothing else.
       if (definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
-      return this.unknownPassed('local', node);
+      const part = this.unknownPart(node);
+      return { ...this.unknownPassed('local', node), ...(part ? { part } : {}) };
     }
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
@@ -8192,10 +8201,14 @@ export class ModuleAnalysis {
     const base = `ambient_${graphqlName(hint)}`;
     let name = base;
     for (let suffix = 2; ambient.some((value) => value.name === name); suffix++) name = `${base}_${suffix}`;
+    ambient.push({ name, type, ...this.ambientSource(root, read, expression, hint, expr), ...(guard ? { guard } : {}) });
+    return name;
+  }
+
+  /** An ambient value as an operation computes it where it starts, and where it is read (see `AmbientValue`). */
+  private ambientSource(_root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, hint: string, expr = this.text(expression)): Omit<AmbientValue, 'name' | 'type'> {
     const node = this.skipOuter(expression);
-    ambient.push({
-      name,
-      type,
+    return {
       text: this.text(expression),
       expr,
       hint,
@@ -8204,13 +8217,26 @@ export class ModuleAnalysis {
       contexts: read.contexts,
       contextKeys: read.contextKeys,
       ...(read.lives.length ? { lives: read.lives } : {}),
-      ...(guard ? { guard } : {}),
       file: this.file,
       start: node.getStart(this.sourceFile),
       end: node.end,
       ...this.ambientPlaces(node),
-    });
-    return name;
+    };
+  }
+
+  /**
+   * The first part of a value passed on that no query can compute where it starts (a
+   * local, a call, a prop the function does not pass on as a slot), when the value has
+   * others; undefined when it is all of it or the compiler cannot tell.
+   */
+  private unknownPart(expression: Ast.Node): string | undefined {
+    const whole = this.skipOuter(expression);
+    for (const reference of this.referencesIn(whole)) {
+      if (same(this.skipOuter(reference), whole)) return undefined;
+      if (this.literalOf(reference) || this.ambientOf(reference)) continue;
+      return this.text(reference);
+    }
+    return undefined;
   }
 
   /** The module-level values an ambient value reads (see `AmbientValue.places`). */

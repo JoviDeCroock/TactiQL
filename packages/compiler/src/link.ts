@@ -369,6 +369,21 @@ function follow(spread: SpreadNode, arg: FragmentArgument, level: number, value:
       const label = rest.length ? graphqlName(slot.path.join('_')) : value.label;
       return { ...value, slot, label, defaults };
     }
+    case 'ambient': {
+      // Read further into what it holds, as JavaScript does: each level's literal default where it is `undefined`.
+      let { template, text } = value.value;
+      for (let at = level; at < path.length; at++) {
+        const fallback = arg.defaults[at]!;
+        if (fallback.kind === 'dynamic') {
+          return { kind: 'unknown', reason: 'default', text: fallback.text, start: spread.start, end: spread.end };
+        }
+        if (fallback.kind === 'literal') template = ['((', ...template, ') === undefined ? ', JSON.stringify(fallback.value), ' : (', ...template, '))'];
+        const segment = path[at]!;
+        template = ['(', ...template, ')', /^[A-Za-z_$][\w$]*$/.test(segment) ? `?.${segment}` : `?.[${JSON.stringify(segment)}]`];
+        text = member(text, /^[\w$.?]+$/.test(text), segment);
+      }
+      return level === path.length ? value : { kind: 'ambient', value: { ...value.value, template, text, expr: text, hint: rest.at(-1) ?? value.value.hint } };
+    }
     case 'unknown':
       return value;
   }
@@ -468,6 +483,22 @@ function usedVariables(set: SelectionSet, used = new Set<string>()): Set<string>
  * Linking state that outlives a single operation: the complete argument list of each
  * fragment, including the arguments it only passes on to the fragments it spreads.
  */
+
+/**
+ * The ambient values a fragment's function reads: its own, and those it passes on as a
+ * child's argument (see `PassedValue`), computed where the query starts all the same.
+ */
+function ambientRead(fragment: FragmentIR): readonly Pick<AmbientValue, 'text' | 'contextKeys' | 'places' | 'file' | 'start' | 'end'>[] {
+  const out: Pick<AmbientValue, 'text' | 'contextKeys' | 'places' | 'file' | 'start' | 'end'>[] = [...(fragment.ambient ?? [])];
+  walkSelectionSets(fragment.set, (set) => {
+    for (const spread of set.spreads.values()) {
+      for (const passed of spread.passed.values.values()) {
+        if (passed.kind === 'ambient' && !out.some((other) => other.start === passed.value.start && other.file === passed.value.file)) out.push(passed.value);
+      }
+    }
+  });
+  return out;
+}
 
 /** Whether a write changes what is read at a place below the same binding (see `checkWrites`). */
 function writeReaches(write: AmbientWrite, place: AmbientPlace): boolean {
@@ -1059,7 +1090,7 @@ class OperationLink {
       if (!child) continue;
       const around = [...providers, ...(spread.providers ?? []).map((provider) => ({ ...provider, file: provider.file ?? root.file }))];
       const reported = new Set<number>();
-      for (const value of around.length ? child.ambient ?? [] : []) {
+      for (const value of around.length ? ambientRead(child) : []) {
         const provider = around.find((each) => value.contextKeys.includes(each.context));
         if (!provider || reported.has(provider.start)) continue;
         reported.add(provider.start);
@@ -1090,7 +1121,7 @@ class OperationLink {
       const child = this.host.fragmentOf(spread);
       if (!child) continue;
       const around = [...writes, ...(spread.writes ?? []).map((write) => ({ ...write, file: write.file ?? root.file }))];
-      for (const value of around.length ? child.ambient ?? [] : []) {
+      for (const value of around.length ? ambientRead(child) : []) {
         const write = around.find((each) => value.places?.some((place) => writeReaches(each, place)));
         if (!write) continue;
         this.problem(codes.notHoistable,
@@ -1129,13 +1160,13 @@ class OperationLink {
       const passed = lookup(spread, arg);
       out.set(arg.name, arg.use === 'value'
         ? this.valueBinding(arg, passed, rootArgs, spread, child, root)
-        : this.guardBinding(arg, passed, rootArgs));
+        : this.guardBinding(arg, passed, rootArgs, root));
     }
     return out;
   }
 
   /** Guards widen whenever the value is not known as the query starts: fetch regardless. */
-  private guardBinding(arg: FragmentArgument, passed: PassedValue | undefined, rootArgs: readonly FragmentArgument[]): ArgValue | undefined {
+  private guardBinding(arg: FragmentArgument, passed: PassedValue | undefined, rootArgs: readonly FragmentArgument[], root: RootIR): ArgValue | undefined {
     if (!passed) return undefined;
     const negate = arg.use === 'not';
     switch (passed.kind) {
@@ -1158,9 +1189,35 @@ class OperationLink {
         const own = rootArgs.find((other) => sameArgument(other, arg.use, arg.type, passed));
         return own ? variable(own.name) : TRUE;
       }
+      case 'ambient': {
+        // An `@include` the operation computes where it starts, as when the child tests the value itself.
+        const template = [negate ? '!(' : '!!(', ...passed.value.template, ')'];
+        const expr = `${negate ? '!' : '!!'}(${passed.value.text})`;
+        return this.passedAmbient({ ...passed.value, name: '', template, expr, hint: (negate ? 'not_' : '') + (passed.value.hint || arg.name), type: 'Boolean!', guard: true }, root);
+      }
       case 'unknown':
         return TRUE;
     }
+  }
+
+  /**
+   * The operation's variable for a value every query can compute that a function on the
+   * way passes on as a child's argument (see `PassedValue`): as for a fragment's own
+   * ambient values (see `ambientEnv`), never one of the spreading fragment's names.
+   */
+  private passedAmbient(value: AmbientValue, root: RootIR): ArgValue | undefined {
+    const self = this.ownLive(value);
+    if (self) return value.guard ? TRUE : this.ownLiveArgument(value, self);
+    const operation = this.operation;
+    if (value.contexts.length && operation.outsideRender) {
+      this.problem(codes.ambientContextOutsideRender,
+        `"${value.text}" reads ${value.contexts.join(', ')}, which ${operation.name} would compute where its query starts, but ${operation.outsideRender}: ` +
+        'no context can be read there. Read the context in the component that receives the value instead.',
+        { file: value.file, start: value.start, end: value.end });
+      return undefined;
+    }
+    const hidden = new Set(root.kind === 'fragment' ? [...this.linker.argumentsOf(root).map((arg) => arg.name), ...(root.ambient ?? []).map((each) => each.name)] : []);
+    return this.ambientVariable(value, hidden);
   }
 
   /** Values change which data comes back, so one that is not known is an error. */
@@ -1225,6 +1282,8 @@ class OperationLink {
         this.problem(codes.unknownArgument, `"${passed.label}" is passed on as "${prop}" of ${child.name}, but ${reason}.`, site);
         return undefined;
       }
+      case 'ambient':
+        return this.passedAmbient({ ...passed.value, name: '', type: arg.type, hint: passed.value.hint || prop }, root);
       case 'unknown': {
         const at = { file: root.file, start: passed.start, end: passed.end };
         const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;
@@ -1232,7 +1291,9 @@ class OperationLink {
           late: `${what}, but "${passed.text}" is not: use values declared before ${START_QUERY}() runs, without calling functions or reading query data.`,
           throws: `${what}, but "${passed.text}" may throw where the query starts, and the guards around this call cannot keep it from running there. Compute the value with property reads only, guard the call with values known when the query starts (if, ?:, &&, ||, ??), or compute the value in the component that starts the query.`,
           written: `${what}, but "${passed.text}" is assigned to after it is declared, so the value the query starts with may not be the one passed here. Pass a value that is never reassigned or changed.`,
-          local: `${what}, but "${passed.text}" is not. Pass a literal or one of this component's own props, or compute the value in the component that starts the query.`,
+          local: `${what}, but ` + (passed.part ? `"${passed.part}" in "${passed.text}" is not` : `"${passed.text}" is not`) + '. Read the value in the child ' +
+            'itself if every query can compute it there (a module-level const or signal, a context), pass a literal or one of this ' +
+            `component's own props, or compute the value in the component that starts the query.`,
           definition: `${what}, but "${passed.text}" is not: this data comes from the definition "${passed.definition}", whose query starts with its argument ` +
             `and nothing else, not with this component's props or state. Make "${prop}" part of the argument ((query, { ..., ${prop} }) => ...), read the ` +
             `field with it in the definition, and pass it where the definition runs: startQuery(${passed.definition}, { ..., ${prop}: ${passed.text} }).`,

@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { startQuery, type Todo } from '../../graphql';
-import { Locale } from './providers';
+import { Locale } from '../providers/providers';
 
 function Note({ todo }: { todo: Todo }) {
   return <i>{todo.note({ locale: useContext(Locale) })}</i>;

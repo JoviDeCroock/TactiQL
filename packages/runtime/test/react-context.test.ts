@@ -139,6 +139,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     expect(html).toBe('<div><button>avatar-32</button><div><i></i><i>note 1 EUR</i></div></div>');
   });
 
+  it('sends a value every query can compute that a component receiving data passes on as a child\'s prop', async () => {
+    const { out, errors } = await compileFixtures(backend, 'ambient/passed');
+    expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
+      'ambient/passed/passedErrors.tsx:11 NOGQL1004', 'ambient/passed/passedErrors.tsx:23 NOGQL1004',
+      'ambient/passed/passedErrors.tsx:34 NOGQL1137', 'ambient/passed/passedErrors.tsx:44 NOGQL1012',
+    ]);
+    // With the argument check on: each child reads with what the query was started with.
+    const rows = await render(join(out, 'passed.tsx'), 'Rows');
+    expect(rows.errors).toEqual([]);
+    expect(rows.sent[0]).toMatchObject({ operation: 'passed_RowsQuery', variables: { avatar: 32, shown: true, page: 2, first: 3 } });
+    expect(rows.html).toContain('avatar-32');
+    const twice = await render(join(out, 'passed.tsx'), 'Twice');
+    expect(twice.errors).toEqual([]);
+    expect(twice.sent[0]!.variables).toEqual({ size: 40 });
+    expect(twice.html).toContain('avatar-40');
+  });
+
   it('renders what a reader reads after checking its data context, which the provider\'s query selects regardless', async () => {
     const { out, errors } = await compileFixtures(backend, 'context/checked');
     expect(errors).toEqual([]);

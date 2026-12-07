@@ -23,6 +23,13 @@ export function rootValue() {
     name: `user ${n}`,
     avatar: ({ size }: { size: number }) => `avatar-${size}`,
     todos: () => (n === 0 ? [todo('1')] : []),
+    // Three todos of each user, page by page: a list that belongs to its user.
+    todoPages: ({ first, after }: { first: number; after?: string | null }) => {
+      const ids = [`${n}1`, `${n}2`, `${n}3`];
+      const start = after ? ids.indexOf(after) + 1 : 0;
+      const edges = ids.slice(start, start + first).map((id) => ({ cursor: id, node: todo(id) }));
+      return { edges, pageInfo: { hasNextPage: start + first < ids.length, endCursor: edges.at(-1)?.cursor ?? null } };
+    },
   });
   const todo = (id: string) => ({
     __typename: 'Todo',

@@ -486,8 +486,10 @@ reads after `startQuery()` (`const settings = useContext(Settings)`) is such a v
 prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
 src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
 `nogql why` on the argument names it. Nothing passes it on the way down: a render callback
-need not forward it. A field argument is a prop as the parent passes it, or such a value;
-operators combine these values and literals, not a prop: an expression over a prop (`n * 2`,
+need not forward it. A field argument is a prop as the parent passes it, or such a value,
+also passed on as a child's prop by a component that receives data (`<Avatar
+user={todo.author} size={AVATAR.size} />`: computed where the query starts, checked on the
+way like the child's own read); operators combine these values and literals, not a prop: an expression over a prop (`n * 2`,
 `n + CFG.size`, `big ? 64 : 32`) is computed in the parent and passed as a prop (NOGQL1005
 names the prop).
 

@@ -2859,7 +2859,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('rejects a write to an ambient value on the way to the read wherever the read is merged from', () => {
-    const { diagnostics } = compiler.transform(file('ambient/writes/way.tsx'))!;
+    const { diagnostics } = compiler.transform(file('ambient/way/way.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.related?.[0]?.line}`;
     // A hook's caller (a guard, an argument), a context's reader (both), the hook after its
     // query starts, the provider's function before the provider, a hook's caller before the
@@ -2875,9 +2875,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message(47)).toContain('"shown.on" is computed where way_useWrittenQuery starts its query');
     expect(message(79)).toContain('`Object.assign(CFG, { size: 16 })` changes it after that');
     const imported = diagnostics.find((diagnostic) => diagnostic.line === 6)!;
-    expect(imported.file).toMatch(/ambient\/writes\/shell\.tsx$/);
+    expect(imported.file).toMatch(/ambient\/way\/shell\.tsx$/);
     // The advice applied: set before the query starts, a copy changed, a write in an effect.
-    expect(compiler.transform(file('ambient/writes/wayFine.tsx'))!.diagnostics).toEqual([]);
+    expect(compiler.transform(file('ambient/way/wayFine.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('takes a value every query can compute that a component receiving data passes on as a child\'s argument prop', () => {
+    const result = compiler.transform(file('ambient/passed/passed.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const variables = (name: string) => result.operations.find((operation) => operation.name === name)!.variables.map((variable) => `$${variable.name}: ${variable.type} = ${variable.expr}`);
+    // A const, a context, a signal as a condition, a feed's argument; and passed on twice.
+    expect(variables('passed_RowsQuery')).toEqual([
+      '$avatar: Int! = SIZES.avatar', '$shown: Boolean! = !!(shown.value)', '$page: Int! = SIZES.page', "$first: Int = density === 'compact' ? 1 : 3",
+    ]);
+    const rows = result.operations.find((operation) => operation.name === 'passed_RowsQuery')!.document;
+    expect(rows).toContain('avatar_8958ccf1: avatar(size: $avatar)');
+    expect(rows).toContain('name @include(if: $shown)');
+    expect(rows).toContain('todoPages_6ff4bf27: todoPages(after: null, first: $page)');
+    expect(rows).toContain('comments(first: $first)');
+    expect(variables('passed_TwiceQuery')).toEqual(['$size: Int! = SIZES.avatar + 8']);
+    // Computed where the query starts, the context read again there.
+    expect(result.code).toContain("first: ($nogql_useContext($nogql_Density)) === 'compact' ? 1 : 3");
+
+    // The checks on the way: a write before it is passed on or in a component between
+    // (NOGQL1004), a provider between (NOGQL1137); a value no query can compute names the part.
+    const errors = compiler.transform(file('ambient/passed/passedErrors.tsx'))!.diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '11:3 NOGQL1004', '23:3 NOGQL1004', '34:58 NOGQL1137', '44:58 NOGQL1012',
+    ]);
+    expect(errors[3]!.message).toContain('but "zoom" in "SIZES.avatar * zoom" is not. Read the value in the child itself if every query can compute it there');
+    // The advice applied.
+    expect(compiler.transform(file('ambient/passed/passedFine.tsx'))!.diagnostics).toEqual([]);
   });
 
   it('says that a context holding schema data in a Map, a Set or a record is not followed, and what to provide', () => {
@@ -2953,7 +2981,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('reports a provider in plain sight: around an element handed as a prop, given with a spread, inside the data\'s provider', () => {
-    const { diagnostics } = compiler.transform(file('ambient/providers/sight.tsx'))!;
+    const { diagnostics } = compiler.transform(file('ambient/sight/sight.tsx'))!;
     expect(diagnostics.map((diagnostic) => [diagnostic.line, diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
       [6, 'NOGQL1137', 'sight_PropOfLayoutQuery', 'sight.tsx:13:10'],
       [6, 'NOGQL1137', 'sight_SpreadProviderQuery', 'sight.tsx:22:10'],
@@ -2961,7 +2989,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     expect(diagnostics[1]!.message).toContain('(its props are spread, so whatever they hold, it provides a value)');
     // The advice applied: the provider above the component that starts the query, or the value as a prop.
-    expect(compiler.transform(file('ambient/providers/sightFine.tsx'))!.diagnostics).toEqual([]);
+    expect(compiler.transform(file('ambient/sight/sightFine.tsx'))!.diagnostics).toEqual([]);
   });
 
   it('reports ambient values that a query cannot compute where it starts', () => {

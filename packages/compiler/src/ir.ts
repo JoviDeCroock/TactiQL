@@ -207,6 +207,13 @@ export type PassedValue =
       readonly unsure: boolean;
     }
   | { readonly kind: 'slot'; readonly slot: ArgSlot; readonly label: string; readonly defaults: SlotDefaults; readonly timely: boolean }
+  /**
+   * A value every query can compute for itself (see `AmbientValue`), passed by a function
+   * that is not where the query starts (`<Avatar user={todo.author} size={CFG.size} />`
+   * in a component that receives data): each operation computes it where it starts, as
+   * when the child reads it itself. Its type is the child's argument's.
+   */
+  | { readonly kind: 'ambient'; readonly value: Omit<AmbientValue, 'name' | 'type'> }
   | {
       readonly kind: 'unknown';
       /**
@@ -218,6 +225,8 @@ export type PassedValue =
       readonly text: string;
       /** The live query whose reader passes it (`local` only): its variables are computed where it runs. */
       readonly live?: string | undefined;
+      /** The part of it no query can compute where it starts (`local` only), when that is not all of it. */
+      readonly part?: string | undefined;
       readonly start: number;
       readonly end: number;
     };
