@@ -1,7 +1,8 @@
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BuildSession, type BuildOptions } from '@nogql/compiler';
 import { build, type InlineConfig } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import nogql, { type NogqlPluginOptions } from '../src/index.ts';
@@ -95,5 +96,82 @@ describe('vite plugin', () => {
     expect(error?.message).toContain('NOGQL1003: Arguments of "todos" must be written as an object literal');
     expect(error?.frame).toContain('5 |   return query.todos(args).map((todo) => todo.text);\n  |                      ^^^^\nhelp: Write the arguments');
     expect(error?.loc).toEqual({ file: join(root, 'src', 'broken.ts'), line: 5, column: 21 });
+  });
+});
+
+describe('the cache key of a module', () => {
+  const config = { schema: 'schema.graphql', persisted: { stripDocuments: 'production' as const } };
+  async function session(root: string, options: BuildOptions = { config }, mode = { serve: true, production: false }) {
+    const session = new BuildSession(options);
+    await session.start(root, mode);
+    return session;
+  }
+  const source = (root: string, file: string) => [join(root, 'src', file), readFileSync(join(root, 'src', file), 'utf8')] as const;
+
+  it('is a digest of the compiled output: it changes with the modules the output depends on', async () => {
+    const root = project('key');
+    const build = await session(root);
+    try {
+      const [app, code] = source(root, 'app.ts');
+      const key = build.cacheKey(app, code);
+      expect(key).toMatch(/^nogql:verify::[0-9a-f]{64}$/);
+      // A module nogql leaves as it is adds nothing; one with an error is not cached.
+      expect(build.cacheKey(...source(root, 'todo.ts'))).toBeUndefined();
+      expect(build.cacheKey(join(root, 'src', 'graphql.ts'), readFileSync(join(root, 'src', 'graphql.ts'), 'utf8'))).toBeUndefined();
+      expect(build.cacheKey(...source(root, 'broken.ts'))).toBe(false);
+      expect(build.cacheKey(app, code)).toBe(key);
+
+      // The fragment the query spreads reads another field: the query's text changes, not app.ts.
+      const [todo, text] = source(root, 'todo.ts');
+      writeFileSync(todo, text.replace('todo.text', '`${todo.done} ${todo.text}`'));
+      build.changed([{ file: todo, event: 'update' }]);
+      expect(build.cacheKey(app, code)).not.toBe(key);
+    } finally {
+      build.close();
+    }
+  });
+
+  it('compiles a module once for the key and the transform that follows', async () => {
+    const root = project('key-once');
+    const build = await session(root);
+    try {
+      let compiled = 0;
+      const compiler = build.compiler!;
+      const transform = compiler.transform.bind(compiler);
+      compiler.transform = (...args) => (compiled++, transform(...args));
+      const [app, code] = source(root, 'app.ts');
+      build.cacheKey(app, code);
+      const result = build.transform(app, code);
+      expect(compiled).toBe(1);
+      expect(result?.code).toContain('$nogql_app_todoLinesQuery');
+      // The next load compiles again: something else may have changed since.
+      build.transform(app, code);
+      expect(compiled).toBe(2);
+      // A key for other text is not the transform's.
+      build.cacheKey(app, code);
+      build.transform(app, `${code}\n`);
+      expect(compiled).toBe(4);
+    } finally {
+      build.close();
+    }
+  });
+
+  it('differs with the options that change the output: the development check, stripped documents', async () => {
+    const root = project('key-options');
+    const [app, code] = source(root, 'app.ts');
+    const keys: unknown[] = [];
+    for (const [options, mode] of [
+      [{ config }, { serve: true, production: false }],
+      [{ config, verify: false }, { serve: true, production: false }],
+      [{ config, verify: false }, { serve: false, production: true }],
+    ] as const) {
+      const build = await session(root, options, mode);
+      keys.push(build.cacheKey(app, code));
+      build.close();
+    }
+    expect(keys[0]).toMatch(/^nogql:verify::/);
+    expect(keys[1]).toMatch(/^nogql:::/);
+    expect(keys[2]).toMatch(/^nogql::strip:/);
+    expect(new Set(keys).size).toBe(3);
   });
 });
