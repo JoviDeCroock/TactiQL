@@ -5,7 +5,7 @@
  * from the fixture schema, with the development guard on: a read the document does not
  * select throws, as it would in a dev session.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +70,17 @@ let provided: unknown;
 const provide = (value: unknown) => void (provided = value);
 const createContext = <T>(value: T) => ({ value });
 const useContext = <T>(context: { value: T }): T => (provided ?? context.value) as T;
+
+/** The hooks of `hooks.d.ts` while a component renders once: what they run then, they run. */
+const hooks = {
+  useMemo: <T>(compute: () => T) => compute(),
+  useState: <S>(initial: S | (() => S)) => [typeof initial === 'function' ? (initial as () => S)() : initial, () => {}],
+  useReducer: <S, I>(_reducer: unknown, initial: I, init: (initial: I) => S) => [init(initial), () => {}],
+  useSyncExternalStore: <T>(_subscribe: unknown, snapshot: () => T) => snapshot(),
+  useEffect: () => {},
+  useCallback: <T>(callback: T) => callback,
+  useThing: <T>(compute: () => T) => compute(),
+};
 
 /** What running a compiled module did: the variables each operation was sent with. */
 interface Run {
@@ -168,15 +179,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const source = stripTypeScriptTypes(
       code!
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
-        // A helper module next to it is inlined: one module runs.
-        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => readFileSync(file(`${helper}.ts`), 'utf8'))
+        // A helper module next to it is inlined: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
+        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => (existsSync(file(`${helper}.ts`)) ? readFileSync(file(`${helper}.ts`), 'utf8') : ''))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext)[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, ...Object.values(hooks))[fn](...args);
     return { value, sent };
   };
 
@@ -327,6 +338,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       ['GroupedFromEntries', [], [['OPEN', ['user 1', 'user 3']], ['DONE', ['user 2']]]],
     ];
     for (const [fn, args, value] of table) expect([fn, (await run('reboxed.ts', fn, ...args)).value]).toEqual([fn, value]);
+  });
+
+  it('widens a guard across a call that runs, or is handed, a function whose code is out of sight, and only there', async () => {
+    // `f` comes from out of sight and turns the guard on while the call runs: the field is
+    // selected whatever the guard was at the start (each form, `Hidden...`), and run
+    // against the server with the development guard on. A call that runs nothing out of
+    // sight keeps the guard (`Kept...`).
+    const operations = documents('hiddenCalls.ts');
+    const names = exported('hiddenCalls.ts');
+    const ext = {
+      *iter(f: () => void) {
+        f();
+        yield 1;
+      },
+      sub(base: new () => object, f: () => void) {
+        return new (class extends base { run() { f(); } })();
+      },
+    };
+    const hidden = names.filter((name) => name.startsWith('Hidden'));
+    expect(hidden).toHaveLength(29);
+    for (const name of hidden) {
+      expect([name, operations[`hiddenCalls_${name}Query`]]).not.toEqual([name, expect.stringContaining('@include')]);
+      const p = { on: false };
+      expect([name, (await run('hiddenCalls.ts', name, p, () => ((p.on = true), 0), ext)).value]).toEqual([name, 'user 0']);
+    }
+    const kept = names.filter((name) => name.startsWith('Kept'));
+    expect(kept).toHaveLength(5);
+    for (const name of kept) {
+      expect([name, operations[`hiddenCalls_${name}Query`]]).toEqual([name, expect.stringContaining('viewer @include(if: $on)')]);
+      const p = { on: false };
+      expect([name, (await run('hiddenCalls.ts', name, p, () => ((p.on = true), 0))).value]).toEqual([name, null]);
+    }
   });
 
   it('selects what each function of a list or object written out may read wherever a call reaches it, or reports the call', async () => {

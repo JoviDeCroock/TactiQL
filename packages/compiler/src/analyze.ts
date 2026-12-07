@@ -603,6 +603,23 @@ const COERCING_BUILTINS = new Set([
   'encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'Number.parseInt', 'Number.parseFloat', 'String.raw',
 ]);
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
+/**
+ * Built-ins (by name, or method name) that keep a function they are given to call later,
+ * after the code around the call has run, or never call it: handing them one changes
+ * nothing while a component renders (see `ModuleAnalysis.handsHidden`).
+ */
+const LATER_BUILTINS = new Set([
+  'setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask', 'requestAnimationFrame', 'requestIdleCallback', 'addEventListener',
+  'removeEventListener', 'then', 'catch', 'finally', 'defineProperty', 'defineProperties', 'bind', 'MutationObserver',
+  'IntersectionObserver', 'ResizeObserver', 'PerformanceObserver', 'FinalizationRegistry', 'Proxy',
+]);
+/** Hooks that keep the function they are given for after rendering, or never call it (a context is a component type). */
+const LATER_HOOKS = new Set([
+  'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useEffectEvent', 'useActionState',
+  'useContext', 'use', 'useRef', 'useDebugValue',
+]);
+/** Built-ins that resolve their argument, or each element of it, as `await` does: a thenable's `then` runs. */
+const RESOLVING_BUILTINS = new Set(['Promise.resolve', 'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any']);
 /** Array methods whose result is elements of the list they are called on, or a list of them. */
 /** The generated module's exports compiled code imports differently (see `importEdits`). */
 const WATCHED_IMPORTS = new Set([DEFINE_QUERY, CONNECT]);
@@ -1268,6 +1285,9 @@ export class ModuleAnalysis {
   private bases: Map<string, string> | undefined;
   private boundNames: Map<string, string> | undefined;
   private propertyOrdinals: Map<string, string> | undefined;
+  /** `reassigned`, by declaration. */
+  private reassignments = new Map<string, Ast.Node[] | 'unknown'>();
+  private propertyWrites: Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> | undefined;
   private coercing: Set<number> | undefined;
   /** How far uses of each name or property path (`q.viewer`) may narrow it, by path: see `narrowingOf`. */
   private narrowings: Map<string, Narrowing> | undefined;
@@ -4643,6 +4663,14 @@ export class ModuleAnalysis {
     for (const handle of declarations) {
       const fn = handle.resolve() && this.implementationOf(handle.resolve()!);
       if (fn && !out.some((other) => same(other, fn))) out.push(fn);
+      // `let g = noop; ... g = f`: every function assigned to it; one out of sight makes the call one.
+      const assigned = handle.resolve() && this.reassigned(handle.resolve()!);
+      if (assigned === 'unknown') return [];
+      for (const value of assigned ?? []) {
+        const fns = this.functionsOf(value);
+        if (!fns.length && this.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length) return [];
+        for (const other of fns) if (!out.some((known) => same(known, other))) out.push(other);
+      }
     }
     if (out.length) return out;
     // A property or parameter that holds a function: the signature knows which.
@@ -4651,6 +4679,108 @@ export class ModuleAnalysis {
     if (!declaration || isExternalPath(declaration.path)) return [];
     const fn = declaration.resolve() && this.implementationOf(declaration.resolve()!);
     return fn ? [fn] : [];
+  }
+
+  /**
+   * The values assigned in this module to a `let` or `var`, or to a property of an object
+   * written in it (`g = f`, `o.g = f`, `g ??= f`), besides what it is declared with.
+   * `unknown` when one is assigned in a way not followed here (`[g] = [f]`, `for (g of
+   * fs)`). Undefined for anything else (a `const`, a parameter, a class member).
+   */
+  private reassigned(declaration: Ast.Node): Ast.Node[] | 'unknown' | undefined {
+    const k = this.kind;
+    let name: Ast.Node | undefined;
+    if (declaration.kind === k.VariableDeclaration) {
+      const variable = declaration as Ast.VariableDeclaration;
+      if (variable.name.kind !== k.Identifier || this.isConstName(variable.name)) return undefined;
+      name = variable.name;
+    } else if ((declaration.kind === k.PropertyAssignment || declaration.kind === k.ShorthandPropertyAssignment || declaration.kind === k.MethodDeclaration) &&
+        declaration.parent?.kind === k.ObjectLiteralExpression) {
+      name = (declaration as Ast.PropertyAssignment).name;
+    }
+    if (!name || declaration.getSourceFile().fileName !== this.file) return undefined;
+    const key = keyOf(declaration);
+    const known = this.reassignments.get(key);
+    if (known !== undefined) return known;
+    let out: Ast.Node[] | 'unknown' = [];
+    if (declaration.kind !== k.VariableDeclaration) {
+      // `o.g = f`: an assignment of a property of that name the checker resolves to this one.
+      const text = this.nameOfProperty(name);
+      const ours = (access: Ast.PropertyAccessExpression) => !!this.symbolAt(access.name)?.declarations.some((handle) => same(handle.resolve() ?? access, declaration));
+      for (const { access, value } of text === undefined ? [] : this.propertyAssignments().get(text) ?? []) {
+        if (!ours(access)) continue;
+        if (!value) {
+          out = 'unknown';
+          break;
+        }
+        out.push(value);
+      }
+      this.reassignments.set(key, out);
+      return out;
+    }
+    const symbol = this.symbolAt(name);
+    for (const handle of symbol ? this.checker.getReferencesToSymbolInFile(this.file, symbol) : []) {
+      const reference = handle.resolve();
+      if (!reference || same(reference, name)) continue;
+      let target: Ast.Node = reference;
+      if (target.parent?.kind === k.PropertyAccessExpression && same((target.parent as Ast.PropertyAccessExpression).name, target)) target = target.parent;
+      while (target.parent && this.isWrapper(target.parent)) target = target.parent;
+      const parent = target.parent;
+      if (parent && this.isAssignment(parent) && same(parent.left, target)) {
+        out.push(parent.right);
+        continue;
+      }
+      // A target of a destructuring assignment or a loop: what it gets is not followed here.
+      let up: Ast.Node | undefined = parent;
+      while (up && (up.kind === k.ArrayLiteralExpression || up.kind === k.ObjectLiteralExpression || up.kind === k.PropertyAssignment ||
+        up.kind === k.ShorthandPropertyAssignment || up.kind === k.SpreadElement || up.kind === k.SpreadAssignment)) {
+        const next: Ast.Node | undefined = up.parent;
+        if (next && this.isAssignment(next) && same(next.left, up)) {
+          out = 'unknown';
+          break;
+        }
+        up = next;
+      }
+      if (out === 'unknown') break;
+      if ((parent?.kind === k.ForOfStatement || parent?.kind === k.ForInStatement) && same((parent as Ast.ForOfStatement).initializer, target)) {
+        out = 'unknown';
+        break;
+      }
+    }
+    this.reassignments.set(key, out);
+    return out;
+  }
+
+  /**
+   * The assignments of a property by name in this module (`o.g = f`), with the value
+   * assigned; none for one assigned by destructuring (`[o.g] = list`), which `reassigned`
+   * does not follow.
+   */
+  private propertyAssignments(): Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> {
+    if (this.propertyWrites) return this.propertyWrites;
+    const k = this.kind;
+    const out = new Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]>();
+    const add = (access: Ast.PropertyAccessExpression, value: Ast.Node | undefined) => {
+      const list = out.get(access.name.text) ?? [];
+      list.push({ access, value });
+      out.set(access.name.text, list);
+    };
+    const targets = (node: Ast.Node): void => {
+      const inner = this.skipOuter(node);
+      if (inner.kind === k.PropertyAccessExpression) add(inner as Ast.PropertyAccessExpression, undefined);
+      else if (inner.kind === k.ArrayLiteralExpression || inner.kind === k.ObjectLiteralExpression || inner.kind === k.PropertyAssignment ||
+        inner.kind === k.SpreadElement || inner.kind === k.SpreadAssignment || inner.kind === k.BinaryExpression) inner.forEachChild(targets);
+    };
+    const visit = (node: Ast.Node): void => {
+      if (this.isAssignment(node)) {
+        const left = this.skipOuter(node.left);
+        if (left.kind === k.PropertyAccessExpression) add(left as Ast.PropertyAccessExpression, node.right);
+        else if (left.kind === k.ArrayLiteralExpression || left.kind === k.ObjectLiteralExpression) targets(left);
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return (this.propertyWrites = out);
   }
 
   /**
@@ -4945,7 +5075,7 @@ export class ModuleAnalysis {
     const visit = (node: Ast.Node, site: Ast.Node | undefined) => {
       if (!same(node, fn)) {
         if (this.isFunctionBoundary(node)) {
-          const now = this.runsNow(node);
+          const now = this.runsNow(node) ?? this.runByHidden(node);
           if (!now || now === 'never') return;
           node.forEachChild((child) => visit(child, site ?? now));
           return;
@@ -5020,6 +5150,15 @@ export class ModuleAnalysis {
     // `f.call(self, ...)` of a function out of sight: as a call of it.
     const handled = invoked ? this.calleeTarget(invoked.fn)?.symbol?.declarations ?? [] : handles;
     if (!handled.length || !handled.every((handle) => isExternalPath(handle.path))) return 'opaque';
+    // Code out of sight runs what it is handed: a function whose code is out of sight too, or one of the project's that runs such code.
+    const later = LATER_BUILTINS.has(target?.text ?? '') || LATER_HOOKS.has(target?.text ?? '');
+    if (!invoked && !later && this.handsHidden(call as Ast.CallExpression | Ast.NewExpression, args, owner, depth, pending)) return 'opaque';
+    // `run.call(list, f)` with `const run = [].forEach`: what it is handed, whatever it calls.
+    if (invoked && (invoked.args ?? args).some((arg) => {
+      const value = this.skipOuter(arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg);
+      return !this.isFunctionLiteral(value) && this.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length > 0 &&
+        (!this.functionsOf(value).length || this.followedOpaque(this.functionsOf(value), undefined, owner, depth, pending));
+    })) return 'opaque';
     if (handled.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return this.builtinLeaves(callee, args);
     if (invoked) return 'opaque';
     if (/^use[A-Z]/.test(target!.symbol!.name)) return 'leaves';
@@ -5185,8 +5324,13 @@ export class ModuleAnalysis {
 
   /** Whether `await` of a value may run the program's code: a thenable that is no promise of the language. */
   private awaitRuns(expression: Ast.Node): boolean {
+    return this.awaitTypeRuns(this.typeAt(this.skipOuter(expression)));
+  }
+
+  /** `awaitRuns` by type. */
+  private awaitTypeRuns(awaited: Sync.Type): boolean {
     const { TypeFlags } = this.host.backend.sync;
-    const type = this.checker.getNonNullableType(this.typeAt(this.skipOuter(expression)));
+    const type = this.checker.getNonNullableType(awaited);
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     return members.some((member) => {
       if (!this.mayBeObject(member)) return false;
@@ -5216,6 +5360,75 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Whether a call of code out of sight (a built-in, a hook, a library) is handed a
+   * function it may run before it returns that may run code out of sight: one whose code
+   * is out of sight (a parameter, a prop, what a library returned), or a function of the
+   * project that runs such code. Only arguments where the callee's declared parameter is a
+   * function count (`forEach(callbackfn)`, `useMemo(factory)`, `new Promise(executor)`,
+   * `useState(init)`), not a value it stores (`list.push(f)`). A function written in place
+   * is judged where it is written (see `windowCallsIn`), and one of the parameters of
+   * `owner` its callers check, when `owner` calls it right away (`FieldWrites.callsNow`).
+   */
+  private handsHidden(
+    call: Ast.CallExpression | Ast.NewExpression, args: readonly Ast.Node[], owner: FnNode | undefined, depth: number, pending: Set<string> | undefined,
+  ): boolean {
+    const k = this.kind;
+    if (call.kind !== k.CallExpression && call.kind !== k.NewExpression) return false;
+    const callsNow = owner && owner.body ? this.fieldWrites(owner).callsNow : [];
+    for (const [index, arg] of args.entries()) {
+      const value = this.skipOuter(arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg);
+      if (this.isFunctionLiteral(value)) continue;
+      const type = this.withoutNullish(this.typeAt(value));
+      if (!this.callSignaturesOf(type).length) continue;
+      if (!this.takesFunctionAt(call, arg.kind === k.SpreadElement ? undefined : index)) continue;
+      const own = owner ? this.ownParamPath(value, owner) : undefined;
+      if (own && callsNow.some((entry) => entry.index === own.index && entry.path.join('\0') === own.path.join('\0'))) continue;
+      const fns = this.functionsOf(value);
+      if (!fns.length || this.followedOpaque(fns, undefined, owner, depth, pending)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether the callee of a call declares a function for its parameter `index` (any
+   * parameter, for undefined): a callback it may call. As declared, before the call's
+   * type arguments: `push(...items: T[])` takes values, whatever they are.
+   */
+  private takesFunctionAt(call: Ast.CallExpression | Ast.NewExpression, index: number | undefined): boolean {
+    const k = this.kind;
+    const declared = (this.calleeTarget(call.expression)?.symbol?.declarations ?? []).flatMap((handle) => {
+      const node = handle.resolve();
+      return node && Array.isArray((node as FnNode).parameters) ? [node as FnNode] : [];
+    });
+    if (declared.length) {
+      return declared.some((fn) => fn.parameters.some((parameter, position) => {
+        const last = position === fn.parameters.length - 1;
+        if (index !== undefined && position !== index && !(last && parameter.dotDotDotToken && index > position)) return false;
+        let type = parameter.type;
+        if (!type) return true;
+        if (parameter.dotDotDotToken && type.kind === k.ArrayType) type = (type as Ast.ArrayTypeNode).elementType;
+        return this.callSignaturesOf(this.withoutNullish(this.typeAt(type))).length > 0;
+      }));
+    }
+    const { SignatureKind } = this.host.backend.sync;
+    const type = this.typeAt(call.expression);
+    const members = type.flags & this.host.backend.sync.TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const signatures = members.flatMap((member) => this.checker.getSignaturesOfType(member, call.kind === this.kind.NewExpression ? SignatureKind.Construct : SignatureKind.Call));
+    if (!signatures.length) return true;
+    return signatures.some((signature) => {
+      const count = signature.parameters.length;
+      const at = index === undefined ? [...Array(count).keys()] : [Math.min(index, count - 1)];
+      return at.some((position) => {
+        if (position < 0) return false;
+        let declared = this.checker.getParameterType(signature, position);
+        // `...items: T[]`: an element.
+        if (index !== undefined && index >= count - 1 && this.facts.isList(declared)) declared = this.checker.getTypeArguments(declared as Sync.TypeReference)[0] ?? declared;
+        return this.callSignaturesOf(this.withoutNullish(declared)).length > 0;
+      });
+    });
+  }
+
+  /**
    * What a built-in of the language runs of what it is handed: the iterator of an
    * iterable (`Array.from(it)`, `new Set(it)`, `Promise.all(it)`, `Object.fromEntries(it)`,
    * see `iterationLeaves`), or a conversion to a primitive (`String(v)`, `Math.max(v)`,
@@ -5231,6 +5444,19 @@ export class ModuleAnalysis {
     const qualified = ownerName ? `${ownerName}.${name}` : name;
     if (qualified === undefined) return 'leaves';
     const values = args.map((arg) => (arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg));
+    // Every listener of the event runs, wherever it was added.
+    if (name === 'dispatchEvent') return 'opaque';
+    if (RESOLVING_BUILTINS.has(qualified)) {
+      const first = values[0] && this.skipOuter(values[0]);
+      const resolved = !first ? [] : qualified === 'Promise.resolve' ? [first]
+        : first.kind === k.ArrayLiteralExpression ? (first as Ast.ArrayLiteralExpression).elements.map((element) => element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element)
+        : [];
+      if (resolved.some((value) => this.awaitRuns(value))) return 'opaque';
+      if (first && qualified !== 'Promise.resolve' && first.kind !== k.ArrayLiteralExpression && this.facts.isList(this.checker.getNonNullableType(this.typeAt(first)))) {
+        const [element] = this.checker.getTypeArguments(this.checker.getNonNullableType(this.typeAt(first)) as Sync.TypeReference);
+        if (element && this.awaitTypeRuns(element)) return 'opaque';
+      }
+    }
     if (ITERATING_BUILTINS.has(qualified)) {
       const first = values[0];
       return first && this.iterationLeaves(first) === 'opaque' ? 'opaque' : 'leaves';
@@ -6457,6 +6683,30 @@ export class ModuleAnalysis {
       return now ? call : undefined;
     }
     return undefined;
+  }
+
+  /**
+   * The call of code out of sight (a built-in, a hook, a library) a function written in
+   * place is handed to, where the callee declares a function there and may call it before
+   * it returns (`JSON.parse(text, (key, value) => ...)`, `new Promise((resolve) => ...)`,
+   * `useMemo(() => ...)`, `ext.run(() => ...)`): its code runs there. Not one that keeps
+   * it for later (`setTimeout`, `useEffect`, see `LATER_BUILTINS`).
+   */
+  private runByHidden(fn: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    let node: Ast.Node = fn;
+    while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+    const call = node.parent;
+    if (call?.kind !== k.CallExpression && call?.kind !== k.NewExpression) return undefined;
+    const args = (call as Ast.CallExpression).arguments ?? [];
+    const index = args.findIndex((arg) => same(arg, node));
+    if (index < 0 || args.slice(0, index).some((arg) => arg.kind === k.SpreadElement)) return undefined;
+    const target = this.calleeTarget((call as Ast.CallExpression).expression);
+    const handles = target?.symbol?.declarations ?? [];
+    if (!handles.length || !handles.every((handle) => isExternalPath(handle.path)) || handles.some((handle) => handle.path === this.host.generatedPath)) return undefined;
+    if (LATER_BUILTINS.has(target!.text) || LATER_HOOKS.has(target!.text)) return undefined;
+    return this.takesFunctionAt(call as Ast.CallExpression, index) ? call : undefined;
   }
 
   /** Whether a property of an object literal is replaced by a later one of the same name. */
