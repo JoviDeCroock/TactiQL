@@ -1,5 +1,5 @@
 import { startQuery } from '../graphql';
-import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore, useThing } from './hooks';
+import { adopt, all, each, iter, sub, Thing, useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore, useThing } from './hooks';
 import { sharedHooks } from './sharedHooks';
 import { install } from './sharedHooksInstall';
 
@@ -8,10 +8,6 @@ import { install } from './sharedHooksInstall';
 // out of sight and turns `p.on` on, so `viewer` is selected whatever `p.on` was at the start.
 interface P {
   on: boolean;
-}
-interface Ext {
-  iter(f: () => void): Iterable<number>;
-  sub<T>(base: new () => T, f: () => void): T;
 }
 class Base {
   run() {}
@@ -130,21 +126,21 @@ export function HiddenProperty(p: P, f: () => void) {
   return p.on ? q.viewer?.name : null;
 }
 
-export function HiddenIterable(p: P, f: () => void, ext: Ext) {
+export function HiddenIterable(p: P, f: () => void) {
   const q = startQuery();
-  for (const _ of ext.iter(f)) void _;
+  for (const _ of iter(f)) void _;
   return p.on ? q.viewer?.name : null;
 }
 
-export function HiddenSpread(p: P, f: () => void, ext: Ext) {
+export function HiddenSpread(p: P, f: () => void) {
   const q = startQuery();
-  void [...ext.iter(f)];
+  void [...iter(f)];
   return p.on ? q.viewer?.name : null;
 }
 
-export function HiddenDestructuredIterable(p: P, f: () => void, ext: Ext) {
+export function HiddenDestructuredIterable(p: P, f: () => void) {
   const q = startQuery();
-  const [first] = ext.iter(f);
+  const [first] = iter(f);
   void first;
   return p.on ? q.viewer?.name : null;
 }
@@ -169,9 +165,9 @@ export function HiddenStaticField(p: P, f: () => void) {
   return p.on ? q.viewer?.name : null;
 }
 
-export function HiddenOverridden(p: P, f: () => void, ext: Ext) {
+export function HiddenOverridden(p: P, f: () => void) {
   const q = startQuery();
-  const b: Base = ext.sub(Base, f);
+  const b: Base = sub(Base, f);
   b.run();
   return p.on ? q.viewer?.name : null;
 }
@@ -188,6 +184,53 @@ export function HiddenForeignProperty(p: P, f: () => void) {
   install(f);
   const q = startQuery();
   sharedHooks.run();
+  return p.on ? q.viewer?.name : null;
+}
+
+// An object, a list or an instance holding a function out of sight, handed to a library.
+export function HiddenHandlers(p: P, f: () => void) {
+  const q = startQuery();
+  each({ onItem: f });
+  return p.on ? q.viewer?.name : null;
+}
+
+export function HiddenOptions(p: P, f: () => void) {
+  const q = startQuery();
+  void new Thing({ render: f });
+  return p.on ? q.viewer?.name : null;
+}
+
+export function HiddenFunctionList(p: P, f: () => void) {
+  const q = startQuery();
+  all([noop, f]);
+  return p.on ? q.viewer?.name : null;
+}
+
+export function HiddenInstance(p: P, f: () => void) {
+  const q = startQuery();
+  adopt(new HandedRunner(f));
+  return p.on ? q.viewer?.name : null;
+}
+
+// A getter `Object.defineProperty` puts on an object, read later.
+export function HiddenDefinedGetter(p: P, f: () => void) {
+  const o = { a: 1 };
+  Object.defineProperty(o, 'b', { get: f });
+  const q = startQuery();
+  void (o as { b?: unknown }).b;
+  return p.on ? q.viewer?.name : null;
+}
+
+export function HiddenDefinedGetterInline(p: P, f: () => void) {
+  const q = startQuery();
+  const o = { a: 1 };
+  Object.defineProperty(o, 'b', {
+    get() {
+      f();
+      return 1;
+    },
+  });
+  void (o as { b?: number }).b;
   return p.on ? q.viewer?.name : null;
 }
 
@@ -290,6 +333,14 @@ export function KeptStored(p: P, f: () => void) {
   const q = startQuery();
   const list: (() => void)[] = [];
   list.push(f);
+  return p.on ? q.viewer?.name : null;
+}
+
+// An object of functions written there handed to a library: their code is in sight and runs nothing out of sight.
+export function KeptHandlers(p: P) {
+  const q = startQuery();
+  each({ onItem: () => void 0 });
+  all([noop, quiet]);
   return p.on ? q.viewer?.name : null;
 }
 

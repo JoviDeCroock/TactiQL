@@ -93,6 +93,20 @@ const hooks = {
   useEffect: () => {},
   useCallback: <T>(callback: T) => callback,
   useThing: <T>(compute: () => T) => compute(),
+  // A library's functions (`hooks.d.ts`), which call what they are given.
+  *iter(f: () => void) {
+    f();
+    yield 1;
+  },
+  sub: (base: new () => object, f: () => void) => new (class extends base { run() { f(); } })(),
+  each: (handlers: { onItem: () => void }) => handlers.onItem(),
+  all: (fns: readonly (() => void)[]) => fns.forEach((fn) => fn()),
+  adopt: (runner: { go(): void }) => runner.go(),
+  Thing: class {
+    constructor(options: { render: () => void }) {
+      options.render();
+    }
+  },
 };
 
 /** What running a compiled module did: the variables each operation was sent with. */
@@ -361,24 +375,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // sight keeps the guard (`Kept...`).
     const operations = documents('hiddenCalls.ts');
     const names = exported('hiddenCalls.ts');
-    const ext = {
-      *iter(f: () => void) {
-        f();
-        yield 1;
-      },
-      sub(base: new () => object, f: () => void) {
-        return new (class extends base { run() { f(); } })();
-      },
-    };
     const hidden = names.filter((name) => name.startsWith('Hidden'));
-    expect(hidden).toHaveLength(31);
+    expect(hidden).toHaveLength(37);
     for (const name of hidden) {
       expect([name, operations[`hiddenCalls_${name}Query`]]).not.toEqual([name, expect.stringContaining('@include')]);
       const p = { on: false };
-      expect([name, (await run('hiddenCalls.ts', name, p, () => ((p.on = true), 0), ext)).value]).toEqual([name, 'user 0']);
+      expect([name, (await run('hiddenCalls.ts', name, p, () => ((p.on = true), 0))).value]).toEqual([name, 'user 0']);
     }
     const kept = names.filter((name) => name.startsWith('Kept'));
-    expect(kept).toHaveLength(5);
+    expect(kept).toHaveLength(6);
     for (const name of kept) {
       expect([name, operations[`hiddenCalls_${name}Query`]]).toEqual([name, expect.stringContaining('viewer @include(if: $on)')]);
       const p = { on: false };
