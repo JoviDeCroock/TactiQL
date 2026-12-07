@@ -376,19 +376,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const operations = documents('hiddenCalls.ts');
     const names = exported('hiddenCalls.ts');
     const hidden = names.filter((name) => name.startsWith('Hidden'));
-    expect(hidden).toHaveLength(37);
+    expect(hidden).toHaveLength(39);
     for (const name of hidden) {
       expect([name, operations[`hiddenCalls_${name}Query`]]).not.toEqual([name, expect.stringContaining('@include')]);
       const p = { on: false };
       expect([name, (await run('hiddenCalls.ts', name, p, () => ((p.on = true), 0))).value]).toEqual([name, 'user 0']);
     }
     const kept = names.filter((name) => name.startsWith('Kept'));
-    expect(kept).toHaveLength(6);
+    expect(kept).toHaveLength(7);
     for (const name of kept) {
       expect([name, operations[`hiddenCalls_${name}Query`]]).toEqual([name, expect.stringContaining('viewer @include(if: $on)')]);
       const p = { on: false };
       expect([name, (await run('hiddenCalls.ts', name, p, () => ((p.on = true), 0))).value]).toEqual([name, null]);
     }
+    // `using` and `await using` run `Symbol.dispose` where the block ends (compiled only: Node 22 does not run `using`).
+    const using = documents('hiddenUsing.ts');
+    expect(exported('hiddenUsing.ts')).toHaveLength(3);
+    for (const name of exported('hiddenUsing.ts')) expect([name, using[`hiddenUsing_${name}Query`]]).toEqual([name, expect.not.stringContaining('@include')]);
   });
 
   it('selects what each function of a list or object written out may read wherever a call reaches it, or reports the call', async () => {

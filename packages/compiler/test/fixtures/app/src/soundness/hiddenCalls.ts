@@ -234,6 +234,31 @@ export function HiddenDefinedGetterInline(p: P, f: () => void) {
   return p.on ? q.viewer?.name : null;
 }
 
+// `instanceof` runs the right side's `Symbol.hasInstance`: a class or object held in a variable may run one out of sight.
+export function HiddenInstanceof(p: P, f: () => void) {
+  const checker = {
+    [Symbol.hasInstance]: () => {
+      f();
+      return false;
+    },
+  };
+  const q = startQuery();
+  void (p instanceof (checker as unknown as typeof Base));
+  return p.on ? q.viewer?.name : null;
+}
+
+export function HiddenInstanceofClass(p: P, f: () => void) {
+  class Checked {
+    static [Symbol.hasInstance](_value: unknown) {
+      f();
+      return false;
+    }
+  }
+  const q = startQuery();
+  void (p instanceof Checked);
+  return p.on ? q.viewer?.name : null;
+}
+
 export function HiddenThenable(p: P, f: () => void) {
   const q = startQuery();
   const o = {
@@ -341,6 +366,13 @@ export function KeptHandlers(p: P) {
   const q = startQuery();
   each({ onItem: () => void 0 });
   all([noop, quiet]);
+  return p.on ? q.viewer?.name : null;
+}
+
+// `instanceof` of a class of the project without `Symbol.hasInstance`, or of the language's.
+export function KeptInstanceof(p: P) {
+  const q = startQuery();
+  void (p instanceof Base || p instanceof Date);
   return p.on ? q.viewer?.name : null;
 }
 
