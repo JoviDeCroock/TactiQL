@@ -702,6 +702,9 @@ export function createPages(host: PagesHost) {
     host.useEffect(() => {
       site.mounted = true;
       activate(current);
+      // Preact runs effects after paint: an overlay that changed what the pages show since
+      // the render (a mutation's result) could not re-render a site that was not mounted.
+      if (patchedAnew(current)) site.update();
       return () => {
         site.mounted = false;
         deactivate(current);

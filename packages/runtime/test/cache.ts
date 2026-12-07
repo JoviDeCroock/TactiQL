@@ -184,12 +184,13 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
 
   it("patches every query that shows a mutation result's objects before the refetch answers", async () => {
     const server = createServer();
-    server.delay = (request) => (request.operation === 'TodosQuery' && request.after > 0 ? 80 : 5);
+    // Every refetch, the feed's pages included, takes longer than the patch may.
+    server.delay = (request) => (request.operation.endsWith('Query') && request.after > 0 ? 250 : 5);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(`${ALL}feed t1:o t2:o`));
     await seen.mutate(setDone, 'setDone', { id: 't1', done: true });
-    // The result is in; the cache's refetch is not.
-    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:ofeed t1:x t2:o'), 40);
+    // The result is in; the cache's refetches are not.
+    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:ofeed t1:x t2:o'), 150);
     expect(after(server, 'TodosQuery', 1)).toHaveLength(1);
     await until(() => expect(plain(client)).toBe(true), 1000);
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:ofeed t1:x t2:o');
