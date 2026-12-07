@@ -111,19 +111,21 @@ function isSignal(value: unknown): value is ReadonlySignal<unknown> {
  */
 class Reading<T> extends Signal<T> {
   private readonly sync: () => void;
-  private readonly cache: Signal<number>;
+  private readonly follow: () => void;
 
-  constructor(initial: T, sync: () => void, cache: Signal<number>, watched: () => void, unwatched: () => void) {
+  constructor(initial: T, sync: () => void, follow: () => void, watched: () => void, unwatched: () => void) {
     super(initial, { watched, unwatched });
     this.sync = sync;
-    this.cache = cache;
+    this.follow = follow;
   }
 
   override get value(): T {
-    // A computed nobody watches runs again when the cache may have changed (see `cache` in `live`).
-    void this.cache.value;
     this.sync();
-    return valueOf.get!.call(this) as T;
+    // A subscriber (an effect, a watched computed) starts the live query here.
+    const value = valueOf.get!.call(this) as T;
+    // A computed nobody watches depends on what the value is read from (see `follow` in `live`).
+    this.follow();
+    return value;
   }
 
   /** Written by the live query only. */
@@ -137,7 +139,7 @@ interface Active {
   /** Stops following the argument and the signals the variables read. */
   unfollow: (() => void) | undefined;
   /** The variables now: computed again when the argument or a signal they read changes. */
-  request: ReadonlySignal<Request | { thrown: Error }> | undefined;
+  request: ReadonlySignal<Request | { thrown: Error }>;
   /** The value of `request` last switched to. */
   seen: Request | { thrown: Error } | undefined;
   current: Watched | undefined;
@@ -204,7 +206,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   let mocked: MockedState | undefined;
   /**
    * Written when the cache may have changed while nothing observes the live query: every
-   * read subscribes to it, so a `computed` nobody watches reads the cache again.
+   * read nobody observes depends on it, so a `computed` nobody watches reads the cache again.
    */
   const cache = new Signal(0);
 
@@ -294,6 +296,23 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     if (state.key === key) return { ...state, data: reshown(state) };
     if (holds(state, param, variables)) return { ...state, data: reshown(state), loading: true, stale: true };
     return { data: undefined, loading: true, error: undefined, key, variables: undefined, stale: false, errors: NO_ERRORS };
+  };
+
+  /** The variables of the argument now; in a tracked scope, the argument and the signals they read are followed. */
+  const requestNow = () => variablesOf(isSignal(argument) ? argument.value : argument);
+  /** The same, computed again when one of them changes: a read nobody observes depends on it. */
+  const variablesNow = computed(requestNow);
+
+  /**
+   * What a read nobody observes depends on: the argument, every signal the variables read,
+   * and the cache. A `computed` nobody watches then reads again when one of them changed,
+   * and sees the cache's data for the argument now. Such a read starts no request: only a
+   * subscriber does.
+   */
+  const follow = () => {
+    if (active || disposed || mocked) return;
+    void cache.value;
+    void variablesNow.value;
   };
 
   /** Brings the signals up to date with the cache while nothing observes them. */
@@ -432,7 +451,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   /** Switches to the variables now, when they changed since the last switch. */
   const apply = () => {
     const run = active;
-    const next = run?.request?.peek();
+    const next = run?.request.peek();
     if (!run || !next || next === run.seen) return;
     run.seen = next;
     switchTo(next);
@@ -445,10 +464,10 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
    * old variables for the new ones. What switching reads is not followed.
    */
   const begin = () => {
-    const run: Active = { unfollow: undefined, request: undefined, seen: undefined, current: undefined };
+    // Its own: what the variables read besides signals (a module object) is read again for each subscriber.
+    const request = computed(requestNow);
+    const run: Active = { unfollow: undefined, request, seen: undefined, current: undefined };
     active = run;
-    const request = computed(() => variablesOf(isSignal(argument) ? argument.value : argument));
-    run.request = request;
     run.unfollow = effect(() => {
       void request.value;
       untracked(apply);
@@ -479,9 +498,9 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     });
   };
 
-  const data = new Reading<unknown>(undefined, sync, cache, watched, unwatched);
-  const loading = new Reading<boolean>(true, sync, cache, watched, unwatched);
-  const error = new Reading<Error | undefined>(undefined, sync, cache, watched, unwatched);
+  const data = new Reading<unknown>(undefined, sync, follow, watched, unwatched);
+  const loading = new Reading<boolean>(true, sync, follow, watched, unwatched);
+  const error = new Reading<Error | undefined>(undefined, sync, follow, watched, unwatched);
 
   /** `refetch(todo)`: asks the network for the current argument again. */
   const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {

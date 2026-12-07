@@ -507,6 +507,78 @@ describe('api.live(): what nobody watches', () => {
     },
   );
 
+  it.each([['the document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)(
+    'with %s, an unwatched computed follows a signal argument to what the cache has for it, and sends nothing',
+    async (_name, cache) => {
+      const server = createServer();
+      const api = connect(server.client(cache()));
+      await api.fetch(todos, 1);
+      await api.fetch(todos, 2);
+      const limit = signal(1);
+      const live = api.live(todos, limit);
+      const count = computed(() => (live.data.value as Todo[] | undefined)?.length);
+      const busy = computed(() => live.loading.value);
+      expect(count.value).toBe(1);
+      limit.value = 2;
+      expect(count.value).toBe(2);
+      expect(busy.value).toBe(false);
+      limit.value = 1;
+      expect(count.value).toBe(1);
+      await tick();
+      expect(server.requests).toHaveLength(2);
+    },
+  );
+
+  it('an unwatched computed follows a signal the variables read, keeping the argument\'s data stale until the cache has the new variables', async () => {
+    const size = signal(1);
+    const sized: CompiledDefinition = { ...todos, arity: 0, variables: () => [{ limit: size.value }, undefined] };
+    const server = createServer();
+    const api = connect(server.client());
+    await api.fetch(sized);
+    const live = api.live(sized);
+    const count = computed(() => (live.data.value as Todo[] | undefined)?.length);
+    const stale = computed(() => (live.data.value, isStale(live)));
+    const busy = computed(() => live.loading.value);
+    expect(count.value).toBe(1);
+    expect(stale.value).toBe(false);
+    expect(busy.value).toBe(false);
+    size.value = 2;
+    expect(count.value).toBe(1);
+    expect(stale.value).toBe(true);
+    expect(busy.value).toBe(true);
+    await api.fetch(todos, 2);
+    expect(count.value).toBe(2);
+    expect(stale.value).toBe(false);
+    expect(busy.value).toBe(false);
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it('an unwatched computed over an argument nothing is cached for reads no data and starts nothing (keepPrevious keeps the previous data, stale); a subscriber starts it', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    await api.fetch(todos, 1);
+    const limit = signal(1);
+    const plain = api.live(todos, limit);
+    const kept = api.live(todos, limit, { keepPrevious: true });
+    const plainText = computed(() => texts(plain.data.value));
+    const keptText = computed(() => `${texts(kept.data.value)}:${kept.loading.value}`);
+    expect(plainText.value).toBe('t1');
+    expect(keptText.value).toBe('t1:false');
+    limit.value = 3;
+    expect(plainText.value).toBeUndefined();
+    expect(plain.loading.value).toBe(true);
+    expect(keptText.value).toBe('t1:true');
+    expect(isStale(kept)).toBe(true);
+    await sleep(10);
+    expect(server.requests).toHaveLength(1);
+    // A subscriber starts the argument now, once for both.
+    const stop = effect(() => void plainText.value);
+    await until(() => expect(plainText.value).toBe('t1 t2 t3'));
+    expect(keptText.value).toBe('t1 t2 t3:false');
+    expect(server.requests).toHaveLength(2);
+    stop();
+  });
+
   it('dispose() during the first load settles the signals: not loading, no data, and nothing is started by a read after it', async () => {
     const server = createServer();
     server.delay = () => 30;

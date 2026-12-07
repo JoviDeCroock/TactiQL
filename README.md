@@ -2050,7 +2050,10 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 - Lazy and shared: the request starts when the first effect, component or `computed` that
   is watched reads a signal, and the live query stops a microtask after the last one goes
   (so StrictMode's second mount, or a component replacing another, keeps it). `.peek()`
-  and a `computed` nobody watches read without starting anything. However many read it,
+  and a `computed` nobody watches read without starting anything: they read what the cache
+  has for the argument and variables now (with nothing there, no data and `loading` true,
+  or with `keepPrevious` the previous data, stale), and such a `computed` reads again when
+  the argument or a signal of the variables changes. However many read it,
   there is one request. With the data in the cache, the first value is there at once, not
   loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
   put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
