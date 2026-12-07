@@ -210,7 +210,7 @@ export interface AnalysisHost {
    * Where any module of the project may change what a `const` list or object holds (see
    * `ModuleAnalysis.writesList`), searched in the modules that can name it; undefined when none does.
    */
-  listWriter(variable: Ast.VariableDeclaration): Ast.Node | undefined;
+  listWriter(variable: Ast.VariableDeclaration, elsewhere?: boolean): Ast.Node | undefined;
   /** Every member named `name` the project writes (see `ModuleAnalysis.membersNamed`), in the modules that mention the name. */
   membersNamed(name: string): readonly Member[];
   /** The functions a member of the index holds (see `ModuleAnalysis.memberFunctions`). */
@@ -4870,7 +4870,13 @@ export class ModuleAnalysis {
         declaration.parent?.kind === k.ObjectLiteralExpression) {
       name = (declaration as Ast.PropertyAssignment).name;
     }
-    if (!name || declaration.getSourceFile().fileName !== this.file) return undefined;
+    if (!name) return undefined;
+    // An object of the project another module may change (`hooks.run = f` where it is imported, `Object.assign`, `import()`): not followed there.
+    const holder = declaration.kind !== k.VariableDeclaration ? declaration.parent?.parent : undefined;
+    const home = declaration.getSourceFile().fileName === this.file;
+    if (holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).name.kind === k.Identifier &&
+        this.host.listWriter(holder as Ast.VariableDeclaration, home)) return 'unknown';
+    if (!home) return undefined;
     const key = keyOf(declaration);
     const known = this.reassignments.get(key);
     if (known !== undefined) return known;
@@ -15499,6 +15505,29 @@ export class ModuleAnalysis {
     return this.listWrite(variable);
   }
 
+  /** The first `import()` or `require()` call of this module that loads `file`, for `Host.listWriter`. */
+  dynamicLoadOf(file: string): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const callee = this.skipOuter(call.expression);
+        const loads = callee.kind === k.ImportKeyword || (callee.kind === k.Identifier && (callee as Ast.Identifier).text === 'require');
+        const specifier = loads ? call.arguments[0] : undefined;
+        if (specifier) {
+          const target = this.symbolAt(specifier)?.declarations.some((handle) => handle.resolve()?.getSourceFile().fileName === file);
+          // A specifier the checker does not resolve (computed, `require` of a variable): it may be this module.
+          if (target || (specifier.kind !== k.StringLiteral && specifier.kind !== k.NoSubstitutionTemplateLiteral)) found = call;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return found;
+  }
+
   /** Whether a `const` list may get other elements in this module (see `listWrite`). */
   private mutatedList(variable: Ast.VariableDeclaration): boolean {
     return !!this.listWrite(variable);
@@ -16455,6 +16484,28 @@ export class ModuleAnalysis {
     const local = unknown.getSourceFile().fileName === this.file;
     const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"${local ? '' : ` (${this.host.position(unknown)})`}`;
     const returned = this.skipOuter(unknown);
+    // An object of the project some module changes (`cells.text = other` where it is imported, `Object.assign`, `import()`).
+    let writer: Ast.Node | undefined;
+    let holder: Ast.Node | undefined = returned;
+    for (let depth = 0; holder && !writer && depth < 8; depth++) {
+      const k = this.kind;
+      const name = holder.kind === k.Identifier ? holder : holder.kind === k.PropertyAccessExpression ? (holder as Ast.PropertyAccessExpression).name : undefined;
+      const declared = name && this.declarationOf(name);
+      if (declared?.kind === k.VariableDeclaration && (declared as Ast.VariableDeclaration).name.kind === k.Identifier &&
+          this.exportedAs(declared as Ast.VariableDeclaration) !== undefined) writer = this.host.listWriter(declared as Ast.VariableDeclaration);
+      if (writer) break;
+      holder = holder.kind === k.PropertyAccessExpression || holder.kind === k.ElementAccessExpression
+        ? this.skipOuter((holder as Ast.PropertyAccessExpression).expression) : undefined;
+    }
+    if (writer && holder) {
+      const name = this.text(holder);
+      this.report('error', codes.callbackUnbound, call.expression,
+        `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
+        `query, but "${name}" is changed at ${this.host.position(writer)} (\`${this.foreignText(writer)}\`), so the functions it holds are not all ` +
+        `written where it is declared. Write every function where "${name}" is declared and have no module change it ` +
+        `(\`{ ...${name}, key: other }\` makes another object instead).`);
+      return;
+    }
     const why = this.isFunctionLiteral(unknown)
       ? `the function ${what} gets it from the call it is handed to, which the compiler does not follow back to what is passed`
       : returned.kind === this.kind.CallExpression || returned.kind === this.kind.NewExpression

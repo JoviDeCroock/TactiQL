@@ -75,6 +75,15 @@ const useContext = <T>(context: { value: T }): T => (provided ?? context.value) 
 const useAction = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
   [async (...args: A) => { try { return await fn(...args); } catch { return undefined; } }, false, undefined] as const;
 
+/** The source of a helper module of the soundness fixtures with its own helpers inlined, each once (`seen`), and the schema module's imports dropped. */
+const inlineHelper = (helper: string, seen: Set<string>): string => {
+  if (seen.has(helper) || !existsSync(file(`${helper}.ts`))) return '';
+  seen.add(helper);
+  return readFileSync(file(`${helper}.ts`), 'utf8')
+    .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+    .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
+};
+
 /** The hooks of `hooks.d.ts` while a component renders once: what they run then, they run. */
 const hooks = {
   useMemo: <T>(compute: () => T) => compute(),
@@ -180,11 +189,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     };
     // The check is imported under a name the module does not use otherwise.
     const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const inlined = new Set<string>();
     const source = stripTypeScriptTypes(
       code!
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
-        // A helper module next to it is inlined: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
-        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => (existsSync(file(`${helper}.ts`)) ? readFileSync(file(`${helper}.ts`), 'utf8') : ''))
+        // A helper module next to it is inlined, and the helpers it imports, once each: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
+        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
@@ -361,7 +371,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       },
     };
     const hidden = names.filter((name) => name.startsWith('Hidden'));
-    expect(hidden).toHaveLength(30);
+    expect(hidden).toHaveLength(31);
     for (const name of hidden) {
       expect([name, operations[`hiddenCalls_${name}Query`]]).not.toEqual([name, expect.stringContaining('@include')]);
       const p = { on: false };
@@ -418,6 +428,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, args, value] of table) expect([fn, args, (await run('overrides.ts', fn, ...args)).value]).toEqual([fn, args, value]);
     // An abstract method nothing implements; an override that writes what an argument was computed from.
     expect(errors('overridesErrors.ts')).toEqual(['30:3 NOGQL1004', '9:24 NOGQL1007']);
+  });
+
+  it('reports a call of a function of an object another module changes, naming where', () => {
+    // An assignment where it is imported, `Object.assign`, a computed key, through a re-export
+    // and `import * as`, through `import()`: never what the function written there reads.
+    expect(errors('changedRegistries.ts')).toEqual(['13:10 NOGQL1055', '16:10 NOGQL1055', '19:10 NOGQL1055', '22:10 NOGQL1055', '25:10 NOGQL1055']);
+    expect(exported('changedRegistries.ts').filter((name) => /^[A-Z]/.test(name))).toHaveLength(5);
+    const messages = compile('changedRegistries.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toContain('but "assigned" is changed at changedRegistriesWriter.ts:6:1 (`assigned.text = (todo) => todo.author?.name`), so the functions it holds are not all written where it is declared. Write every function where "assigned" is declared and have no module change it');
+    expect(messages[1]).toContain('"merged" is changed at changedRegistriesWriter.ts:7:1 (`Object.assign(merged,');
+    expect(messages[2]).toContain('"keyed" is changed at changedRegistriesWriter.ts:9:1 (`keyed[key] = (todo) => todo.id`)');
+    expect(messages[3]).toContain('"reexported" is changed at changedRegistriesWriter.ts:10:1 (`again.reexported.text = (todo) => todo.author?.id`)');
+    expect(messages[4]).toContain('"loaded" is changed at changedRegistriesWriter.ts:11:6 (`import(\'./changedRegistries\')`)');
   });
 
   it('selects what every function a call may return reads, or reports the call', async () => {

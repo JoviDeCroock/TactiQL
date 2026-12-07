@@ -965,16 +965,26 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
-  listWriter(variable: Ast.VariableDeclaration): Ast.Node | undefined {
-    const key = `${variable.getSourceFile().fileName}:${variable.pos}:${variable.end}`;
+  listWriter(variable: Ast.VariableDeclaration, elsewhere = false): Ast.Node | undefined {
+    const home = variable.getSourceFile().fileName;
+    const key = `${home}:${variable.pos}:${variable.end}${elsewhere ? ':elsewhere' : ''}`;
     if (this.listWriters.has(key)) return this.listWriters.get(key);
     const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
     let writer: Ast.Node | undefined;
     // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
     for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      if (elsewhere && file === home) continue;
       // (The generated schema module has no analysis, and writes nothing of the project.)
       writer = this.analysisOf(file)?.writesList(variable);
       if (writer) break;
+    }
+    // A module that loads it with `import()` or `require()` may change it under any name.
+    if (!writer) {
+      for (const file of [...this.callerIndex().importersOf(home)].sort()) {
+        if (file === home) continue;
+        writer = this.analysisOf(file)?.dynamicLoadOf(home);
+        if (writer) break;
+      }
     }
     this.listWriters.set(key, writer);
     return writer;

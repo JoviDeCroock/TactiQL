@@ -1,5 +1,7 @@
 import { startQuery } from '../graphql';
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore, useThing } from './hooks';
+import { sharedHooks } from './sharedHooks';
+import { install } from './sharedHooksInstall';
 
 // A call widens the guards around it when it runs, or is handed, a function whose code
 // is not in the project (or one of the project's that runs such code): `f` comes from
@@ -178,6 +180,14 @@ export function HiddenProjectOverride(p: P, f: () => void) {
   const runners: Runner[] = [new Runner(), new HandedRunner(f)];
   const q = startQuery();
   for (const runner of runners) runner.go();
+  return p.on ? q.viewer?.name : null;
+}
+
+// A property another module reassigns (`sharedHooks.run = f` in sharedHooksInstall.ts).
+export function HiddenForeignProperty(p: P, f: () => void) {
+  install(f);
+  const q = startQuery();
+  sharedHooks.run();
   return p.on ? q.viewer?.name : null;
 }
 
