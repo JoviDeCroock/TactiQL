@@ -350,6 +350,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // `.call`, `.apply`, `.bind`, a function a call returns, one a `Map` holds, a callback a function of the project calls.
     expect(errors('registryErrors.ts')).toEqual(['30:34 NOGQL1055', '35:34 NOGQL1055', '40:62 NOGQL1007', '44:10 NOGQL1055', '49:10 NOGQL1055', '55:40 NOGQL1055']);
     expect(exported('registryErrors.ts')).toHaveLength(6);
+    // Advice that applies to a list or object of functions: iterate it, or call by name (was: type the parameter, pass the id).
+    const [called, , , returned, , handed] = compile('registryErrors.ts').diagnostics;
+    expect(called!.message).toContain('Call it directly: `column.cell(...)`');
+    expect(returned!.message).toContain('"pick(key)" may be any function. Call each function by its name, or where the list or object of the project that holds them is iterated');
+    expect(handed!.message).toContain('the function "({ cell }) => out.push(cell(todo))" gets it from the call it is handed to');
   });
 
   it('selects what callbacks in the items of a list read, where the callee calls them', async () => {
