@@ -15238,7 +15238,13 @@ export class ModuleAnalysis {
   /** Spreads a slot's fragment on the data an expression passes for it. */
   private spreadOn(expression: Ast.Node, slot: Slot, entry: Entry, call: CallLike | undefined): void {
     if (!this.carriedAt(expression).length) return; // null, undefined, ...
-    const value = this.resolve(expression);
+    let value = this.resolve(expression);
+    // A feed (what `startPages()` returned, or a hook returned of it) handed to a prop typed as one: what the
+    // component reads of its pages is read from each page (`insert: { into: feed }` reads nothing).
+    if (!value.targets.length && value.lazy?.has('pages')) {
+      const pages = value.lazy.get('pages')!();
+      if (pages.targets.length) value = pages;
+    }
     if (!value.targets.length) {
       // Made here, not fetched (a fixture, column definitions, a fixture in a signal): nothing to select.
       if ((!value.why || this.signalHeld(expression)) && this.madeHere(expression)) {

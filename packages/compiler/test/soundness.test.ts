@@ -1358,6 +1358,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('pages.ts', 'OffsetFeed', false)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
   });
 
+  it('reads the pages of a feed handed to a component as a prop, page by page (review F13)', async () => {
+    expect(compile('feedProps.ts').diagnostics).toEqual([]);
+    const { value, sent } = await run('feedProps.ts', 'FeedAsProp');
+    expect(value).toEqual([['todo 01 false', 'todo 02 false', 'todo 03 false'], ['user 1', 'user 2', 'user 3'], 'function', false]);
+    expect(sent.map((request) => request.operation)).toEqual(['feedProps_FeedAsPropQuery', 'feedProps_useUserFeedPagesQuery']);
+  });
+
   it.each([
     ['At', [], 'todo 1'],
     ['Spread', [], ['todo 1']],

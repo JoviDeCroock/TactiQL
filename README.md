@@ -1629,7 +1629,10 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   schema data (NOGQL1065).
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
   (`flatMap`, `map`, passing an item to a component) select fields like reads of query
-  data, and so do reads of a feed a hook returns.
+  data, and so do reads of a feed a hook returns, and of a feed handed to a component as a
+  prop typed as one (`feed: Pages<TodoConnection>`, `Pages` of the generated module, or
+  `ReturnType<typeof useFeed>`): what it reads of each page is selected on every page, and
+  it can `insert: { into: feed }`.
 - The first page suspends like a query's first load: with errors it throws to the
   `QueryBoundary`, with partial data too unless the feed has `partial: true` ([Errors](#errors)). `loadMore()`
   does not suspend: it sets `loading`, then `error` when the page fails (the pages stay;
