@@ -13593,21 +13593,38 @@ export class ModuleAnalysis {
           const name = (node as Ast.Identifier).text;
           let root = roots.get(name);
           if (!root) roots.set(name, (root = { declaration, whole: false, written: false, paths: [] }));
-          // The longest chain of plain property reads from the name: `settings.nested.size`.
+          // The longest chain of property reads from the name, with a name each: `settings.nested.size`,
+          // `settings?.size`, `settings['size']`, `settings!.size`, `(settings as S).size`. The copy
+          // keeps a null or undefined on the way, so an optional read stops where it stopped.
           let top: Ast.Node = node;
           const path: string[] = [];
-          while (top.parent?.kind === k.PropertyAccessExpression && same((top.parent as Ast.PropertyAccessExpression).expression, top) &&
-            !(top.parent as Ast.PropertyAccessExpression).questionDotToken) {
-            top = top.parent;
-            path.push((top as Ast.PropertyAccessExpression).name.text);
+          for (let parent = top.parent; parent; parent = top.parent) {
+            if (this.isWrapper(parent)) top = parent;
+            else if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, top)) {
+              path.push((parent as Ast.PropertyAccessExpression).name.text);
+              top = parent;
+            } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, top)) {
+              const key = this.literalKey((parent as Ast.ElementAccessExpression).argumentExpression);
+              if (key === undefined) break;
+              path.push(key);
+              top = parent;
+            } else break;
           }
           // A method called on the chain gets the object it is called on: the chain stops before it.
           if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
+          // `const { limit, nested: { size } } = settings`: the names the pattern reads.
+          const declared = top.parent?.kind === k.VariableDeclaration && same((top.parent as Ast.VariableDeclaration).initializer, top)
+            ? this.patternPaths((top.parent as Ast.VariableDeclaration).name)
+            : undefined;
           if (written(top) || (top !== node && written(node))) {
             if (top === node) root.written = true;
             else root.whole = true;
-          } else if (!path.length) root.whole = true;
-          else root.paths.push(path);
+          } else {
+            const read = declared ? declared.map((names) => [...path, ...names]) : [path];
+            // `const copy = settings`: the object itself.
+            if (read.some((names) => !names.length)) root.whole = true;
+            else root.paths.push(...read);
+          }
         }
       }
       node.forEachChild(visit);
@@ -13624,6 +13641,27 @@ export class ModuleAnalysis {
   }
 
   /**
+   * The property paths an object binding pattern reads of what it destructures, or
+   * undefined when it may read any (a rest element, a computed key, an array pattern,
+   * which iterates).
+   */
+  private patternPaths(pattern: Ast.Node): string[][] | undefined {
+    const k = this.kind;
+    if (pattern.kind === k.Identifier) return [[]];
+    if (pattern.kind !== k.ObjectBindingPattern) return undefined;
+    const out: string[][] = [];
+    for (const element of (pattern as Ast.ObjectBindingPattern).elements) {
+      if (element.dotDotDotToken) return undefined;
+      const name = element.name;
+      const key = element.propertyName ? this.nameOfProperty(element.propertyName) : name?.kind === k.Identifier ? (name as Ast.Identifier).text : undefined;
+      const inner = key === undefined || !name ? undefined : this.patternPaths(name);
+      if (!inner) return undefined;
+      out.push(...inner.map((names) => [key!, ...names]));
+    }
+    return out;
+  }
+
+  /**
    * An expression that copies the properties at `paths` of `base` as they are now, in the
    * same nesting: `{ limit: settings.limit, nested: { size: settings.nested.size } }`. A
    * value that is null or undefined on the way is kept as it is (the read finds it so).
@@ -13636,10 +13674,14 @@ export class ModuleAnalysis {
       if (!deeper.has(head!)) deeper.set(head!, []);
       deeper.get(head!)!.push(rest);
     }
-    const entries = [...new Set(paths.map((path) => path[0]!))].map((head) =>
-      `${head}: ${ends.has(head) ? `${base}.${head}` : this.capturedCopy(`${base}.${head}`, deeper.get(head)!)}`);
+    // A name that is not an identifier (`'max-limit'`), and `__proto__`, which a literal would make the prototype.
+    const plain = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== '__proto__';
+    const entries = [...new Set(paths.map((path) => path[0]!))].map((head) => {
+      const member = plain(head) ? `${base}.${head}` : `${base}[${JSON.stringify(head)}]`;
+      return `${plain(head) ? head : `[${JSON.stringify(head)}]`}: ${ends.has(head) ? member : this.capturedCopy(member, deeper.get(head)!)}`;
+    });
     const copy = `${base} == null ? ${base} : { ${entries.join(', ')} }`;
-    return base.includes('.') ? `(${copy})` : copy;
+    return /[.[]/.test(base) ? `(${copy})` : copy;
   }
 
   /** An identifier that names a value where it stands: not a property name, a key or a label. */
@@ -13649,9 +13691,14 @@ export class ModuleAnalysis {
     if (!parent) return false;
     if (parent.kind === k.PropertyAccessExpression) return !same((parent as Ast.PropertyAccessExpression).name, node);
     if (parent.kind === k.PropertyAssignment) return !same((parent as Ast.PropertyAssignment).name, node);
-    if (parent.kind === k.BindingElement) return false;
-    if (parent.kind === k.VariableDeclaration || parent.kind === k.Parameter) return false;
-    if (parent.kind === k.MethodDeclaration || parent.kind === k.PropertyDeclaration || parent.kind === k.PropertySignature) return false;
+    // A name declared is not one read; what it is initialized with, or defaults to, is.
+    if (parent.kind === k.BindingElement) {
+      return !same((parent as Ast.BindingElement).name, node) && !same((parent as Ast.BindingElement).propertyName, node);
+    }
+    if (parent.kind === k.VariableDeclaration || parent.kind === k.Parameter || parent.kind === k.MethodDeclaration ||
+        parent.kind === k.PropertyDeclaration || parent.kind === k.PropertySignature || parent.kind === k.GetAccessor || parent.kind === k.SetAccessor) {
+      return !same((parent as Ast.VariableDeclaration).name, node);
+    }
     if (parent.kind === k.LabeledStatement || parent.kind === k.BreakStatement || parent.kind === k.ContinueStatement) return false;
     if (parent.kind === k.TypeReference || parent.kind === k.QualifiedName || parent.kind === k.TypeQuery) return false;
     if (parent.kind === k.JsxAttribute) return false;

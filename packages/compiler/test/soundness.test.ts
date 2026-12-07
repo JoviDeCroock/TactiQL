@@ -893,6 +893,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(Object.values(local.sent[0]!.variables)).toEqual([false]);
   });
 
+  it.each(readFileSync(file('adhocCaptures.ts'), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []))(
+    'reads what an ad-hoc query captures as of its own call when two are in flight: %s', async (name) => {
+      const { code, diagnostics } = compile('adhocCaptures.ts', true);
+      expect(diagnostics).toEqual([]);
+      const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+      const source = stripTypeScriptTypes(code!
+        .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '')
+        .replace(/\bexport\s+(?=function)/g, ''));
+      const sent: Record<string, unknown>[] = [];
+      // Both calls start before either answers, as overlapping calls of a real client do.
+      const connect = () => ({
+        async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+          const [variableValues, captured] = variables();
+          sent.push(variableValues);
+          await Promise.resolve();
+          const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+          expect(result.errors).toBeUndefined();
+          return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+        },
+      });
+      const settings = { limit: 1, nested: { limit: 1 }, 'max-limit': 1 };
+      const calls = new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined, settings);
+      expect(await Promise.all(calls)).toEqual([{ count: 1, requested: 1 }, { count: 2, requested: 2 }]);
+      // Each call sent its own values: the first 1, the second 2.
+      expect(sent.map((variables) => Object.values(variables))).toEqual([[1], [2]]);
+    });
+
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
     for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
       expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
