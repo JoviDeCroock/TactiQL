@@ -96,7 +96,7 @@ function Child({ feed }: { feed: Pages<readonly Todo[]> }) {
   return feed.pages.flat().map((todo) => todo.done);
 }
 
-// A feed is not data: what the child reads from it is not traced back.
+// A feed handed to a child compiles: the child's reads are a fragment of the pages' query (soundness/feedProps.ts runs it).
 export function PassesFeed() {
   const feed = startPages(
     (query, offset = 0) => query.todos({ limit: 3, offset }),

@@ -80,6 +80,8 @@ export interface LinkHost {
   readonly schema: GraphQLSchema;
   /** The fragment a spread refers to, from the analysis of the module defining it. */
   fragmentOf(spread: SpreadNode): FragmentIR | undefined;
+  /** Whether a module is part of the TypeScript project, so the compiler analyzes it. */
+  inProject?(file: string): boolean;
   /** `file:line:column` of an offset, for messages that point at a second place. */
   position(file: string, offset: number): string;
   /** Fields every selection set of a type selects (`id`), for normalized caches. */
@@ -1102,7 +1104,17 @@ class OperationLink {
     const fragment = this.host.fragmentOf(spread);
     if (!fragment) {
       // What a caller reads through a function it gets back: none, when it never reads through it.
-      if (!spread.optional) this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
+      if (spread.optional) return undefined;
+      // A module of the project that did not make it: nothing in the user's setup to change.
+      if (this.host.inProject?.(spread.file)) {
+        this.problem(codes.missingFragment,
+          `Fragment "${spread.name}" was not found in ${spread.file}: that module is part of the project, and its analysis made no fragment of that name.`,
+          undefined, undefined,
+          `This is a compiler bug, not a problem with your setup: report it with the code that reads the data the fragment is named after ` +
+          `(nogql print ${root.name} shows the document). Until it is fixed, read what you need where the data is.`);
+      } else {
+        this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
+      }
       return undefined;
     }
     const existing = this.fragments.get(spread.name);

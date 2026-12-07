@@ -52,6 +52,7 @@ function rootValue() {
     todoPages: ({ first, after }: { first: number; after?: string | null }) => pagesOf(['1', '2', '3'], first, after),
     viewer: () => user(0),
     addTodo: ({ text }: { text: string }) => ({ ...todo('9'), text }),
+    deleteTodo: ({ id }: { id: string }) => id !== '',
   };
 }
 
@@ -70,6 +71,9 @@ let provided: unknown;
 const provide = (value: unknown) => void (provided = value);
 const createContext = <T>(value: T) => ({ value });
 const useContext = <T>(context: { value: T }): T => (provided ?? context.value) as T;
+/** `useAction(fn)` as the runtime runs it: `run` resolves to what `fn` does, or `undefined` when it throws. */
+const useAction = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+  [async (...args: A) => { try { return await fn(...args); } catch { return undefined; } }, false, undefined] as const;
 
 /** The hooks of `hooks.d.ts` while a component renders once: what they run then, they run. */
 const hooks = {
@@ -186,8 +190,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, ...Object.values(hooks))[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, ...Object.values(hooks))[fn](...args);
     return { value, sent };
   };
 
@@ -445,6 +449,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const caught = new Set(handed.map((diagnostic) => source.slice(0, diagnostic.line).reverse().find((line) => line.startsWith('export function'))));
     expect(caught.size).toBe(exported('deeperFlowErrors.ts').length);
     for (const diagnostic of handed) expect(diagnostic.message).toMatch(/is filled at line \d+, and handed on at line \d+ \("(fill|fillMap|fillRecord)\(/);
+  });
+
+  it('follows the grouping idioms: a Map or record of lists filled in a loop, the lists of an object a hook fills, a reduce into a record', async () => {
+    const table: [string, unknown][] = [
+      ['MapSpreadForOf', ['todo 1', 'todo 2', 'todo 3']], ['MapSpreadKeyTwice', ['todo 1', 'todo 3', 'todo 2']], ['MapSpreadGet', [true]],
+      ['MapSpreadArrayFrom', [['u1', ['1']], ['u2', ['2']], ['u3', ['3']]]], ['RecordNullishAssign', ['todo 1', 'todo 2', 'todo 3']],
+      ['RecordNullishAssignValues', [['u1', [false]], ['u2', [true]], ['u3', [false]]]], ['RecordIfMissing', [['1', '3'], ['2']]],
+      ['RecordSpread', [['todo 1', 'todo 3'], ['todo 2']]], ['RecordGetOrAssign', [['todo 1'], ['todo 2'], ['todo 3']]],
+      ['MapGetOrSet', [['u1', ['todo 1']], ['u2', ['todo 2']], ['u3', ['todo 3']]]], ['MapHasThenGet', [['todo 1', 'todo 3'], ['todo 2']]],
+      ['ReduceIntoRecord', 'todo 2'], ['SplitByHook', [['todo 1', 'todo 3'], ['user 2']]], ['SplitByHookNamed', [['todo 1', 'todo 3'], ['user 2']]],
+      ['SplitByHookTyped', [['todo 1', 'todo 3'], ['user 2']]],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('grouping.ts').sort());
+    expect(compile('grouping.ts').diagnostics).toEqual([]);
+    const results: [string, unknown][] = [];
+    for (const [fn] of table) results.push([fn, (await run('grouping.ts', fn, 'u2')).value]);
+    expect(results).toEqual(table);
+    // A list taken out of the container otherwise (by iteration, in a callback): the error names it and the forms above.
+    expect(compile('groupingErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
+      ['10:47 NOGQL1001', expect.stringContaining('"m" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "m" itself, ' +
+        'or on a list read from it by key (m.get(key)!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
+        'Fill it with m.set(key, [...(m.get(key) ?? []), todo]), or group with Map.groupBy(todos, (todo) => key).')],
+      ['18:50 NOGQL1001', expect.stringContaining('"rec" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "rec" itself, ' +
+        'or on a list read from it by key (rec[key]!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
+        'Fill it with (rec[key] ??= []).push(todo), or group with Object.groupBy(todos, (todo) => key).')],
+    ]);
   });
 
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
@@ -1106,6 +1136,46 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       expect(sent.map((variables) => Object.values(variables))).toEqual([[1], [2]]);
     });
 
+  it('copies what a guard or an argument in an ad-hoc query reads of an object around it at the call: in, computed keys, optional chains', async () => {
+    const { code, diagnostics } = compile('adhocGuards.ts', true);
+    expect(failures(diagnostics)).toEqual([]);
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function)/g, ''));
+    const sent: Record<string, unknown>[] = [];
+    // The response comes in after the function changed the object.
+    const connect = () => ({
+      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+        const [variableValues, captured] = variables();
+        sent.push(variableValues);
+        await Promise.resolve();
+        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+        expect(result.errors).toBeUndefined();
+        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+      },
+    });
+    const call = (name: string) => new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined);
+    for (const name of ['inTest', 'constKey', 'parameterKey', 'keyIn', 'inNested', 'optionalChain']) {
+      expect([name, await call(name)]).toEqual([name, ['1']]);
+    }
+    // Used whole: the guard reads the object when the response is in, and the field is there.
+    expect(await call('usedWhole')).toEqual([['todo 1', 3]]);
+    expect(await call('passedWhole')).toEqual([['todo 1', 3]]);
+    const documents = Object.fromEntries(compile('adhocGuards.ts').operations.map((operation) => [operation.name, operation.document]));
+    expect(documents.adhocGuards_usedWhole_promiseQuery).not.toContain('@include');
+    expect(documents.adhocGuards_inTest_promiseQuery).toContain('@include');
+    // The argument as of the call, and the development check agrees.
+    expect(await call('inArgument')).toEqual(['1']);
+    expect(sent.at(-1)).toEqual({ limit: 1 });
+    // An argument that reads an object the callback uses whole says what to write, and that compiles.
+    expect(errors('adhocGuardErrors.ts')).toEqual(['7:52 NOGQL1004']);
+    expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("Object.keys(settings)")');
+    expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('(const limit = settings.limit;)');
+    // `this` is not copied: the message names it and what to write, which compiles.
+    expect(errors('adhocThis.ts')).toEqual(['8:59 NOGQL1004']);
+    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('it reads "this", which is not copied at the call');
+    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('const { limit } = this;');
+  });
+
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
     for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
       expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
@@ -1122,6 +1192,45 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // the checker; a module's `.d.ts` stays out of sight.
     expect(errors('declared.ts')).toEqual(['14:23 NOGQL1007']);
     expect(compile('declared.ts').operations[0]!.document).toContain('...declaredGlobalImpl_nogqlPassGlobal_t');
+  });
+
+  it('computes the members of an arguments object under the guards the call is under', async () => {
+    expect((await run('argumentObjects.ts', 'Conditional', undefined)).value).toBe('none');
+    expect((await run('argumentObjects.ts', 'Conditional', { limit: 2 })).value).toEqual(['1', '2']);
+    expect((await run('argumentObjects.ts', 'AfterReturn', null)).value).toBe('none');
+    expect((await run('argumentObjects.ts', 'AfterReturn', { id: '3' })).value).toBe('todo 3');
+    expect((await run('argumentObjects.ts', 'PropOfProps', {})).value).toBeUndefined();
+    expect((await run('argumentObjects.ts', 'PropOfProps', { paging: { limit: 1, offset: 1 } })).sent).toEqual([
+      { operation: 'argumentObjects_PropOfPropsQuery', variables: { limit: 1, offset: 1, paging: true } },
+    ]);
+    const variables = compile('argumentObjects.ts').operations.find((operation) => operation.name === 'argumentObjects_ConditionalQuery')!.variables;
+    expect(variables.map((variable) => `${variable.name} = ${variable.expr}`)).toEqual([
+      'limit = paging ? paging.limit : undefined', 'offset = paging ? paging.offset : undefined', 'paging = !!(paging)',
+    ]);
+  });
+
+  it("follows an action's run however it is handed on: what the action reads of its argument is selected where run is called", async () => {
+    // Without `done` selected the guard throws at the read; in production the mutation would be sent with id "".
+    for (const form of ['Indexed', 'Later', 'InObject', 'Alone', 'Tuple', 'Whole', 'HandedOn']) {
+      const { value, sent } = await run('actions.ts', form);
+      expect([form, value, sent.at(-1)]).toEqual([form, true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
+    }
+    // Two components naming their action the same own a fragment each, named after the component.
+    expect((await run('actions.ts', 'Renamed')).value).toBeNull();
+    expect((await run('actions.ts', 'RenamedToo')).value).toBeNull();
+    const fragments = compile('actions.ts').operations.flatMap((operation) => operation.fragments.map((fragment) => fragment.name));
+    expect(fragments).toContain('actions_Renamed_rename_todo');
+    expect(fragments).toContain('actions_RenamedToo_rename_todo');
+  });
+
+  it("selects what the caller of an action's run reads of the mutation result the action returns", async () => {
+    expect((await run('actions.ts', 'ReturnsInline')).value).toBe('inline');
+    expect((await run('actions.ts', 'ReturnsFromBlock')).value).toBe('user 9');
+    expect((await run('actions.ts', 'ReturnsNamed')).value).toBe(false);
+    expect((await run('actions.ts', 'ReturnsUnread')).value).toBe('sent');
+    expect((await run('actions.ts', 'ReturnsWithData')).value).toEqual(['todo 2', false]);
+    const document = (name: string) => compile('actions.ts').operations.find((operation) => operation.name === `actions_${name}_addTodoMutation`)!.document.replace(/\s+/g, ' ');
+    expect(document('ReturnsUnread')).toContain('addTodo(text: $text) { __typename }');
   });
 
   it('merges what callers read from a hook\'s mutation or subscription result into its operation', async () => {
@@ -1420,6 +1529,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       { offset: 2, showDone: true, not_showDone: false },
     ]);
     expect((await run('pages.ts', 'OffsetFeed', false)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
+  });
+
+  it('makes a guard read with peek() of a module-level signal an @include computed where the query starts, like .value', async () => {
+    expect(compile('peekGuards.ts').diagnostics).toEqual([]);
+    const { peekGuards_ShownQuery: peeked, peekGuards_ValuedQuery: valued } = documents('peekGuards.ts');
+    expect(peeked).toContain('text @include(if: $showDescription)');
+    expect(peeked).toContain('author @include(if: $showDescription)');
+    expect(valued).toContain('text @include(if: $showDescription)');
+    const on = await run('peekGuards.ts', 'Peeked', true);
+    expect(on.value).toEqual(['2', 'todo 2', 'user 2']);
+    expect(on.sent.map((request) => request.variables)).toEqual([{ id: '2', showDescription: true }]);
+    const off = await run('peekGuards.ts', 'Peeked', false);
+    expect(off.value).toEqual(['2', false, 'hidden']);
+    expect(off.sent.map((request) => request.variables)).toEqual([{ id: '2', showDescription: false }]);
+    expect((await run('peekGuards.ts', 'Valued', false)).value).toEqual(['3', false]);
+    // A write between the start and the read widens it, as it does `.value`.
+    expect(documents('peekGuards.ts').peekGuards_WrittenQuery).toMatch(/\n\s+text\n/);
+    expect((await run('peekGuards.ts', 'Written', true)).value).toEqual(['1', 'todo 1']);
+  });
+
+  it('reads the pages of a feed handed to a component as a prop, page by page (review F13)', async () => {
+    expect(compile('feedProps.ts').diagnostics).toEqual([]);
+    const { value, sent } = await run('feedProps.ts', 'FeedAsProp');
+    expect(value).toEqual([['todo 01 false', 'todo 02 false', 'todo 03 false'], ['user 1', 'user 2', 'user 3'], 'function', false]);
+    expect(sent.map((request) => request.operation)).toEqual(['feedProps_FeedAsPropQuery', 'feedProps_useUserFeedPagesQuery']);
   });
 
   it.each([

@@ -453,7 +453,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos {
           __typename
           ...actionParams_Row_todo
-          ...actionParams_toggle_todo
+          ...actionParams_Toggles_toggle_todo
         }
       }
 
@@ -464,13 +464,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      fragment actionParams_toggle_todo on Todo {
+      fragment actionParams_Toggles_toggle_todo on Todo {
         __typename
         id
         text
       }
       "
     `);
+  });
+
+  it("follows an action's run handed back by a hook of another module, and rejects a run it cannot follow back to useAction()", () => {
+    const callers = compiler.transform(file('actionCallers.tsx'))!;
+    expect(callers.diagnostics).toEqual([]);
+    expect(callers.operations[0]!.document.replace(/\s+/g, ' ')).toContain('...actionHooks_useRemoveTodo_remove_todo');
+    const hooks = compiler.transform(file('actionHooks.ts'))!;
+    expect(hooks.diagnostics).toEqual([]);
+    const errors = compiler.transform(file('actionErrors.tsx'))!.diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:86 NOGQL1007', '15:92 NOGQL1007']);
+    expect(errors[0]!.message).toContain('"again" runs a useAction() function, and the compiler cannot follow "again" back to the useAction() call');
+    expect(errors[0]!.message).toContain('Destructure run where useAction is called (const [run] = useAction(fn))');
   });
 
   it('follows a registry of columns: the functions a const list holds, iterated here or handed to a generic table', () => {
@@ -3187,6 +3199,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const fixtures = compiler.transform(file('testing/fixtures.tsx'))!;
     expect(fixtures.diagnostics).toEqual([]);
     expect(fixtures.operations).toEqual([]);
+    // Printed list fixtures pasted as the prop (`[mock<Todo>({ ... })]`), and the forms a test builds fixtures in (review F14).
+    const pasted = compiler.transform(file('testing/pastedFixtures.tsx'))!;
+    expect(pasted.diagnostics).toEqual([]);
+    expect(pasted.operations).toEqual([]);
     // Directly, and through the fragment of a child the component renders.
     const { diagnostics } = compiler.transform(file('testing/fixtureErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 NOGQL1110', '9:16 NOGQL1110']);
@@ -3491,11 +3507,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
   });
 
+  it('says a nested feed\'s source that may be missing is to be narrowed in a component, which compiles (NOGQL1235)', () => {
+    const { diagnostics } = compiler.transform(file('pages/nullableSource.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:5 NOGQL1235', '16:5 NOGQL1235']);
+    expect(diagnostics[0]!.message).toBe(
+      '"viewer" may be null (its type is User | null), and startPages() reads the list\'s first page from it and later pages by its key: ' +
+        'while it is missing there is no list. Start the feed in a component rendered once it is there, {viewer && <Feed user={viewer} />}, ' +
+        'calling startPages(user, (user, after = null) => ...) in Feed with the prop typed User.',
+    );
+    // What it says to write.
+    const fixed = compiler.transform(file('pages/nullableSourceFixed.tsx'))!;
+    expect(fixed.diagnostics).toEqual([]);
+    expect(fixed.operations.map((operation) => operation.name).sort()).toEqual(['nullableSourceFixed_Feed_feedPagesQuery', 'nullableSourceFixed_MaybeViewerQuery']);
+  });
+
   it('reports what startPages() and refetch() cannot compile', () => {
     const { diagnostics } = compiler.transform(file('pages/pagesErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
       [
-        "105:23 NOGQL1001",
         "15:22 NOGQL1061",
         "28:14 NOGQL1062",
         "39:5 NOGQL1063",
@@ -3513,8 +3542,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message('NOGQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
     // Pages kept in state point to startPages().
     expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
-    // A feed passed whole to a component.
-    expect(diagnostics.find((diagnostic) => diagnostic.line === 105)!.message).toContain('it is what startPages() returned, not data');
+    // A feed passed whole to a component compiles: the child's reads are a fragment of the pages' query.
+    expect(diagnostics.filter((diagnostic) => diagnostic.line >= 99)).toEqual([]);
   });
 
   describe('feeds whose first page comes with their parent', () => {
@@ -4277,9 +4306,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('reads `viewer && { ... }` in a definition as the object, like `viewer ? { ... } : null` (no NOGQL1016)', () => {
       const { diagnostics, operations } = compiler.transform(file('definitions/guardedObjects.tsx'))!;
       expect(diagnostics).toEqual([]);
-      const [and, ternary] = operations.map((operation) => operation.document.replace(operation.name, 'Q'));
+      const [and, ternary, flag, flagTernary, moduleFlag] = operations.map((operation) => operation.document.replace(operation.name, 'Q'));
       expect(and).toBe(ternary);
       expect(and).toContain('avatar_8958ccf1: avatar(size: $size)');
+      // With a flag first (`arg.on && viewer && { ... }`, review F15): the same as the ternary, and as without the flag.
+      expect(flag).toBe(flagTernary);
+      expect(moduleFlag).toBe(and);
     });
 
     it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)', () => {
@@ -4462,6 +4494,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'actionCallers_RemovableQuery',
+      'actionErrors_InRefQuery',
+      'actionErrors_InRef_deleteTodoMutation',
+      'actionErrors_MemoizedQuery',
+      'actionErrors_Memoized_deleteTodoMutation',
+      'actionHooks_useRemoveTodo_deleteTodoMutation',
       'actionParams_Saves_updateTodoMutation',
       'actionParams_Toggles_updateTodoMutation',
       'actionParams_listQuery',
@@ -4554,6 +4592,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'executorErrors_addAndCount_addTodoMutation',
       'fragmentHook_useFragmentTodoQuery',
       'guardedObjects_withAndQuery',
+      'guardedObjects_withFlagFirstQuery',
+      'guardedObjects_withFlagTernaryQuery',
+      'guardedObjects_withModuleFlagQuery',
       'guardedObjects_withTernaryQuery',
       'kinds_AddButton_addTodoMutation',
       'kinds_KindsQuery',
@@ -4593,6 +4634,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nodeDefinitions_todoNodeQuery',
       'nodeDefinitions_userNodeQuery',
       'nodeDefinitions_userOnlyQuery',
+      'nullableSourceFixed_Feed_feedPagesQuery',
+      'nullableSourceFixed_MaybeViewerQuery',
+      'nullableSource_MaybeViewerQuery',
       'pagesErrors_AccumulatedQuery',
       'pagesErrors_DataParameter_feedPagesQuery',
       'pagesErrors_Escapes_feedPagesQuery',
@@ -4676,7 +4720,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([209, 13, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([218, 16, 6]);
   });
 });
 

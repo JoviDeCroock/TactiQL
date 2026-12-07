@@ -124,6 +124,7 @@ export const codes = {
   refetchConfig: 'NOGQL1171',
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
+  pagesSourceNullable: 'NOGQL1235',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1559,6 +1560,21 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
+  NOGQL1235: {
+    title: 'The source of a nested feed may be null or undefined',
+    explanation:
+      "Given schema data first, startPages() reads the list's first page from it and later pages by its key, so it has to be " +
+      'there when the feed starts: a list of no object has no first page. A value that may be missing (data of a query whose ' +
+      'field is nullable, a prop typed User | null) is narrowed first. startPages() is a hook, so it is not called after an early ' +
+      'return: the feed starts in a component rendered once the value is there.',
+    recipes: [
+      {
+        title: 'Start the feed in a component that gets the value once it is there',
+        before: 'const viewer = startQuery().viewer;\nconst feed = startPages(viewer, (viewer, after = null) => viewer.todoPages({ first: 10, after }), next);',
+        after: 'const viewer = startQuery().viewer;\nreturn viewer && <Todos user={viewer} />;\n// in Todos({ user }: { user: User }):\nconst feed = startPages(user, (user, after = null) => user.todoPages({ first: 10, after }), next);',
+      },
+    ],
+  },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
     explanation:
@@ -1603,7 +1619,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'Spread fragment was not found',
     explanation:
       'An operation spreads a fragment from another module that the analysis of that module did not produce, usually ' +
-      'because the module is not part of the TypeScript project.',
+      'because the module is not part of the TypeScript project. When it is (the message says so), it is a compiler bug: ' +
+      'report it with the document nogql print shows.',
     recipes: [
       {
         title: 'Include the module in tsconfig.json',

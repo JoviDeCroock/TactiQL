@@ -5,9 +5,11 @@
  * receives schema data, what `nogql print --fixture` prints (`fixtureOf`) is pasted as
  * it is into a module that
  * - type-checks, the fixture given as the prop it is printed for (one `tsc` for all), and
- * - renders the component on it, built through the Vite plugin with the argument check
- *   on and run with NODE_ENV=development, so the runtime guard is on and reading a field
- *   the fixture lacks throws (one process for all).
+ * - renders the component on it, pasted as the prop it is printed for
+ *   (`<TodoList todos={[mock<Todo>({ ... })]} />`) in a module the compiler compiles, as
+ *   the Vite plugin does a test's, built with the argument check on and run with
+ *   NODE_ENV=development, so the runtime guard is on and reading a field the fixture
+ *   lacks throws (one process for all).
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -46,7 +48,8 @@ const projects: Project[] = [
     .filter((name) => readdirSync(join(examples, name)).includes('vite.config.ts'))
     .map((name) => ({ name, root: join(examples, name), packages: join(examples, name) })),
   { name: 'printed', root: printed, packages: join(examples, 'todos') },
-].map((project) => ({ ...project, preact: false, generated: '', cases: [], dir: join(project.root, 'node_modules', '.nogql-fixtures') }));
+  // In the sources the tsconfig names, as a test of the project is (`src/TodoCard.test.tsx`): the plugin compiles it.
+].map((project) => ({ ...project, preact: false, generated: '', cases: [], dir: join(project.root, 'src', 'nogql-fixtures') }));
 
 /** Whether a module exports a binding of this name. */
 const exports = (source: string, name: string) =>
@@ -98,19 +101,22 @@ function entryOf(project: Project): string {
     const props = `{ ${Object.entries(entry.props).map(([prop, code]) => `${JSON.stringify(prop)}: ${code}`).join(', ')} }`;
     const component = entry.exported ? `m${index}[${JSON.stringify(entry.component)}]` : `(m${index} as Record<string, any>)[${JSON.stringify(entry.component)}]`;
     const typed = entry.exported ? `${props} satisfies Partial<PropsOf<typeof ${component}>>` : props;
-    return `  [${JSON.stringify(entry.component)}, () => ${component}, () => (${typed})],`;
+    // As a test pastes it: each fixture as the prop it is printed for (other props it takes left out).
+    const attributes = Object.entries(entry.props).map(([prop, code]) => (/^[A-Za-z_$][\w$]*$/.test(prop) ? `${prop}={${code}}` : `{...{ ${JSON.stringify(prop)}: ${code} }}`));
+    const element = entry.exported ? `() => <m${index}.${entry.component} {...rest} ${attributes.join(' ')} />` : 'undefined';
+    return `  [${JSON.stringify(entry.component)}, ${element}, () => (${typed})],`;
   });
   const framework = preact
     ? [
         "import { h, render as mount } from 'preact';",
         "import { Provider } from '@nogql/runtime/preact';",
-        'const draw = (component: any, props: object) => { const root = document.createElement("div"); mount(h(Provider, { value: client }, h(component, props)), root); return root.innerHTML; };',
+        'const draw = (element: any) => { const root = document.createElement("div"); mount(h(Provider, { value: client }, element), root); return root.innerHTML; };',
       ]
     : [
         "import { createElement } from 'react';",
         "import { renderToString } from 'react-dom/server';",
         "import { Provider } from '@nogql/runtime/react';",
-        'const draw = (component: any, props: object) => renderToString(createElement(Provider, { value: client }, createElement(component, props)));',
+        'const draw = (element: any) => renderToString(createElement(Provider, { value: client }, element));',
       ];
   // A component that takes the signal of its data is printed a fixture in a signal.
   const signals = cases.some((entry) => Object.values(entry.props).some((code) => code.startsWith('signal(')));
@@ -125,12 +131,14 @@ function entryOf(project: Project): string {
     // A client that sends nothing: a component given its data starts no query.
     "const client = new Client({ url: 'http://localhost/fixtures', exchanges: [] });",
     ...framework,
-    `const cases: [string, () => any, () => object][] = [\n${list.join('\n')}\n];`,
+    // The props a fixture is not printed for (callbacks, say): a test passes its own.
+    'const rest: any = {};',
+    `const cases: [string, (() => any) | undefined, () => object][] = [\n${list.join('\n')}\n];`,
     'export function render() {',
-    '  return cases.map(([name, component, props]) => {',
+    '  return cases.map(([name, element]) => {',
     // A component the module does not export is rendered by the one that does, on its fixture.
-    '    if (!component()) return { name, unexported: true };',
-    '    try { return { name, html: draw(component(), props()) }; }',
+    '    if (!element) return { name, unexported: true };',
+    '    try { return { name, html: draw(element()) }; }',
     '    catch (error: any) { return { name, error: String(error?.message ?? error) }; }',
     '  });',
     '}',
@@ -144,8 +152,8 @@ const rendered = new Map<string, { name: string; html?: string; error?: string; 
 
 beforeAll(async () => {
   for (const project of projects) {
-    await load(project);
     rmSync(project.dir, { recursive: true, force: true });
+    await load(project);
     mkdirSync(project.dir, { recursive: true });
     writeFileSync(join(project.dir, 'entry.tsx'), entryOf(project));
     writeFileSync(

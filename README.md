@@ -481,7 +481,11 @@ caller, a context's reader, a definition's reader. The rule for every condition:
 can compute where it starts is an `@include`, anything else (a reader's own prop or state, a
 call) selects the field regardless. A fragment's `.peek()` is computed as `.value` where the
 query starts: the component that starts it subscribes, so a change starts it again, with the
-value the reader then peeks. In the component that starts the query, a `useContext(Ctx)` it
+value the reader then peeks. In the component that starts the query, its own `.peek()`, in a
+condition (`showDescription.peek() && project.description`, an `@include`) or an argument, is
+computed as written when it renders: `.peek()` does not subscribe the component, so setting
+the signal starts nothing until something else re-renders it (read `.value` for that). In the
+component that starts the query, a `useContext(Ctx)` it
 reads after `startQuery()` (`const settings = useContext(Settings)`) is such a value too. `nogql print`
 prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
 src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
@@ -865,7 +869,7 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Context:** a module-level context made with `createContext()` whose value holds schema data: what its readers read is added to the query of every provider (see [Data through context](#data-through-context)). A value every query can compute for itself (a module-level const or signal, a context read) may be a field argument in a fragment (see [Values every query can compute](#values-every-query-can-compute)).
 - **Live queries:** what any module reads from `export const todo = api.live(definition, arg)` (its `data` signal, in components, effects, `computed()`, through props of the data or its signal) is added to the definition's operation (see [Queries as signals](#queries-as-signals)).
 - **Built-ins that box data again:** `Object.entries`, `Object.values`, `Object.fromEntries`, `structuredClone`, `new Map(...)` and `.get()`, a `new Set(...)` (iterated, spread, `.values()`, `Array.from`), `Object.groupBy` and `Map.groupBy` hand on the data they are given, also inside objects the code makes, at any depth (`Object.entries({ a: { todo } })`, `structuredClone({ list: todos })`, `new Map(todos.map((todo) => [todo.id, { todo }]))`, `Map.groupBy(todos.map((todo) => ({ todo })), (box) => box.todo.author)`), so reads of what they return select on it. So do callbacks that make boxes: `Array.from(todos, (todo) => ({ todo }))`, `todos.flatMap((todo) => [{ todo }])`, and a `reduce` that starts from `[]` or from an object holding data (`todos.reduce((list, todo) => [...list, todo], [] as Todo[])`, `list.concat(todo.author)`), and `let list = []; list = list.concat(todos)`. A generic function of the project that only hands its parameter to one of them (`function uniq<T>(items: T[]) { return new Set(items); }`) is followed per call, like any other. A list field with optional arguments read as a plain property (`query.todos`) is data wherever it is handed, not a function.
-- **Lists and collections the code fills:** a `[]`, `{}`, `new Map()`, `new Set()`, `new WeakMap()` or `m.get(key) ?? []` in a binding, filled with `push`, `unshift`, `splice`, `set` (keys and values) or `add`, or by index (`list[i] = todo`, `byId[todo.id] = todo`), selects on what is put in when it is read: taken apart (`const [first, ...rest] = list`), iterated, or returned, also in an object (`return { open, done }` of a hook). Puts through a `const` that names it again (`const out = list; out.push(todo)`), either branch of a conditional (`(todo.done ? done : open).push(todo)`), a list in an object made there (`acc.open.push(todo)` on `{ open: [], done: [] }`), a list of objects (`rows.push({ todo })`) and a `Map` of lists (`m.set(key, [...(m.get(key) ?? []), todo])`) count too. Handed to a function of the project or kept somewhere else (an object, a closure, a prop, another list), which could put more in, before or after it is filled, it cannot be traced: NOGQL1001 says where it went. So does a list in a class field or at module level, which keeps data across renders: make it in the function that reads it.
+- **Lists and collections the code fills:** a `[]`, `{}`, `new Map()`, `new Set()`, `new WeakMap()` or `m.get(key) ?? []` in a binding, filled with `push`, `unshift`, `splice`, `set` (keys and values) or `add`, or by index (`list[i] = todo`, `byId[todo.id] = todo`), selects on what is put in when it is read: taken apart (`const [first, ...rest] = list`), iterated, or returned, also in an object (`return { open, done }` of a hook). Puts through a `const` that names it again (`const out = list; out.push(todo)`), either branch of a conditional (`(todo.done ? done : open).push(todo)`), a list in an object made there (`acc.open.push(todo)` on `{ open: [], done: [] }`), a list of objects (`rows.push({ todo })`), and the lists of a `Map` or record filled by key count too: `m.set(key, [...(m.get(key) ?? []), todo])`, `rec[key] = [...(rec[key] ?? []), todo]`, `(rec[key] ??= []).push(todo)`, `if (!m.has(key)) m.set(key, []); m.get(key)!.push(todo)`, `const list = rec[key] ?? (rec[key] = []); list.push(todo)`, a list in a `const` object returned by a hook (`const lists = { open, done }`), and the accumulator of a `reduce` that starts from `{}` or `[]` (`(acc, todo) => { acc[todo.id] = todo; return acc; }`). Read back with `for…of`, `for…in`, `m.get(id)`, `m.values()`, `Object.values`/`entries` or `Array.from(m, …)`. A list taken out of it otherwise (by iteration, `values()` or in a callback) and filled there is not followed: NOGQL1001 names the forms that are (or `Object.groupBy`/`Map.groupBy`). Handed to a function of the project or kept somewhere else (an object, a closure, a prop, another list), which could put more in, before or after it is filled, it cannot be traced: NOGQL1001 says where it went. So does a list in a class field or at module level, which keeps data across renders: make it in the function that reads it.
 - **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list of another module the code calls the cells of itself (`todoColumns.map((column) => column.cell(todo))`, below) is followed too, when no module of the project adds to it, changes its items or keeps it under a second name (NOGQL1055 names the place that does). Another module's list handed to a generic table (`table(todos, todoColumns)`) is followed the same way: what its cells read is selected on the rows passed with it. A list from out of sight whose items hold such callbacks, an object holding one that comes from state or `any`, or a list some module adds to, is an error (NOGQL1055). Whether a generic type of the project holds data is read off its structure: `Column<Todo>` with `cell: (row: Row) => ReactNode` takes a todo and holds none, while `{ value: Row }` or `get(): Row` holds one (a method of a generic interface returns what the object was made with: reading through it is NOGQL1001).
 - **Named render functions** (`todos.map(renderRow)`, `const renderRow = (todo) => ...`) are followed like ones written in place, fragment arguments included.
 - **Plain data next to schema data:** `<FilterChoices {...view} />` with a plain object, a query root or a feed in a hook's dependency list (`useMemo(..., [todos])`), and fixtures in tests (see [Testing](#testing)) select nothing.
@@ -1110,6 +1114,12 @@ it: what `fn` reads of a mutation's result, and what the caller reads of `await 
 is selected, as when the mutation is called directly. `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
+`run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
+whole (`action[0](todo)`, `const [run] = action`), and from a hook of the project that
+returns it alone, in an object (`return { run, pending }`), in a tuple, or returns the
+`useAction(fn)` call itself. Called with schema data through anything else (a ref, `useMemo`,
+one of two functions), it is a compile error that says to destructure `run` where
+`useAction` is called, or to pass the id.
 
 ### Optimistic updates
 
@@ -1660,7 +1670,10 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   schema data (NOGQL1065).
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
   (`flatMap`, `map`, passing an item to a component) select fields like reads of query
-  data, and so do reads of a feed a hook returns.
+  data, and so do reads of a feed a hook returns, and of a feed handed to a component as a
+  prop typed as one (`feed: Pages<TodoConnection>`, `Pages` of the generated module, or
+  `ReturnType<typeof useFeed>`): what it reads of each page is selected on every page, and
+  it can `insert: { into: feed }`.
 - The first page suspends like a query's first load: with errors it throws to the
   `QueryBoundary`, with partial data too unless the feed has `partial: true` ([Errors](#errors)). `loadMore()`
   does not suspend: it sets `loading`, then `error` when the page fails (the pages stay;
@@ -1777,8 +1790,9 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   values every query computes for itself. They are specialized per spread like fragment
   arguments (a `first` prop: `<AuthorTodos author={author} first={5} />`). Local state is NOGQL1167: a list
   filtered by local state is its own query, `startPages((query, after = null) => …)`.
-  The source must be schema data the function received (NOGQL1169), and the page function
-  reads no other schema data (NOGQL1170).
+  The source must be schema data the function received (NOGQL1169), there when the feed
+  starts (not `null` or `undefined`: NOGQL1235), and the page function reads no other
+  schema data (NOGQL1170).
 - **Page one is the parent's object**: no request at mount, and it updates with the
   parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
   one refreshed now: the pages after it are requested again with the parameters it gives,
@@ -1885,7 +1899,7 @@ query queries_todoQuery($id: ID!) {
 | `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
 | `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
-| `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`) are copied at the call, so calls in flight at once each get their own (an object it uses whole is the object itself) |
+| `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`, `flags[key]`, `'wide' in flags`, `settings.page?.limit`) are copied at the call, so calls in flight at once each get their own (an object it uses whole, `Object.keys(flags)` or passed to a function, is the object itself: a condition on its properties fetches the field regardless, and an argument read from it is an error that says to read it into a `const` before the call) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
 | `subscription.field(args)` | an async iterable of the events, read with `for await`; leaving the loop unsubscribes |
 | `live(definition, arg, options?)` | with `signals: true`: the result as signals `{ data, loading, error }`, see [Queries as signals](#queries-as-signals) |
@@ -2283,7 +2297,10 @@ development builds, where tests run); the compiled read of its response key
 (`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
 it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
 children read, to paste as the prop it is printed for: a placeholder of its type for each
-field, and a list of one for a list prop (`[mock<Todo>({ ... })]`). What a callback written
+field, and a list of one for a list prop (`[mock<Todo>({ ... })]`). A fixture selects nothing
+however the test builds it: in a list (also spread), a `const`, a conditional, a signal, an
+object spread as props, or returned by a helper of the test (`makeTodo('x')`, also
+`Array.from({ length: 3 }, () => makeTodo())`). What a callback written
 in the component reads (`onSelect={(todo) => todo.author.name}`) is part of the data it is
 called with. A custom scalar gets a value of the type `scalars` configures it as: an object
 literal with a value for each member it must have, `new Date()`, `new URL(...)`, an empty
@@ -2688,12 +2705,13 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1169 | The source of a nested feed is not schema data the function received | Pass a parameter or prop typed with a schema type, data from `startQuery()`, or the query root |
 | NOGQL1170 | A nested page function reads data other than its first parameter | Read it outside the page function and pass the value in as a prop |
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
+| NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
-| NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json` |
+| NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
 | NOGQL2005 | Same fragment spread with different arguments | Pass the same values, or move one to its own query |
 
 ## Not built yet
