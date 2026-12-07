@@ -1828,10 +1828,16 @@ fragment Author_todo on Todo { author { id name } id }
   `<Hydrate>` sends the results of the definitions the request's api fetched and
   preloaded (`void api.preload(definition, arg)` for one only the client components read);
   the tab's client takes them before its children render, so they render with no request
-  and do not suspend. It works nested and inside a `Suspense` boundary that streams in
-  later: each `<Hydrate>` sends what the ones before it did not. Results of `api.query()`
+  and do not suspend, whatever the request policy (the policy applies from then on). The
+  rule: a `<Hydrate>` gives its children the newest result its request has for each query,
+  and a result newer than what the tab's client holds replaces it for every reader. So a
+  `<Hydrate>` nested or inside a `Suspense` boundary that streams later sends what the ones
+  before it did not, or fetched again since; `router.refresh()` and a navigation update the
+  mounted readers without a request; and a result fetched before a mutation or an
+  `optimistic` value the tab already has does not overwrite it. Results of `api.query()`
   and failed results are not sent. A query no server component fetched is requested where
-  the client component renders (in Next.js: during the server's HTML pass, then in the browser).
+  the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
+  fetched streams in the HTML, so the browser does not request it again.
   `<Hydrate url="/graphql">` gives the browser another address than the server's.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a module
   that only server components import is an error (NOGQL1185), naming the server module
@@ -1839,7 +1845,7 @@ fragment Author_todo on Todo { author { id name } id }
 - **One client per request**: `connect({ url })` at the top of a module a server imports
   serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
   `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or
-  the `exchanges` you pass), with the `ssrExchange` that `<Hydrate>` reads before the last one.
+  the `exchanges` you pass), with the exchange that hands out what `<Hydrate>` sent before the last one.
   The browser's client gets the `url`, `preferGetMethod` and `requestPolicy`; `fetchOptions`
   (a server's credentials) stay on the server.
 - **Snapshots stay plain data**: the data a server component reads crosses into client
