@@ -46,6 +46,8 @@ import {
   type AmbientBinding,
   type AmbientSource,
   type ProviderSite,
+  type AmbientPlace,
+  type AmbientWrite,
   ambientBindingKey,
   ambientKey,
 } from './ir.ts';
@@ -528,6 +530,8 @@ interface OperationMeta {
   options?: Ast.Node | undefined;
   /** Set for `startPages(page, next)`. */
   pages?: PagesMeta | undefined;
+  /** The window is a fragment's function as it renders (see `ambientWritten`): handlers and effects run after it. */
+  render?: true | undefined;
 }
 
 /**
@@ -4283,7 +4287,7 @@ export class ModuleAnalysis {
    * and in what calls there run (see `inWindow`).
    */
   private writtenAfter(expression: Ast.Node, meta: OperationMeta, rule: WriteRule): StaleWrite | undefined {
-    const key = `${keyOf(expression)}@${meta.callStart}:${rule}`;
+    const key = `${keyOf(expression)}@${meta.callStart}:${rule}${meta.render ? ':render' : ''}`;
     const known = this.staleWrites.get(key);
     if (known !== undefined) return known ?? undefined;
     let found: StaleWrite | undefined;
@@ -4308,7 +4312,7 @@ export class ModuleAnalysis {
     // Most functions write nothing after the query starts: then where the value is does not matter.
     const sites = this.windowSites(this.readRoots(reference), meta.boundary).filter((site) => !site.binding && !site.assumed);
     if (!sites.length) return undefined;
-    const read = this.placeOf(reference);
+    const read = this.readPlace(reference);
     if (!read) return undefined;
     const once = this.readOnce(reference, meta);
     let inside: PropertyNames | undefined;
@@ -4324,6 +4328,15 @@ export class ModuleAnalysis {
       return { reference, site, name };
     }
     return undefined;
+  }
+
+  /** The place a reference reads; for `count.peek()`, the signal's `value`, which it returns. */
+  private readPlace(reference: Ast.Node): Place | undefined {
+    const node = this.skipOuter(reference);
+    if (node.kind === this.kind.PropertyAccessExpression && node.parent?.kind === this.kind.CallExpression && this.signalRead(node.parent)) {
+      return this.placeOf((node as Ast.PropertyAccessExpression).expression, ['value']);
+    }
+    return this.placeOf(reference);
   }
 
   /**
@@ -4481,6 +4494,9 @@ export class ModuleAnalysis {
     if (site.resumes && this.resumesAfter(site.resumes, reference)) return false;
     const owner = this.functionOf(site.site);
     const inside = owner ? same(owner, boundary) : !boundary;
+    // For a fragment's own function (see `ambientWritten`), what runs after rendering is not in the window.
+    // Writes elsewhere in the module run there only through a call, which is a site of its own.
+    if (meta.render && boundary && (!within(site.site, boundary) || this.runsAfterRender(site.at, boundary))) return false;
     if (inside && !site.later) {
       if (site.site.pos < meta.callStart) return false;
       if (once && (site.site.pos >= reference.end || this.leavesBefore(site.site, reference, boundary!) || this.exclusive(site.site, reference, boundary!))) return false;
@@ -4651,7 +4667,9 @@ export class ModuleAnalysis {
     const { reference, site, name } = stale;
     const runs = site.inner ? ` (it runs ${site.inner})` : '';
     const what = name === '*' ? 'a property it does not name' : `"${name}"`;
-    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} changes "${this.text(reference)}" after that ` +
+    // `count.peek` is read by calling it.
+    const read = reference.parent?.kind === this.kind.CallExpression && same((reference.parent as Ast.CallExpression).expression, reference) ? reference.parent : reference;
+    return `\`${this.codeLine(site.at)}\` at line ${this.lineOf(site.at)}${runs} changes "${this.text(read)}" after that ` +
       `(it writes ${what}), so the value sent would be stale where it is read. ` +
       'Compute the final value first, pass it in as it should be sent, or change a copy ({ ...x }) instead.';
   }
@@ -6459,6 +6477,7 @@ export class ModuleAnalysis {
       const guard = guards.get([...cond][0]!);
       if (guard?.ambient) {
         const { read, node, positive } = guard.ambient;
+        if (this.ambientWritten(node, fragment)) return undefined;
         const template = joinParts([positive ? '!!(' : '!(', ...read.template, ')']);
         const text = `${positive ? '!!' : '!'}(${this.text(node)})`;
         return this.ambientArgument(fragment, { ...read, template }, node, 'Boolean!', (positive ? '' : 'not_') + (this.nameOfValue(node) ?? 'shown'), text);
@@ -7014,6 +7033,7 @@ export class ModuleAnalysis {
           this.ambientContextOutside(expression, ambient, hook);
           return undefined;
         }
+        if (this.ambientWritten(expression, root)) return undefined;
         const name = this.ambientArgument(root, ambient, expression, String(type), this.variableHint(expression, path));
         this.recordAmbientArgument(expression, root, path, name);
         return { kind: 'variable', name };
@@ -7233,6 +7253,28 @@ export class ModuleAnalysis {
     return name;
   }
 
+  /**
+   * NOGQL1004 at a write, in the function a fragment belongs to, that runs while it
+   * renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size:
+   * CFG.size })`): every query including the fragment computes the value where it
+   * starts, before this function runs, so it would send the value from before the write.
+   * Writes in event handlers and effects run after rendering, and are not counted.
+   */
+  private ambientWritten(expression: Ast.Node, root: FragmentIR): boolean {
+    const fn = this.fragmentFns.get(root);
+    const boundary = fn && within(expression, fn) ? fn : this.functionOf(expression);
+    if (!boundary) return false;
+    const meta: OperationMeta = { call: expression as Ast.CallExpression, callStart: boundary.pos, boundary, render: true };
+    const written = this.writtenAfter(expression, meta, 'argument');
+    if (!written) return false;
+    const owner = (fn && this.functionName(fn)) ?? 'this component';
+    this.report('error', codes.notHoistable, written.site.at,
+      `"${this.text(expression)}" is computed where each query including ${owner} starts, before ${owner} renders, but ` +
+      `${this.describeStale(written)}`,
+      { related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the read of "${this.text(expression)}" it makes stale`)] });
+    return true;
+  }
+
   private ambientArgument(root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, type: string, hint: string, expr = this.text(expression)): string {
     const ambient = (root.ambient ??= []);
     const key = ambientKey({ template: read.template, bindings: read.bindings, type });
@@ -7255,8 +7297,66 @@ export class ModuleAnalysis {
       file: this.file,
       start: node.getStart(this.sourceFile),
       end: node.end,
+      ...this.ambientPlaces(node),
     });
     return name;
+  }
+
+  /** The module-level values an ambient value reads (see `AmbientValue.places`). */
+  private ambientPlaces(expression: Ast.Node): { places?: readonly AmbientPlace[] } {
+    const places: AmbientPlace[] = [];
+    for (const reference of this.referencesIn(expression)) {
+      const place = this.readPlace(reference);
+      const binding = place && this.moduleBindingKey(place);
+      if (binding) places.push({ binding, path: place.path });
+    }
+    return places.length ? { places } : {};
+  }
+
+  /** The binding a place starts from, when it is a module-level `const` (by `ambientBindingKey`). */
+  private moduleBindingKey(place: Place): string | undefined {
+    const k = this.kind;
+    const declaration = this.rootDeclarations.get(place.root);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.parent?.parent?.parent?.kind !== k.SourceFile) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier) return undefined;
+    const binding = this.moduleBinding(variable.name as Ast.Identifier, variable);
+    return binding && ambientBindingKey(binding);
+  }
+
+  /**
+   * The writes to module-level values `root`'s function does while it renders, after its
+   * query starts (for an operation) and, for a site called right away, before `site`:
+   * what a fragment spread there would read of them was computed before (see
+   * `SpreadNode.writes`). Writes in event handlers and effects run after rendering.
+   */
+  private writesBefore(site: Ast.Node, root: RootIR): AmbientWrite[] {
+    const meta = root.kind === 'operation' ? this.operationMeta.get(root) : undefined;
+    const boundary = meta ? meta.boundary : root.kind === 'fragment' ? this.fragmentFns.get(root) : undefined;
+    if (!boundary || !within(site, boundary)) return [];
+    const from = meta ? meta.callStart : boundary.pos;
+    // An element renders after the function returns: every write while it renders comes before.
+    const k = this.kind;
+    let element = false;
+    for (let node: Ast.Node | undefined = site; node && !same(node, boundary) && !this.isFunctionBoundary(node); node = node.parent) {
+      if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement || node.kind === k.JsxElement) { element = true; break; }
+    }
+    const out: AmbientWrite[] = [];
+    for (const write of this.fieldSitesIn(boundary).sites) {
+      if (write.binding || write.assumed || write.later || !within(write.site, boundary) || write.site.pos < from) continue;
+      if (meta && within(write.site, meta.call)) continue;
+      if (!element && write.site.pos >= site.pos) continue;
+      if (this.runsAfterRender(write.at, boundary)) continue;
+      const place = this.sitePlace(write);
+      const binding = place && this.moduleBindingKey(place);
+      if (!binding) continue;
+      out.push({
+        binding, path: place.path, names: write.names.any || write.names.index ? '*' : [...write.names.names],
+        text: this.codeLine(write.at) + (write.inner ? ` (it runs ${write.inner})` : ''),
+        start: write.at.getStart(this.sourceFile), end: write.at.end,
+      });
+    }
+    return out;
   }
 
   /**
@@ -11412,15 +11512,18 @@ export class ModuleAnalysis {
       const key = passedId ? `${id}(${passedId})` : id;
       const existing = target.set.spreads.get(key);
       const providers = this.providersAround(site);
+      const writes = this.writesBefore(site, target.root);
       if (existing) {
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
         if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
+        const added = writes.filter((write) => !existing.writes?.some((other) => other.start === write.start));
+        if (added.length) existing.writes = [...(existing.writes ?? []), ...added];
       } else {
         const start = site.getStart(this.sourceFile);
         target.set.spreads.set(key, {
           name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
-          ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}),
+          ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
         });
       }
     }

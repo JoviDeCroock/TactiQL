@@ -2783,6 +2783,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     }
   });
 
+  it('rejects a write to an ambient value while a component on the way renders, after the query starts, and before the read', () => {
+    const { diagnostics } = compiler.transform(file('ambient/writes/writes.tsx'))!;
+    const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
+    // In the fragment's function (a signal, a member, an alias, a helper and peek(), ++,
+    // Object.assign, delete, guards), and in the functions on the way: the owner after
+    // startQuery(), an intermediate component.
+    expect(diagnostics.map(at).sort()).toEqual([
+      '7:3', '15:3', '28:3', '34:3', '43:3', '51:3', '60:3', '69:3', '78:3', '88:3', '96:3',
+    ].map((line) => `${line} NOGQL1004`).sort());
+    const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(message(43).message).toContain('"currency.peek()" is computed where each query including Helped starts, before Helped renders, but `bump()` at line 43 (it runs `currency.value = \'JPY\'`');
+    expect(message(43).related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['44:34 the read of "currency.peek()" it makes stale']);
+    expect(message(78).message).toContain('"CFG.size" is computed where writes_PathWriteQuery starts its query');
+    expect(message(78).related?.map((related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`))
+      .toEqual(['ambient/writes/writes.tsx:24:34 the read of "CFG.size" it makes stale']);
+    // Writes in event handlers and effects, or after the read, run after what the query sent.
+    expect(compiler.transform(file('ambient/writes/fine.tsx'))!.diagnostics).toEqual([]);
+  });
+
   it('reports ambient values that a query cannot compute where it starts', () => {
     const { diagnostics } = compiler.transform(file('ambient/errors.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;

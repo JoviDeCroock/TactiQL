@@ -127,6 +127,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     }
   });
 
+  it('sends the value read when an ambient value is written only by handlers, effects, or after the read', async () => {
+    const { out, errors } = await compileFixtures(backend, 'ambient/writes');
+    expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`).sort()).toEqual([
+      7, 15, 28, 34, 43, 51, 60, 69, 78, 88, 96,
+    ].map((line) => `ambient/writes/writes.tsx:${line} NOGQL1004`).sort());
+    const { html, errors: thrown, sent } = await render(join(out, 'fine.tsx'), 'Fine');
+    expect(thrown).toEqual([]);
+    expect(sent[0]!.variables).toEqual({ size: 32, currency: 'EUR', show: false });
+    // `After` writes the signal after its read: what it renders is what was sent.
+    expect(html).toBe('<div><button>avatar-32</button><div><i></i><i>note 1 EUR</i></div></div>');
+  });
+
   it('reads a context of the component that starts the query again where it starts, and a fragment\'s peeked signal as its value', async () => {
     const { out, errors } = await compileFixtures(backend, 'ambient/own', 'ambient/session.ts', 'ambient/guards/settings.ts');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual(['ambient/own/ownErrors.tsx:8 NOGQL1004']);

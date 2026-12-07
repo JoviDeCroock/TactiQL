@@ -448,7 +448,13 @@ need not forward it, and props and these values mix freely.
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
 which starts it again with the new value, once (`keepPrevious: true` keeps the page on
-screen meanwhile). A context is read again where the query starts, which gives the reader
+screen meanwhile). The value is computed before the reader renders, so a write to it the
+compiler can see while a component on the way renders is an error at the write (NOGQL1004,
+the read related): in the reader before the read (`CFG.size = 64`, `currency.value = 'USD'`,
+through an alias, `++`, `Object.assign`, `delete`, a project function that does one), in the
+component that starts the query after `startQuery()`, and in a component between them. A
+write in an event handler or an effect runs after rendering and is fine; set a signal
+there. A context is read again where the query starts, which gives the reader
 the same value unless a provider of that context sits between the two: where the compiler
 sees one, that is an error (NOGQL1137); otherwise the development argument check throws at
 the read, naming the context. A context made in a component, or read through anything but a

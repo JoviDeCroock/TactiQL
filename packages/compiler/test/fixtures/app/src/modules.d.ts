@@ -12,6 +12,7 @@ declare module 'react' {
   export function use<T>(context: Context<T>): T;
   export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
   export function useCallback<T>(fn: T, deps: readonly unknown[]): T;
+  export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
 }
 declare module 'preact' {
   export type ComponentChildren = unknown;

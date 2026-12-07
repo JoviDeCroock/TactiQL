@@ -191,7 +191,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
       'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
       'functions or reading query data (which does not exist yet). Nothing may change what they read before the read: ' +
-      'a write the compiler sees land on that value is reported at the write.',
+      'a write the compiler sees land on that value is reported at the write. So is a write, while a component on the way ' +
+      'renders, to a module-level const or signal a fragment reads in an argument or condition, which every query computes ' +
+      'where it starts; a write in an event handler or an effect runs after rendering.',
     recipes: [
       {
         title: 'Compute the final value before the query starts, or change a copy',

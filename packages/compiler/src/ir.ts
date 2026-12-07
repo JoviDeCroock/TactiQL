@@ -77,6 +77,32 @@ export interface SpreadNode {
    * contexts would differ from what the operation computes.
    */
   providers?: readonly ProviderSite[] | undefined;
+  /**
+   * Writes to module-level values the root's function does while it renders, after its
+   * query starts and before the site renders: an ambient value of the fragment that reads
+   * one was computed before it (see `checkWrites` in link.ts).
+   */
+  writes?: readonly AmbientWrite[] | undefined;
+}
+
+/** A write to a module-level value (see `SpreadNode.writes`). */
+export interface AmbientWrite {
+  /** The binding written below, by `ambientBindingKey`. */
+  readonly binding: string;
+  /** The property path below it to the object written (`*`: a name the compiler cannot tell). */
+  readonly path: readonly string[];
+  /** The names written in that object; `*`: any. */
+  readonly names: readonly string[] | '*';
+  /** The write as written, for messages. */
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** A module-level value an ambient value reads, and the property path below it. */
+export interface AmbientPlace {
+  readonly binding: string;
+  readonly path: readonly string[];
 }
 
 export interface ProviderSite {
@@ -262,6 +288,8 @@ export interface AmbientValue extends AmbientSource {
   readonly expr: string;
   /** The name of the operation variable it becomes, before uniquing. */
   readonly hint: string;
+  /** The module-level values it reads, where the compiler can tell (see `SpreadNode.writes`). */
+  readonly places?: readonly AmbientPlace[] | undefined;
 }
 
 /** Identifies an ambient value: the same expression of the same bindings, of the same type. */
