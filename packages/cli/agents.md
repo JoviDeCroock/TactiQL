@@ -10,8 +10,7 @@ This project fetches GraphQL data with nogql: a compiler writes the queries from
 3. A parameter typed with a schema type (`{ todo }: { todo: Todo }`, also `Todo | null`) is a fragment: passing
    data to it (a call or JSX) spreads its fields into the caller's query. What a callback prop reads
    (`onSelect={(t) => go(t.id)}`) is selected where the callee calls it.
-4. A parameter typed structurally (`{ author }: { author: { name: string } }`) accepts schema data and plain
-   objects. It selects exactly the fields its type names, where data is passed.
+4. A parameter typed structurally (`{ author: { name: string } }`) takes plain objects too; it selects the fields named.
 5. A function (a hook) may start a query and return its data: one operation, named after the hook. What
    each caller reads from the result is merged into it (`nogql print` and `nogql why` name the caller).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })` call is an
@@ -28,16 +27,14 @@ handlers or effects), module constants, and expressions over them: `onlyOpen ? '
 `filter.status`. `null`/`undefined` if optional.
 
 Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQuery()`; a hook's parameter may be
-any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from the same query: start a second query in
-a child that takes the id), and bindings reassigned later. A mutation's arguments must be known when it is sent.
-Arguments and the conditions of a read are computed again where the query starts: keep them stable and free of
-effects, and do not change what they read before the read (change a copy). The compiler rejects the writes it
-sees; in development and tests nogql checks every argument at the read and throws if it changed (keep it on in
-tests: Vitest with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field
-arguments are literals, its own props (literal defaults), or values every query computes (pattern 8). When an
-argument changes, the query starts again: the component suspends and a `startPages()` list starts over; the
-option `keepPrevious: true` keeps what is on screen until the new data is in (`isStale(query)`), like
-`useDeferredValue`.
+any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from the same query: start a second query in a
+child that takes the id), and bindings reassigned later. Arguments and the conditions of a read are computed again
+where the query starts: keep them stable and free of effects, and do not change what they read before the read
+(change a copy); in development and tests nogql checks every argument at the read and throws if it changed (Vitest
+with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
+literals, its own props (literal defaults), or values every query computes (pattern 8). When an argument changes,
+the query starts again: the component suspends and a `startPages()` list starts over; the option `keepPrevious:
+true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 
 ## Patterns
 
@@ -154,11 +151,10 @@ export function Inbox() {
 ```
 
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh` prop), keeps the
-data on screen and resolves when fresh data is in, or rejects (the data stays). Lists already refresh after a
-mutation (pattern 4). A first load with any error, partial data too, throws to the nearest `<QueryBoundary
-pending={…} fallback={(error, retry) => …}>` (generated module). `startQuery({ partial: true })` shows partial
-data, with `errorsOf(query)`. `pollInterval: ms` refetches while visible. With every root field under a false
-condition (`signedIn ? query.viewer : null`) nothing is sent; no `pause`.
+data on screen and resolves when fresh data is in, or rejects (the data stays). A first load with any error,
+partial data too, throws to the nearest `<QueryBoundary pending={…} fallback={(error, retry) => …}>` (generated
+module); `startQuery({ partial: true })` shows partial data, with `errorsOf(query)`. `pollInterval: ms` refetches
+while visible. With every root field under a false condition (`signedIn ? query.viewer : null`) nothing is sent.
 
 **6. Page numbers**: the page is an argument; one page at a time (`startTransition` or `keepPrevious` keeps it on screen).
 
@@ -227,17 +223,16 @@ mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { i
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the first page's), then
-the next parameter, or `null`/`undefined` for none. Ask for one more than shown: with `page.length === 10` a
-list of exactly 20 shows a "More" that loads nothing. Cursors: `(query, after: string | null = null) =>
-query.todoPages({ first: 10, after })`, then `(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor :
-null)`. Not with Graphcache's `relayPagination()`. Pages as components (each its own `startQuery()`): README.
-
-| `Pages` | |
-|---|---|
-| `loadMore()` | sets `loading`; resolves when the page is in or failed, never rejects; calls while loading share it |
-| a page fails | `error` is set (until `loadMore()` or `refetch(feed)`), `pages` stay, `hasMore` stays `true`: `loadMore()` retries |
-| `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
-| a mutation returns a `Todo` | each page refetches; the list changes once all agree |
+the next parameter, or `null`/`undefined` for none. Ask for one more than shown (`page.length === 10` shows a
+"More" that loads nothing at exactly 20). Cursors: `(query, after: string | null = null) => query.todoPages({
+first: 10, after })`, then `(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)`. Not with
+Graphcache's `relayPagination()`. A list of something takes it first, `startPages(author, (author, after:
+string | null = null) => author.todoPages({ first: 10, after }), next)`: page one rides in `author`'s query (and
+its preload), later pages read `author` again by `node(id:)`, config `refetch` or `refetchFrom`. `loadMore()`
+sets `loading`, resolves when the page is in or failed (never rejects; calls share it). A failed page sets
+`error` until `loadMore()` (retries) or `refetch(feed)`; `pages` and `hasMore` stay. `refetch(feed)` reloads
+from the first page while `pages` stay, and rejects when a page fails. A mutation that returns a `Todo`
+refetches each page; the list changes once all agree.
 
 **8. A value every query computes for itself**, read where it is used: no prop on the way down.
 
@@ -314,19 +309,17 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 
 `connect(client)` also has `fetch(def, arg)` (rejects on any error), `watch(def, arg, (state) => ...)`,
 `query((query) => ...)` (an operation per call), `mutation.field()` and `subscription.field()` (`for await`).
-Mistakes: a second definition or a component's own `startQuery()` repeating one (two requests: run the one
-definition); `defineQuery()` inside a function (NOGQL1090); reading state or a signal in the callback instead of
-taking it as the argument (NOGQL1092); `api.preload()` while rendering (call it from a handler, effect or
-loader); `JSON.stringify(data)` of fields nothing reads (NOGQL1096: map to the fields you mean); `await
-api.preload()` in a route loader (blocks navigation: start it, return); `const { fetch } = api` or `api.watch`
-passed as a value (NOGQL1120: call methods on the object).
+Mistakes: a second definition or a component's own `startQuery()` repeating one (two requests); `defineQuery()`
+in a function (NOGQL1090); state or a signal read in the callback, not taken as the argument (NOGQL1092);
+`api.preload()` while rendering (call it from a handler, effect or loader) or awaited in a route loader (blocks
+navigation); `JSON.stringify(data)` of fields nothing reads (NOGQL1096: map to the fields you mean); `const {
+fetch } = api` or `api.watch` passed as a value (NOGQL1120: call methods on the object).
 
 ## Costs to know
 
 - A fragment spread on a list item is fetched for every item: a details panel given `todos.find(...)` adds its
-  fields to every todo. Pass the id instead (`<TodoDetails id={id} />`) and query it there.
-- `todo.comments().length` fetches every comment to count them: use a count field, or a limit. Every reader of a
-  context adds its fields to every provider's query.
+  fields to every todo; pass the id (`<TodoDetails id={id} />`) and query it there. `todo.comments().length`
+  fetches every comment (use a count field or a limit). Every reader of a context adds to every provider's query.
 
 ## Rules that produce errors
 
