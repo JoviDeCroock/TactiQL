@@ -14,7 +14,9 @@ import {
   type OperationResult,
   type RequestPolicy,
 } from '@urql/core';
+import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
+import { createClient, isClient, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact } from './index.ts';
 import * as optimism from './optimistic.ts';
 
@@ -108,6 +110,8 @@ export interface Api {
   fetch(definition: unknown, ...rest: unknown[]): Promise<unknown>;
   query(artifact: unknown, variables?: unknown, read?: unknown, options?: FetchOptions): Promise<unknown>;
   watch(definition: unknown, ...rest: unknown[]): Watching;
+  /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
+  accept(result: unknown, options?: AcceptOptions): void;
   readonly mutation: Mutate;
   readonly subscription: Subscribe;
 }
@@ -388,9 +392,11 @@ const apis = new WeakMap<Client, Api>();
 /**
  * Binds definitions, ad-hoc queries, mutations and subscriptions to a urql client. The
  * same client gives the same object, so components using that client share its cache,
- * its optimistic values and its preloads.
+ * its optimistic values and its preloads. Given options instead (`connect({ url })`), it
+ * makes the client, one that `<Hydrate>` can send what it fetched from (see `hydration.ts`).
  */
-export function connect(client: Client): Api {
+export function connect(client: Client | ConnectOptions): Api {
+  if (!isClient(client)) return connect(createClient(client));
   let api = apis.get(client);
   if (api) return api;
 
@@ -427,11 +433,12 @@ export function connect(client: Client): Api {
       if (cached && cached.data != null && !cached.error) {
         // Found: the next render reads it, even one whose policy asks the network.
         recordPreload(client, key, Date.now());
+        trackDefinition(client, key);
         return Promise.resolve();
       }
       // Not in the cache, or kept there with an error: ask the network, whatever the
       // client's default policy is (a preload exists to fetch; `cache-only` would not).
-      return client
+      const request = client
         .query(query, variables, { ...context, requestPolicy: 'network-only' })
         .toPromise()
         .then(
@@ -448,12 +455,15 @@ export function connect(client: Client): Api {
           },
           () => consumePreload(client, key),
         );
+      trackDefinition(client, key, request);
+      return request;
     },
 
     async fetch(value, ...rest) {
       const compiled = definition(value, 'fetch');
       const [arg, options] = split(compiled, rest);
       const [variables, param] = compiled.variables(arg);
+      if (!skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
       return compiled.read(await run(compiled.artifact, variables, options as FetchOptions | undefined), param);
     },
 
@@ -547,6 +557,10 @@ export function connect(client: Client): Api {
       // Unless the listener stopped it, or watches another argument already.
       if (!stopped && !current) start(first);
       return stop;
+    },
+
+    accept(result, options) {
+      accept(client, result, options);
     },
 
     mutation: mutationExecutor(client),

@@ -12,6 +12,7 @@
     },
     "./react": {
       "types": "./dist/react.d.ts",
+      "react-server": "./dist/react-server.js",
       "default": "./dist/react.js"
     },
     "./preact": {
@@ -58,6 +59,7 @@
     "preact-render-to-string": "^6.8.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "urql": "^5.0.5"
+    "urql": "^5.0.5",
+    "react-server-dom-webpack": "19.3.1"
   }
 }
