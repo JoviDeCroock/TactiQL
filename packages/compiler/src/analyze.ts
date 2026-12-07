@@ -908,6 +908,9 @@ const fileIdOfNode = (node: Ast.Node): number => {
 };
 /** Where the runtime's declarations are: its package, or its sources in this repository. */
 const RUNTIME_PATH = /[\\/](@nogql[\\/]runtime|packages[\\/]runtime)[\\/]/;
+/** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
+const PRESENCE = '\u0001';
+const COMPUTED_KEY = '\u0000';
 const keyOf = (node: Ast.Node): string => `${fileIdOfNode(node)}:${node.pos}:${node.end}:${node.kind}`;
 
 /** Identities of a symbol's declarations, comparable between modules of one program. */
@@ -1100,6 +1103,8 @@ export class ModuleAnalysis {
   private takenMethods = new Set<string>();
   /** What each ad-hoc query's callback captures (see `adhocCaptures`). */
   private captures = new Map<string, Capture[]>();
+  /** The names an `api.query()` callback reads from around the call that it uses whole, which are not copied (see `adhocCaptures`). */
+  private capturedWhole = new Map<string, Map<string, Ast.Node>>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   private serialized: { expression: Ast.Node; targets: readonly Target[] }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
@@ -3653,6 +3658,8 @@ export class ModuleAnalysis {
         return settled.end <= meta.callStart;
       }
       case k.PropertyAccessExpression:
+        // A property of an object an `api.query()` callback also uses whole is not copied at the call.
+        if (this.readsWholeCapture(node, meta)) return false;
         // A definition is computed from its argument: a property of anything else (a
         // signal's `value`, a store) can change without the definition knowing.
         // A member of a module-level `const` (`page.limit`) is evaluated when the definition runs.
@@ -3669,6 +3676,7 @@ export class ModuleAnalysis {
       }
       case k.ElementAccessExpression: {
         const access = node as Ast.ElementAccessExpression;
+        if (this.readsWholeCapture(node, meta)) return false;
         if (meta.pages?.kind === 'definition' && !this.readsArgument(node, meta.pages) && !this.moduleConstMember(node)) return false;
         return all([access.expression, access.argumentExpression]);
       }
@@ -3690,6 +3698,8 @@ export class ModuleAnalysis {
         const binary = node as Ast.BinaryExpression;
         const operator = binary.operatorToken.kind;
         if (operator >= k.FirstAssignment && operator <= k.LastAssignment) return false;
+        // `'wide' in flags` of an object an `api.query()` callback also uses whole: not copied at the call.
+        if (operator === k.InKeyword && this.readsWholeCapture(binary.right, meta)) return false;
         return all([binary.left, binary.right]);
       }
       case k.ConditionalExpression: {
@@ -7943,7 +7953,15 @@ export class ModuleAnalysis {
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change, at, extra);
       else if (call) this.callNotHoisted(expression, call, hint, !!pages);
       else if (pages?.kind === 'definition') this.definitionReads(expression, pages);
-      else if (pages?.kind === 'adhoc') {
+      else if (pages?.kind === 'adhoc' && this.wholeCaptureIn(expression, this.operationMeta.get(root)!)) {
+        const { name, use } = this.wholeCaptureIn(expression, this.operationMeta.get(root)!)!;
+        const label = this.text(name);
+        this.report('error', codes.notHoistable, expression,
+          `"${this.text(expression)}" must be known when api.query() is called, and it reads "${label}", which the function given to ` +
+          `api.query() also uses whole ("${this.text(use).split('\n')[0]}"), so the properties it reads are not copied when the call is made: ` +
+          `the read would see "${label}" as it is when the response is in. Read the value into a const before api.query() ` +
+          `(const ${hint} = ${this.text(expression)};) and pass that.`);
+      } else if (pages?.kind === 'adhoc') {
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when api.query() is called: use values from around the call, and property reads ` +
           'of them, without calling functions or declaring variables in the function it is given.');
@@ -16422,7 +16440,7 @@ export class ModuleAnalysis {
     const known = this.captures.get(keyOf(callback));
     if (known) return known;
     const k = this.kind;
-    const roots = new Map<string, { declaration: Ast.Node; whole: boolean; written: boolean; paths: string[][] }>();
+    const roots = new Map<string, { declaration: Ast.Node; whole: boolean; written: boolean; paths: string[][]; use?: Ast.Node }>();
     const written = (node: Ast.Node): boolean => {
       const parent = node.parent;
       if (!parent) return false;
@@ -16455,7 +16473,8 @@ export class ModuleAnalysis {
               path.push((parent as Ast.PropertyAccessExpression).name.text);
               top = parent;
             } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, top)) {
-              const key = this.literalKey((parent as Ast.ElementAccessExpression).argumentExpression);
+              const argument = (parent as Ast.ElementAccessExpression).argumentExpression;
+              const key = this.literalKey(argument) ?? this.capturedKey(argument, callback);
               if (key === undefined) break;
               path.push(key);
               top = parent;
@@ -16463,6 +16482,13 @@ export class ModuleAnalysis {
           }
           // A method called on the chain gets the object it is called on: the chain stops before it.
           if (path.length && top.parent?.kind === k.CallExpression && same((top.parent as Ast.CallExpression).expression, top)) path.pop();
+          // `'wide' in flags`, `key in flags`: whether the key is there, as of the call.
+          const test = top.parent;
+          if (test?.kind === k.BinaryExpression && (test as Ast.BinaryExpression).operatorToken.kind === k.InKeyword && same((test as Ast.BinaryExpression).right, top)) {
+            const left = (test as Ast.BinaryExpression).left;
+            const key = this.literalKey(left) ?? this.capturedKey(left, callback);
+            if (key !== undefined) path.push(PRESENCE + key);
+          }
           // `const { limit, nested: { size } } = settings`: the names the pattern reads.
           const declared = top.parent?.kind === k.VariableDeclaration && same((top.parent as Ast.VariableDeclaration).initializer, top)
             ? this.patternPaths((top.parent as Ast.VariableDeclaration).name)
@@ -16470,11 +16496,14 @@ export class ModuleAnalysis {
           if (written(top) || (top !== node && written(node))) {
             if (top === node) root.written = true;
             else root.whole = true;
+            root.use ??= top;
           } else {
             const read = declared ? declared.map((names) => [...path, ...names]) : [path];
             // `const copy = settings`: the object itself.
-            if (read.some((names) => !names.length)) root.whole = true;
-            else root.paths.push(...read);
+            if (read.some((names) => !names.length)) {
+              root.whole = true;
+              root.use ??= top.parent ?? top;
+            } else root.paths.push(...read);
           }
         }
       }
@@ -16482,13 +16511,75 @@ export class ModuleAnalysis {
     };
     callback.body && visit(callback.body);
     const out: Capture[] = [];
+    const whole = new Map<string, Ast.Node>();
     for (const [name, root] of [...roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (root.written) continue;
       if (!root.whole) out.push({ name, value: this.capturedCopy(name, root.paths) });
       else if (this.isMutableBinding(root.declaration)) out.push({ name, value: name });
+      // Used whole, its properties are the live object's when the read runs: not hoisted from (see `checkHoist`).
+      if (root.whole) whole.set(keyOf(root.declaration), root.use ?? root.declaration);
     }
     this.captures.set(keyOf(callback), out);
+    this.capturedWhole.set(keyOf(callback), whole);
     return out;
+  }
+
+  /**
+   * A computed key of a captured object an `api.query()` callback reads (`flags[key]`,
+   * `key in flags`) that is the same where the call is made: a name declared around the
+   * call that the callback does not assign. Encoded as a path segment that `capturedCopy`
+   * evaluates as an expression (`{ [key]: flags[key] }`).
+   */
+  private capturedKey(argument: Ast.Node, callback: FnNode): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(argument);
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || within(declaration, callback)) return undefined;
+    if (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter) return undefined;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    if (name.kind !== k.Identifier) return undefined;
+    // Assigned in the callback, it is another key there than where the call is made.
+    if (this.writesOf(name).some((write) => within(write, callback))) return undefined;
+    return COMPUTED_KEY + (node as Ast.Identifier).text;
+  }
+
+  /**
+   * Whether `node` reads a property of (or tests a key in) a name an `api.query()`
+   * callback uses whole: the object is not copied at the call, so what the property is
+   * when the read runs is not what it was then.
+   */
+  private readsWholeCapture(node: Ast.Node, meta: OperationMeta): boolean {
+    return !!this.wholeCaptureRead(node, meta);
+  }
+
+  /** The name and the whole use of it, when `node` reads a property of a name an `api.query()` callback uses whole. */
+  private wholeCaptureRead(node: Ast.Node, meta: OperationMeta): { name: Ast.Node; use: Ast.Node } | undefined {
+    if (meta.pages?.kind !== 'adhoc' || !within(node, meta.pages.page)) return undefined;
+    this.adhocCaptures(meta.pages.page);
+    const whole = this.capturedWhole.get(keyOf(meta.pages.page));
+    if (!whole?.size) return undefined;
+    const k = this.kind;
+    let base = this.skipOuter(node);
+    while (base.kind === k.PropertyAccessExpression || base.kind === k.ElementAccessExpression) base = this.skipOuter((base as Ast.PropertyAccessExpression).expression);
+    if (base.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(base);
+    const use = declaration && whole.get(keyOf(declaration));
+    return use ? { name: base, use } : undefined;
+  }
+
+  /** A read of a name an `api.query()` callback uses whole, anywhere in `expression`. */
+  private wholeCaptureIn(expression: Ast.Node, meta: OperationMeta): { name: Ast.Node; use: Ast.Node } | undefined {
+    const k = this.kind;
+    let found: { name: Ast.Node; use: Ast.Node } | undefined;
+    const visit = (node: Ast.Node) => {
+      if (found || this.isFunctionBoundary(node)) return;
+      if (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) found = this.wholeCaptureRead(node, meta);
+      else if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.InKeyword) found = this.wholeCaptureRead((node as Ast.BinaryExpression).right, meta);
+      if (!found) node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
   }
 
   /**
@@ -16518,7 +16609,10 @@ export class ModuleAnalysis {
    * value that is null or undefined on the way is kept as it is (the read finds it so).
    */
   private capturedCopy(base: string, paths: readonly (readonly string[])[]): string {
-    const ends = new Set(paths.filter((path) => path.length === 1).map((path) => path[0]!));
+    // A key tested with `in` (`PRESENCE`) is copied only when it is there, so `in` finds the same.
+    const tested = new Set(paths.filter((path) => path.length === 1 && path[0]!.startsWith(PRESENCE)).map((path) => path[0]!.slice(PRESENCE.length)));
+    const ends = new Set(paths.filter((path) => path.length === 1 && !path[0]!.startsWith(PRESENCE)).map((path) => path[0]!));
+    for (const key of tested) ends.add(key);
     const deeper = new Map<string, string[][]>();
     for (const [head, ...rest] of paths) {
       if (!rest.length || ends.has(head!)) continue;
@@ -16527,9 +16621,16 @@ export class ModuleAnalysis {
     }
     // A name that is not an identifier (`'max-limit'`), and `__proto__`, which a literal would make the prototype.
     const plain = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== '__proto__';
-    const entries = [...new Set(paths.map((path) => path[0]!))].map((head) => {
-      const member = plain(head) ? `${base}.${head}` : `${base}[${JSON.stringify(head)}]`;
-      return `${plain(head) ? head : `[${JSON.stringify(head)}]`}: ${ends.has(head) ? member : this.capturedCopy(member, deeper.get(head)!)}`;
+    const heads = [...new Set(paths.map((path) => (path[0]!.startsWith(PRESENCE) ? path[0]!.slice(PRESENCE.length) : path[0]!)))];
+    const entries = heads.map((head) => {
+      // `flags[key]`: the key is an expression, evaluated where the call is made like the copy.
+      const computed = head.startsWith(COMPUTED_KEY) ? head.slice(COMPUTED_KEY.length) : undefined;
+      const member = computed !== undefined ? `${base}[${computed}]` : plain(head) ? `${base}.${head}` : `${base}[${JSON.stringify(head)}]`;
+      const key = computed !== undefined ? `[${computed}]` : plain(head) ? head : `[${JSON.stringify(head)}]`;
+      const entry = `${key}: ${ends.has(head) ? member : this.capturedCopy(member, deeper.get(head)!)}`;
+      if (!tested.has(head)) return entry;
+      const name = computed ?? JSON.stringify(head);
+      return `...(${name} in ${base} ? { ${entry} } : {})`;
     });
     const copy = `${base} == null ? ${base} : { ${entries.join(', ')} }`;
     return /[.[]/.test(base) ? `(${copy})` : copy;

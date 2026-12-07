@@ -973,6 +973,42 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       expect(sent.map((variables) => Object.values(variables))).toEqual([[1], [2]]);
     });
 
+  it('copies what a guard or an argument in an ad-hoc query reads of an object around it at the call: in, computed keys, optional chains', async () => {
+    const { code, diagnostics } = compile('adhocGuards.ts', true);
+    expect(failures(diagnostics)).toEqual([]);
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function)/g, ''));
+    const sent: Record<string, unknown>[] = [];
+    // The response comes in after the function changed the object.
+    const connect = () => ({
+      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+        const [variableValues, captured] = variables();
+        sent.push(variableValues);
+        await Promise.resolve();
+        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+        expect(result.errors).toBeUndefined();
+        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+      },
+    });
+    const call = (name: string) => new Function('connect', verifyName, `${source}\nreturn ${name};`)(connect, verifyArguments)(undefined);
+    for (const name of ['inTest', 'constKey', 'parameterKey', 'keyIn', 'inNested', 'optionalChain']) {
+      expect([name, await call(name)]).toEqual([name, ['1']]);
+    }
+    // Used whole: the guard reads the object when the response is in, and the field is there.
+    expect(await call('usedWhole')).toEqual([['todo 1', 3]]);
+    expect(await call('passedWhole')).toEqual([['todo 1', 3]]);
+    const documents = Object.fromEntries(compile('adhocGuards.ts').operations.map((operation) => [operation.name, operation.document]));
+    expect(documents.adhocGuards_usedWhole_promiseQuery).not.toContain('@include');
+    expect(documents.adhocGuards_inTest_promiseQuery).toContain('@include');
+    // The argument as of the call, and the development check agrees.
+    expect(await call('inArgument')).toEqual(['1']);
+    expect(sent.at(-1)).toEqual({ limit: 1 });
+    // An argument that reads an object the callback uses whole says what to write, and that compiles.
+    expect(errors('adhocGuardErrors.ts')).toEqual(['7:52 NOGQL1004']);
+    expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("Object.keys(settings)")');
+    expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('(const limit = settings.limit;)');
+  });
+
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
     for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
       expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
