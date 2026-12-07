@@ -2140,7 +2140,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // through a component that passes the callback on.
     expect(compiler.dependentsOf(file('callbacks/pickers.tsx'))).toEqual([file('callbacks/Picker.tsx')]);
     expect(compiler.dependentsOf(file('callbacks/panelUser.tsx'))).toEqual([file('callbacks/Panel.tsx'), file('callbacks/Picker.tsx')]);
-    expect(compiler.transform(file('callbacks/Picker.tsx'))!.dependencies).toEqual([file('callbacks/panelUser.tsx'), file('callbacks/pickers.tsx')]);
+    expect(compiler.transform(file('callbacks/Picker.tsx'))!.dependencies).toEqual(expect.arrayContaining([file('callbacks/panelUser.tsx'), file('callbacks/pickers.tsx')]));
   });
 
   it('follows render props, callbacks handed to list methods and callbacks passed on through components', () => {

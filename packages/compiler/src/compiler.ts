@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { Kind, parse, type SelectionNode } from 'graphql';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
@@ -77,7 +77,10 @@ export interface TransformResult {
   code: string | undefined;
   map: SourceMap | undefined;
   operations: readonly LinkedOperation[];
-  /** Modules this output depends on: when they change, this module must be recompiled. */
+  /**
+   * The files this output is computed from besides the module's own text: when one
+   * changes, the module must be compiled again (see `Compiler.dependenciesOf`).
+   */
   dependencies: readonly string[];
   diagnostics: readonly Diagnostic[];
 }
@@ -221,6 +224,10 @@ export class Compiler implements AnalysisHost {
   /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
   private providers = new Map<string, readonly string[]>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
+  /** Per snapshot: the project files each file reaches through imports (see `dependenciesOf`). */
+  private closures = new Map<string, ReadonlySet<string>>();
+  /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
+  private reverseImports: Map<string, Set<string>> | undefined;
 
   private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
     this.config = config;
@@ -295,6 +302,8 @@ export class Compiler implements AnalysisHost {
     this.consumers.clear();
     this.providers.clear();
     this.exportTables.clear();
+    this.closures.clear();
+    this.reverseImports = undefined;
     this.indexFresh = false;
     this.keyFields.clear();
     this.linker = new Linker({
@@ -819,6 +828,166 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
+   * What the compiled output of a module depends on, besides its own text. This is the
+   * rule every build tool integration follows (watch files, cache keys, hot updates,
+   * `nogql transform --json`), so it lives here alone:
+   *
+   * The output is computed from what the type checker says about the module and about
+   * every module whose reads its operations contain (the components whose fragments it
+   * spreads, the readers of its definitions and data contexts, the callers of its hooks:
+   * `fragments` of its linked operations). What the checker says about a file can depend
+   * on every file that file reaches through imports of values or types (a constant's
+   * literal type, a type alias, the interface props extend, a re-export, an overload) and
+   * on every file that declares something without being imported (a script, `declare
+   * global`, `declare module`). Then there is the schema, the generated module and the
+   * tsconfig, which says what the project's files are.
+   *
+   * So a module depends on the import closure of itself and of those modules, the global
+   * files, the schema, the generated module and the tsconfig. This bounds what can
+   * change its output; `BuildSession.affected` compiles the modules within the bound
+   * again and reports those whose output did change.
+   *
+   * One more way a change reaches another module's output: a module whose own text does
+   * not change can start (or stop) reading a definition, calling a hook, reading a
+   * context, because a file it imports changed. It is not among the dependencies of the
+   * module it starts feeding yet: `affectedBy` finds those.
+   */
+  dependenciesOf(file: string, operations: readonly LinkedOperation[]): string[] {
+    const self = this.analysisOf(file)?.file ?? file;
+    const contributors = new Set([self, ...operations.flatMap((operation) => operation.fragments.map((fragment) => fragment.file))]);
+    const out = new Set<string>();
+    for (const contributor of contributors) for (const reached of this.importClosure(contributor)) out.add(reached);
+    for (const global of this.callerIndex().globalFiles()) out.add(global);
+    out.add(this.config.output);
+    out.add(this.config.tsconfig);
+    for (const schema of this.config.schema) out.add(schema);
+    out.delete(self);
+    out.delete(file);
+    return [...out].sort();
+  }
+
+  /** The project files a file reaches through imports, itself included (every project file when imports could not be resolved). */
+  private importClosure(file: string): ReadonlySet<string> {
+    const known = this.closures.get(file);
+    if (known) return known;
+    const index = this.callerIndex();
+    const reached = new Set<string>([file]);
+    const queue = [file];
+    while (queue.length) {
+      const imports = index.importsOf(queue.pop()!);
+      if (!imports) {
+        const all = new Set<string>(index.projectFiles());
+        all.add(file);
+        this.closures.set(file, all);
+        return all;
+      }
+      for (const target of imports) {
+        if (reached.has(target)) continue;
+        reached.add(target);
+        queue.push(target);
+      }
+    }
+    this.closures.set(file, reached);
+    return reached;
+  }
+
+  /** The project files that reach one of these files through imports, these included. */
+  importersOf(files: readonly string[]): string[] {
+    const index = this.callerIndex();
+    if (!this.reverseImports) {
+      const reverse = new Map<string, Set<string>>();
+      for (const file of index.projectFiles()) {
+        const imports = index.importsOf(file);
+        // Resolution failed: any file can import any other.
+        if (!imports) return [...new Set([...files, ...index.projectFiles()])];
+        for (const target of imports) {
+          let importers = reverse.get(target);
+          if (!importers) reverse.set(target, (importers = new Set()));
+          importers.add(file);
+        }
+      }
+      this.reverseImports = reverse;
+    }
+    const reached = new Set(files);
+    const queue = [...files];
+    while (queue.length) {
+      for (const importer of this.reverseImports.get(queue.pop()!) ?? []) {
+        if (reached.has(importer)) continue;
+        reached.add(importer);
+        queue.push(importer);
+      }
+    }
+    // A global file is seen by every file without an import.
+    if (files.some((file) => index.globalFiles().includes(file))) for (const file of index.projectFiles()) reached.add(file);
+    return [...reached];
+  }
+
+  /**
+   * The modules a change of these files can make another module's reads land in, besides
+   * the modules whose dependencies list them (see `dependenciesOf`): the operations fed
+   * by these files and by every module importing them, whose analysis can change with
+   * them. Not these files themselves.
+   */
+  affectedBy(files: readonly string[]): string[] {
+    const out = new Set<string>();
+    const project = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.includes('/node_modules/'));
+    for (const module of this.importersOf(project)) {
+      if (!this.isProjectSource(module) || /\.d\.[cm]?ts$/.test(module)) continue;
+      for (const dependent of this.dependentsOf(module)) out.add(dependent);
+    }
+    // Their own text is what changes: whoever compiles them knows.
+    for (const file of files) out.delete(this.analysisOf(file)?.file ?? file);
+    return [...out].sort();
+  }
+
+  /**
+   * The source files the tsconfig names now, against those of the program: files created
+   * or deleted since (or renamed: both), which nothing may have reported.
+   */
+  membership(): { created: string[]; deleted: string[] } {
+    const parsed = this.api.parseConfigFile(this.config.tsconfig);
+    const now = new Set(parsed.fileNames.filter((file) => !file.includes('/node_modules/')));
+    const before = new Set(this.program.getRootFileNames().filter((file) => !file.includes('/node_modules/')));
+    return {
+      created: [...now].filter((file) => !before.has(file)),
+      deleted: [...before].filter((file) => !now.has(file) && !existsSync(file)),
+    };
+  }
+
+  /**
+   * Directories a new file of the project can appear in, for watchers that only see the
+   * files they are given: those the tsconfig's `include` patterns search (a plain file
+   * name in it is no directory to watch), or without them in this tsconfig (the default,
+   * or inherited through `extends`), the topmost directories of the project's files.
+   */
+  watchDirectories(): string[] {
+    const tsconfig = this.config.tsconfig;
+    const base = dirname(tsconfig);
+    const candidates = new Set<string>();
+    const raw = this.api.parseConfigFile(tsconfig).raw as { include?: unknown } | undefined;
+    const include = Array.isArray(raw?.include) ? raw.include.filter((pattern): pattern is string => typeof pattern === 'string') : undefined;
+    for (const pattern of include ?? []) {
+      // The part before the first segment with a wildcard.
+      const segments = pattern.split(/[\\/]/);
+      const fixed: string[] = [];
+      for (const segment of segments) {
+        if (/[*?]/.test(segment)) break;
+        fixed.push(segment);
+      }
+      const path = resolve(base, ...fixed);
+      if (fixed.length < segments.length || !/\.[cm]?[jt]sx?$/.test(path)) candidates.add(path);
+    }
+    if (!include) for (const file of this.program.getRootFileNames()) if (!file.includes('/node_modules/')) candidates.add(dirname(file));
+    const sorted = [...candidates].sort((a, b) => a.length - b.length);
+    const out: string[] = [];
+    for (const directory of sorted) {
+      if (out.some((parent) => directory === parent || directory.startsWith(parent.endsWith(sep) ? parent : parent + sep))) continue;
+      if (existsSync(directory)) out.push(directory);
+    }
+    return out;
+  }
+
+  /**
    * Whether an operation can include a fragment. The analysis gives a function literal
    * passed straight to a call one when its parameter holds schema data; when that call is
    * an array method (`pages.flatMap((page) => page.list)`), whose callback the compiler
@@ -970,7 +1139,7 @@ export class Compiler implements AnalysisHost {
 
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
-    const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
+    const dependencies = this.dependenciesOf(file, operations);
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
     const imports = analysis.importEdits(coreRuntimeOf(this.config.runtime));

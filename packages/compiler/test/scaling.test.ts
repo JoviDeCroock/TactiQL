@@ -108,7 +108,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
         const page = compiler.transform(join(root, 'src', 'Page.ts'))!;
         expect(page.diagnostics).toEqual([]);
         expect(page.operations[0]!.document).toMatch(/\btext\b/);
-        expect(page.dependencies).toEqual([join(root, 'src', 'Row.ts')]);
+        expect(page.operations[0]!.dependencies).toEqual([join(root, 'src', 'Row.ts')]);
       } finally {
         compiler.close();
       }
