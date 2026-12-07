@@ -970,6 +970,10 @@ export class ModuleAnalysis {
   readonly fragments = new Map<string, FragmentIR>();
   /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
   readonly edits: Edit[] = [];
+  /** The handle of each `const` declared with `startQuery(definition, ...)` a helper is called on (see `definitionHelper`). */
+  private readonly definitionHandles = new Map<string, string>();
+  /** Helper arguments already compiled against a handle. */
+  private readonly handledHelpers = new Set<string>();
   readonly diagnostics: Diagnostic[] = [];
 
   private readonly host: AnalysisHost;
@@ -11272,7 +11276,10 @@ export class ModuleAnalysis {
     }
     // What `startQuery(definition, arg)` returned: the runtime knows the request it came from. (Whether it
     // was started with `partial: true` is in its options, which `errorsOf` does not check here.)
-    if (value.definition || (value.targets.length && value.targets.every((t) => this.wholeResults.has(t.root as FragmentIR) && t.set === t.root.set))) return;
+    if (value.definition || (value.targets.length && value.targets.every((t) => this.wholeResults.has(t.root as FragmentIR) && t.set === t.root.set))) {
+      this.definitionHelper(target, entry);
+      return;
+    }
     // A hook's feed, returned to its caller.
     if (!value.targets.length && value.lazy?.has('pages') && this.facts.carried(this.typeAt(target)).length) return;
     const does = entry === REFETCH ? 'which query to run again' : entry === ERRORS_OF ? 'which result\'s errors to return' : 'which query\'s data it asks about';
@@ -11283,6 +11290,73 @@ export class ModuleAnalysis {
         ? 'Pass the query itself; a child component that needs to refresh its parent\'s query takes an onRefresh prop: ' +
           '<TodoList todos={todos} onRefresh={() => refetch(query)} />.'
         : `Pass the query itself, where it starts; a child component that needs to know takes it as a prop computed there.`));
+  }
+
+  /**
+   * `errorsOf(name)`, `isStale(name)` or `refetch(name)` on what `startQuery(definition, arg)`
+   * returned. The runtime knows an object it handed out by its identity, which a string, a
+   * number or `null` does not have. So a helper given the name a `const` declares with the
+   * call is compiled against the call itself: the declaration declares a handle first
+   * (`const $nogqlQuery_name = {}, name = startQuery(definition, arg, options, $nogqlQuery_name)`),
+   * fresh each render like the data, which the runtime keeps the request and its state on,
+   * and the helper takes the handle. A value that travelled (a prop, a hook's return value)
+   * keeps its identity, which only works for an object: a result that may be anything else
+   * is an error there, rather than a helper that silently finds nothing.
+   */
+  private definitionHelper(target: Ast.Node, entry: string): void {
+    const handle = this.definitionHandle(target);
+    if (handle) {
+      if (!this.handledHelpers.has(keyOf(target))) this.edits.push({ start: target.getStart(this.sourceFile), end: target.end, text: handle });
+      this.handledHelpers.add(keyOf(target));
+      return;
+    }
+    if (!this.mayBePrimitive(this.typeAt(target))) return;
+    this.report('error', codes.helperOnScalar, target,
+      `${entry}() finds what it asks about by the object ${START_QUERY}() returned, and "${this.text(target)}" may be a string, ` +
+      `a number or null, which the runtime cannot tell apart from any other. Call ${entry}() on a const declared with the call, ` +
+      `where ${START_QUERY}(definition, arg) runs (const name = ${START_QUERY}(definition, arg); ${entry}(name)), or ` +
+      'make the definition return an object: (query) => ({ name: query.viewer.name }).');
+  }
+
+  /**
+   * The handle of a `const` declared with `startQuery(definition, ...)` in this module that
+   * `target` names, declared along with it on first use (see `definitionHelper`).
+   */
+  private definitionHandle(target: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(target);
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile) return undefined;
+    const variable = declaration as Ast.VariableDeclaration;
+    const list = variable.parent;
+    if (!variable.initializer || variable.name.kind !== k.Identifier || !list || list.kind !== k.VariableDeclarationList) return undefined;
+    if (!(list.flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+    const start = this.skipOuter(variable.initializer);
+    if (start.kind !== k.CallExpression || this.definitionUse(start as Ast.CallExpression)?.kind !== 'start') return undefined;
+    const startCall = start as Ast.CallExpression;
+    if (startCall.arguments.some((argument) => argument.kind === k.SpreadElement) || startCall.arguments.length > 3) return undefined;
+    const id = keyOf(variable);
+    let handle = this.definitionHandles.get(id);
+    if (handle) return handle;
+    handle = this.binding(`$nogqlQuery_${(variable.name as Ast.Identifier).text}`);
+    this.definitionHandles.set(id, handle);
+    const at = variable.getStart(this.sourceFile);
+    this.edits.push({ start: at, end: at, text: `${handle} = {}, ` });
+    // The handle goes fourth, after the argument and the options, whichever of them the call leaves out.
+    const args = startCall.arguments;
+    const last = args[args.length - 1]!;
+    const padding = ', undefined'.repeat(3 - args.length);
+    this.edits.push({ start: last.end, end: startCall.end, text: `${padding}, ${handle})` });
+    return handle;
+  }
+
+  /** Whether a value of this type may be something other than an object: a primitive, `null` or `undefined`. */
+  private mayBePrimitive(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const objectLike = TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.mayBePrimitive(member));
+    return !(type.flags & objectLike);
   }
 
   /**

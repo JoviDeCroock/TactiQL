@@ -106,6 +106,7 @@ export const codes = {
   ambientProvider: 'NOGQL1137',
   ambientContextOutsideRender: 'NOGQL1138',
   contextData: 'NOGQL1139',
+  helperOnScalar: 'NOGQL1161',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1204,6 +1205,26 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Provide and read the context in JSX and with its hook, not as a value',
         before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
         after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
+      },
+    ],
+  },
+  NOGQL1161: {
+    title: 'A helper is given a result of a definition that may not be an object, away from where it starts',
+    explanation:
+      'errorsOf(), isStale() and refetch() find what they ask about by the value startQuery() returned. Called on the name a ' +
+      'const declares with startQuery(definition, arg), they are compiled against that call, whatever the definition returns. ' +
+      'Anywhere else (a prop, what a hook returned, another variable) they get only the value, and a string, a number or null ' +
+      'cannot tell which query it came from: the helper would find nothing.',
+    recipes: [
+      {
+        title: 'Call the helper on the name declared with startQuery()',
+        before: 'const name = useViewerName();\nconst failed = errorsOf(name);',
+        after: 'const name = startQuery(viewerName, { partial: true });\nconst failed = errorsOf(name);',
+      },
+      {
+        title: 'Return an object from the definition',
+        before: 'export const viewerName = defineQuery((query) => query.viewer.name);',
+        after: 'export const viewerName = defineQuery((query) => ({ name: query.viewer.name }));',
       },
     ],
   },

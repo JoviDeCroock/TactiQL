@@ -3278,6 +3278,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(compiler.transform(file('definitions/hook.tsx'))!.diagnostics).toEqual([]);
     });
 
+    it('compiles errorsOf, isStale and refetch of a definition result against the call, whatever it returns', () => {
+      const { code, diagnostics } = compiler.transform(file('definitions/scalar.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      const body = code!.slice(code!.indexOf('export function ViewerName'));
+      expect(body).toMatchInlineSnapshot(`
+        "export function ViewerName() {
+          const $nogqlQuery_name = {}, name = startQuery(viewerName, { partial: true, keepPrevious: true }, undefined, $nogqlQuery_name);
+          return <button onClick={() => refetch($nogqlQuery_name)}>{name} {errorsOf($nogqlQuery_name).length} {String(isStale($nogqlQuery_name))}</button>;
+        }
+
+        export function TodoText({ id }: { id: string }) {
+          const $nogqlQuery_text = {}, text = startQuery(todoText, id, undefined, $nogqlQuery_text);
+          return <button onClick={() => void refetch($nogqlQuery_text)}>{text}</button>;
+        }
+        "
+      `);
+      // What a definition returning an object returned keeps working by its identity, through a hook too.
+      expect(compiler.transform(file('definitions/hook.tsx'))!.code ?? '').not.toContain('$nogqlQuery');
+    });
+
+    it('reports a helper given a definition result that may not be an object, away from its call', () => {
+      const { diagnostics } = compiler.transform(file('definitions/scalarErrors.tsx'))!;
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 40)}`)).toEqual([
+        '11:36 NOGQL1066 refetch() takes what startQuery() or sta',
+        '18:36 NOGQL1161 refetch() finds what it asks about by th',
+        '18:66 NOGQL1161 isStale() finds what it asks about by th',
+      ]);
+      expect(diagnostics[1]!.message).toContain('or make the definition return an object');
+    });
+
     it('reports a signal read in a definition, as an argument or a guard: signals are state, and a definition runs outside components', () => {
       const { diagnostics } = compiler.transform(file('definitions/signalReads.ts'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(1, diagnostic.message.indexOf('" must'))}`)).toEqual([

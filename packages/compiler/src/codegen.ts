@@ -404,14 +404,14 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';
       out += ' * until the fresh data is in. Call it from an event handler or an effect.\n';
       out += ' */\n';
-      out += `export const ${REFETCH}: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $${REFETCH} as never;\n`;
+      out += `export const ${REFETCH}: (target: unknown, options?: $RefetchOptions) => globalThis.Promise<void> = $${REFETCH} as never;\n`;
       out += '\n/**\n';
       out += ' * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field\n';
       out += ' * names. Only for a query started with `{ partial: true }`: without it, a result with errors throws.\n';
       out += ' */\n';
-      out += `export const ${ERRORS_OF}: (target: object) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
+      out += `export const ${ERRORS_OF}: (target: unknown) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
       out += '\n/** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */\n';
-      out += `export const ${IS_STALE}: (target: object) => boolean = $${IS_STALE} as never;\n`;
+      out += `export const ${IS_STALE}: (target: unknown) => boolean = $${IS_STALE} as never;\n`;
     }
     out += '\n/** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */\n';
     out += `export interface ${API} {\n`;
