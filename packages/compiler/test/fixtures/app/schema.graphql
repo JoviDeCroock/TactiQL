@@ -5,6 +5,14 @@ type Query {
   search(text: String!): [SearchResult!]!
   viewer: User
   todoPages(first: Int!, after: String, status: Status): TodoConnection!
+  board(name: String!): Board
+  boards: [Board!]!
+}
+
+"""A board has no id: later pages of its lists need the config's refetch or refetchFrom."""
+type Board {
+  name: String!
+  todoPages(first: Int!, after: String): TodoConnection!
 }
 
 type TodoConnection {
@@ -42,6 +50,7 @@ type User implements Node {
   name: String!
   avatar(size: Int!): String
   todos: [Todo!]!
+  todoPages(first: Int!, after: String, status: Status): TodoConnection!
 }
 
 type Comment implements Node {

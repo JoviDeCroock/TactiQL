@@ -121,8 +121,14 @@ type $PageParam<F> = F extends (query: never, param: infer P) => unknown ? Exclu
  * Reads one list page by page. `page` reads one page from its query, given the page
  * parameter (the first page gets the parameter's default); `next` returns the parameter
  * of the page after a page, or `null` or `undefined` when there is none. Write both inline.
+ * Given schema data first (`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)`),
+ * the first page comes with the query that data comes from, and later pages are read through the entity's
+ * key: `node(id:)`, the config's `refetch` field for its type, or `refetchFrom`.
  */
-export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions) => Pages<ReturnType<F>> = $startPages as never;
+export const startPages: {
+  <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions): Pages<ReturnType<F>>;
+  <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+} = $startPages as never;
 
 /**
  * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen

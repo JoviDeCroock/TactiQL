@@ -3555,8 +3555,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nearDuplicates_maybeOneRowQuery',
       'nearDuplicates_nextRowsQuery',
       'nearDuplicates_oneRowQuery',
+      'nestedErrors_Computed_feedPagesQuery',
+      'nestedErrors_Filtered_feedPagesQuery',
+      'nestedErrors_Foreign_feedPagesQuery',
+      'nestedErrors_NoPath_feedPagesQuery',
+      'nestedErrors_Picked_feedPagesQuery',
+      'nestedErrors_WrongType_feedPagesQuery',
       'nestedQuery',
       'nestedQuery2',
+      'nested_AuthorsQuery',
+      'nested_BoardTodos_feedPagesQuery',
+      'nested_BoardsQuery',
+      'nested_MineQuery',
+      'nested_ProfileQuery',
+      'nested_RootTodosQuery',
+      'nested_RootTodos_feedPagesQuery',
+      'nested_UserTodos_feedPagesQuery',
+      'nested_useUserTodosPagesQuery',
       'pagesErrors_AccumulatedQuery',
       'pagesErrors_DataParameter_feedPagesQuery',
       'pagesErrors_Escapes_feedPagesQuery',
@@ -3637,7 +3652,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([168, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([183, 10, 6]);
   });
 });
 
@@ -3677,8 +3692,14 @@ describe('schema module', () => {
        * Reads one list page by page. \`page\` reads one page from its query, given the page
        * parameter (the first page gets the parameter's default); \`next\` returns the parameter
        * of the page after a page, or \`null\` or \`undefined\` when there is none. Write both inline.
+       * Given schema data first (\`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)\`),
+       * the first page comes with the query that data comes from, and later pages are read through the entity's
+       * key: \`node(id:)\`, the config's \`refetch\` field for its type, or \`refetchFrom\`.
        */
-      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions) => Pages<ReturnType<F>> = $startPages as never;
+      export const startPages: {
+        <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions): Pages<ReturnType<F>>;
+        <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+      } = $startPages as never;
 
       /**
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen

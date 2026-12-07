@@ -106,6 +106,13 @@ export const codes = {
   ambientProvider: 'NOGQL1137',
   ambientContextOutsideRender: 'NOGQL1138',
   contextData: 'NOGQL1139',
+  nestedNoRefetchPath: 'NOGQL1165',
+  refetchFromType: 'NOGQL1166',
+  nestedCapture: 'NOGQL1167',
+  pageDefault: 'NOGQL1168',
+  pagesSource: 'NOGQL1169',
+  pagesForeignData: 'NOGQL1170',
+  refetchConfig: 'NOGQL1171',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1204,6 +1211,105 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Provide and read the context in JSX and with its hook, not as a value',
         before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
         after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
+      },
+    ],
+  },
+  NOGQL1165: {
+    title: 'A list read with its parent has no way to read its entity again',
+    explanation:
+      'With startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next), the first page is part of the ' +
+      "parent's query and later pages are read through a query of their own, which reads the entity again by its key: node(id:) " +
+      'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives.',
+    recipes: [
+      {
+        title: 'Name the Query field that reads the type by its key in the config',
+        before: "export default defineConfig({ schema: 'schema.graphql' });",
+        after: "export default defineConfig({ schema: 'schema.graphql', refetch: { Repository: 'repository' } });",
+      },
+      {
+        title: 'Or give the call the way to the entity',
+        before: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)',
+        after: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next, {\n' +
+          '  refetchFrom: (query) => query.repository({ owner, name })?.issue({ number: issue.number }),\n})',
+      },
+    ],
+  },
+  NOGQL1166: {
+    title: 'refetchFrom does not lead to the entity the list belongs to',
+    explanation:
+      'refetchFrom is a function written in the call, from the query root to the object the list belongs to, of the type startPages() ' +
+      'is given: the query of later pages is built from it. Values it captures become variables, known when the list starts.',
+    recipes: [
+      {
+        title: 'Return the entity, read from the query it is given',
+        before: 'refetchFrom: (query) => query.repository({ owner, name })',
+        after: 'refetchFrom: (query) => query.repository({ owner, name })?.issue({ number: issue.number })',
+      },
+    ],
+  },
+  NOGQL1167: {
+    title: 'A list read with its parent captures what the parent cannot know',
+    explanation:
+      "The first page of a list read with its parent is part of the parent's query, so every value the page function captures is a " +
+      'fragment argument: a prop, a literal, or a value every query computes for itself. State of the component is known only after ' +
+      'the parent sent its query.',
+    recipes: [
+      {
+        title: 'A list filtered by local state is its own query',
+        before: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after, label }), next)',
+        after: 'startPages((query, after = null) => query.node({ id: issue.id })?.comments({ first: 10, after, label }), next)',
+      },
+    ],
+  },
+  NOGQL1168: {
+    title: 'The page parameter of a list read with its parent has no constant default',
+    explanation:
+      "The first page is part of the parent's query with the page parameter at its default, so the default is written into that " +
+      'document: it must be a literal.',
+    recipes: [
+      {
+        title: 'Give the page parameter a literal default',
+        before: '(issue, after: string | null = start()) => issue.comments({ first: 10, after })',
+        after: '(issue, after: string | null = null) => issue.comments({ first: 10, after })',
+      },
+    ],
+  },
+  NOGQL1169: {
+    title: 'The first argument of startPages() is not schema data the function received',
+    explanation:
+      "Given schema data first, startPages() reads the list's first page from where that data comes from: a parameter or prop typed " +
+      'with a schema type, data from startQuery() in the same function, or the query root. Its key must be known where the call is.',
+    recipes: [
+      {
+        title: 'Pass the data the component received',
+        before: 'startPages(findIssue(id), (issue, after = null) => issue.comments({ first: 10, after }), next)',
+        after: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)',
+      },
+    ],
+  },
+  NOGQL1170: {
+    title: 'The page function of a list read with its parent reads other data',
+    explanation:
+      "The page function is compiled twice: into the parent's selection of its first parameter, and into the query of later pages " +
+      'under that entity. Data from anywhere else is in neither place.',
+    recipes: [
+      {
+        title: 'Read only from the first parameter; pass other values in as props',
+        before: '(issue, after = null) => issue.comments({ first: 10, after, author: viewer.id })',
+        after: '(issue, after = null) => issue.comments({ first: 10, after, author: viewerId })',
+      },
+    ],
+  },
+  NOGQL1171: {
+    title: "The config's refetch names a field that does not fit the schema",
+    explanation:
+      'Each entry of refetch names, for a type, a Query field that returns it and whose arguments are fields of the type (its key ' +
+      'fields), so that an object of the type can be read again from what a query read of it.',
+    recipes: [
+      {
+        title: 'Name a field that takes the key fields as arguments',
+        before: "refetch: { Issue: 'search' }",
+        after: "refetch: { Issue: 'issue' }",
       },
     ],
   },

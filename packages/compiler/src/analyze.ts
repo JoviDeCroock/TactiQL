@@ -51,7 +51,7 @@ import {
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
-import type { SchemaModel } from './schema.ts';
+import { refetchProblem, type SchemaModel } from './schema.ts';
 
 export type FnNode =
   | Ast.FunctionDeclaration
@@ -172,6 +172,8 @@ export interface AnalysisHost {
   identityOf(type: string): readonly string[];
   /** The key fields printing adds to every selection set of a type (`keyFields` in the config). */
   keyFieldsOf(type: string): readonly string[];
+  /** The `Query` field the config's `refetch` names for a type, which reads one of it again by its key. */
+  refetchFieldOf(type: string): string | undefined;
 }
 
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */
@@ -555,6 +557,34 @@ interface PagesMeta {
   param: Ast.ParameterDeclaration | undefined;
   /** A definition's name: the `const` it is assigned to. */
   name?: string | undefined;
+  /** Set for `startPages(source, page, next)`: the first page comes with the query `source` is read from. */
+  nested?: NestedMeta | undefined;
+}
+
+/**
+ * A feed whose first page comes with its parent: the page function is compiled into the
+ * selection of `source` where the function reads it, with the page parameter at its
+ * default, and into the pages operation under a refetch path to the entity.
+ */
+interface NestedMeta {
+  /** The schema data the page function's first parameter is, as passed. */
+  source: Ast.Expression;
+  /** The options' `refetchFrom`, a function literal from the query root to the entity. */
+  refetchFrom: Ast.ArrowFunction | Ast.FunctionExpression | undefined;
+  /** The refetch path once built (see `nestedPath`); null when there is none, which is reported. */
+  path?: NestedPath | null;
+}
+
+/** How the pages operation of a nested feed reaches the entity its pages are read from. */
+interface NestedPath {
+  /** The selection the page function's first parameter reads in the pages operation. */
+  entity: SelectionSet;
+  /** Response keys from the root to the entity, the entity's key fields, its type and the path kind. */
+  path: readonly string[];
+  keys: readonly string[];
+  type: string;
+  /** `root`, `node`, `refetchFrom` or `config:<field>`. */
+  via: string;
 }
 
 /** How a call runs a definition (see `ModuleAnalysis.definitionUse`). */
@@ -1938,7 +1968,7 @@ export class ModuleAnalysis {
 
   private callbackOfUncached(fn: Ast.ArrowFunction | Ast.FunctionExpression): Callback | undefined {
     // The functions of `startPages()` get their data from its operation (see `resolveParameter`).
-    if (this.pagesOf(fn) || this.watchOf(fn)) return undefined;
+    if (this.pagesOf(fn) || this.watchOf(fn) || this.refetchFromOf(fn)) return undefined;
     const found = this.callbackSite(fn);
     if (!found) return undefined;
     const callback = this.callbackAt(fn, found);
@@ -2189,7 +2219,7 @@ export class ModuleAnalysis {
     this.entries.set(key, entry);
 
     const callback = fn.body ? this.callbackOf(fn) : undefined;
-    if (!fn.body || this.pagesOf(fn) || this.watchOf(fn) || (callback && !callback.bound) || this.reducerOf(fn)) return undefined;
+    if (!fn.body || this.pagesOf(fn) || this.watchOf(fn) || this.refetchFromOf(fn) || (callback && !callback.bound) || this.reducerOf(fn)) return undefined;
     const { TypeFlags } = this.host.backend.sync;
     const slots: Slot[] = [];
     let name: string | undefined;
@@ -2556,13 +2586,19 @@ export class ModuleAnalysis {
    */
   private pagesOperation(call: Ast.CallExpression): OperationIR | undefined {
     const k = this.kind;
-    const [page, next, options] = call.arguments.map((arg) => this.skipOuter(arg));
+    const all = call.arguments.map((arg) => this.skipOuter(arg));
+    // `startPages(issue, (issue, after = null) => ..., next)`: schema data first, then the two functions.
+    const source = all[0] && all[0].kind !== k.SpreadElement && !this.isFunctionLiteral(all[0]) && all[1] && this.isFunctionLiteral(all[1])
+      ? call.arguments[0]!
+      : undefined;
+    const [page, next, options] = source ? all.slice(1) : all;
     const plain = !options || (options.kind !== this.kind.SpreadElement && !this.isFunctionLiteral(options));
-    if (call.arguments.length > 3 || !plain || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
+    if (call.arguments.length > (source ? 4 : 3) || !plain || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
       this.report('error', codes.pagesCallbacks, call,
         `${START_PAGES}() takes two functions written inline: the page, (query, after = null) => query.field({ ..., after }), ` +
         'and the parameter of the page after one, (page, after) => ... or undefined. The compiler builds the query from the first one ' +
-        'and computes its variables per page, so it has to see both.');
+        'and computes its variables per page, so it has to see both. For a list that belongs to an entity, its data comes first: ' +
+        `${START_PAGES}(issue, (issue, after = null) => issue.comments({ first: 10, after }), next).`);
       return undefined;
     }
     const shape = (fn: Ast.ArrowFunction | Ast.FunctionExpression, what: string): boolean => {
@@ -2583,8 +2619,233 @@ export class ModuleAnalysis {
     const declaration = holder.parent?.kind === k.VariableDeclaration ? (holder.parent as Ast.VariableDeclaration) : undefined;
     const binding = declaration?.name.kind === k.Identifier ? `_${graphqlName((declaration.name as Ast.Identifier).text)}` : '';
     const operation = this.createOperation(call, 'query', `${binding}PagesQuery`, this.schema.queryType!);
-    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1] };
+    const nested = source ? { source, refetchFrom: this.refetchFromIn(options) } : undefined;
+    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested };
     return operation;
+  }
+
+  /** The `refetchFrom` function literal of a nested feed's options object. */
+  private refetchFromIn(options: Ast.Node | undefined): Ast.ArrowFunction | Ast.FunctionExpression | undefined {
+    const k = this.kind;
+    if (!options || options.kind !== k.ObjectLiteralExpression) return undefined;
+    for (const property of (options as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind !== k.PropertyAssignment || this.nameOfProperty((property as Ast.PropertyAssignment).name) !== 'refetchFrom') continue;
+      const value = this.skipOuter((property as Ast.PropertyAssignment).initializer);
+      return this.isFunctionLiteral(value) ? (value as Ast.ArrowFunction) : undefined;
+    }
+    return undefined;
+  }
+
+  /** The `refetchFrom` property of a nested feed's options, when it is not a function written there (reported). */
+  private refetchFromProperty(options: Ast.Node | undefined): Ast.PropertyAssignment | undefined {
+    const k = this.kind;
+    if (!options || options.kind !== k.ObjectLiteralExpression) return undefined;
+    return (options as Ast.ObjectLiteralExpression).properties.find((property) =>
+      (property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment) &&
+      this.nameOfProperty((property as Ast.PropertyAssignment).name) === 'refetchFrom') as Ast.PropertyAssignment | undefined;
+  }
+
+  /**
+   * The refetch path of a nested feed, built once: none for the query root itself; the
+   * call's `refetchFrom`; the config's `refetch` field for the type; `node(id:)` for a type
+   * that implements Node. Reported at the call when there is none.
+   */
+  private nestedPath(operation: OperationIR, meta: PagesMeta): NestedPath | undefined {
+    const nested = meta.nested!;
+    if (nested.path !== undefined) return nested.path ?? undefined;
+    nested.path = null;
+    const built = this.buildNestedPath(operation, meta, nested);
+    nested.path = built ?? null;
+    if (built) {
+      const parent = this.resolve(nested.source).targets[0]?.root.name ?? '';
+      operation.feed = { path: built.path, keys: built.keys, type: built.type, via: built.via, parent };
+    }
+    return built;
+  }
+
+  private buildNestedPath(operation: OperationIR, meta: PagesMeta, nested: NestedMeta): NestedPath | undefined {
+    const { source } = nested;
+    const { call } = this.operationMeta.get(operation)!;
+    const queryType = this.schema.queryType!;
+    const value = this.resolve(source);
+    const typenames = this.carriedAt(source);
+    const text = this.text(source);
+    const own = this.functionName(this.functionOf(call) as FnNode) ?? 'this function';
+    if (!value.targets.length || !typenames.length) {
+      if (value.why === REPORTED) return undefined;
+      this.report('error', codes.pagesSource, source,
+        `"${text}" is not schema data ${own} received, so ${START_PAGES}() cannot read its first page from the query it comes from. ` +
+        `Pass a parameter or prop typed with a schema type (issue: Issue), data from ${START_QUERY}() in ${own}, or the query root; ` +
+        `for a list of its own, leave it out: ${START_PAGES}((query, after = null) => query.field({ ..., after }), next).` +
+        (value.why ? ` (${value.why})` : ''));
+      return undefined;
+    }
+    // Its key becomes a variable of every later page: it must be known when the list starts.
+    if (!this.canHoist(source, operation)) {
+      this.report('error', codes.pagesSource, source,
+        `"${text}" must be known where ${START_PAGES}() is called, because later pages are asked for with its key: pass a parameter ` +
+        `of ${own}, or a const read from data before the call, without calling functions.`);
+      return undefined;
+    }
+    if (value.targets.every((target) => target.root.kind === 'operation' && target.set === target.root.set && target.set.type === queryType)) {
+      return { entity: operation.set, path: [], keys: [], type: queryType, via: 'root' };
+    }
+    const type = typenames.length === 1 ? typenames[0]! : this.schema.typeConditionFor(typenames);
+    if (!type) {
+      this.report('error', codes.pagesSource, source, `No GraphQL type covers ${typenames.join(' | ')}, the types "${text}" may be.`);
+      return undefined;
+    }
+    const sourceText = this.hoistText(source);
+    const entityIn = (set: SelectionSet): SelectionSet => {
+      if (set.type === type) return set;
+      let inline = set.inline.get(type);
+      if (!inline) set.inline.set(type, (inline = createSelectionSet(type)));
+      return inline;
+    };
+    const selectKeys = (keys: readonly string[], entity: SelectionSet) => {
+      for (const key of keys) {
+        this.selectField(value.targets, typenames, key, source);
+        if (!entity.fields.has(key)) entity.fields.set(key, { key, name: key, args: [], set: undefined, cond: null });
+      }
+    };
+    /** A root field taking the entity's key fields: `node(id: $id)`, `issue(number: $number)`. */
+    const byKey = (name: string, via: string): NestedPath => {
+      const field = this.schema.field(queryType, name)!;
+      const args: Argument[] = field.args.map((arg) => ({
+        name: arg.name,
+        value: { kind: 'variable', name: this.addVariable(operation, arg.name, String(arg.type), `${sourceText}.${arg.name}`, source) },
+      }));
+      const key = args.length ? `${name}_${shortHash(printArguments(args))}` : name;
+      let node = operation.set.fields.get(key);
+      if (!node) operation.set.fields.set(key, (node = { key, name, args, set: createSelectionSet(this.schema.compositeFieldType(field)!), cond: null }));
+      const entity = entityIn(node.set!);
+      const keys = field.args.map((arg) => arg.name);
+      selectKeys(keys, entity);
+      return { entity, path: [key], keys, type, via };
+    };
+
+    if (nested.refetchFrom) return this.refetchFromPath(operation, nested.refetchFrom, type, entityIn, selectKeys);
+    const property = this.refetchFromProperty(call.arguments[3]);
+    if (property) {
+      this.report('error', codes.refetchFromType, property,
+        `Write refetchFrom as a function in the call, refetchFrom: (query) => query.field({ ... }), so the compiler can build the query of ` +
+        'later pages from it.');
+      return undefined;
+    }
+    const configured = this.host.refetchFieldOf(type);
+    if (configured !== undefined) {
+      const problem = refetchProblem(this.schema, type, configured);
+      if (problem) {
+        this.report('error', codes.refetchConfig, call, `The config's refetch: { ${type}: '${configured}' } does not fit the schema: ${problem}`);
+        return undefined;
+      }
+      return byKey(configured, `config:${configured}`);
+    }
+    const node = this.schema.field(queryType, 'node');
+    if (node && !refetchProblem(this.schema, type, 'node') && this.schema.possibleTypes(getNamedType(node.type).name).includes(typenames[0]!)) {
+      return byKey('node', 'node');
+    }
+    const candidate = Object.values(this.schema.schema.getQueryType()!.getFields()).find((field) =>
+      this.schema.possibleTypes(getNamedType(field.type).name).includes(type));
+    const name = candidate?.name ?? graphqlName(type[0]!.toLowerCase() + type.slice(1));
+    const args = candidate?.args.length ? `{ ${candidate.args.map((arg) => `${arg.name}: ${text}.${arg.name}`).join(', ')} }` : `{ ... }`;
+    this.report('error', codes.nestedNoRefetchPath, call,
+      `Later pages of this list are read from ${type} again by its key, and the compiler finds no way to: ${type} does not implement Node ` +
+      `with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { ${type}: '${name}' } ` +
+      `(a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
+      `{ refetchFrom: (query) => query.${name}(${args}) }.`);
+    return undefined;
+  }
+
+  /** The path `refetchFrom` returns: the entity of its type in the pages operation, with its key fields. */
+  private refetchFromPath(
+    operation: OperationIR,
+    fn: Ast.ArrowFunction | Ast.FunctionExpression,
+    type: string,
+    entityIn: (set: SelectionSet) => SelectionSet,
+    selectKeys: (keys: readonly string[], entity: SelectionSet) => void,
+  ): NestedPath | undefined {
+    const returned = this.union(this.returnsOf(fn));
+    const sets = returned.targets.filter((target) => target.root === operation).map((target) => target.set);
+    const set = sets.find((candidate) => this.schema.possibleTypes(candidate.type).includes(type) || candidate.type === type);
+    if (!set) {
+      const got = sets.length ? sets.map((candidate) => candidate.type).join(' | ') : 'nothing read from the query it is given';
+      this.report('error', codes.refetchFromType, fn,
+        `refetchFrom must return the ${type} the list belongs to, read from the query it is given, and returns ${got}. ` +
+        `Read it by a root field: refetchFrom: (query) => query.${graphqlName(type[0]!.toLowerCase() + type.slice(1))}({ ... }).`);
+      return undefined;
+    }
+    const entity = entityIn(set);
+    const path = responsePath(operation.set, set);
+    if (!path) return undefined;
+    const keys = this.host.identityOf(type);
+    selectKeys(keys, entity);
+    return { entity, path, keys, type, via: 'refetchFrom' };
+  }
+
+  /**
+   * The value an expression of a nested feed's page function has where page one is read
+   * (any root but its pages operation): the page parameter at its default. Undefined for
+   * any other expression; null when the default is not a constant (reported at the default).
+   */
+  private pageDefault(expression: Ast.Node, root: RootIR): { value: JsLiteral } | null | undefined {
+    const k = this.kind;
+    const names: string[] = [];
+    let node = this.skipOuter(expression);
+    while (node.kind === k.PropertyAccessExpression) {
+      names.unshift((node as Ast.PropertyAccessExpression).name.text);
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || (declaration.kind !== k.Parameter && declaration.kind !== k.BindingElement)) return undefined;
+    let parameter: Ast.Node | undefined = declaration;
+    const path: string[] = [];
+    let plain = true;
+    while (parameter && parameter.kind === k.BindingElement) {
+      const element = parameter as Ast.BindingElement;
+      if (element.parent.kind !== k.ObjectBindingPattern || element.initializer) plain = false;
+      path.unshift(this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName) ?? '');
+      parameter = element.parent.parent;
+    }
+    if (parameter?.kind !== k.Parameter) return undefined;
+    const pages = this.pagesOf(parameter.parent);
+    if (!pages || pages.role !== 0 || !pages.meta.nested || !same(pages.meta.param, parameter) || pages.operation === root) return undefined;
+    if (!plain) return null;
+    const initializer = (parameter as Ast.ParameterDeclaration).initializer;
+    let value = initializer ? this.literalOf(initializer)?.value : undefined;
+    for (const name of [...path, ...names]) {
+      value = typeof value === 'object' && value !== null && !Array.isArray(value) && Object.hasOwn(value, name) ? (value as Record<string, JsLiteral>)[name] : undefined;
+    }
+    return value === undefined ? null : { value };
+  }
+
+  /** The page function of a nested feed an expression is in. */
+  private nestedPageAround(expression: Ast.Node): PagesMeta | undefined {
+    for (let node = expression.parent; node; node = node.parent) {
+      if (!this.isFunctionLiteral(node)) continue;
+      const pages = this.pagesOf(node);
+      if (pages?.role === 0 && pages.meta.nested) return pages.meta;
+    }
+    return undefined;
+  }
+
+  /** The nested feed whose `refetchFrom` a function literal is. */
+  private refetchFromOf(fn: Ast.Node): { operation: OperationIR; meta: PagesMeta } | undefined {
+    const k = this.kind;
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    let node: Ast.Node = fn;
+    while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+    const property = node.parent;
+    if (property?.kind !== k.PropertyAssignment || this.nameOfProperty((property as Ast.PropertyAssignment).name) !== 'refetchFrom') return undefined;
+    let options: Ast.Node = property.parent;
+    while (options.parent && this.isWrapper(options.parent)) options = options.parent;
+    const call = options.parent;
+    if (call?.kind !== k.CallExpression || !(call as Ast.CallExpression).arguments.some((arg) => same(this.skipOuter(arg), this.skipOuter(options)))) return undefined;
+    if (!this.collected && !this.preparing) this.prepare();
+    const operation = this.operationFor(call as Ast.CallExpression);
+    const meta = operation && this.operationMeta.get(operation)?.pages;
+    return operation && meta?.nested && same(meta.nested.refetchFrom, fn) ? { operation, meta } : undefined;
   }
 
   /**
@@ -6966,6 +7227,13 @@ export class ModuleAnalysis {
 
   private dynamicValue(expression: Ast.Node, type: GraphQLInputType, path: readonly string[], root: RootIR): ArgValue | undefined {
     const hint = path[path.length - 1]!;
+    // A nested feed's page parameter where page one is read: its default, written into the parent's document.
+    const page = this.pageDefault(expression, root);
+    if (page !== undefined) {
+      const printed = page ? literalToValue(page.value, type) : undefined;
+      if (printed?.kind === 'constant') this.recordArgument(expression, root, path, { literal: printed.text });
+      return printed;
+    }
     // Inlining drops the expression, so only one that cannot have effects (`next()` typed 'fixed' can).
     const constant = (this.isEffectFree(expression) ? this.constantValue(expression, type) : undefined) ?? this.foldedValue(expression, type);
     if (constant !== undefined) {
@@ -7017,6 +7285,13 @@ export class ModuleAnalysis {
       if (param) return this.valueArgument(root, param, expression, type);
       const owner = (fn && this.functionName(fn)) ?? 'this function';
       const reference = this.skipOuter(expression);
+      if (this.nestedPageAround(expression)) {
+        this.report('error', codes.nestedCapture, expression,
+          `"${this.text(expression)}" is not something the parent can supply, and the first page of this list is part of the parent's ` +
+          `query: values the page function captures are what a fragment argument may be, props of ${owner}, literals, or values every ` +
+          `query computes for itself. A list filtered by local state is its own query: ${START_PAGES}((query, after = null) => …).`);
+        return undefined;
+      }
       if (fn && (reference.kind === this.kind.Identifier || reference.kind === this.kind.PropertyAccessExpression) &&
           same(this.resolve(reference).param?.fn, fn)) {
         this.report('error', codes.dynamicInFragment, expression,
@@ -8123,6 +8398,11 @@ export class ModuleAnalysis {
     const out: Target[] = [];
     // `known` arguments come from another function's selection (see `Returned`).
     const call = known ? undefined : this.callOf(access);
+    // Read through a nested feed's page (page one with the parent, later pages in its pages
+    // operation): compiled code reads one response key, the pages operation's, in every root.
+    const feed = targets.find((target) => target.root.kind === 'operation' && this.operationMeta.get(target.root)?.pages?.nested)?.root;
+    let feedKey: string | undefined;
+    if (feed) targets = [...targets].sort((a, b) => Number(b.root === feed) - Number(a.root === feed));
     for (const target of targets) {
       const cond = target.late ? null : this.conditionOf(access, target.root);
       if (!target.late && target.set === target.root.set && target.root.kind === 'operation') this.checkRootGuard(access, target.root, fieldName);
@@ -8176,7 +8456,14 @@ export class ModuleAnalysis {
           }
           args = printed;
         }
-        const key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName);
+        let key = known?.key ?? (args.length ? `${fieldName}_${shortHash(printArguments(args))}` : fieldName);
+        let note: string | undefined;
+        if (feed && target.root === feed) feedKey ??= key;
+        else if (feed && feedKey !== undefined && feedKey !== key) {
+          // The page parameter at its default here, a variable there: the parent's page one.
+          if (definition.args.length) note = `first page of ${feed.name}`;
+          key = feedKey;
+        }
         if (definition.args.length && call) {
           this.rewriteFieldCall(access, call, key);
           this.recordCheck(access, call, key, args, target.root, set);
@@ -8193,6 +8480,7 @@ export class ModuleAnalysis {
         }
         if (field) field.cond = mergeCondition(field.cond, cond);
         else set.fields.set(key, (field = { key, name: fieldName, args, set: undefined, cond }));
+        if (note) field.note ??= note;
         this.recordRead(access, { root: target.root, set, key, field: fieldName }, structural);
 
         const childType = this.schema.compositeFieldType(definition);
@@ -9044,6 +9332,7 @@ export class ModuleAnalysis {
     };
     visit(meta.page);
     if (meta.next) visit(meta.next);
+    if (meta.nested) this.checkNested(operation, meta, meta.nested);
     const param = meta.param;
     if (param && (this.carriedAt(param).length || this.typeHolds(this.typeAt(param)))) {
       this.report('error', codes.pageParameterData, param,
@@ -9062,6 +9351,52 @@ export class ModuleAnalysis {
           : `${owner[0]!.toUpperCase()}${owner.slice(1)} returns nothing read from its query, so there is nothing to fetch. ` +
             'Return what it reads: (query, id: string) => query.todo({ id }).');
     }
+  }
+
+  /**
+   * What a nested feed's page function may not do: read data other than its first
+   * parameter (it is in neither of the places page one and later pages are read from),
+   * and have a page parameter without a literal default (page one is written into the
+   * parent's document with it). Builds the refetch path, which reports its own errors.
+   */
+  private checkNested(operation: OperationIR, meta: PagesMeta, nested: NestedMeta): void {
+    const k = this.kind;
+    this.nestedPath(operation, meta);
+    const param = meta.param;
+    if (param && !this.constantDefault(param)) {
+      this.report('error', codes.pageDefault, param.initializer ?? param,
+        `The page parameter "${this.text(param.name)}" needs a literal default: the first page is part of the parent's query with ` +
+        `the page parameter at its default, which is written into that document${param.initializer ? `, and "${this.text(param.initializer)}" is not a literal` : ''}. ` +
+        `Write (${this.text(meta.page.parameters[0]!.name)}, ${this.text(param.name)}${param.type ? `: ${this.text(param.type)}` : ''} = null) => ... for a cursor, = 0 for an offset.`);
+    }
+    const first = meta.page.parameters[0];
+    const reported = new Set<string>();
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.Identifier && this.isValueReference(node)) {
+        const declaration = this.declarationOf(node);
+        const name = (node as Ast.Identifier).text;
+        if (declaration && !within(declaration, meta.page) && !reported.has(name) && this.carriedAt(node).length) {
+          reported.add(name);
+          this.report('error', codes.pagesForeignData, node,
+            `The page function reads "${name}", data from outside its first parameter${first ? ` ("${this.text(first.name)}")` : ''}: page one is ` +
+            `read where the function reads ${this.text(nested.source)}, and later pages from ${this.text(nested.source)} read again, so "${name}" is in ` +
+            'neither. Read what you need of it outside the page function and pass the value in as a prop.');
+        }
+      }
+      node.forEachChild(visit);
+    };
+    if (meta.page.body) visit(meta.page.body);
+  }
+
+  /** Whether a page parameter's default is a literal, its own or its destructuring's. */
+  private constantDefault(param: Ast.ParameterDeclaration): boolean {
+    const k = this.kind;
+    if (!param.initializer || !this.literalOf(param.initializer) || this.literalOf(param.initializer)!.value === undefined) return false;
+    const visit = (node: Ast.Node): boolean =>
+      (node.kind !== k.ObjectBindingPattern && node.kind !== k.ArrayBindingPattern) ||
+      (node as Ast.ObjectBindingPattern).elements.every((element) =>
+        element.kind !== k.BindingElement || (!(element as Ast.BindingElement).initializer && visit((element as Ast.BindingElement).name!)));
+    return visit(param.name);
   }
 
   /**
@@ -10688,9 +11023,23 @@ export class ModuleAnalysis {
     if (pages) {
       // Schema data as the page parameter is an error of its own (see `checkPages`).
       if (!same(fn.parameters[0], parameter)) return pages.role === 0 && this.carriedAt(parameter).length ? { targets: EMPTY.targets, why: REPORTED } : EMPTY;
+      const nested = pages.meta.nested;
+      if (pages.role === 0 && nested) {
+        // Read twice: where the function reads `source` (page one, with the parent), and
+        // in the pages operation under the refetch path (every later page).
+        const source = this.resolve(nested.source);
+        const path = this.nestedPath(pages.operation, pages.meta);
+        const entity = path && path.entity !== pages.operation.set ? [{ set: path.entity, root: pages.operation }] : [];
+        if (path?.via === 'root') return { targets: [...source.targets, { set: pages.operation.set, root: pages.operation }] };
+        return { targets: [...source.targets, ...entity], why: source.why };
+      }
       if (pages.role === 0) return { targets: [{ set: pages.operation.set, root: pages.operation }] };
       return this.pageValue(pages.meta);
     }
+
+    // `refetchFrom: (query) => ...` of a nested feed reads from the root of its pages operation.
+    const refetchFrom = this.refetchFromOf(fn);
+    if (refetchFrom) return same(fn.parameters[0], parameter) ? { targets: [{ set: refetchFrom.operation.set, root: refetchFrom.operation }] } : EMPTY;
 
     // Objects a page function returns, handed to an array callback: `feed.pages.map((page) => page.list)`.
     if (same(fn.parameters[0], parameter) && this.isArrayCallback(fn)) {

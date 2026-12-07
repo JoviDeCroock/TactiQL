@@ -53,6 +53,12 @@ export interface NogqlConfig {
    * (and persisted ids) of the mutations that return its type.
    */
   mutationResults?: 'shared' | 'own';
+  /**
+   * How later pages of a list that belongs to an object of a type read that object again,
+   * for a type without `node(id:)`: a `Query` field returning the type whose arguments
+   * are its key fields, `refetch: { Repository: 'repository' }`.
+   */
+  refetch?: Record<string, string>;
 }
 
 export interface ResolvedConfig {
@@ -67,6 +73,7 @@ export interface ResolvedConfig {
   fragmentArguments: 'inline' | 'native';
   keyFields: readonly string[];
   mutationResults: 'shared' | 'own';
+  refetch: Readonly<Record<string, string>>;
 }
 
 /**
@@ -120,6 +127,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     fragmentArguments: config.fragmentArguments ?? 'inline',
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     mutationResults: config.mutationResults ?? 'shared',
+    refetch: config.refetch ?? {},
   };
 }
 

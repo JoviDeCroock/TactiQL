@@ -289,6 +289,13 @@ export interface OperationIR {
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */
   definition?: string | undefined;
   /**
+   * Set on the pages operation of a feed whose first page comes with its parent: the
+   * response keys from the root to the entity its pages are read from, the entity's key
+   * fields and type, how it is reached (`root`, `node`, `refetchFrom`, `config:<field>`),
+   * and the operation or fragment page one is selected in.
+   */
+  feed?: { path: readonly string[]; keys: readonly string[]; type: string; via: string; parent: string } | undefined;
+  /**
    * Why the operation's variables are not computed while a component renders (a
    * definition, `api.query()`, a mutation or subscription sent from a handler): no
    * ambient value of it may read a context.

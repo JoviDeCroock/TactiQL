@@ -123,3 +123,28 @@ export class SchemaModel {
     return best;
   }
 }
+
+/**
+ * Why a `Query` field cannot read an object of `type` again by its key (`refetch` in the
+ * config, and `node(id:)`): undefined when it can. It must return the type (or one it
+ * may be), and each of its arguments must be a field of the type without arguments, of
+ * the same type, which the field's value is then read from.
+ */
+export function refetchProblem(model: SchemaModel, type: string, name: string): string | undefined {
+  const query = model.queryType;
+  if (!model.type(type)) return `there is no type ${type} in the schema.`;
+  const field = query ? model.field(query, name) : undefined;
+  if (!field) return `${query ?? 'the schema'} has no field "${name}".`;
+  const returned = getNamedType(field.type).name;
+  if (returned !== type && !model.possibleTypes(returned).includes(type) && !model.possibleTypes(type).every((one) => model.possibleTypes(returned).includes(one))) {
+    return `${query}.${name} returns ${String(field.type)}, not ${type}.`;
+  }
+  for (const arg of field.args) {
+    const own = model.field(type, arg.name);
+    if (!own || own.args.length) return `${query}.${name} takes "${arg.name}", and ${type} has no field "${arg.name}" to take it from.`;
+    if (getNamedType(own.type).name !== getNamedType(arg.type).name) {
+      return `${query}.${name} takes "${arg.name}" as ${String(arg.type)}, and ${type}.${arg.name} is ${String(own.type)}.`;
+    }
+  }
+  return undefined;
+}
