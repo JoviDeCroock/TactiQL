@@ -543,6 +543,8 @@ export class Compiler implements AnalysisHost {
     let name: string | undefined;
     // A name that is not written (`[key]() {}`) may be any name: every module is a candidate.
     let anyName = false;
+    // A function literal handed to a call or a JSX attribute: only its own module can call it.
+    let ownModule = false;
     const nameOf = (named: Ast.Node | undefined) => {
       if (named && (named.kind === k.Identifier || named.kind === k.StringLiteral || named.kind === k.NumericLiteral)) name = (named as Ast.Identifier).text;
       // A private name (`#use`) is only called in its own class, an unnamed function is found through export tables.
@@ -578,6 +580,15 @@ export class Compiler implements AnalysisHost {
       } else if (node?.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.Identifier &&
         ((node as Ast.CallExpression).expression as Ast.Identifier).text === 'useAction') {
         // `const [run] = useAction(fn)`: called through `run`, in its own module.
+      } else if (
+        ((node?.kind === k.CallExpression || node?.kind === k.NewExpression) && (node as Ast.CallExpression).arguments?.some((argument) => same(argument, child))) ||
+        (node?.kind === k.JsxExpression && same((node as Ast.JsxExpression).expression, child))
+      ) {
+        // `todos.map((t) => ...)`, `<Row render={(t) => ...} />`: a call of another module
+        // runs a function only by a name that leads to its declaration, through `const`s
+        // and properties of object literals (`ModuleAnalysis.callsFunction`), and no name
+        // leads to a literal written as an argument: only its own module can call it.
+        ownModule = true;
       } else if (node?.kind !== k.ExportAssignment) {
         anyName = true;
       }
@@ -586,7 +597,7 @@ export class Compiler implements AnalysisHost {
     const cached = this.consumers.get(key);
     if (cached) return cached;
     const found = new Map<string, Consumer & { start: number }>();
-    const files = this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn));
+    const files = ownModule ? [fn.getSourceFile().fileName] : this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn));
     for (const file of files) {
       // The caller's module decides whether it reads through the call, and names it.
       const analysis = this.analysisOf(file);

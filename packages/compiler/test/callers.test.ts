@@ -87,6 +87,17 @@ export function C(h: import('./hook').Store) { return h.useM()?.name; }
   'c_escape.ts': `import { useT } from './hook';\nexport function A() { return use\\u0054()?.id; }\n`,
   'c_script.ts': `declare const s: import('./hook').Store;\nexport function A() { return [useGlobalFn(s)?.id, useGlobalAlias(s)?.name]; }\n`,
   'c_comment.ts': `// useT is only mentioned here\nexport function A() { return 'useT'; }\n`,
+  // Function literals handed to a call or a JSX attribute: no name leads another module to them.
+  'inline.tsx': `import { startQuery } from './graphql';
+export function run<T>(f: () => T) { return f(); }
+export const listed = [1].map(() => () => startQuery().viewer);
+export const ran = run(() => startQuery().viewer);
+export const made = new Set([() => startQuery().viewer]);
+export const box = new Array(() => startQuery().viewer);
+declare function Row(props: { render: () => unknown }): null;
+export const row = <Row render={() => startQuery().viewer} />;
+`,
+  'c_inline.ts': `import { listed, box } from './inline';\nexport function A() { return [listed[0]!()?.name, box[0]!()?.id]; }\n`,
 };
 
 /**
@@ -219,6 +230,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
       expect([...new Set(found(compiler, root, useM).map((consumer) => consumer.split('#')[0]))].sort()).toEqual(
         ['c_augmented.ts', 'c_dynamic.ts', 'c_global.ts', 'c_method.ts', 'script.ts'],
       );
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('asks only its own module for the callers of a function literal handed to a call or a JSX attribute', async () => {
+    const { root, compiler } = await create();
+    try {
+      const k = compiler.backend.ast.SyntaxKind;
+      const handed = functionsOf(compiler).filter((fn) =>
+        fn.getSourceFile().fileName.endsWith('inline.tsx') && fn.kind === k.ArrowFunction &&
+        (fn.parent.kind === k.CallExpression || fn.parent.kind === k.NewExpression || fn.parent.kind === k.JsxExpression));
+      expect(handed).toHaveLength(4);
+      const internal = compiler as unknown as { analysisOf(file: string): unknown };
+      const analyzed = new Set<string>();
+      const analysisOf = internal.analysisOf.bind(compiler);
+      internal.analysisOf = (file: string) => (analyzed.add(file.slice(root.length + 5)), analysisOf(file));
+      for (const fn of handed) expect(found(compiler, root, fn)).toEqual([]);
+      expect([...analyzed]).toEqual(['inline.tsx']);
     } finally {
       compiler.close();
     }
