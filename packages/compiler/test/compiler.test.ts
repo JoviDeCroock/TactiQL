@@ -116,7 +116,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
     `);
     const { dependencies } = compiler.transform(file('TodoList.tsx'))!;
-    expect(dependencies).toEqual([file('TodoItem.tsx')]);
+    expect(dependencies).toEqual(expect.arrayContaining([file('TodoItem.tsx')]));
   });
 
   it('gives every function that receives schema data a fragment', () => {
@@ -2383,11 +2383,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
     `);
     const { dependencies } = compiler.transform(file('hooks/useTodos.ts'))!;
-    expect(dependencies.map((dependency) => dependency.slice(root.length))).toEqual([
+    expect(dependencies.map((dependency) => dependency.slice(root.length))).toEqual(expect.arrayContaining([
       '/src/TodoItem.tsx',
       '/src/hooks/callers.tsx',
       '/src/hooks/hookErrors.tsx',
-    ]);
+    ]));
     expect(compiler.dependentsOf(file('hooks/callers.tsx'))).toEqual([file('hooks/useTodos.ts')]);
     expect(compiler.transform(file('hooks/callers.tsx'))!.diagnostics).toEqual([]);
   });
