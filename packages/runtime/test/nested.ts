@@ -750,6 +750,40 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       for (const shown of seen.renders) expect(new Set(shown).size).toBe(shown.length);
     });
 
+    for (const [where, id] of [['page one', '1c1'], ['page two', '1c3'], ['the last page', '1c5']] as const) {
+      for (const [refetchOption, strict] of [[undefined, true], [false, true], [undefined, false]] as const) {
+        it(`${cacheName}: an item removed from ${where} of a nested feed${refetchOption === false ? ' (refetch: false)' : ''}${strict ? '' : ' outside StrictMode'} never shows again`, async () => {
+          const server = createServer();
+          const client = server.client(exchange());
+          let mutate!: (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+          function Screen() {
+            mutate = startMutation();
+            return h(Issue, { id: '1' });
+          }
+          view.render(strict ? strictApp(client, h(Screen, null)) : app(client, h(Screen, null)));
+          await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+          await seen.feed!.loadMore();
+          await seen.feed!.loadMore();
+          await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+          seen.renders = [];
+          server.hold = (operation) => operation === 'DeleteMutation';
+          const removed = mutate(deleteComment, 'deleteComment', { id }, { remove: { __typename: 'Comment', id }, ...(refetchOption === false ? { refetch: false } : {}) });
+          const rest = ['1c1', '1c2', '1c3', '1c4', '1c5', '1c6'].filter((other) => other !== id);
+          await until(() => expect(view.text()).toBe(rest.join(',')));
+          server.hold = () => false;
+          for (const entry of server.held.splice(0)) entry.go();
+          await removed;
+          // Kept until the lists have data from after it: with refetch: false nothing asks for that.
+          if (refetchOption === false) await sleep(200);
+          else await until(() => expect(overlayCount(client)).toBe(0), 1500);
+          await sleep(30);
+          // Every list rendered after the remove: without it.
+          expect(seen.renders.filter((ids) => ids.includes(id))).toEqual([]);
+          expect(view.text()).toBe(rest.join(','));
+        });
+      }
+    }
+
     it(`${cacheName}: an optimistic edit of an item on page two shows during a parent refresh`, async () => {
       const server = createServer();
       const client = server.client(exchange());
