@@ -1144,15 +1144,24 @@ export class Compiler implements AnalysisHost {
           "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'."));
         continue;
       }
-      const via = finding.importer
-        ? `it is imported from ${this.where(finding.importer)} (a server module) with no 'use client' module on the way`
-        : 'nothing in the project imports it, so it is a route of its own (a page or a layout)';
+      const reach = finding.reach;
+      const subject = finding.unit ? `${finding.unit} runs as a server component` : 'this module is a server component';
+      const via = !reach
+        ? finding.unit
+          ? 'nothing in the project imports its module, so it is a route of its own (a page or a layout) that exports it'
+          : 'nothing in the project imports it, so it is a route of its own (a page or a layout)'
+        : reach.how === 'imported'
+          ? `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`
+          : `it is ${reach.how} at ${this.where(reach)}, in a server component, with no 'use client' module on the way`;
       const diagnostic = analysis.diagnostic('error', codes.hookInServerComponent, finding.start, finding.end,
-        `${finding.name}() is a hook, and this module is a server component: ${via}. Server components have no hooks. ` +
+        `${finding.name}() is a hook, and ${subject}: ${via}. Server components have no hooks. ` +
         'In a server component, await the data and pass it on as props: await api.fetch(definition, arg), with an api of ' +
         "React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
         `${finding.name}() and render it from the server component.`);
-      if (finding.importer) diagnostic.related = [this.locate(finding.importer.file, finding.importer.start, finding.importer.end, 'imported here, from a server module')];
+      if (reach) {
+        const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, in a server component`;
+        diagnostic.related = [this.locate(reach.file, reach.start, reach.end, label)];
+      }
       out.push(diagnostic);
     }
     return out;

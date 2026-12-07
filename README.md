@@ -98,7 +98,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](#queries-as-signals) |
-| `serverComponents` | `false` | React server components: a hook in a module only server components import is an error (NOGQL1185), see [Server components](#server-components) |
+| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components) |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -1839,9 +1839,12 @@ fragment Author_todo on Todo { author { id name } id }
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
   fetched streams in the HTML, so the browser does not request it again.
   `<Hydrate url="/graphql">` gives the browser another address than the server's.
-- **Server components have no hooks**: `startQuery()` and the other hooks in a module
-  that only server components import is an error (NOGQL1185), naming the server module
-  that imports it. Put `'use client'` at the top of the module that calls the hook.
+- **Server components have no hooks**: `startQuery()` and the other hooks in a function
+  the server runs are an error (NOGQL1185): a function a route exports, or one a server
+  component calls or renders (through the project's functions and components), with no
+  `'use client'` module on the way; the error names where it is called or rendered. A
+  module may export both a helper the server calls and a component only client components
+  render. Put `'use client'` at the top of the module that calls the hook.
 - **One client per request**: `connect({ url })` at the top of a module a server imports
   serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
   `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or

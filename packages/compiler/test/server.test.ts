@@ -69,27 +69,83 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     expect(documentOf('queries_commentsOfQuery')).toContain('comments_6b375b7f: comments(first: 5) {\n      __typename\n      body\n      id');
   });
 
+  it('follows a promise a server component started and did not await: use(promise), await, .then()', () => {
+    expect(documentOf('queries_promisedQuery')).toMatchInlineSnapshot(`
+      "query queries_promisedQuery {
+        todo_8e6319af: todo(id: "streamed") {
+          __typename
+          author {
+            __typename
+            ...Lost_Mapped_author
+          }
+          ...Reader_todo
+          ...page_Later_todo
+          ...page_Then_todo
+        }
+      }
+
+      fragment Lost_Mapped_author on User {
+        __typename
+        name
+      }
+
+      fragment Reader_todo on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        text
+      }
+
+      fragment page_Later_todo on Todo {
+        __typename
+        tags
+      }
+
+      fragment page_Then_todo on Todo {
+        __typename
+        done
+      }
+      "
+    `);
+    // A promise kept where the compiler cannot follow it: the error says use() waits for it.
+    const lost = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/promise/'));
+    expect(lost.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1001 10:14', 'NOGQL1001 9:21']);
+    expect(lost[0]!.message).toContain('use() waits for the promise "waiting.get(id)!", and the compiler cannot follow where it is made');
+  });
+
   it('reports a hook in a server module, and a client made at the top of one', () => {
     const { diagnostics } = compiler.check();
     const found = diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.severity}`);
     expect(found.sort()).toEqual([
+      'NOGQL1001 app/promise/Lost.tsx:10:14 error',
+      'NOGQL1001 app/promise/Lost.tsx:9:21 error',
       'NOGQL1185 app/bad/LiveTitle.tsx:6:15 error',
       'NOGQL1185 app/island/Shared.tsx:6:14 error',
+      'NOGQL1185 app/mixed/Shared.tsx:14:14 error',
       'NOGQL1186 app/bad/page.tsx:7:20 warning',
     ]);
     const hook = diagnostics.find((diagnostic) => diagnostic.file.endsWith('LiveTitle.tsx'))!;
     expect(hook.message).toBe(
-      "startQuery() is a hook, and this module is a server component: it is imported from src/app/bad/page.tsx:4:27 (a server module) " +
-        "with no 'use client' module on the way. Server components have no hooks. In a server component, await the data and pass it on " +
+      "startQuery() is a hook, and LiveTitle runs as a server component: it is rendered at src/app/bad/page.tsx:10:17, in a server " +
+        "component, with no 'use client' module on the way. Server components have no hooks. In a server component, await the data and pass it on " +
         "as props: await api.fetch(definition, arg), with an api of React's cache(() => connect({ url })); for live data, put 'use client' " +
         'at the top of the module that calls startQuery() and render it from the server component.',
     );
-    expect(hook.related?.[0]).toMatchObject({ file: file('app/bad/page.tsx'), line: 4, message: 'imported here, from a server module' });
+    expect(hook.related?.[0]).toMatchObject({ file: file('app/bad/page.tsx'), line: 10, message: 'rendered here, in a server component' });
+    // Reported by the function the server runs, not by the module: the server calls label() and
+    // renders Deep (through section()), never ClientPanel; Passed is chosen at run time, which
+    // the compiler cannot follow, so it says nothing (React's error is the backstop).
+    const deep = diagnostics.find((diagnostic) => diagnostic.file.endsWith('mixed/Shared.tsx'))!;
+    expect(deep.message).toContain('and Deep runs as a server component: it is rendered at src/app/mixed/section.tsx:5:16, in a server component');
     // Shared.tsx imports it under another name; Island and Inner are client components; the test file is no route.
     expect(compiler.transform(file('app/island/Inner.tsx'))!.diagnostics).toEqual([]);
     expect(compiler.transform(file('app/island/Island.test.tsx'))!.diagnostics).toEqual([]);
-    // Without the option, nothing is a server module.
-    expect(plain.check().diagnostics).toEqual([]);
+    // Without the option, nothing is a server module: only the promise it cannot follow is reported.
+    expect(plain.check().diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length + 5)}`)).toEqual(
+      ['NOGQL1001 app/promise/Lost.tsx', 'NOGQL1001 app/promise/Lost.tsx'],
+    );
   });
 
   it('wraps snapshot props again where a client component receives them, in development builds only', () => {
