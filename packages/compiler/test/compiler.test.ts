@@ -2664,6 +2664,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics[0]!.message).toContain('useContext(Author)');
   });
 
+  it('follows a named function wherever one written in place is followed, or says to write it in place', () => {
+    const result = compiler.transform(file('named/elsewhere.tsx'))!;
+    // startPages(), api.watch(), defineQuery(), api.query(): the function has to be written there.
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['10 NOGQL1060', '19 NOGQL1098', '26 NOGQL1090', '53 NOGQL1097']);
+    const document = (name: string) => result.operations.find((operation) => operation.name === name)!.document;
+    // useAction(), an array method's callback, a render prop of a project component: followed.
+    expect(document('elsewhere_add_addTodoMutation')).toContain('done');
+    expect(document('elsewhere_ListQuery')).toContain('note(locale: "en")');
+    expect(document('elsewhere_ListQuery')).toContain('fragment elsewhere_renderTodo_t on Todo {\n  __typename\n  tags\n}');
+    expect(document('elsewhere_RowsQuery')).toContain('author {\n    __typename\n    name');
+  });
+
   it('recompiles the providers of a context when a module starts reading it', () => {
     const later = file('context/later.tsx');
     const original = readFileSync(later, 'utf8');
@@ -3480,8 +3492,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/ and src/context/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/ and src/named/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
