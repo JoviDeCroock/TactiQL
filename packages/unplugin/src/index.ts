@@ -11,7 +11,16 @@ export interface NogqlUnpluginOptions extends BuildOptions {
    * else `NODE_ENV`.
    */
   production?: boolean;
+  /**
+   * A session shared by several compilers (Next.js builds its server and client graphs with
+   * one webpack compiler each): started once, by the first build that needs it, and never
+   * closed here. Whoever made it closes it.
+   */
+  session?: BuildSession;
 }
+
+/** Shared sessions being started: the compilers that share one wait for the same start. */
+const starting = new WeakMap<BuildSession, Promise<void>>();
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
 
@@ -47,7 +56,12 @@ interface OutputLike {
  * modules, fails the build on diagnostics, and writes the persisted manifest.
  */
 export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = createUnplugin((options = {}, meta) => {
-  const session = new BuildSession(options);
+  const shared = options.session;
+  const session = shared ?? new BuildSession(options);
+  /** Ends the session, unless it is shared: its owner does. */
+  const close = () => {
+    if (!shared) session.close();
+  };
   const framework = meta.framework;
   let root = options.root;
   let production = options.production;
@@ -88,9 +102,9 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
       if (!session.failed && session.config?.persisted) session.writeManifest();
     });
     compiler.hooks.done.tap('nogql', () => {
-      if (!compiler.watchMode) session.close();
+      if (!compiler.watchMode) close();
     });
-    compiler.hooks.watchClose.tap('nogql', () => session.close());
+    compiler.hooks.watchClose.tap('nogql', close);
   }
 
   return {
@@ -103,7 +117,12 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
         session.rebuild();
         return;
       }
-      await session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
+      let started = shared && starting.get(shared);
+      if (!started) {
+        started = session.start(root ?? process.cwd(), { serve: false, production: production ?? process.env.NODE_ENV === 'production' });
+        if (shared) starting.set(shared, started);
+      }
+      await started;
       compiled.clear();
       // esbuild only watches files from `transform` (below).
       if (framework !== 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
@@ -138,7 +157,7 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
 
     buildEnd(this: UnpluginBuildContext) {
       // Rollup and Rolldown run hooks with their own context, which says whether they watch.
-      if ((framework === 'rollup' || framework === 'rolldown') && !(this as { meta?: { watchMode?: boolean } }).meta?.watchMode) session.close();
+      if ((framework === 'rollup' || framework === 'rolldown') && !(this as { meta?: { watchMode?: boolean } }).meta?.watchMode) close();
     },
 
     rollup: {
@@ -146,11 +165,11 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
       // one from the cache of an earlier build.
       shouldTransformCachedModule: ({ id }: { id: string }) => stale.has(id) || (session.accepts(id) && !compiled.has(id)),
       generateBundle,
-      closeWatcher: () => session.close(),
+      closeWatcher: close,
     },
     rolldown: {
       generateBundle,
-      closeWatcher: () => session.close(),
+      closeWatcher: close,
     },
 
     esbuild: {
@@ -165,7 +184,7 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
           if (!result.errors.length && !session.failed && session.config?.persisted) session.writeManifest();
         });
         // After `build()`, or when a context (watch, serve) is disposed.
-        esbuild.onDispose(() => session.close());
+        esbuild.onDispose(close);
       },
     },
 
