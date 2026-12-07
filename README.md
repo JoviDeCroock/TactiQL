@@ -1644,7 +1644,11 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
-  says there is no more drops the pages after it.
+  says there is no more drops the pages after it. When page one changes its members (the
+  keys of its items, in order: a cache added or removed one), the pages after it are asked
+  for again; when only fields of its items changed (an edit a normalized cache patched in,
+  a refetch that brought the same items), they are not. Items without key fields count as
+  changed when their data did.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different
@@ -1755,9 +1759,10 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   reads no other schema data (NOGQL1170).
 - **Page one is the parent's object**: no request at mount, and it updates with the
   parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
-  one refreshed now: the pages after it are requested again with the parameters it gives,
-  and the old list stays until they are consistent with it, as in any feed. A page one
-  with the same data as before changes nothing.
+  one refreshed now: when its members or its next parameter changed, the pages after it are
+  requested again with the parameters it gives, and the old list stays until they are
+  consistent with it, as in any feed. A page one with the same members as before (only
+  fields of its items changed) asks for nothing.
 - `refetch(feed)` reads every page, page one too, through the pages operation, and that
   list is shown until the parent hands over a newer page one. `refetch()` of the parent
   refreshes page one and, through it, the rest.

@@ -871,6 +871,56 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       }
     }
 
+    // The pages after page one are asked for again when page one's members (its items' keys,
+    // in order) or its next parameter changed, not when only an item's fields did.
+    for (const [change, edit, expected, asks] of [
+      ['an edited field', (comments: Comment[]) => void (comments[0]!.body = 'edited'), 'edited,1c2,1c3,1c4,1c5,1c6', false],
+      ['an insert on page one', (comments: Comment[]) => void comments.unshift({ id: '1c0', body: '1c0' }), '1c0,1c1,1c2,1c3,1c4,1c5 +', true],
+      ['a remove from page one', (comments: Comment[]) => void comments.splice(0, 1), '1c2,1c3,1c4,1c5,1c6', true],
+    ] as const) {
+      it(`${cacheName}: a parent refetch bringing ${change} ${asks ? 'asks for the later pages again' : 'asks for no page'}`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        seen.renders = [];
+        view.render(app(client, h(Issue, { id: '1' })));
+        await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+        await seen.feed!.loadMore();
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+        const pageRequests = () => server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
+        const before = pageRequests();
+        edit(server.issues.get('1')!.comments);
+        await refetch(seen.parent);
+        await until(() => expect(view.text()).toBe(expected));
+        await sleep(40);
+        expect(view.text()).toBe(expected);
+        if (asks) expect(pageRequests()).toBeGreaterThan(before);
+        else expect(pageRequests()).toBe(before);
+      });
+    }
+
+    if (cacheName === 'Graphcache') it(`${cacheName}: a mutation that patches a field of an item on page one asks for no page`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      let edit!: (id: string, body: string) => Promise<unknown>;
+      function Editor() {
+        const mutation = startMutation();
+        edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
+        return null;
+      }
+      view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await seen.feed!.loadMore();
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+      const requests = server.requests.length;
+      await edit('1c1', 'edited');
+      await until(() => expect(view.text()).toBe('edited,1c2,1c3,1c4,1c5,1c6'));
+      await sleep(40);
+      // The mutation alone: Graphcache patches the comment where the parent shows it.
+      expect(server.requests.slice(requests).map(({ operation }) => operation)).toEqual(['EditMutation']);
+    });
+
     it(`${cacheName}: an optimistic edit of an item on page two shows during a parent refresh`, async () => {
       const server = createServer();
       const client = server.client(exchange());

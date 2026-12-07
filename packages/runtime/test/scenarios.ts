@@ -49,7 +49,7 @@ const schema = buildSchema(`
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
-  type Mutation { removeTodo(id: ID!): Todo }
+  type Mutation { removeTodo(id: ID!): Todo renameTodo(id: ID!, text: String!): Todo }
 `);
 
 /** An in-process server behind `fetch`, whose answers the test can slow down or fail. */
@@ -97,6 +97,11 @@ export function createServer(count = 7) {
       };
     },
     todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit),
+    renameTodo: ({ id, text }: { id: string; text: string }) => {
+      const todo = server.todos.find((candidate) => candidate.id === id);
+      if (todo) todo.text = text;
+      return todo;
+    },
     removeTodo: ({ id }: { id: string }) => {
       const removed = server.todos.find((todo) => todo.id === id);
       server.todos = server.todos.filter((todo) => todo !== removed);
@@ -173,6 +178,13 @@ const removeMutation: OperationArtifact = {
   name: 'RemoveMutation',
   id: 'remove',
   document: 'mutation RemoveMutation($id: ID!) { removeTodo(id: $id) { __typename id } }',
+};
+
+const renameMutation: OperationArtifact = {
+  kind: 'mutation',
+  name: 'RenameMutation',
+  id: 'rename',
+  document: 'mutation RenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
 };
 
 interface Todo {
@@ -690,6 +702,49 @@ export function scenarios(view: View, bindings: Bindings): void {
     for (const ids of seen.renders) expect(new Set(ids).size).toBe(ids.length);
     view.unmount();
   });
+
+  // A root feed whose page one changes under a cache update (Graphcache): the later pages
+  // are asked for again when its members changed, not when only a field of an item did.
+  for (const change of ['a renamed item', 'an item removed by the cache'] as const) {
+    it(`a root feed whose page one Graphcache updates with ${change} ${change === 'a renamed item' ? 'asks for no page' : 'asks for the later pages again'}`, async () => {
+      const server = createServer();
+      const client = server.client(graphcache({
+        keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
+        updates: {
+          Mutation: {
+            // The app's own update: the removed todo leaves every loaded page.
+            removeTodo(_result, args, cache) {
+              for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+                const connection = cache.resolve('Query', field.fieldKey) as string;
+                const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
+                cache.link(connection, 'edges', edges);
+              }
+            },
+          },
+        },
+      }));
+      let mutate!: () => Promise<unknown>;
+      function Mutator() {
+        const mutation = startMutation();
+        mutate = () => (change === 'a renamed item' ? mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' }) : mutation(removeMutation, 'removeTodo', { id: 't1' }));
+        return null;
+      }
+      view.render(app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })]));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4,t5,t6 +'));
+      const requests = server.requests.length;
+      await mutate();
+      const expected = change === 'a renamed item' ? 'renamed,t2,t3,t4,t5,t6 +' : 't2,t3,t4,t5,t6 +';
+      await until(() => expect(view.text()).toBe(expected));
+      await sleep(40);
+      expect(view.text()).toBe(expected);
+      const sent = server.requests.slice(requests).map(({ operation, variables }) => `${operation}${variables.after ? `(${variables.after as string})` : ''}`);
+      if (change === 'a renamed item') expect(sent).toEqual(['RenameMutation']);
+      else expect(sent).toEqual(['RemoveMutation', 'Feed_feedPagesQuery(t2)', 'Feed_feedPagesQuery(t4)']);
+    });
+  }
 
   it('keeps offset pages consistent through a removal', async () => {
     const server = createServer();

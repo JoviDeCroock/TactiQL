@@ -481,6 +481,32 @@ export function createPages(host: PagesHost) {
     return plain;
   };
 
+  /**
+   * Whether two results of a page are the same page as far as the pages after it go: the
+   * same next parameter, and the same items in the same order (by their key fields; an
+   * item without them as the same data at its place). Only the fields of items changed
+   * (a normalized cache patching an object, an edit the server made): the pages after it
+   * are still the ones it leads to. Read without optimistic overlays, like the chain.
+   */
+  const sameMembers = (feed: Feed, a: Page, b: Page, callbacks: Callbacks): boolean => {
+    const chainA = chainOf(feed, a, callbacks);
+    const chainB = chainOf(feed, b, callbacks);
+    if (sameData(chainA, chainB)) return true;
+    const keys = feed.artifact.keys;
+    if (!keys || !sameParam(callbacks.next(chainA, a.param), callbacks.next(chainB, b.param))) return false;
+    const itemsOf = (page: Page, chain: unknown) => {
+      const path = locate(page.good!.data, chain);
+      return path ? listAt(page.good!.data, path) : undefined;
+    };
+    const itemsA = itemsOf(a, chainA);
+    const itemsB = itemsOf(b, chainB);
+    if (!itemsA || !itemsB || itemsA.length !== itemsB.length) return false;
+    return itemsA.every((item, index) => {
+      const key = itemKey(keys, item);
+      return key !== undefined ? key === itemKey(keys, itemsB[index]) : sameData(item, itemsB[index]);
+    });
+  };
+
   /** What `valueOf` made the page's value of, right after it did. */
   const sourceOf = (page: Page): Source => ({ page, good: page.good!, data: page.memo!.data, raw: page.memo!.value });
 
@@ -731,9 +757,10 @@ export function createPages(host: PagesHost) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
     } else if (result.data != null) {
+      const before = page.good && page === feed.pages[0] && feed.pages.length > 1 && !feed.refresh ? { ...page, memo: undefined, plain: undefined } : undefined;
       page.good = result;
       page.given = false;
-      page.sent = stamp(result.data, sent);
+      page.sent = stamp(result.data, moved(feed, before, page, sent));
       page.failed = undefined;
     }
     // Optimistic overlays let go by which request a result answers, so they see each one; once
@@ -741,6 +768,26 @@ export function createPages(host: PagesHost) {
     optimism.received(feed.client, page.key, result);
     settleOutside(feed);
     site(feed)?.update();
+  };
+
+  /**
+   * When page one's new data counts as sent, for the pages after it (see `sameMembers`):
+   * a cache update that changed its members (a normalized cache adding or removing an item)
+   * makes them older than it, and they are asked for again; one that answers a request but
+   * has the same members (only fields changed) leaves them as they are. A `refetch(feed)`
+   * asks for them all anyway.
+   */
+  const moved = (feed: Feed, before: Page | undefined, page: Page, sent: number): number => {
+    if (!before) return sent;
+    let same: boolean;
+    try {
+      same = sameMembers(feed, before, page, feed.callbacks);
+    } catch {
+      // A callback that throws: the next settle throws it where it is caught.
+      return sent;
+    }
+    if (same) return Math.min(sent, before.sent);
+    return Math.max(sent, clock);
   };
 
   /**
@@ -971,8 +1018,9 @@ export function createPages(host: PagesHost) {
   /**
    * The parent handed over a new object for page one (a commit renders it): page one
    * refreshed now. The pages after it are asked again (their parameters computed anew)
-   * and the list on screen stays until they are in. When the page function makes the
-   * same data of it, nothing moved: the page takes the new object and the chain stays.
+   * and the list on screen stays until they are in. When it has the same members (only
+   * fields of its items changed, see `sameMembers`), nothing moved: the page takes the new
+   * object and the chain stays.
    */
   const adopt = (feed: Feed, source: unknown) => {
     const nested = feed.nested;
@@ -983,11 +1031,12 @@ export function createPages(host: PagesHost) {
     // The same response data with the parent's overlays as they are now: the render showed it.
     if (page.given && page.good === fresh) return;
     const view = viewOf(feed, page, fresh);
-    const same = page.running === undefined && sameData(chainOf(feed, page, feed.callbacks), chainOf(feed, view, feed.callbacks));
+    const same = page.running === undefined && sameMembers(feed, page, view, feed.callbacks);
     close(page);
     if (same) {
-      // The same page in another object (a normalized cache hands the parent what
-      // `refetch(feed)` brought for page one): the chain stays as it is.
+      // The same members in another object (a normalized cache hands the parent what
+      // `refetch(feed)` brought for page one, or patched an item's field; a parent refetch
+      // that brought the same items): the chain stays as it is.
       page.given = true;
       page.good = fresh;
       page.memo = view.memo;
@@ -1324,8 +1373,8 @@ export function createPages(host: PagesHost) {
     valueOf(feed, view, callbacks);
     const hasMore = callbacks.next(chainOf(feed, view, callbacks), view.param) != null;
     if (!before || feed.pages.length === 1 || !hasMore) return listOf(feed, callbacks, [sourceOf(view)], hasMore);
-    // The same page one as the feed has: the pages after it are still its own.
-    const same = first.running === undefined && sameData(chainOf(feed, first, callbacks), chainOf(feed, view, callbacks));
+    // The same page one as the feed has (its members, see `sameMembers`): the pages after it are still its own.
+    const same = first.running === undefined && sameMembers(feed, first, view, callbacks);
     return (same && consistent(feed, callbacks, view)) || repatched(feed, before, callbacks);
   };
 
