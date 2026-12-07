@@ -630,6 +630,69 @@ describe('api.live(): what nobody watches', () => {
   });
 });
 
+describe('api.live(): what refetch() learns with nothing subscribed', () => {
+  const caches = [['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const;
+  const kinds = caches.flatMap(([name, cache]) => [[name, 'a GraphQL error', cache, false], [name, 'a network error', cache, true]] as const);
+
+  it.each(kinds)('%s, %s: the data stays, the error shows (also to an unwatched computed), and a refetch that succeeds clears it', async (_name, _kind, cache, network) => {
+    const server = createServer();
+    const api = connect(server.client(cache()));
+    await api.fetch(todos, 1);
+    const live = api.live(todos, 1);
+    const failure = computed(() => live.error.value?.message);
+    expect(texts(live.data.peek())).toBe('t1');
+    expect(failure.value).toBeUndefined();
+    server.fail = 1;
+    server.network = network;
+    await expect(refetch(live)).rejects.toThrow('The server is down');
+    expect(texts(live.data.peek())).toBe('t1');
+    expect(live.loading.peek()).toBe(false);
+    expect(live.error.peek()?.message).toContain('The server is down');
+    expect(failure.value).toContain('The server is down');
+    // Read again, it stays: nothing newer came.
+    expect(live.error.value?.message).toContain('The server is down');
+    server.revise('!');
+    await refetch(live);
+    expect(live.error.peek()).toBeUndefined();
+    expect(failure.value).toBeUndefined();
+    expect(texts(live.data.peek())).toBe('t1!');
+  });
+
+  it.each(caches)('data with errors (%s): partial shows it with the error, strict keeps the data it had and shows the error', async (_name, cache) => {
+    const server = createServer();
+    const api = connect(server.client(cache()));
+    await api.fetch(todos, 2);
+    const strict = api.live(todos, 2);
+    const partial = api.live(todos, 2, { partial: true });
+    expect(texts(strict.data.peek())).toBe('t1 t2');
+    server.revise('!');
+    server.partialFailure = true;
+    await expect(refetch(strict)).rejects.toThrow('Text resolver failed');
+    expect(texts(strict.data.value)).toBe('t1 t2');
+    expect(strict.error.value?.message).toContain('Text resolver failed');
+    await expect(refetch(partial)).rejects.toThrow('Text resolver failed');
+    expect(texts(partial.data.value)).toBe(' t2!');
+    expect(partial.error.value?.message).toContain('Text resolver failed');
+    expect(errorsOf(partial.data.peek())).toHaveLength(1);
+    expect(server.requests).toHaveLength(3);
+  });
+
+  it('a refresh that failed while watched still shows its error to a read after the subscriber left', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const live = api.live(todos, 1);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('t1'));
+    server.fail = 1;
+    await expect(refetch(live)).rejects.toThrow('The server is down');
+    expect(live.error.peek()?.message).toContain('The server is down');
+    stop();
+    await tick();
+    expect(texts(live.data.value)).toBe('t1');
+    expect(live.error.value?.message).toContain('The server is down');
+  });
+});
+
 describe('mockLive() of @nogql/runtime/testing', () => {
   it('shows a fixture in the signals without a request, and gives the live query back to its client when undone', async () => {
     const server = createServer();

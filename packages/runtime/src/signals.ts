@@ -514,8 +514,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       untracked(apply);
       if (active.current?.key !== asked.key) untracked(() => switchTo(asked));
     }
-    const request: { key: number; variables: Record<string, unknown> } = active?.current ?? asked;
-    const { key, variables } = request;
+    const request: { key: number; variables: Record<string, unknown>; param: unknown } = active?.current ?? asked;
+    const { key, variables, param } = request;
     // Nothing is sent for this argument: there is nothing to refresh.
     if (skippedBy(artifact, variables)) return Promise.resolve();
     return client
@@ -525,7 +525,19 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
         const result = carried(client, answer);
         optimism.answered(client, key, result);
         sync();
-        if (result.error) throw queryError(artifact, query, result.error);
+        if (!result.error) return;
+        const failure = queryError(artifact, query, result.error);
+        // What the refresh learned shows whether or not anything subscribes: a subscriber's
+        // request got the same answer. With none, as for one: data with errors shows with
+        // them (`partial`), else the data stays, and the error shows (until an answer without
+        // errors: the cache is not read after a failure, see `readCache`).
+        if (!active && !disposed && !mocked && state.key === key) {
+          if (partial && result.data != null) {
+            const sent = state.variables ?? sentVariables(variables);
+            publish({ data: show(key, result.data, param, sent), loading: false, error: failure, key, variables: sent, stale: false, errors: errorEntries(query, result.error), param });
+          } else publish({ ...state, loading: false, error: failure });
+        }
+        throw failure;
       });
   };
 

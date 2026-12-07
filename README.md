@@ -2059,7 +2059,9 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
   put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
-  answer is in and rejects when it fails. `refetch`, `errorsOf` and `isStale` also take
+  answer is in and rejects when it fails. What it learns shows in the signals whether or
+  not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
+  with `partial`), until an answer without errors. `refetch`, `errorsOf` and `isStale` also take
   `current.data.value`.
 - Options: `requestPolicy`, `partial`, `keepPrevious` and `context`, as for `startQuery()`.
 - The compiler follows the live query wherever it is read: `current.data.value?.text` and
