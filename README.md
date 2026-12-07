@@ -53,7 +53,8 @@ npx nogql init            # writes nogql.config.ts for your schema.graphql, gene
 ```
 
 Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
-`pnpm exec nogql`): in a monorepo, the app's package, not the workspace root.
+`pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
+`pnpm exec nogql` is "command not found" (or `pnpm --filter <app> exec nogql ...`).
 
 ```ts
 // nogql.config.ts
@@ -135,6 +136,27 @@ It writes every module of the project under the directory, keeping their paths r
 to the root, and writes nothing when there is an error. A compiled TypeScript module
 starts with `// @ts-nocheck`: its reads use response keys the generated types do not
 name, so type-check the sources, not the output. `nogql persist` writes the manifest.
+
+#### Build caches
+
+A module's compiled output depends on other files: a query's document holds what the
+modules reading its data read (a definition's readers, a hook's callers) and the fragments
+of the components it renders, and every compiled module depends on the schema. A cache
+that keys a module by its own text alone would serve an old document. The plugins take
+part in each cache, nothing to configure:
+
+| Tool | Cache | How it stays correct |
+| --- | --- | --- |
+| Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules it recompiles |
+| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
+| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files; a module that starts reading a definition recompiles it |
+| Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
+| webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
+
+`nogql transform --json` lists each module's `dependencies` and `dependents` for a
+pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
+(a task runner caching a build, a custom transform cache) must key on every source of the
+TypeScript project and the schema, not on one module.
 
 ## The rules
 
@@ -1395,6 +1417,23 @@ export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Wr
 A plain object passed to a component that reads a field with arguments cannot answer that
 read, and is an error (NOGQL1110); one that reads none may be a plain object.
 
+### With Vitest
+
+Add the Vite plugin to `vitest.config.ts` (or keep it in `vite.config.ts`, which Vitest
+reads). Tests run in a Vite dev server, so the argument check (`verify`) is on and documents
+are kept; pass `verify: true` only when tests run compiled output of another build. Vitest's
+module cache (`fsModuleCache`, on by default) needs no setting: the plugin makes the compiled
+output part of each module's key, so editing a reader changes the cached definition too,
+and `vitest --watch` reruns the tests of every module a change recompiles.
+
+```ts fragment
+// vitest.config.ts
+import nogql from '@nogql/vite-plugin';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
+```
+
 ## Coming from urql and Graphcache
 
 nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
@@ -1488,7 +1527,8 @@ nogql agents                     print the guide for coding agents
 ```
 
 Every command has `--help` with an example. Run it in the package that has the config
-and depends on `@nogql/cli`; elsewhere it says where it looked and fails. `--config <file>`
+and depends on `@nogql/cli`; elsewhere it says where it looked, names the directories below
+that have a config, and fails. `--config <file>`
 names the config (paths in it resolve against its directory), `--cwd <dir>` the directory
 to run in. Diagnostics print with a code frame and the fix:
 
@@ -1537,6 +1577,10 @@ operation or fragment a merged fragment's fields landed in). Its `fragments` lis
 fragment of the modules asked for as written (`document`)
 and as the operations that include it send it (`sent`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
+`transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
+`dependencies` are the files a module's output is computed from (modules whose reads or
+fragments its documents hold, the schema), `dependents` the modules whose output its reads
+are part of, also those that do not list it yet (a definition it starts running).
 
 `why --json` returns a `kind`, the `read`, its `landings` (fragment or
 operation, type, field, response key and path) and every operation that includes it
@@ -1581,7 +1625,10 @@ src/TodoItem.tsx:5:57: user.name
 nogql is built to be driven by an agent that edits code, runs a command and fixes
 what it says. `nogql init --agents` writes a guide into `AGENTS.md` (between markers,
 replaced on the next run), and `nogql agents` prints it, to pipe into `CLAUDE.md` or
-wherever your agent reads instructions. It holds the mental model, the argument rules,
+wherever your agent reads instructions. Like every command, run it in the package that has
+`nogql.config.*`: at a monorepo root `pnpm exec nogql` is not found (the binary is
+installed in the app's package), and `nogql` elsewhere names the directories below that
+have a config. It holds the mental model, the argument rules,
 the [patterns](#patterns) above (tested to compile), the costs, the workflow and a
 table of every diagnostic generated from the same registry as `nogql explain`, so it
 cannot drift. The loop it teaches: edit; `nogql check <changed files> --json`; apply
