@@ -641,7 +641,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
   for (const fragment of fragments) {
     const into = fragment.into ? `: its fields are in ${fragment.into.join(', ')}` : '';
     const merged = fragment.mergedInto
-      ? ` (merged into the query of ${fragment.definition ? `the definition ${fragment.mergedInto}` : `${fragment.mergedInto}()`}${into}; not sent as a fragment)`
+      ? fragment.context
+        ? ` (read through ${fragment.context}, merged into the query of every provider${into}; not sent as a fragment)`
+        : ` (merged into the query of ${fragment.definition ? `the definition ${fragment.mergedInto}` : `${fragment.mergedInto}()`}${into}; not sent as a fragment)`
       : fragment.calledBy
         ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)`
         : fragment.into ? ` (merged where it is spread${into}; not sent as a fragment)` : '';
