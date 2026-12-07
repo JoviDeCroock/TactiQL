@@ -783,6 +783,9 @@ export function createPages(host: PagesHost) {
       reexecute: (key) => {
         const page = feed.pages.find((candidate) => candidate.key === key);
         if (!page || !feed.active) return false;
+        // Page one handed over by the parent is the parent's query's to refresh: it is a view
+        // of its own, and its new data hands over a new page one (see `adopt`).
+        if (page.given) return true;
         request(feed, page, 'network-only');
         return true;
       },

@@ -376,6 +376,26 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       consistentRenders(['1c1!', '1c2!', '1c3!', '1c4!'], ['1c0!', '1c1!', '1c2!', '1c3!']);
     });
 
+    it(`${cacheName}: a feed mounted after an optimistic edit of its types does not ask for page one again`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      let edit!: (id: string, body: string) => Promise<unknown>;
+      function Editor() {
+        const mutation = startMutation();
+        edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
+        return null;
+      }
+      view.render(app(client, h(Editor, null)));
+      await until(() => expect(edit).toBeTypeOf('function'));
+      await edit('2c1', 'edited');
+      const sent = server.requests.length;
+      // Page one is the parent's: its staleness is the parent query's to deal with.
+      view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await sleep(30);
+      expect(server.requests.slice(sent).filter((request) => request.operation !== 'IssueQuery')).toEqual([]);
+    });
+
     it(`${cacheName}: an optimistic edit of an item on page two shows during a parent refresh`, async () => {
       const server = createServer();
       const client = server.client(exchange());
