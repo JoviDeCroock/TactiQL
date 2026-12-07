@@ -56,8 +56,9 @@ interface Run {
   artifact: OperationArtifact;
   variables: Readonly<Record<string, unknown>> | undefined;
   /**
-   * Shown while the data of newer variables loads (`keepPrevious`): reads compute the
-   * newer arguments, so they are not compared with these.
+   * Shown while the data of newer variables loads (`keepPrevious`, or a live query whose
+   * variables changed): reads compute the newer arguments, so they are not compared with
+   * these, and a field only the newer variables include reads `undefined`.
    */
   stale?: boolean;
 }
@@ -146,8 +147,13 @@ const HANDLER: ProxyHandler<object> = {
   get(target, key, receiver) {
     const value = Reflect.get(target, key, receiver);
     if (typeof key !== 'string') return value;
-    if (value === undefined && !(key in target) && !isProbe(key)) throw new Error(message(key, origins.get(target)!));
     const origin = origins.get(target)!;
+    if (value === undefined && !(key in target) && !isProbe(key)) {
+      // Shown while the data of newer variables loads (a live query whose condition changed):
+      // a field those variables include and these did not is not there yet.
+      if (origin.run.stale && origin.run.artifact.verify?.conditions?.[key]) return undefined;
+      throw new Error(message(key, origin));
+    }
     // A frozen property must be returned as it is (a proxy invariant).
     const descriptor = Object.getOwnPropertyDescriptor(target, key);
     if (!descriptor || (descriptor.configurable === false && descriptor.writable === false)) return value;

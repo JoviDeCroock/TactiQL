@@ -2,8 +2,9 @@
  * `api.live()`: a definition's result as signals, with no component, against a real
  * GraphQL executor behind urql's document cache.
  */
-import { computed, effect, signal } from '@preact/signals-core';
+import { batch, computed, effect, signal } from '@preact/signals-core';
 import { mapExchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
 import { unguarded, type OperationArtifact } from '../src/index.ts';
@@ -318,5 +319,207 @@ describe('api.live()', () => {
     expect(() => (first as unknown as { done: boolean }).done).toThrow(/done/);
     expect(unguarded(first)).toEqual({ __typename: 'Todo', id: 't1', text: 't1' });
     stop();
+  });
+});
+
+/**
+ * A live query has no render to compute its variables in: every signal its compiled
+ * `variables()` reads is followed, not only the argument (a reader's field argument
+ * `comments({ first: size.value })`, a reader's condition `details.value && todo.text`).
+ */
+describe('api.live(): variables that read signals', () => {
+  /** `todos(limit)` read for `text` under `details` (a reader's `details.value && todo.text`), and `more` with `size.value` (a reader's field argument). */
+  const details = signal(false);
+  const size = signal(1);
+  const guarded: CompiledDefinition = {
+    artifact: {
+      kind: 'query',
+      name: 'queries_guardedQuery',
+      id: 'queries_guardedQuery',
+      document:
+        'query queries_guardedQuery($limit: Int, $details: Boolean!, $size: Int) { todos_1: todos(limit: $limit) { __typename id text @include(if: $details) } more: todos(limit: $size) { __typename id } }',
+      typenames: ['Todo'],
+      guards: ['details'],
+      verify: { conditions: { text: ['details'] } },
+    },
+    arity: 1,
+    variables: (limit) => [{ limit, details: !!details.value, size: size.value }, limit],
+    read: (data) => data as { todos_1: Todo[]; more: { id: string }[] },
+  };
+  type Guarded = { todos_1: Todo[]; more: { id: string }[] };
+
+  it('runs the definition again when a signal of a variable changes, once per batch, keeping the data on screen marked stale', async () => {
+    details.value = false;
+    size.value = 1;
+    const server = createServer();
+    const api = connect(server.client());
+    const live = api.live(guarded, 2);
+    const seen: string[] = [];
+    const stop = effect(() => {
+      const data = live.data.value as Guarded | undefined;
+      seen.push(`${data?.more.length}:${live.loading.value}:${isStale(live)}`);
+    });
+    await until(() => expect(live.loading.peek()).toBe(false));
+    batch(() => {
+      size.value = 3;
+      size.value = 2;
+      details.value = true;
+    });
+    // The same object, stale and loading, until the answer for the new variables is in.
+    expect((live.data.peek() as Guarded).more.length).toBe(1);
+    expect(isStale(live.data.peek())).toBe(true);
+    expect(live.loading.peek()).toBe(true);
+    await until(() => expect(live.loading.peek()).toBe(false));
+    expect((live.data.peek() as Guarded).more.length).toBe(2);
+    expect(isStale(live)).toBe(false);
+    expect(server.requests.map((request) => request.variables)).toEqual([
+      { limit: 2, details: false, size: 1 },
+      { limit: 2, details: true, size: 2 },
+    ]);
+    expect(seen).toEqual(['undefined:true:false', '1:false:false', '1:true:true', '2:false:false']);
+    stop();
+  });
+
+  it('while stale, a field only the new variables include reads undefined and the old argument value is read as it was, without the guard throwing', async () => {
+    details.value = false;
+    size.value = 1;
+    const server = createServer();
+    server.delay = (number) => (number === 2 ? 40 : 5);
+    const live = connect(server.client()).live(guarded, 2);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(live.loading.peek()).toBe(false));
+    const [first] = (live.data.peek() as Guarded).todos_1;
+    // Not selected for these variables: the guard says so.
+    expect(() => first!.text).toThrow(/selects it only under a condition/);
+    details.value = true;
+    expect(isStale(live)).toBe(true);
+    expect(first!.text).toBeUndefined();
+    await until(() => expect(live.loading.peek()).toBe(false));
+    expect((live.data.peek() as Guarded).todos_1.map((todo) => todo.text)).toEqual(['t1', 't2']);
+    stop();
+  });
+
+  it('drops the late answer of older variables', async () => {
+    details.value = false;
+    size.value = 1;
+    const server = createServer();
+    server.delay = (_number, variables) => (variables.size === 1 ? 60 : 5);
+    const live = connect(server.client()).live(guarded, 2);
+    const stop = effect(() => void live.data.value);
+    await tick();
+    size.value = 3;
+    await until(() => expect((live.data.peek() as Guarded | undefined)?.more.length).toBe(3));
+    await sleep(80);
+    expect((live.data.peek() as Guarded).more.length).toBe(3);
+    stop();
+  });
+
+  it('a changed argument still clears the data, when a variable signal changes with it', async () => {
+    details.value = false;
+    size.value = 1;
+    const server = createServer();
+    const limit = signal(1);
+    const live = connect(server.client()).live(guarded, limit);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(live.loading.peek()).toBe(false));
+    batch(() => {
+      limit.value = 2;
+      size.value = 2;
+    });
+    expect(live.data.peek()).toBeUndefined();
+    await until(() => expect((live.data.peek() as Guarded | undefined)?.todos_1.length).toBe(2));
+    stop();
+  });
+
+  it('unwatched: reads the variables now, and keeps the argument\'s data stale while nothing is cached for them', async () => {
+    details.value = false;
+    size.value = 1;
+    const server = createServer();
+    const api = connect(server.client());
+    await api.preload(guarded, 2);
+    const live = api.live(guarded, 2);
+    expect((live.data.value as Guarded).more.length).toBe(1);
+    size.value = 2;
+    expect((live.data.value as Guarded).more.length).toBe(1);
+    expect(isStale(live)).toBe(true);
+    expect(live.loading.value).toBe(true);
+    await api.preload(guarded, 2);
+    expect((live.data.value as Guarded).more.length).toBe(2);
+    expect(isStale(live)).toBe(false);
+  });
+
+  it('variables that read the live query itself: one clear error, not a loop, and nothing sent', async () => {
+    const server = createServer();
+    // `comments({ first: current.data.value?.length })` in a reader of `current` (NOGQL1149 at compile time).
+    let self: ReturnType<ReturnType<typeof connect>['live']> | undefined;
+    const own: CompiledDefinition = { ...todos, variables: (limit) => [{ limit: (self?.data.value as Todo[] | undefined)?.length ?? limit }, limit] };
+    self = connect(server.client()).live(own, 2);
+    // Unwatched.
+    expect(self.data.value).toBeUndefined();
+    expect(self.loading.value).toBe(false);
+    expect(self.error.value?.message).toContain('read the live query that runs it');
+    // Watched.
+    const states: string[] = [];
+    const stop = effect(() => void states.push(`${self!.loading.value}:${self!.error.value?.message.slice(0, 40)}`));
+    await sleep(20);
+    expect(server.requests).toEqual([]);
+    expect(self.loading.peek()).toBe(false);
+    expect(self.error.peek()!.message).toContain('a query cannot depend on its own result');
+    expect(states.length).toBe(1);
+    stop();
+  });
+});
+
+describe('api.live(): what nobody watches', () => {
+  it('an unwatched computed reads what api.fetch() put in the cache', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const live = api.live(todos, 2);
+    const count = computed(() => (live.data.value as Todo[] | undefined)?.length ?? 0);
+    expect(count.value).toBe(0);
+    await api.fetch(todos, 2, { requestPolicy: 'cache-first' });
+    expect(count.value).toBe(2);
+    expect(live.loading.value).toBe(false);
+  });
+
+  it.each([['the document cache', true], ['Graphcache', graphcache({})]] as const)(
+    'with %s, an unwatched read with nothing new in the cache is the same object and writes nothing',
+    async (_name, cache) => {
+      const server = createServer();
+      const api = connect(server.client(cache));
+      const live = api.live(todos, 2);
+      const stop = effect(() => void live.data.value);
+      await until(() => expect(texts(live.data.peek())).toBe('t1 t2'));
+      stop();
+      await tick();
+      const first = live.data.value;
+      expect(live.data.value).toBe(first);
+      let runs = 0;
+      const count = computed(() => (runs++, (live.data.value as Todo[] | undefined)?.length));
+      expect(count.value).toBe(2);
+      expect(count.value).toBe(2);
+      void live.data.value;
+      expect(count.value).toBe(2);
+      expect(runs).toBe(1);
+    },
+  );
+
+  it('dispose() during the first load settles the signals: not loading, no data, and nothing is started by a read after it', async () => {
+    const server = createServer();
+    server.delay = () => 30;
+    const live = connect(server.client()).live(todos, 2);
+    const stop = effect(() => void live.data.value);
+    await sleep(5);
+    live.dispose();
+    expect(live.loading.peek()).toBe(false);
+    await sleep(60);
+    expect(live.data.value).toBeUndefined();
+    expect(live.loading.value).toBe(false);
+    expect(live.error.value).toBeUndefined();
+    stop();
+    const again = effect(() => void live.data.value);
+    await sleep(40);
+    expect(server.requests.length).toBe(1);
+    again();
   });
 });
