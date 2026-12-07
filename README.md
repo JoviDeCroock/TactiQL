@@ -2170,7 +2170,12 @@ fragment Author_todo on Todo { author { id name } id }
   `<Hydrate>` nested or inside a `Suspense` boundary that streams later sends what the ones
   before it did not, or fetched again since; `router.refresh()` and a navigation update the
   mounted readers without a request; and a result fetched before a mutation or an
-  `optimistic` value the tab already has does not overwrite it. Results of `api.query()`
+  `optimistic` value the tab already has does not overwrite it. A result `<Hydrate>` sends
+  counts as fetched when the server's request for the page started (the browser counts
+  that back from when the request's HTML began to arrive, not when its own chunk did), so
+  however late its part of the stream arrives it never replaces what the tab fetched,
+  mutated or accepted after that; two results of one request go by when the server
+  fetched them. Results of `api.query()`
   and failed results are not sent. A query no server component fetched is requested where
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
   fetched streams in the HTML, so the browser does not request it again.

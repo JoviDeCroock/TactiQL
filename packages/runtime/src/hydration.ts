@@ -8,13 +8,16 @@
  * The rule: a `<Hydrate>` gives its children the newest result its request has for each
  * query, and a result newer than what the tab's client holds replaces it for every reader
  * (the cache, and the components showing it), as an answer from the network would, without
- * a request. A result is newer when it was fetched after the tab's client last got one for
- * that query and after the tab last changed data itself (a mutation's result, `api.accept`).
- * Server and browser clocks are never compared: a result's age when the server sent it is
- * counted back from when it arrived in the tab (so it reads as newer than it is by the time
- * it took to arrive). A change the tab made while a payload was on its way is kept all the
- * same: the values of mutations and accepted results stay over a restored result (it
- * answers a request from before them) until a request sent after them answers.
+ * a request. A restored result counts as fetched when the server's request for the page
+ * started, so it never replaces what the tab fetched or changed itself (a mutation's
+ * result, `api.accept`) after that, however late its part of the page arrives; two results
+ * of one request are compared by when the server fetched them. Server and browser clocks
+ * are never compared: when the request started is counted back from when its first
+ * payload (or script) arrived in the tab, by how long the server had been on the request
+ * when it sent it, which is when the page's HTML began to arrive, not when a later chunk
+ * did. A change the tab made while a payload was on its way is kept all the same: the
+ * values of mutations and accepted results stay over a restored result (it answers a
+ * request from before them) until a request sent after them answers.
  */
 import {
   Client,
@@ -58,19 +61,44 @@ export interface SentResult {
   at: number;
 }
 
+/** The server's request a payload belongs to: every `<Hydrate>` and script of one render sends the same. */
+export interface SentRequest {
+  /** Unique per request (per client `connect(options)` made). */
+  id: string;
+  /** When the request started (its client was made), by the clock of its results' `at`. */
+  startedAt: number;
+}
+
 /** What one `<Hydrate>` sends to the browser: the results of definitions, and how to make the tab's client. */
 export interface HydrationPayload {
   results: Record<string, SentResult>;
   /** When it was sent, by the same clock as each result's `at`: how old each result was then. */
   sentAt: number;
+  /**
+   * The request it is part of. Without one (a payload made by hand) it is a request of its
+   * own, which started when its oldest result was fetched.
+   */
+  request?: SentRequest | undefined;
   config: BrowserClientConfig;
 }
 
-interface Restored {
-  result: SentResult;
-  /** When it was fetched, by this process's clock (see the rule above). */
+/** When a result a server sent was fetched, as the tab can tell (see the rule above). */
+interface Fetched {
+  /** When the server's request started, by this process's clock. */
   at: number;
+  /** The request's id, when the payload named it. */
+  request: string | undefined;
+  /** When the server fetched it, by the server's clock: compared only with results of the same request. */
+  fetchedAt: number;
 }
+
+interface Restored extends Fetched {
+  result: SentResult;
+}
+
+/** Whether `a` was fetched after `b`: within one request by the server's clock, otherwise by when their requests started. */
+const newer = (a: Fetched, b: Fetched): boolean =>
+  a.request !== undefined && a.request === b.request ? a.fetchedAt > b.fetchedAt : a.at > b.at;
 
 interface Hydration {
   config: BrowserClientConfig;
@@ -90,6 +118,12 @@ interface Hydration {
   used: Set<number>;
   /** When the client last got a result for each query, by this process's clock. */
   latest: Map<number, number>;
+  /** The restored result the client last handed out for a query, until the network answers it again. */
+  held: Map<number, Fetched>;
+  /** When each request of a server started, by this process's clock (see `startOf`). */
+  starts: Map<string, number>;
+  /** The request this client serves, on a server: what its payloads and scripts name. */
+  request: SentRequest;
   /** When data last changed here by other means: a mutation's result, an accepted one. */
   changed: number;
   /** The query operations the client ran, by key: a newer result for one is handed out as its answer. */
@@ -192,6 +226,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
         const { kind, key } = result.operation;
         if (kind === 'query') {
           hydration.latest.set(key, now);
+          hydration.held.delete(key);
           // A server records what it fetched, for `<Hydrate>` and for the HTML it streams.
           if (onServer() && !result.stale) hydration.fetched.set(key, serialize(result, now));
         } else if (kind === 'mutation') {
@@ -223,6 +258,9 @@ export function createClient(options: ConnectOptions, tab?: string): Client {
     restored: new Map(),
     used: new Set(),
     latest: new Map(),
+    held: new Map(),
+    starts: new Map(),
+    request: { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, startedAt: Date.now() },
     changed: -Infinity,
     operations: new Map(),
     running: new Set(),
@@ -281,23 +319,50 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
     results[key] = result;
   }
   const config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
-  return { results, sentAt: Date.now(), config };
+  return { results, sentAt: Date.now(), request: hydration.request, config };
 }
 
-/** Whether the tab has something newer than a result fetched at `at` (this process's clock) for this key. */
-function holdsNewer(hydration: Hydration, key: number, at: number): boolean {
-  return at <= Math.max(hydration.latest.get(key) ?? -Infinity, hydration.changed);
+/**
+ * When the request a payload is part of started, by this process's clock: counted back from
+ * when it arrived by how long the server had been on the request when it sent it. Its first
+ * payload to arrive gives it (one that arrives later, a slow chunk of the stream, cannot
+ * make the request look newer than that).
+ */
+function startOf(hydration: Hydration, request: SentRequest | undefined, sentAt: number, arrived: number, results: Record<string, SentResult | undefined>): number {
+  if (!request) {
+    const oldest = Math.min(sentAt, ...Object.values(results).map((result) => result?.at ?? sentAt));
+    return arrived - (sentAt - oldest);
+  }
+  const estimate = arrived - (sentAt - request.startedAt);
+  const known = hydration.starts.get(request.id);
+  const at = known === undefined ? estimate : Math.min(known, estimate);
+  hydration.starts.set(request.id, at);
+  return at;
+}
+
+/** Whether the tab has something newer for this key than a result a server sent: what it fetched or changed itself, or a newer restored one. */
+function holdsNewer(hydration: Hydration, key: number, fetched: Fetched): boolean {
+  if (fetched.at <= hydration.changed) return true;
+  const held = hydration.held.get(key);
+  if (held) return !newer(fetched, held);
+  return fetched.at <= (hydration.latest.get(key) ?? -Infinity);
+}
+
+/** The tab's client hands out a restored result: what it holds for the key now. */
+function hold(hydration: Hydration, key: number, restored: Restored): void {
+  hydration.latest.set(key, restored.at);
+  hydration.held.set(key, { at: restored.at, request: restored.request, fetchedAt: restored.fetchedAt });
+  hydration.used.add(key);
 }
 
 /** The result a server sent for this request, once: the next request of the key follows its policy. */
 function take(hydration: Hydration, key: number): SentResult | undefined {
   let restored = hydration.restored.get(key);
   hydration.restored.delete(key);
-  const streamed = hydration.tab === undefined ? undefined : takeStreamed(hydration.tab, key);
-  if (streamed && !holdsNewer(hydration, key, streamed.at) && (!restored || streamed.at > restored.at)) restored = streamed;
+  const streamed = hydration.tab === undefined ? undefined : takeStreamed(hydration, hydration.tab, key);
+  if (streamed && !holdsNewer(hydration, key, streamed) && (!restored || newer(streamed, restored))) restored = streamed;
   if (!restored) return undefined;
-  hydration.latest.set(key, restored.at);
-  hydration.used.add(key);
+  hold(hydration, key, restored);
   return restored.result;
 }
 
@@ -307,7 +372,7 @@ function take(hydration: Hydration, key: number): SentResult | undefined {
  * What is newer than what components on screen show is handed to them by `flush`, after
  * they rendered (in a layout effect), so the update reaches them as an answer would.
  */
-export function restore(client: Client, payload: Pick<HydrationPayload, 'results' | 'sentAt'>, arrived = arrival(payload.results)): void {
+export function restore(client: Client, payload: Pick<HydrationPayload, 'results' | 'sentAt' | 'request'>, arrived = arrival(payload.results)): void {
   const hydration = hydrations.get(client);
   if (!hydration) {
     if (Object.keys(payload.results).length) {
@@ -323,13 +388,14 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
   if (!done) restoredPayloads.set(client, (done = new WeakSet()));
   if (done.has(payload.results)) return;
   done.add(payload.results);
+  const at = startOf(hydration, payload.request, payload.sentAt, arrived, payload.results);
   for (const [id, result] of Object.entries(payload.results)) {
     const key = Number(id);
-    const at = arrived - (payload.sentAt - result.at);
-    if (holdsNewer(hydration, key, at)) continue;
+    const fetched: Fetched = { at, request: payload.request?.id, fetchedAt: result.at };
+    if (holdsNewer(hydration, key, fetched)) continue;
     const known = hydration.restored.get(key);
-    if (known && known.at >= at) continue;
-    hydration.restored.set(key, { result, at });
+    if (known && !newer(fetched, known)) continue;
+    hydration.restored.set(key, { result, ...fetched });
     if (!hydration.operations.has(key)) continue;
     // The client ran this query before: its cache holds an older result, which a cache-first
     // read would hand out. The newer one replaces it now, unless components show it (they
@@ -364,8 +430,7 @@ function hand(hydration: Hydration, key: number): void {
   const restored = hydration.restored.get(key);
   if (!operation || !restored || !hydration.push) return;
   hydration.restored.delete(key);
-  hydration.latest.set(key, restored.at);
-  hydration.used.add(key);
+  hold(hydration, key, restored);
   // `miss`: what a cache exchange marks on what it passes on; the runtime counts it as an answer.
   hydration.push(resultOf(operation, restored.result, 'miss'));
 }
@@ -421,6 +486,8 @@ export function tabClient(config: BrowserClientConfig): Client {
 interface Streamed {
   tab: string;
   sentAt: number;
+  /** The server's request whose HTML sent it. */
+  request?: SentRequest;
   /** When the script ran, by the browser's clock. */
   arrived: number;
   results: Record<string, SentResult | undefined>;
@@ -437,16 +504,19 @@ function hasStreamed(tab: string, key: number): boolean {
   return streamedList().some((entry) => entry.tab === tab && entry.results[key]);
 }
 
-function takeStreamed(tab: string, key: number): Restored | undefined {
+function takeStreamed(hydration: Hydration, tab: string, key: number): Restored | undefined {
   if (onServer()) return undefined;
+  const entries = streamedList().filter((entry) => entry.tab === tab);
+  // Every script of a request that arrived tells when it started (the earliest counts).
+  const starts = entries.map((entry) => startOf(hydration, entry.request, entry.sentAt, entry.arrived, entry.results));
   let found: Restored | undefined;
-  for (const entry of streamedList()) {
-    const result = entry.tab === tab ? entry.results[key] : undefined;
-    if (!result) continue;
+  entries.forEach((entry, index) => {
+    const result = entry.results[key];
+    if (!result) return;
     delete entry.results[key];
-    const at = entry.arrived - (entry.sentAt - result.at);
-    if (!found || at > found.at) found = { result, at };
-  }
+    const fetched: Restored = { result, at: entry.request ? hydration.starts.get(entry.request.id)! : starts[index]!, request: entry.request?.id, fetchedAt: result.at };
+    if (!found || newer(fetched, found)) found = fetched;
+  });
   return found;
 }
 
@@ -470,6 +540,6 @@ export function streamedScript(client: Client): string | undefined {
     any = true;
   }
   if (!any) return undefined;
-  const json = JSON.stringify({ tab: hydration.tab, sentAt: Date.now(), results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
+  const json = JSON.stringify({ tab: hydration.tab, sentAt: Date.now(), request: hydration.request, results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
   return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}))`;
 }

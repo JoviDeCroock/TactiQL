@@ -41,7 +41,7 @@ interface Kept {
   payload: { results: object; client: Client } | undefined;
 }
 
-export function HydrateClient({ results, sentAt, config, children }: HydrateClientProps): ReactNode {
+export function HydrateClient({ results, sentAt, request, config, children }: HydrateClientProps): ReactNode {
   const outer = useContext(Hydrating);
   // A client the app provides itself (a urql Provider in a client layout) is the tab's client.
   const provided = useContext(Context) as unknown;
@@ -64,7 +64,7 @@ export function HydrateClient({ results, sentAt, config, children }: HydrateClie
   if (kept.payload?.results !== results) kept.payload = { results, client };
   // Before the children render: their first render reads it without a request. What is newer
   // than what components on screen show reaches them once this render committed.
-  if (kept.payload.client === client) restore(client, { results, sentAt });
+  if (kept.payload.client === client) restore(client, { results, sentAt, request });
   // (React runs no effects on a server.)
   useLayoutEffect(() => flush(client));
   if (outer) return children;
