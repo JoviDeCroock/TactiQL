@@ -8747,9 +8747,12 @@ export class ModuleAnalysis {
       case k.BinaryExpression: {
         const binary = node as Ast.BinaryExpression;
         switch (binary.operatorToken.kind) {
+          case k.AmpersandAmpersandToken:
+            // `viewer && { viewer }`: an object is never falsy, so the value is the right side (or a missing left one).
+            if (this.neverFalsy(binary.left)) return this.resolve(binary.right);
+            return this.union([binary.left, binary.right]);
           case k.QuestionQuestionToken:
           case k.BarBarToken:
-          case k.AmpersandAmpersandToken:
           case k.QuestionQuestionEqualsToken:
           case k.BarBarEqualsToken:
           case k.AmpersandAmpersandEqualsToken:
@@ -8766,6 +8769,14 @@ export class ModuleAnalysis {
         return this.resolveObjectLiteral(node as Ast.ObjectLiteralExpression);
     }
     return EMPTY;
+  }
+
+  /** Whether a value is an object (or function) whenever it is not `null` or `undefined`: then it is never falsy. */
+  private neverFalsy(node: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.withoutNullish(this.typeAt(node));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.length > 0 && members.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive)));
   }
 
   /**

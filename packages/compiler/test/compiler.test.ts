@@ -3340,6 +3340,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('reads `viewer && { ... }` in a definition as the object, like `viewer ? { ... } : null` (no NOGQL1016)', () => {
+      const { diagnostics, operations } = compiler.transform(file('definitions/guardedObjects.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      const [and, ternary] = operations.map((operation) => operation.document.replace(operation.name, 'Q'));
+      expect(and).toBe(ternary);
+      expect(and).toContain('avatar_8958ccf1: avatar(size: $size)');
+    });
+
     it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)', () => {
       const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/nodeDefinitions.tsx'));
       // todoNode and userNode: a card of each type; userOnly: narrowed in the definition. sameNode reads what todoNode's readers read.
