@@ -1142,22 +1142,23 @@ export function unpatched<T>(value: T): T {
   return current as T;
 }
 
-export function patch(client: Client, key: number, data: unknown, shapes?: Shapes): unknown {
+export function patch<T>(client: Client, key: number, data: T, shapes?: Shapes): T {
   const store = stores.get(client);
   if (!store?.overlays.length || typeof data !== 'object' || data === null) return data;
   store.shapes.set(key, shapes);
   feedsMoved(store, key);
   const memo = memos.get(data);
-  if (memo && memo.version === store.version && memo.key === key) return memo.value;
+  // Patching keeps the shape: an object stays an object.
+  if (memo && memo.version === store.version && memo.key === key) return memo.value as T;
   const overlays = applicable(store, key);
   const used: unknown[] = [];
   const value = overlays.length ? apply(data, merge(overlays), store.typenames, shapes, used, key, store.variables.get(key)) : data;
   if (memo && memo.key === key && equal(memo.used, used)) {
     memo.version = store.version;
-    return memo.value;
+    return memo.value as T;
   }
   memos.set(data, { version: store.version, key, used, value });
-  return value;
+  return value as T;
 }
 
 /**

@@ -748,6 +748,46 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('error: TodosQuery failed at todos.0.text: Text resolver failed (and 1 more error)'));
   });
 
+  // A response with neither data nor errors (`{ "data": null }`): never handed out as data.
+  const emptyFirst = (server: ReturnType<typeof createServer>, count: { left: number }) =>
+    new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, fetchExchange],
+      preferGetMethod: false,
+      fetch: async (...args: Parameters<typeof fetch>) => {
+        const body = JSON.parse(String(args[1]?.body)) as { operationName: string };
+        if (body.operationName === 'TodosQuery' && count.left > 0) {
+          count.left--;
+          return Response.json({ data: null });
+        }
+        return server.fetch(...args);
+      },
+    });
+
+  it('a first load answered with neither data nor errors throws to the error boundary', async () => {
+    const server = createServer();
+    const count = { left: Number.POSITIVE_INFINITY };
+    view.render(app(emptyFirst(server, count), h(Todos, { limit: 2 })));
+    await until(() => expect(view.text()).toBe('error: TodosQuery failed: The response has neither data nor errors.'));
+    count.left = 0;
+    view.reset();
+    await until(() => expect(view.text()).toBe('t1,t2'));
+  });
+
+  it('a refresh answered with neither data nor errors keeps what is on screen', async () => {
+    const server = createServer();
+    const count = { left: 0 };
+    view.render(app(emptyFirst(server, count), h(Todos, { limit: 2 })));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    count.left = 1;
+    server.revise('!');
+    await refetch(seen.query).catch(() => undefined);
+    await sleep(30);
+    expect(view.text()).toBe('t1,t2');
+    await refetch(seen.query);
+    await until(() => expect(view.text()).toBe('t1!,t2!'));
+  });
+
   it('a first load with partial data shows it with `partial: true`, and errorsOf returns its errors', async () => {
     const server = createServer();
     server.partialFailure = true;

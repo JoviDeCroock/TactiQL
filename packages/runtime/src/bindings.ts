@@ -271,7 +271,8 @@ interface QuerySite {
 /** Data a call site received: the request it belongs to, and the errors of the result it came with. */
 interface Snapshot {
   key: number;
-  data: unknown;
+  /** Always an object: a result without data is a failure, or not in yet (see `answerOf`). */
+  data: object;
   /** The variables it was fetched with, which the development guard compares reads with. */
   variables: Record<string, unknown>;
   errors: readonly QueryErrorEntry[];
@@ -495,6 +496,19 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * there is no hook. Suspends (throws a promise) until it is there; every call site
    * waiting for one request shares it.
    */
+  /** The data of a result, when it is an object (a query's always is). */
+  const dataOf = (result: { data?: unknown }): object | undefined =>
+    typeof result.data === 'object' && result.data !== null ? result.data : undefined;
+
+  /**
+   * A response with neither data nor errors (`{ "data": null }`, which GraphQL servers do
+   * not send) is a failure: nothing can be shown.
+   */
+  const answerOf = (result: OperationResult): OperationResult =>
+    dataOf(result) || result.error
+      ? result
+      : { ...result, error: new CombinedError({ networkError: new Error('The response has neither data nor errors.'), response: undefined }) };
+
   const awaitResult = (
     client: Client,
     query: DocumentInput,
@@ -529,7 +543,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             // As new as when it went to the network: the hook that shows it next gets it from
             // the cache, which says nothing of that (see `watch` in optimistic.ts).
             optimism.fetched(client, key, result);
-            started.result = carried(client, result);
+            started.result = carried(client, answerOf(result));
           }
           else if (requests!.get(key) === started) requests!.delete(key);
         });
@@ -951,9 +965,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!failed.error && (failed.data == null || !partial);
     let good: Snapshot;
     let stale = false;
-    const snapshot = (from: { error?: CombinedError | undefined; data?: unknown }): Snapshot => ({
+    const snapshot = (from: { error?: CombinedError | undefined }, data: object): Snapshot => ({
       key,
-      data: from.data,
+      data,
       variables,
       errors: partial ? errorEntries(query, from.error) : NO_ERRORS,
       error: from.error,
@@ -963,13 +977,17 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // Thrown in this moment: thrown again. In an earlier one: asked anew (see `moment`).
     const again = last !== undefined && released(last);
     if (again) thrownFor.get(client)!.delete(key);
-    if (result.operation?.key !== key && had) {
+    // A result of the hook without data or an error is no answer (between requests): it
+    // counts as one for other variables, so what the call site had stays, or the request's
+    // own answer is awaited. Every snapshot below has data (see `Snapshot`).
+    const answered = result.operation?.key === key && (result.data != null || !!result.error);
+    if (!answered && had) {
       // Rendered again before the hook caught up (it does once the render commits): the
       // result this call site already received. `awaitResult` hands a result over once,
       // and another call site waiting for the same request may have taken it since; asking
       // again would start the request over, and then that call site the same.
       good = had;
-    } else if (result.operation?.key !== key || (failing && (again || (last === undefined && result.stale)))) {
+    } else if (!answered || (failing && (again || (last === undefined && result.stale)))) {
       // A failure handed back after a retry: urql replays it to every new reader while its
       // hook holds it, so the request is asked for on the network.
       const previous = site.good ?? site.shown;
@@ -989,11 +1007,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A failure handed out again, marked stale, is the failure of an earlier mount (the
         // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
         const awaitedResult = cached ?? awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again);
-        if (fails(awaitedResult)) {
+        const data = dataOf(awaitedResult);
+        if (fails(awaitedResult) || !data) {
           thrown(client, key);
           throw queryError(artifact, query, awaitedResult.error!);
         }
-        good = snapshot(awaitedResult);
+        good = snapshot(awaitedResult, data);
       }
     } else if (result.error && had && (result.data == null || !partial || result.data === had.data)) {
       // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is
@@ -1004,7 +1023,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       thrown(client, key);
       throw queryError(artifact, query, result.error!);
     } else {
-      good = had && had.data === result.data ? had : snapshot(result);
+      const data = dataOf(result)!;
+      good = had && had.data === data ? had : snapshot(result, data);
       thrownFor.get(client)?.delete(key);
     }
     site.good = good;

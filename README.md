@@ -1323,7 +1323,8 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
 - A result with errors is a failure, also when it has partial data (a field's resolver
   threw): it never replaces data already on screen, whether it answers a refetch, new data
   after a mutation, or a page. A first load with errors throws, with partial data too,
-  unless the query asked for it with `partial: true` ([Errors](#errors)).
+  unless the query asked for it with `partial: true` ([Errors](#errors)). A response with
+  neither data nor errors (`{ "data": null }`) is a failure too.
 - Every mounted component that started the query refetches the request it has on screen
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while
