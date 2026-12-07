@@ -1,0 +1,30 @@
+{
+  "name": "@nogql/next",
+  "version": "0.0.0",
+  "description": "nogql for Next.js: the compiler in webpack and Turbopack, for server and client components",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./loader": {
+      "types": "./dist/loader.d.ts",
+      "default": "./dist/loader.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@nogql/compiler": "workspace:*",
+    "@nogql/unplugin": "workspace:*"
+  },
+  "peerDependencies": {
+    "next": ">=15.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}

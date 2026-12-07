@@ -1,0 +1,129 @@
+/**
+ * `@nogql/next/loader`: the nogql compiler as a webpack loader, for Turbopack, which runs
+ * webpack loaders (`turbopack.rules`) in worker processes of its own. Each process keeps
+ * one compiler per project; every compiler sees the whole project, so all of them write
+ * the same documents for the server graph and the client graph.
+ */
+import { writeFileSync, readFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { BuildSession, type NogqlConfig } from '@nogql/compiler';
+
+/** What `withNogql` passes the loader: plain data, as Turbopack requires. */
+export interface LoaderOptions {
+  root: string;
+  config?: NogqlConfig | string;
+  verify?: boolean;
+}
+
+/** The part of webpack's loader context the loader uses; Turbopack implements it. */
+interface LoaderContext {
+  resourcePath: string;
+  mode?: string;
+  getOptions(): LoaderOptions;
+  async(): (error: Error | null, code?: string, map?: string) => void;
+  addDependency(file: string): void;
+  emitWarning(warning: Error): void;
+}
+
+interface Running {
+  session: BuildSession;
+  /** Modification times of the project's sources, to find what changed since (see `catchUp`). */
+  times: Map<string, number | undefined>;
+  manifest: string | undefined;
+}
+
+const sessions = new Map<string, Promise<Running>>();
+
+function mtime(file: string): number | undefined {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
+async function runningFor(options: LoaderOptions, production: boolean): Promise<Running> {
+  const id = JSON.stringify([options, production]);
+  let running = sessions.get(id);
+  if (!running) {
+    running = (async () => {
+      const session = new BuildSession({ ...(options.config !== undefined ? { config: options.config } : {}), ...(options.verify !== undefined ? { verify: options.verify } : {}) });
+      // `serve`: a dev server's builds check arguments and never strip documents.
+      await session.start(options.root, { serve: !production, production });
+      process.once('exit', () => session.close());
+      const times = new Map<string, number | undefined>();
+      for (const file of session.compiler!.sourceFiles()) times.set(file, mtime(file));
+      for (const file of session.schemaFiles) times.set(file, mtime(file));
+      return { session, times, manifest: undefined };
+    })();
+    sessions.set(id, running);
+  }
+  return running;
+}
+
+/**
+ * Another process (another worker, the editor) may have changed any module since this one
+ * last looked: a module's document holds what other modules read, so the compiler must see
+ * them as they are now.
+ */
+function catchUp(running: Running): void {
+  const changes: { file: string; event: 'update' | 'delete' }[] = [];
+  for (const [file, before] of running.times) {
+    const now = mtime(file);
+    if (now === before) continue;
+    running.times.set(file, now);
+    changes.push({ file, event: now === undefined ? 'delete' : 'update' });
+  }
+  if (changes.length) running.session.changed(changes);
+}
+
+/**
+ * The persisted manifest of the whole project, written when it changes: each worker
+ * compiles a part of the modules, and every one of them writes the same file.
+ */
+function writeManifest(running: Running): void {
+  const { session } = running;
+  const file = session.config.persisted?.manifest;
+  if (!file || !session.compiler) return;
+  const { manifest } = session.compiler.check();
+  const sorted = Object.fromEntries(Object.entries(manifest).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  const text = JSON.stringify(sorted, null, 2) + '\n';
+  if (text === running.manifest) return;
+  running.manifest = text;
+  let current: string | undefined;
+  try {
+    current = readFileSync(file, 'utf8');
+  } catch {}
+  if (current === text) return;
+  mkdirSync(dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, text);
+  renameSync(temporary, file);
+}
+
+export default function nogqlLoader(this: LoaderContext, code: string): void {
+  const callback = this.async();
+  const options = this.getOptions();
+  const production = this.mode === 'production';
+  runningFor(options, production).then(
+    (running) => {
+      const { session } = running;
+      catchUp(running);
+      const result = session.transform(this.resourcePath, code);
+      if (!result) return callback(null, code);
+      if (!running.times.has(this.resourcePath)) running.times.set(this.resourcePath, mtime(this.resourcePath));
+      for (const dependency of result.dependencies) this.addDependency(dependency);
+      // A module with operations also holds the reads of modules that only start running them
+      // (a new reader of a definition): it is compiled again when any module of the project changes.
+      if (result.operations.length) for (const file of running.times.keys()) this.addDependency(file);
+      for (const warning of result.warnings) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
+      if (result.errors.length) {
+        return callback(new Error(result.errors.map((error) => session.message(error, this.resourcePath, code).text).join('\n\n')));
+      }
+      if (result.operations.length) writeManifest(running);
+      if (result.code === undefined) return callback(null, code);
+      callback(null, result.code, result.map ? JSON.stringify(result.map) : undefined);
+    },
+    (error: Error) => callback(error),
+  );
+}
