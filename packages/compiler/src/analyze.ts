@@ -7176,6 +7176,9 @@ export class ModuleAnalysis {
   private ambientGuard(fragment: FragmentIR, node: Ast.Node, positive: boolean): string | undefined {
     const read = this.ambientOf(node);
     if (!read || 'fail' in read) return undefined;
+    // A live query's own signals (`current.loading.value`) are not values its operation can
+    // be started with: they change with its answer. A read behind them is selected regardless.
+    if (this.readsLive(node, 0)) return undefined;
     if (read.contexts.length && this.definitionConsumers.has(fragment)) return undefined;
     const key = `ambient:${positive}:${ambientKey({ ...read, type: 'Boolean!' })}`;
     this.noteFragmentGuard(fragment, key, node);
@@ -8603,6 +8606,34 @@ export class ModuleAnalysis {
       }
     }
     return out;
+  }
+
+  /** Whether an expression reads a live query (`current.loading.value`), by its name or through a const taken from it. */
+  private readsLive(node: Ast.Node, depth: number): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (child: Ast.Node): void => {
+      if (found) return;
+      if (child.kind !== k.Identifier) {
+        child.forEachChild(visit);
+        return;
+      }
+      if (!this.isReference(child)) return;
+      if (this.liveAt(child)) {
+        found = true;
+        return;
+      }
+      if (depth >= 4) return;
+      // `const { loading } = current`, `const data = current.data`: the const the name was taken with.
+      let declaration = this.declarationOf(child);
+      while (declaration && declaration.kind !== k.VariableDeclaration && (declaration.kind === k.BindingElement || declaration.kind === k.ObjectBindingPattern || declaration.kind === k.ArrayBindingPattern)) {
+        declaration = declaration.parent;
+      }
+      const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (initializer && this.readsLive(initializer, depth + 1)) found = true;
+    };
+    visit(node);
+    return found;
   }
 
   /** The live query a name refers to, wherever it is declared. */

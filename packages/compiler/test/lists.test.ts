@@ -52,7 +52,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       }
       "
     `);
-    expect(transform('executors/lists.tsx').diagnostics).toEqual([]);
+    // `InsertNested` reads nothing of its query (it only names the list to insert into): the warning says so.
+    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['NOGQL1175:52']);
     // The first transform analyzes the whole project, for what its queries select.
   }, 30_000);
 
