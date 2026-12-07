@@ -192,7 +192,7 @@ const HANDLER: ProxyHandler<object> = {
  * and nothing is left behind for another. A receiver the guard does not wrap (a copy of
  * the data), production, and `setRuntimeGuard(false)` make it a plain read of the key.
  */
-export function verifyArguments(receiver: unknown, key: string, roots: readonly Root[], paths: readonly string[], args: unknown): string {
+export function verifyArguments(receiver: unknown, key: string, roots: readonly Root[], paths: readonly Named[], args: unknown): string {
   // A fixture of `mock()` answers the read from the arguments (see `testing.ts`).
   if (typeof receiver === 'object' && receiver !== null) mockReads.get(receiver)?.(key, args);
   if (process.env.NODE_ENV === 'production' || !enabled) return key;
@@ -242,10 +242,18 @@ export const liveMocks = new WeakMap<object, (state: MockedState | undefined) =>
 /** An operation by name, or a fragment with the places inside it of the object a read is made on. */
 type Root = string | readonly string[];
 
+/**
+ * In `paths`, after each argument path: the variable every root names it by, or the name
+ * each root has for it, in the order of `roots` ('' where a root sends none there). A
+ * nested feed's page function reads page one through its parent's fragment and later
+ * pages through the pages operation, which name the same argument apart.
+ */
+type Named = string | readonly string[];
+
 interface Check {
   key: string;
   roots: readonly Root[];
-  paths: readonly string[];
+  paths: readonly Named[];
   args: unknown;
 }
 
@@ -359,12 +367,14 @@ function verify(check: Check, origin: Origin): void {
   // A variable left out (or undefined) is the default of its definition in the document.
   const sentValue = (name: string) => (variables?.[name] === undefined ? defaults?.[name] : variables[name]);
   for (let index = 0; index < check.paths.length; index += 2) {
-    const path = check.paths[index]!;
-    const name = check.paths[index + 1]!;
+    const path = check.paths[index] as string;
+    const named = check.paths[index + 1]!;
     let expected: { value: unknown; variable: string | undefined } | undefined;
     let unknown = false;
-    for (const entry of check.roots) {
+    for (const [at, entry] of check.roots.entries()) {
       const [root, ...places] = typeof entry === 'string' ? [entry] : entry;
+      const name = typeof named === 'string' ? named : named[at];
+      if (!name) continue;
       if (root === artifact.name) {
         if ((variables && Object.hasOwn(variables, name)) || (defaults && Object.hasOwn(defaults, name))) expected = { value: sentValue(name), variable: name };
       } else {

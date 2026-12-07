@@ -113,6 +113,12 @@ interface CheckedRead {
   readonly roots: Map<string, Set<string>>;
   /** Pairs of a path into the argument object (`filter.status`) and the variable sent for it. */
   readonly paths: readonly string[];
+  /**
+   * The same pairs by root, where a read selects in roots that name its variables apart:
+   * a nested feed's page function reads page one through its parent's fragment (its
+   * arguments) and later pages through the pages operation (its variables).
+   */
+  readonly rootPaths: Map<string, readonly string[]>;
 }
 
 /** The response keys from `root` down to `set` (inline fragments add none); undefined when `set` is not under it. */
@@ -139,6 +145,23 @@ function variablePaths(args: readonly Argument[]): string[] {
   };
   for (const arg of args) visit(arg.value, arg.name);
   return out;
+}
+
+/**
+ * The pairs of argument path and variable a checked read hands the runtime: one name per
+ * path where every root names it alike, else the name each root has for it (in `roots`'
+ * order, '' where a root sends no variable there), so that page one of a nested feed is
+ * compared with what its parent bound the fragment's argument to.
+ */
+function checkedPaths(read: CheckedRead, roots: readonly string[]): (string | string[])[] {
+  const own = roots.map((root) => read.rootPaths.get(root) ?? read.paths);
+  if (own.every((paths) => JSON.stringify(paths) === JSON.stringify(own[0]))) return [...(own[0] ?? read.paths)];
+  const order: string[] = [];
+  for (const paths of own) for (let index = 0; index < paths.length; index += 2) if (!order.includes(paths[index]!)) order.push(paths[index]!);
+  return order.flatMap((path) => [path, own.map((paths) => {
+    for (let index = 0; index < paths.length; index += 2) if (paths[index] === path) return paths[index + 1]!;
+    return '';
+  })]);
 }
 
 export interface AnalysisHost {
@@ -10410,8 +10433,9 @@ export class ModuleAnalysis {
     const id = keyOf(access);
     let known = this.checkedReads.get(id);
     // Equal keys mean equal printed arguments, so the same variables at the same paths.
-    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), paths }));
+    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), paths, rootPaths: new Map() }));
     else if (known.key !== key) return;
+    if (!known.rootPaths.has(root.name)) known.rootPaths.set(root.name, paths);
     let places = known.roots.get(root.name);
     if (!places) known.roots.set(root.name, (places = new Set()));
     if (root.kind !== 'fragment') return;
@@ -15981,8 +16005,9 @@ export class ModuleAnalysis {
     const held = named ? this.text(plain) : this.binding(RECEIVER_BINDING);
     const first = call.arguments[0];
     // An operation by its name; a fragment with the places of the receiver inside it.
-    const roots = [...read.roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, places]) => (places.size ? [name, ...[...places].sort()] : name));
-    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify(roots)}, ${JSON.stringify(read.paths)}, ${first ? text(first) : 'undefined'})`;
+    const sorted = [...read.roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const roots = sorted.map(([name, places]) => (places.size ? [name, ...[...places].sort()] : name));
+    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify(roots)}, ${JSON.stringify(checkedPaths(read, sorted.map(([name]) => name)))}, ${first ? text(first) : 'undefined'})`;
     let index = check;
     if (access.kind === k.ElementAccessExpression) {
       const argument = (access as Ast.ElementAccessExpression).argumentExpression;

@@ -1751,6 +1751,9 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   the parent's query has the server's data.
 - In development, a later page whose entity is not the one page one came with (a
   `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
+  The argument check compares page one with what the parent's query was started with (a
+  value every query computes, read again where the parent starts) and later pages with
+  their own request, so one list is never made of pages fetched with two values.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
   `useState`), and for top-level lists whose route does not render their parent.
 

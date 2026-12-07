@@ -1232,6 +1232,42 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     `);
   });
 
+  it.each([
+    ['Const', (value: Record<string, number>) => void (value.first = 1)],
+    ['Signal', (value: Record<string, number>) => void (value.value = 1)],
+    ['Prop', (value: Record<string, number>) => void (value.first = 1)],
+  ] as const)('checks page one of a nested feed against its parent\'s variables and later pages against its own (%s)', async (name, change) => {
+    /** Changes the value the page function reads just before the page `on` is read. */
+    const touch = (on: number) => {
+      let page = 0;
+      return (value: Record<string, number>) => void (++page === on && change(value));
+    };
+    const fine = await run('nestedPagesAmbient.ts', name, touch(0));
+    expect(fine.value).toEqual(['todo 01', 'todo 02', 'todo 03']);
+    expect(fine.sent.map((sent) => sent.operation)).toEqual([`nestedPagesAmbient_${name}Query`, `nestedPagesAmbient_${name.toLowerCase()}Todos_feedPagesQuery`]);
+    // Page one comes with the parent's query, which was started with the value before the change.
+    await expect(run('nestedPagesAmbient.ts', name, touch(1))).rejects.toThrow(
+      new RegExp(`"todoPages" is read from the data of nestedPagesAmbient_${name}Query at viewer with first = 1, but .* with (\\$\\w+ = )?2 for it`),
+    );
+    // Page two was requested with the value before the change, made before it is read.
+    await expect(run('nestedPagesAmbient.ts', name, touch(2))).rejects.toThrow(
+      new RegExp(`"todoPages" is read from the data of nestedPagesAmbient_${name.toLowerCase()}Todos_feedPagesQuery .*with first = 1, but .* with \\$(first|size) = 2 for it`),
+    );
+  });
+
+  it('checks page one of a nested feed reading a context against the context where the parent\'s query starts', async () => {
+    try {
+      provided = undefined;
+      expect((await run('nestedPagesAmbient.ts', 'Context', () => {})).value).toEqual(['todo 01', 'todo 02', 'todo 03']);
+      // A provider out of sight between the start and the reader: page one says which context.
+      await expect(run('nestedPagesAmbient.ts', 'Context', () => provide({ first: 1 }))).rejects.toThrow(
+        /"todoPages" is read from the data of nestedPagesAmbient_ContextQuery at viewer with first = 1, but .* with \$first = 2 for it, read from Prefs where the query starts/,
+      );
+    } finally {
+      provided = undefined;
+    }
+  });
+
   it('fetches what is read through the pages of startPages(), page by page', async () => {
     const cursor = await run('pages.ts', 'CursorFeed', 2, true);
     expect(cursor.value).toEqual({ texts: ['todo 1', 'todo 2', 'todo 3'], viewer: 'user 0', authors: ['user 1', 'user 2', 'user 3'] });
