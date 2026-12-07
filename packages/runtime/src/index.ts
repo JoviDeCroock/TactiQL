@@ -72,6 +72,11 @@ export interface OperationArtifact {
    * development check compares them with the source's), and how the operation reaches it.
    */
   feed?: { readonly path: readonly string[]; readonly keys: readonly string[]; readonly type: string; readonly via: string };
+  /**
+   * Set on the pages operation of `startPages()`: the key fields (the `keyFields` config) of
+   * each object type its pages can contain. A feed shows an object once, at its first place.
+   */
+  keys?: Readonly<Record<string, readonly string[]>>;
 }
 
 export type { NullableShape, OptimisticShape };

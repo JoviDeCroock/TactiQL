@@ -8,7 +8,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
   Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
 }
 
-const { Component, Suspense, createElement } = await import('react');
+const { Component, Suspense, StrictMode, createElement } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const bindings = await import('../src/react.ts');
 
@@ -30,6 +30,7 @@ describe('cache updates (React)', () => {
     {
       h: createElement as never,
       Suspense,
+      StrictMode,
       Boundary,
       render(tree) {
         if (!root) {

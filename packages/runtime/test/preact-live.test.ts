@@ -68,7 +68,7 @@ it('renders a live query in a Preact component, again on each change, optimistic
   const done = api.mutation(toggle, 'toggleTodo', { id: 't2' }, { optimistic: { id: 't2', done: true } });
   await until(() => expect(root.textContent).toBe('t1:o t2:x t3:o'));
   expect(server.answered).toBe(0);
-  await act(() => done);
+  await act(() => done as Promise<never>);
   await until(() => expect(server.answered).toBe(1));
   expect(root.textContent).toBe('t1:o t2:x t3:o');
   expect(server.requests.filter((request) => request.operation === 'state_todosQuery').length).toBe(2);

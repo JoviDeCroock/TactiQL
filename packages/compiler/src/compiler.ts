@@ -1381,6 +1381,11 @@ export class Compiler implements AnalysisHost {
         const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
         if (nullable) artifact.nullable = nullable;
         if (linked.skip) artifact.skip = linked.skip;
+        // A feed's pages: the key fields of the objects they can contain, which a feed shows once each.
+        if (analysis.isPages(operation)) {
+          const keys = Object.fromEntries(linked.typenames.map((type) => [type, this.identityOf(type)] as const).filter(([, names]) => names.length));
+          if (Object.keys(keys).length) artifact.keys = keys;
+        }
         if (linked.guards.length) artifact.guards = linked.guards;
       }
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;

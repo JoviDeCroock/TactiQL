@@ -78,7 +78,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     return { bindings, render, text: () => container.textContent };
   }
 
-  describe.each([['document cache', () => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+  describe.each([['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
     /** Two servers: `b`'s todos read `t1 (b)`, so what is on screen tells which client it came from. */
     function servers() {
       const a = createServer(3);
@@ -217,8 +217,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       const seen: string[] = [];
       function List() {
         feed = bindings.startPages(feedQuery, (offset = 0) => [{ offset }, offset],
-          (query) => (query as { todoList: Row[] }).todoList,
-          (_page, offset) => ((offset as number) < 2 ? (offset as number) + 1 : null), { keepPrevious });
+          (query: unknown) => (query as { todoList: Row[] }).todoList,
+          (_page: unknown, offset: unknown) => ((offset as number) < 2 ? (offset as number) + 1 : null), { keepPrevious });
         const shown = rows((feed.pages as Row[][]).flat());
         seen.push(shown);
         return jsx('p', null, shown);

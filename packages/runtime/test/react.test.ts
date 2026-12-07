@@ -156,7 +156,7 @@ describe('startSubscription (React)', () => {
     const { client, open, streams } = createTestClient();
     const seen: unknown[] = [];
     const fold = (ids: string[] = [], todo: { id: string }) => [...ids, todo.id];
-    const update = await mount(client, ({ listId, pause }: { listId: string; pause?: boolean }) => {
+    const update = await mount<{ listId: string; pause?: boolean }>(client, ({ listId, pause }) => {
       const executor = startSubscription() as (...args: unknown[]) => unknown;
       seen.push(reducer ? executor(subscription, 'todoAdded', { listId }, fold, { pause }) : executor(subscription, 'todoAdded', { listId }, { pause }));
     }, { listId: 'a' }, strict);

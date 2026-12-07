@@ -17,6 +17,8 @@ export interface Bindings {
   startPages: unknown;
   startMutation: unknown;
   refetch: (target: unknown, options?: { requestPolicy?: 'network-only' | 'cache-and-network' }) => Promise<void>;
+  errorsOf: unknown;
+  isStale: unknown;
 }
 
 /** What a test renders with: React or Preact. */
@@ -140,7 +142,9 @@ export function createServer(count = 7) {
   return server;
 }
 
-const artifact = (name: string, document: string): OperationArtifact => ({ kind: 'query', name, id: name, document, typenames: ['Todo'] });
+/** A query as the compiler writes it: a pages operation lists the key fields of what its pages contain. */
+const artifact = (name: string, document: string): OperationArtifact =>
+  ({ kind: 'query', name, id: name, document, typenames: ['Todo'], ...(name.endsWith('PagesQuery') ? { keys: { Todo: ['id'] } } : {}) });
 
 /** What the compiler makes of `startQuery().todos({ limit })`, reading `text`. */
 const todosQuery = artifact('TodosQuery', 'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id text } }');
@@ -201,6 +205,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     options?: object,
   ) => Pages<T>;
   const errorsOf = bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[];
+  const isStale = bindings.isStale as (target: unknown) => boolean;
   const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;
   const { refetch } = bindings;
 
@@ -621,6 +626,61 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(seen.renders.every((ids) => new Set(ids).size === ids.length)).toBe(true);
   });
 
+  it('an offset feed shows a row once when the server adds one between its pages, and asks for its pages again', async () => {
+    const server = createServer();
+    start(server, h(List, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.todos.unshift({ id: 't0', text: 't0' });
+    server.requests.length = 0;
+    seen.renders = [];
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
+    // Offsets 2-3 brought t2 again: shown once, where page one has it, until the pages are in again.
+    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual(['t1,t2,t3', 't0,t1,t2,t3']);
+    expect(server.requests.map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
+  });
+
+  it('an offset feed that asks for one more than it shows has the extra one in both pages, and asks for nothing again', async () => {
+    const server = createServer();
+    function Ahead() {
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset, limit: 3 }, offset],
+        (query) => (query as { todoList: Todo[] }).todoList,
+        (page, offset) => ((page as Todo[]).length > 2 ? (offset as number) + 2 : undefined),
+      );
+      seen.feed = feed as Pages<unknown>;
+      // One more than shown: a next page exists only when the extra one came back.
+      const ids = feed.pages.flatMap((page) => page.slice(0, 2)).map((todo) => todo.text);
+      seen.renders.push(ids);
+      return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${isStale(feed) ? ' (stale)' : ''}`);
+    }
+    start(server, h(Ahead, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.requests.length = 0;
+    seen.renders = [];
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    await sleep(50);
+    expect(view.text()).toBe('t1,t2,t3,t4 +');
+    expect(server.requests.map(({ variables }) => variables.offset)).toEqual([2]);
+    expect(seen.renders.every((ids) => ids.join(',').startsWith('t1,t2'))).toBe(true);
+  });
+
+  it('a cursor feed shows a row once when it moved between its pages, and asks for its pages again', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    // t1 moves behind t2: the page after t2 starts with it.
+    server.todos.splice(0, 2, server.todos[1]!, server.todos[0]!);
+    server.requests.length = 0;
+    seen.renders = [];
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t2,t1,t3,t4 +'));
+    expect([...new Set(seen.renders.map((ids) => ids.join(',')))].filter((ids) => ids !== 't1,t2')).toEqual(['t1,t2,t3', 't2,t1,t3,t4']);
+    expect(server.requests.map(({ variables }) => variables.after)).toEqual(['t2', null, 't1']);
+  });
+
   it('handles the next cursor disappearing while loading more', async () => {
     const server = createServer();
     start(server, h(Feed, null));
@@ -716,6 +776,46 @@ export function scenarios(view: View, bindings: Bindings): void {
     server.partialFailure = true;
     start(server, h(Todos, { limit: 3 }));
     await until(() => expect(view.text()).toBe('error: TodosQuery failed at todos.0.text: Text resolver failed (and 1 more error)'));
+  });
+
+  // A response with neither data nor errors (`{ "data": null }`): never handed out as data.
+  const emptyFirst = (server: ReturnType<typeof createServer>, count: { left: number }) =>
+    new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cacheExchange, fetchExchange],
+      preferGetMethod: false,
+      fetch: async (...args: Parameters<typeof fetch>) => {
+        const body = JSON.parse(String(args[1]?.body)) as { operationName: string };
+        if (body.operationName === 'TodosQuery' && count.left > 0) {
+          count.left--;
+          return Response.json({ data: null });
+        }
+        return server.fetch(...args);
+      },
+    });
+
+  it('a first load answered with neither data nor errors throws to the error boundary', async () => {
+    const server = createServer();
+    const count = { left: Number.POSITIVE_INFINITY };
+    view.render(app(emptyFirst(server, count), h(Todos, { limit: 2 })));
+    await until(() => expect(view.text()).toBe('error: TodosQuery failed: The response has neither data nor errors.'));
+    count.left = 0;
+    view.reset();
+    await until(() => expect(view.text()).toBe('t1,t2'));
+  });
+
+  it('a refresh answered with neither data nor errors keeps what is on screen', async () => {
+    const server = createServer();
+    const count = { left: 0 };
+    view.render(app(emptyFirst(server, count), h(Todos, { limit: 2 })));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    count.left = 1;
+    server.revise('!');
+    await refetch(seen.query).catch(() => undefined);
+    await sleep(30);
+    expect(view.text()).toBe('t1,t2');
+    await refetch(seen.query);
+    await until(() => expect(view.text()).toBe('t1!,t2!'));
   });
 
   it('a first load with partial data shows it with `partial: true`, and errorsOf returns its errors', async () => {

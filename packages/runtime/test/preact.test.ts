@@ -194,7 +194,7 @@ describe('executors in the browser (Preact)', () => {
   const subscribeTo = async (reducer: boolean) => {
     const { client, open, streams } = createTestClient();
     const seen: unknown[] = [];
-    const update = await mount(client, ({ authorId, pause }: { authorId: string; pause?: boolean }) => {
+    const update = await mount<{ authorId: string; pause?: boolean }>(client, ({ authorId, pause }) => {
       const subscription = startSubscription() as (...args: unknown[]) => unknown;
       seen.push(
         reducer

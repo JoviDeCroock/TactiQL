@@ -1158,7 +1158,11 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   running; when that one settles, what stays is the server's value from a request
   after it.
 - In a `startPages()` feed it changes what the pages show, not which pages are loaded:
-  the second callback reads the server's data.
+  the second callback reads the server's data. A feed that holds a page's new data back
+  (the pages before it are still on their way) keeps the values on the list it shows
+  until it shows the new data. With `keepPrevious`, the previous arguments' data keeps
+  them while the new arguments load, and so does the new arguments' data when its
+  request went out before the mutation returned, until it is asked for again.
 - Write it as an object literal in the call, with the fields one by one: the compiler
   has to see them. The options around it are read the same way: options in a variable,
   spread or under a computed name are an error when their type allows `optimistic`,
@@ -1211,7 +1215,10 @@ export function TodoLines({ limit }: { limit: number }) {
   while the mutation runs, and until those lists have data from after it; it is taken
   back when the mutation fails. With `refetch: false` a delete is one request. A feed
   keeps the pages it has loaded. Mutations apply in the order they were called: removing
-  an object an earlier `insert` still shows hides it too.
+  an object an earlier `insert` still shows hides it too, and so does an optimistic value
+  of it change it. Once the insert's mutation returns, what they do to the inserted object
+  they do to the object the server returned in its place, for as long as they apply: the
+  row stays hidden, or patched, under its new id.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
   (`at: 'start'`, the default) or end. `into` is the list where the code reads it: a
   field of the query root (`query.todos({ limit })`), of an object with key fields
@@ -1220,7 +1227,12 @@ export function TodoLines({ limit }: { limit: number }) {
   response key: arguments are literals, constants, or read like the query that shows
   the list reads them (`{ limit }` above, without function calls: NOGQL1128). With values
   read like that, the list is the one whose query has the same values: two mounted
-  `TodoLines` with different limits each show only their own inserts. A list made in the
+  `TodoLines` with different limits each show only their own inserts, also when a fragment
+  reads the list (`todo.comments({ first })` in a component given `todo`). The list is decided
+  when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
+  and the object a [list that belongs to something](#a-list-that-belongs-to-something)
+  belongs to), and the item stays there while the call site shows another list (another
+  issue's comments), and shows again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and shows only in lists whose items it has every selected field
@@ -1326,7 +1338,8 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
 - A result with errors is a failure, also when it has partial data (a field's resolver
   threw): it never replaces data already on screen, whether it answers a refetch, new data
   after a mutation, or a page. A first load with errors throws, with partial data too,
-  unless the query asked for it with `partial: true` ([Errors](#errors)).
+  unless the query asked for it with `partial: true` ([Errors](#errors)). A response with
+  neither data nor errors (`{ "data": null }`) is a failure too.
 - Every mounted component that started the query refetches the request it has on screen
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while
@@ -1634,7 +1647,15 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
-  says there is no more drops the pages after it. A list never has an item twice.
+  says there is no more drops the pages after it.
+- A list never has an object twice: an object (by its key fields, an edge by its node's)
+  shows once, at its first place. Pages that overlap (the server's list changed between
+  their requests: a row added ahead of an offset, a row that moved) are of different
+  lists, so the feed asks for its loaded pages again, once, showing each object once
+  meanwhile with `isStale(feed)` true; when they still overlap, that list stays. An offset
+  feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
+  one in both pages by design: no overlap, both keep it. Objects of types without key
+  fields show as the server sent them.
 - No page is shown from a request sent before the request of a page ahead of it: such a
   page may predate an insertion or removal that moved items across its boundary, so it is
   requested again first. Pages refreshed together (by the cache, after a mutation) are
@@ -1744,12 +1765,22 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   list is shown until the parent hands over a newer page one. `refetch()` of the parent
   refreshes page one and, through it, the rest.
 - When the source is another entity (a new prop), the list starts over from that entity's
-  page one, which is already in the parent's data: nothing suspends.
+  page one, which is already in the parent's data: nothing suspends. While a parent's query
+  started with `keepPrevious` loads other arguments, the feed shows the previous parent's
+  pages, with `isStale(feed)` true, and then the new parent's from its page one.
+- A nested feed's errors are its own page requests' errors and the parent result's errors
+  inside its list (not the parent's other errors). Page one with such errors throws to the
+  `QueryBoundary`, like a feed's own first page, unless the feed has `partial: true`; then
+  `errorsOf(feed)` lists them (the parent's query needs `partial: true` too, or it throws first).
 - Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds. Page one
   is the parent's: what is inserted at its start goes into the parent's list and shows until
-  the parent's query has the server's data.
+  the parent's query has the server's data. A parent without key fields (a `refetchFrom`
+  type) is found where the parent's query had it when the mutation was called: that
+  query, its variables and the path to the list.
 - In development, a later page whose entity is not the one page one came with (a
   `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
+  The check compares key fields: a parent without them cannot be told from another one,
+  and its later pages are not checked.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
   `useState`), and for top-level lists whose route does not render their parent.
 

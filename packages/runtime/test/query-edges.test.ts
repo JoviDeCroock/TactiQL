@@ -66,7 +66,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     return { bindings, render, text };
   }
 
-  describe.each([['document cache', () => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+  describe.each([['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
     it('uses an in-flight preload once when a network-only reader mounts', async () => {
       const { bindings, render, text } = await mount();
       const server = createServer(2);
@@ -102,8 +102,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       let feed: Pages<unknown>;
       function List() {
         feed = bindings.startPages(artifact, (offset = 0) => [{ offset }, offset],
-          (query) => (query as { todoList: Page }).todoList,
-          (_page, offset) => offset === 0 ? 1 : null);
+          (query: unknown) => (query as { todoList: Page }).todoList,
+          (_page: unknown, offset: unknown) => offset === 0 ? 1 : null);
         return jsx('p', null, (feed.pages as Page[]).flat().map((row) => row.text).join(','));
       }
       render(client, List);

@@ -12,7 +12,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 
 const { Component, h, render } = await import('preact');
-const { Suspense } = await import('preact/compat');
+const { Suspense, StrictMode } = await import('preact/compat');
 const { createContext } = await import('preact');
 const { useContext, useState } = await import('preact/hooks');
 const bindings = await import('../src/preact.ts');
@@ -34,6 +34,7 @@ let container: Element | undefined;
 const view: View = {
   h: h as never,
   Suspense,
+  StrictMode,
   Boundary,
   render(tree) {
     if (!container) {
