@@ -671,6 +671,60 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       for (const ids of seen.renders) expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
     });
 
+    // What the kept pages show is the server's pages with the overlays pending now.
+    for (const change of ['insert', 'remove'] as const) {
+      it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages (${cacheName})`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        let mutate!: ReturnType<typeof startMutation>;
+        function Screen({ id }: { id: string }) {
+          mutate = startMutation();
+          const data = startQuery(issueQuery, { id }, { keepPrevious: true });
+          const feed = startPages(
+            pagesQuery,
+            (after: string | null = null) => [{ after, id: data.issue.id }, after],
+            data.issue,
+            (source: Record<string, unknown>) => source.comments_k,
+            (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+            { keepPrevious: true },
+          );
+          seen.feed = feed;
+          const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+          return h('p', null, ids.join(','));
+        }
+        view.render(strictApp(client, h(Screen, { id: '1' })));
+        await until(() => expect(view.text()).toBe('1c1,1c2'));
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4'));
+        server.hold = (operation, variables) => operation === (change === 'insert' ? 'AddMutation' : 'DeleteMutation') || (operation === 'IssueQuery' && variables.id === '2');
+        server.failMutations = true;
+        const feed = seen.feed;
+        const changed = (change === 'insert'
+          ? mutate(addComment, 'addComment', { issueId: '1', body: 'draft' }, {
+              insert: { into: { feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: temporaryId(), body: 'draft' } },
+            })
+          : mutate(deleteComment, 'deleteComment', { id: '1c3' }, { remove: { __typename: 'Comment', id: '1c3' } })
+        ).then(() => 'resolved', () => 'rejected');
+        const during = change === 'insert' ? 'draft,1c1,1c2,1c3,1c4' : '1c1,1c2,1c4';
+        try {
+          await until(() => expect(view.text()).toBe(during));
+          view.render(strictApp(client, h(Screen, { id: '2' })));
+          await until(() => expect(server.held.map(({ operation }) => operation)).toContain('IssueQuery'));
+          await sleep(20);
+          expect(view.text()).toBe(during);
+          // The mutation fails while the previous issue's pages are on screen.
+          server.held.find(({ operation }) => operation !== 'IssueQuery')!.go();
+          expect(await changed).toBe('rejected');
+          expect(overlayCount(client)).toBe(0);
+          await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4'));
+        } finally {
+          server.hold = () => false;
+          for (const entry of server.held.splice(0)) entry.go();
+        }
+        await until(() => expect(view.text()).toBe('2c1,2c2'));
+      });
+    }
+
     for (const partial of [true, false]) {
       it(`a nested feed's later page with a failed field ${partial ? 'shows with partial, and errorsOf lists its errors' : 'is a page that failed'} (${cacheName})`, async () => {
         const server = createServer();

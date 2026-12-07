@@ -213,7 +213,7 @@ interface Site {
   loadMore(): Promise<void>;
   last: Pages<unknown> | undefined;
   /** `keepPrevious`: the list on screen before the arguments changed, shown until the new first page is in. */
-  previous: { client: Client; shown: Shown; variables: Record<string, unknown>; error: CombinedError | undefined } | undefined;
+  previous: { client: Client; feed: Feed; shown: Shown; variables: Record<string, unknown>; error: CombinedError | undefined } | undefined;
 }
 
 /** What `errorsOf` and `isStale` say about a `Pages` object handed out. */
@@ -1151,13 +1151,18 @@ export function createPages(host: PagesHost) {
     optimism.watch(feed.client, {
       typenames: feed.artifact.typenames,
       // Page one handed over by the parent is the parent query's to show, patch and refresh.
-      shown: () => feed.pages.flatMap((page) => (page.good && !page.given ? [[page.key, page.good.data] as const] : [])),
+      // The list of the previous arguments shown meanwhile (`keepPrevious`) is on screen too.
+      shown: () => [
+        ...feed.pages.flatMap((page) => (page.good && !page.given ? [[page.key, page.good.data] as const] : [])),
+        ...(keptFor(feed)?.shown.sources.flatMap((source) => (source.page.given ? [] : [[source.page.key, source.good.data] as const])) ?? []),
+      ],
       loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
       // A page's new result waits until the chain is consistent: the list on screen shows the one before.
       holds: (key) => !!feed.shown?.sources.some((source) => source.page.key === key && !source.page.given && source.good !== source.page.good),
       changed: () => {
         const owner = site(feed);
-        if (owner?.feed !== feed || !patchedAnew(feed)) return;
+        const kept = keptFor(feed);
+        if (owner?.feed !== feed || !(patchedAnew(feed) || kept?.shown.sources.some((source) => shownData(kept.feed, source.page, source.good) !== source.data))) return;
         // What the pages show changed, not which results they hold: the chain stays as it is.
         settleOutside(feed);
         owner.update();
@@ -1172,6 +1177,12 @@ export function createPages(host: PagesHost) {
         return true;
       },
     });
+
+  /** The list of the previous arguments the feed's call site shows while its first page loads (`keepPrevious`). */
+  const keptFor = (feed: Feed) => {
+    const owner = site(feed);
+    return owner?.feed === feed || owner?.draft === feed ? owner.previous : undefined;
+  };
 
   /** Whether the overlays now patch a page's data, or a result on screen, differently than when it was handed out. */
   const patchedAnew = (feed: Feed): boolean =>
@@ -1352,10 +1363,14 @@ export function createPages(host: PagesHost) {
         const committed = site.feed?.client === client ? site.feed : undefined;
         const shown = previous?.shown ?? (committed !== feed ? committed?.shown : undefined);
         const before = previous?.variables ?? committed?.pages[0]?.variables;
-        if (options?.keepPrevious && thrown instanceof Promise && shown && before && host.sameShape(artifact, before, first.variables)) {
-          site.previous = { client, shown, variables: before, error: previous?.error ?? committed?.error };
+        const owner = previous?.feed ?? committed;
+        if (options?.keepPrevious && thrown instanceof Promise && shown && owner && before && host.sameShape(artifact, before, first.variables)) {
+          // The server's pages of those arguments with the overlays as they are now: one
+          // taken back (a failed mutation) or confirmed since leaves or changes them there too.
+          const kept = repatched(owner, shown, owner.callbacks);
+          site.previous = { client, feed: owner, shown: kept, variables: before, error: previous?.error ?? committed?.error };
           void thrown.then(() => site.update());
-          return handOutPages(site, shown, true, site.previous.error, true);
+          return handOutPages(site, kept, true, site.previous.error, true);
         }
         throw thrown;
       }

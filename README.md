@@ -1151,7 +1151,10 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   (the pages before it are still on their way) keeps the values on the list it shows
   until it shows the new data. With `keepPrevious`, the previous arguments' data keeps
   them while the new arguments load, and so does the new arguments' data when its
-  request went out before the mutation returned, until it is asked for again.
+  request went out before the mutation returned, until it is asked for again. A list kept
+  on screen (`keepPrevious`, a refresh, pages that overlap) is always the server's pages
+  with the changes pending now: a `remove` or `insert` that fails leaves it there too, and
+  a confirmed `insert` shows the server's object in place of the temporary one.
 - Write it as an object literal in the call, with the fields one by one: the compiler
   has to see them. The options around it are read the same way: options in a variable,
   spread or under a computed name are an error when their type allows `optimistic`,

@@ -8,8 +8,8 @@
 import { Client, cacheExchange, fetchExchange, type CombinedError, type Exchange, type RequestPolicy } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { temporaryId, toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { connect } from '../src/client.ts';
@@ -266,6 +266,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
   const { h, Suspense, Boundary } = view;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => { todos: Todo[]; todo: Todo | null };
   const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;
+  const startPagesWith = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options: object) => Pages<T>;
   const startMutation = bindings.startMutation as () => Mutate;
   const { refetch } = bindings;
 
@@ -1051,5 +1052,99 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
     await until(() => expect(plain(client)).toBe(true));
     await until(() => expect(text()).toBe('t1:x t2:o'));
+  });
+
+  // What a feed shows, kept pages included (`keepPrevious`, a refresh), is the server's
+  // pages with the overlays pending now: one that is taken back leaves them too.
+  describe('a feed keeping its pages on screen', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
+    const addTodo: OperationArtifact = {
+      ...mutation('AddTodoMutation', 'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    const deleteTodo: OperationArtifact = {
+      ...mutation('DeleteTodoMutation', 'mutation DeleteTodoMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { Todo: { keys: ['id'], fields: [] } },
+    };
+    const ids = (feed: Pages<Connection>) => feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.id));
+    const isStale = bindings.isStale as (target: unknown) => boolean;
+
+    let kept: Pages<Connection> | undefined;
+    function Kept({ first }: { first: number }) {
+      const feed = startPagesWith<Connection>(
+        feedQuery,
+        (after = null) => [{ first, after }, after],
+        (data) => (data as { todoPages: Connection }).todoPages,
+        (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
+        { keepPrevious: true },
+      );
+      kept = feed;
+      return h('p', null, `${ids(feed).join(',')}${isStale(feed) ? ' (stale)' : ''}`);
+    }
+    const keptApp = (client: Client, first: number) => strict(app(client, [h(Kept, { key: 'kept', first }), h(Mutator, { key: 'mutator' })]));
+
+    for (const [cacheName, exchange] of caches) {
+      for (const outcome of ['fails', 'succeeds'] as const) {
+        it(`${cacheName}: an insert that ${outcome} while new arguments load shows in the kept pages as it is now`, async () => {
+          const server = createServer();
+          const answer = gate();
+          const next = gate();
+          server.hold = ({ operation, variables }) => (operation === 'AddTodoMutation' ? answer.promise : variables.first === 2 ? next.promise : undefined);
+          server.fail = ({ operation }) => outcome === 'fails' && operation === 'AddTodoMutation';
+          const client = server.client(exchange());
+          const id = temporaryId();
+          try {
+            view.render(keptApp(client, 1));
+            await until(() => expect(text()).toBe('t1'));
+            const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: kept, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id, done: false } } })
+              .then(() => 'resolved', () => 'rejected');
+            await until(() => expect(text()).toBe(`${id},t1`));
+            view.render(keptApp(client, 2));
+            await until(() => expect(text()).toBe(`${id},t1 (stale)`));
+            answer.release();
+            expect(await added).toBe(outcome === 'fails' ? 'rejected' : 'resolved');
+            // Failed: gone from the kept pages. Confirmed: the server's object in its place.
+            await until(() => expect(text()).toBe(outcome === 'fails' ? 't1 (stale)' : 't6,t1 (stale)'));
+            if (outcome === 'fails') expect(overlayCount(client)).toBe(0);
+            // Graphcache reads a query answered after a mutation that was in flight when the
+            // query was sent as null data (urql's own client does too): not this test's subject.
+            if (cacheName === 'Graphcache' && outcome === 'succeeds') return;
+            next.release();
+            await until(() => expect(text()).toBe(outcome === 'fails' ? 't1,t2' : 't6,t1'));
+          } finally {
+            answer.release();
+            next.release();
+          }
+        });
+      }
+
+      it(`${cacheName}: a remove that fails while new arguments load is taken back in the kept pages`, async () => {
+        const server = createServer();
+        const answer = gate();
+        const next = gate();
+        server.hold = ({ operation, variables }) => (operation === 'DeleteTodoMutation' ? answer.promise : variables.first === 3 ? next.promise : undefined);
+        server.fail = ({ operation }) => operation === 'DeleteTodoMutation';
+        const client = server.client(exchange());
+        try {
+          view.render(keptApp(client, 2));
+          await until(() => expect(text()).toBe('t1,t2'));
+          const removed = seen.mutate(deleteTodo, 'deleteTodo', { id: 't1' }, { remove: { __typename: 'Todo', id: 't1' } }).then(() => 'resolved', () => 'rejected');
+          await until(() => expect(text()).toBe('t2'));
+          view.render(keptApp(client, 3));
+          await until(() => expect(text()).toBe('t2 (stale)'));
+          answer.release();
+          expect(await removed).toBe('rejected');
+          await until(() => expect(text()).toBe('t1,t2 (stale)'));
+          expect(overlayCount(client)).toBe(0);
+          next.release();
+          await until(() => expect(text()).toBe('t1,t2,t3'));
+        } finally {
+          answer.release();
+          next.release();
+        }
+      });
+    }
   });
 }
