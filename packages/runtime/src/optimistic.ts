@@ -134,6 +134,8 @@ interface Inserted {
    * nested feed the list of its parent's object.
    */
   readonly feed: unknown;
+  /** The client of the mutation: the feeds of its list are looked for on it. */
+  readonly client: Client;
   /**
    * `into: feed`: the list the feed showed when the mutation was called, which is where the
    * item goes whatever the call site shows later (another issue, other arguments): its first
@@ -165,6 +167,7 @@ interface Scoped {
   readonly keys: Record<string, unknown>;
   /** What `startPages()` handed out. */
   readonly feed: unknown;
+  readonly client: Client;
   /** The list the feed showed when the mutation was called, and its page keys then: where the object is hidden whatever the call site shows later. */
   readonly origin: FeedOrigin;
   readonly pages: readonly number[];
@@ -824,7 +827,7 @@ function apply(
     let out = object;
     for (const scoped of merged.scoped) {
       let found = scopedTargets.get(scoped);
-      if (!found) scopedTargets.set(scoped, (found = scopedTargetsOf(scoped)));
+      if (!found) scopedTargets.set(scoped, (found = scopedTargetsOf(scoped.client, scoped)));
       for (const target of found) {
         const name = listIn(target, out, own, path, trail);
         if (name === undefined) continue;
@@ -1021,11 +1024,11 @@ function apply(
 
 /**
  * The page of a feed an insert shows in, by its key: the first page, or with `at: 'end'`
- * the last one once every page is loaded (while there are more, the end is not on screen).
- * Looked up when the overlay applies, so the item appears when the last page loads.
+ * the last one once every page of its list is loaded (while there are more, the end is not
+ * on screen). Looked up when the overlay applies, so the item appears when the last page loads.
  */
 function pageOf(inserted: Inserted): number | undefined {
-  const feed = feedNow(inserted);
+  const feed = destinationOf(inserted.client, inserted.feed, inserted.origin);
   if (!feed) return inserted.at === 'end' ? undefined : inserted.origin?.first;
   return inserted.at === 'end' ? (feed.hasMore ? undefined : feed.keys.at(-1)) : feed.keys[0];
 }
@@ -1037,6 +1040,20 @@ function pageOf(inserted: Inserted): number | undefined {
 function feedNow(inserted: Inserted): FeedInfo | undefined {
   const feed = feedOf(inserted.feed);
   return feed && (!inserted.origin || feed.keys[0] === inserted.origin.first) ? feed : undefined;
+}
+
+/**
+ * The list a mutation was called for, as a feed shows it now: the feed it named while that
+ * still shows the list, else another mounted feed that does (another reader of the same
+ * arguments), the one with the most pages loaded. Undefined when none shows it.
+ */
+function destinationOf(client: Client, feed: unknown, origin: FeedOrigin | undefined): FeedInfo | undefined {
+  const named = feedOf(feed);
+  if (named && (!origin || named.keys[0] === origin.first)) return named;
+  if (!origin) return undefined;
+  let best: FeedInfo | undefined;
+  for (const other of feedsShowing(client, origin.first)) if (!best || other.keys.length > best.keys.length) best = other;
+  return best;
 }
 
 /** What an insert into a feed keeps of the list the feed showed when the mutation was called. */
@@ -1089,9 +1106,9 @@ function feedTargetOf(inserted: Inserted, page: number | undefined): FeedTarget 
  * list the feed showed when the mutation was called (the pages it has loaded since, while it
  * still shows that list), page one of a nested feed in its parent's object.
  */
-function scopedTargetsOf(scoped: Scoped): FeedTarget[] {
-  const feed = feedOf(scoped.feed);
-  const pages = feed && feed.keys[0] === scoped.origin.first ? feed.keys : scoped.pages;
+function scopedTargetsOf(client: Client, scoped: Scoped): FeedTarget[] {
+  const feed = destinationOf(client, scoped.feed, scoped.origin);
+  const pages = feed ? feed.keys : scoped.pages;
   const { origin } = scoped;
   return pages.map((page) => (origin.given && page === origin.first ? origin.given : { page, within: origin.within, list: origin.list }));
 }
@@ -1254,7 +1271,7 @@ export function patch<T>(client: Client, key: number, data: T, shapes?: Shapes):
 function feedsMoved(store: Store, key: number): void {
   if (store.movingFeeds) return;
   const feeds = store.overlays.flatMap((overlay) => overlay.inserts).filter((inserted) => inserted.feed !== undefined);
-  if (!feeds.length || feeds.every((inserted) => feedOf(inserted.feed)?.keys.includes(key))) return;
+  if (!feeds.length || feeds.every((inserted) => destinationOf(inserted.client, inserted.feed, inserted.origin)?.keys.includes(key))) return;
   store.movingFeeds = true;
   setTimeout(() => {
     store.movingFeeds = false;
@@ -1814,8 +1831,10 @@ export interface FeedInfo {
   readonly given?: GivenPage;
 }
 let feedOf: (pages: unknown) => FeedInfo | undefined = () => undefined;
-export function setFeedLookup(lookup: typeof feedOf): void {
+let feedsShowing: (client: Client, first: number) => FeedInfo[] = () => [];
+export function setFeedLookup(lookup: typeof feedOf, showing: typeof feedsShowing): void {
   feedOf = lookup;
+  feedsShowing = showing;
 }
 
 const asArray = (value: unknown): readonly unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
@@ -1875,7 +1894,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     const shows = 'feed' in from ? feedOf(from.feed) : undefined;
     for (const item of shows?.keys.length ? asArray((remove as Record<string, unknown>).value) : []) {
       const found = keyOf(item, artifact.entities);
-      if (found) scoped.push({ seq, entity: found.key, typename: found.typename, keys: found.keys, feed: from.feed, origin: originOf(shows!), pages: shows!.keys, owner: shows!.given?.owner });
+      if (found) scoped.push({ seq, entity: found.key, typename: found.typename, keys: found.keys, feed: from.feed, client: store.client, origin: originOf(shows!), pages: shows!.keys, owner: shows!.given?.owner });
     }
   } else {
     for (const item of asArray(remove)) {
@@ -1902,6 +1921,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         variables: variablesOf(into),
         argumentValues: argumentValuesOf(into),
         feed,
+        client: store.client,
         origin: shows && originOf(shows),
         owner: shows?.given?.owner,
         edge: typeof into.edge === 'string' ? into.edge : undefined,

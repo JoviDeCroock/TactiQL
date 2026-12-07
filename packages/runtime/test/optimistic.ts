@@ -1147,4 +1147,69 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       });
     }
   });
+
+  // The list an insert or a remove goes to is the one picked when the mutation is called:
+  // the caller's feed changing its arguments meanwhile leaves it in the other readers of that list.
+  describe('the list a mutation was called for', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
+    const addTodo: OperationArtifact = {
+      ...mutation('AddTodoMutation', 'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    const deleteTodo: OperationArtifact = {
+      ...mutation('DeleteTodoMutation', 'mutation DeleteTodoMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { Todo: { keys: ['id'], fields: [] } },
+    };
+    const feeds: Record<string, Pages<Connection>> = {};
+    function Reader({ name, first }: { name: string; first: number }) {
+      const feed = startPages<Connection>(
+        feedQuery,
+        (after = null) => [{ first, after }, after],
+        (data) => (data as { todoPages: Connection }).todoPages,
+        (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
+      );
+      feeds[name] = feed;
+      return h('p', null, `${name}: ${feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.id)).join(',')}; `);
+    }
+    const readers = (client: Client, first: number) =>
+      strict(app(client, [h(Reader, { key: 'other', name: 'other', first: 2 }), h(Reader, { key: 'caller', name: 'caller', first }), h(Mutator, { key: 'mutator' })]));
+
+    for (const [cacheName, exchange] of caches) {
+      for (const change of ['an insert at the end', 'an insert at the start', 'a remove'] as const) {
+        it(`${cacheName}: ${change} stays in the list it was called for when the caller's feed changes arguments`, async () => {
+          const server = createServer();
+          server.todos.splice(3);
+          const answer = gate();
+          server.arrive = ({ operation }) => (operation === 'AddTodoMutation' || operation === 'DeleteTodoMutation' ? answer.promise : undefined);
+          const client = server.client(exchange());
+          const id = temporaryId();
+          let changed: Promise<unknown> | undefined;
+          try {
+            view.render(readers(client, 2));
+            await until(() => expect(text()).toBe('other: t1,t2; caller: t1,t2; '));
+            await Promise.all([feeds.caller!.loadMore(), feeds.other!.loadMore()]);
+            await until(() => expect(text()).toBe('other: t1,t2,t3; caller: t1,t2,t3; '));
+            const into = { feed: feeds.caller, type: 'Todo', edge: 'TodoEdge' };
+            const value = { __typename: 'Todo', id, done: false };
+            changed = (change === 'a remove'
+              ? seen.mutate(deleteTodo, 'deleteTodo', { id: 't3' }, { remove: { from: into, value: { __typename: 'Todo', id: 't3' } } })
+              : seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value, ...(change === 'an insert at the end' ? { at: 'end' } : {}) } })
+            ).catch((error: unknown) => error);
+            const during = change === 'a remove' ? 't1,t2' : change === 'an insert at the end' ? `t1,t2,t3,${id}` : `${id},t1,t2,t3`;
+            await until(() => expect(text()).toBe(`other: ${during}; caller: ${during}; `));
+            view.render(readers(client, 1));
+            await until(() => expect(text()).toMatch(/caller: (?!t1,t2)/));
+            await sleep(30);
+            // The other reader still shows the list the mutation was called for, with the change.
+            expect(text()).toMatch(new RegExp(`^other: ${during}; `));
+          } finally {
+            answer.release();
+            await changed;
+          }
+        });
+      }
+    }
+  });
 }

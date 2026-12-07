@@ -342,28 +342,44 @@ function without(data: unknown, path: readonly string[], drop: ReadonlySet<numbe
 }
 
 /** The feed behind a `Pages` object handed out, for `insert: { into: feed }`: what each `createPages` knows. */
-const feedLookups: ((pages: unknown) => { keys: readonly number[]; hasMore: boolean; within?: string; list?: string; given?: optimism.GivenPage } | undefined)[] = [];
-optimism.setFeedLookup((pages) => {
-  for (const lookup of feedLookups) {
-    const found = lookup(pages);
-    if (found) return found;
-  }
-  return undefined;
-});
+const feedLookups: ((pages: unknown) => optimism.FeedInfo | undefined)[] = [];
+/** The mounted feeds that show the list whose first page has this key: what each `createPages` knows. */
+const showingLookups: ((client: Client, first: number) => optimism.FeedInfo[])[] = [];
+optimism.setFeedLookup(
+  (pages) => {
+    for (const lookup of feedLookups) {
+      const found = lookup(pages);
+      if (found) return found;
+    }
+    return undefined;
+  },
+  (client, first) => showingLookups.flatMap((lookup) => lookup(client, first)),
+);
 
 export function createPages(host: PagesHost) {
   /** Which call site each `Pages` object handed out belongs to, for `refetch`. */
   const sites = new WeakMap<object, Site>();
-  // The pages on screen now, which may be more than when the Pages object was handed out.
-  feedLookups.push((pages) => {
-    const site = typeof pages === 'object' && pages !== null ? sites.get(pages) : undefined;
-    const feed = site?.feed;
-    if (!feed?.shown) return undefined;
+  /** The list a feed shows now, as an insert's or a remove's destination. */
+  const infoOf = (feed: Feed): optimism.FeedInfo | undefined => {
+    if (!feed.shown) return undefined;
     const within = feed.nested?.path.join('.');
     const list = feed.nested && listKey(feed);
     const given = list ? givenPage(feed, list) : undefined;
     return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(within ? { within } : {}), ...(list ? { list } : {}), ...(given ? { given } : {}) };
+  };
+  // The pages on screen now, which may be more than when the Pages object was handed out.
+  feedLookups.push((pages) => {
+    const site = typeof pages === 'object' && pages !== null ? sites.get(pages) : undefined;
+    return site?.feed ? infoOf(site.feed) : undefined;
   });
+  /** The feeds mounted now (see `watch`). */
+  const mounted = new Set<Feed>();
+  showingLookups.push((client, first) =>
+    [...mounted].flatMap((feed) => {
+      if (feed.client !== client || feed.shown?.sources[0]?.page.key !== first) return [];
+      const info = infoOf(feed);
+      return info ? [info] : [];
+    }));
 
   /** Where the parent's query has the object page one of a nested feed without key fields came with. */
   const places = new WeakMap<object, optimism.Place>();
@@ -1147,8 +1163,9 @@ export function createPages(host: PagesHost) {
   };
 
   /** Registers a mounted feed for optimistic updates. */
-  const watch = (feed: Feed) =>
-    optimism.watch(feed.client, {
+  const watch = (feed: Feed) => {
+    mounted.add(feed);
+    const stop = optimism.watch(feed.client, {
       typenames: feed.artifact.typenames,
       // Page one handed over by the parent is the parent query's to show, patch and refresh.
       // The list of the previous arguments shown meanwhile (`keepPrevious`) is on screen too.
@@ -1177,6 +1194,11 @@ export function createPages(host: PagesHost) {
         return true;
       },
     });
+    return () => {
+      stop();
+      mounted.delete(feed);
+    };
+  };
 
   /** The list of the previous arguments the feed's call site shows while its first page loads (`keepPrevious`). */
   const keptFor = (feed: Feed) => {

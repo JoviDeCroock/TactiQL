@@ -671,6 +671,61 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       for (const ids of seen.renders) expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
     });
 
+    // The list an insert or a remove goes to is the one its feed showed when the mutation
+    // was called: the caller showing another issue meanwhile leaves it in the other readers of that list.
+    for (const change of ['an insert at the end', 'an insert at the start', 'a remove'] as const) {
+      it(`${change} into a nested feed stays in the list it was called for when the caller shows another issue (${cacheName})`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        let mutate!: ReturnType<typeof startMutation>;
+        const feeds: Record<string, Pages<Connection>> = {};
+        function Reader({ name, id }: { name: string; id: string }) {
+          if (name === 'caller') mutate = startMutation();
+          const data = startQuery(issueQuery, { id });
+          const feed = startPages(
+            pagesQuery,
+            (after: string | null = null) => [{ after, id: data.issue.id }, after],
+            data.issue,
+            (source: Record<string, unknown>) => source.comments_k,
+            (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+          ) as Pages<Connection>;
+          feeds[name] = feed;
+          return h('p', null, `${name}: ${feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.body).join(',')}; `);
+        }
+        const screen = (id: string) => strictApp(client, [h(Reader, { key: 'other', name: 'other', id: '1' }), h(Reader, { key: 'caller', name: 'caller', id })]);
+        view.render(screen('1'));
+        await until(() => expect(view.text()).toBe('other: 1c1,1c2; caller: 1c1,1c2; '));
+        for (const name of ['other', 'caller']) {
+          await feeds[name]!.loadMore();
+          await feeds[name]!.loadMore();
+        }
+        const all = '1c1,1c2,1c3,1c4,1c5,1c6';
+        await until(() => expect(view.text()).toBe(`other: ${all}; caller: ${all}; `));
+        server.hold = (operation) => operation === 'AddMutation' || operation === 'DeleteMutation';
+        const from = { feed: feeds.caller, type: 'Comment', edge: 'CommentEdge' };
+        const changed = (change === 'a remove'
+          ? mutate(deleteComment, 'deleteComment', { id: '1c5' }, { remove: { from, value: { __typename: 'Comment', id: '1c5' } }, refetch: false })
+          : mutate(addComment, 'addComment', { issueId: '1', body: 'draft' }, {
+              insert: { into: from, value: { __typename: 'Comment', id: temporaryId(), body: 'draft' }, ...(change === 'an insert at the end' ? { at: 'end' } : {}) },
+              refetch: false,
+            })
+        ).catch((error: unknown) => error);
+        const during = change === 'a remove' ? '1c1,1c2,1c3,1c4,1c6' : change === 'an insert at the end' ? `${all},draft` : `draft,${all}`;
+        try {
+          await until(() => expect(view.text()).toBe(`other: ${during}; caller: ${during}; `));
+          view.render(screen('2'));
+          await until(() => expect(view.text()).toMatch(/caller: 2c1/));
+          await sleep(30);
+          // The other reader still shows the list the mutation was called for, with the change.
+          expect(view.text()).toBe(`other: ${during}; caller: 2c1,2c2; `);
+        } finally {
+          server.hold = () => false;
+          for (const entry of server.held.splice(0)) entry.go();
+          await changed;
+        }
+      });
+    }
+
     // What the kept pages show is the server's pages with the overlays pending now.
     for (const change of ['insert', 'remove'] as const) {
       it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages (${cacheName})`, async () => {

@@ -1230,7 +1230,8 @@ export function TodoLines({ limit }: { limit: number }) {
   when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
   and the object a [list that belongs to something](#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another
-  issue's comments), and shows again when it comes back. A list made in the
+  issue's comments): other readers of that list keep showing it, at the end too, and the
+  call site shows it again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and shows only in lists whose items it has every selected field
@@ -1244,8 +1245,10 @@ export function TodoLines({ limit }: { limit: number }) {
   that data is in. It is taken back when the mutation fails.
 - A connection (`edges { cursor node }`) gets an edge with a cursor of its own
   (`nogql:cursor:...`, never sent). A feed inserts at the start of its first page, and at
-  the end of its last page only once every page is loaded: while `hasMore` is true,
-  `at: 'end'` shows nothing, and the item appears when its page loads.
+  the end of its last page only once every page of the list is loaded: while `hasMore` is
+  true, `at: 'end'` shows nothing, and the item appears when its page loads. That is
+  judged on the feed the mutation named, or once it shows another list, on a mounted feed
+  that still shows that one.
 - Reordering is not a list operation: order the list by a field and patch that field.
   For drag-to-reorder, give each item a `position` and write the new one:
 
