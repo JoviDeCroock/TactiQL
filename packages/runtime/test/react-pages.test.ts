@@ -3,6 +3,7 @@ import { describe } from 'vitest';
 import { connectScenarios } from './connect.ts';
 import { scenarios, type View } from './scenarios.ts';
 import { verifyScenarios } from './verify-scenarios.ts';
+import { policyScenarios } from './policy.ts';
 
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
 const window = new Window({ url: 'http://localhost/' });
@@ -57,4 +58,8 @@ describe('the development check of hoisted arguments (React)', () => {
 
 describe('definitions preloaded with connect(client), then rendered (React)', () => {
   connectScenarios(view, bindings);
+});
+
+describe('QueryBoundary, skipping, polling, keepPrevious, useAction and hydration (React)', () => {
+  policyScenarios(view, bindings);
 });

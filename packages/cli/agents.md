@@ -43,13 +43,12 @@ arguments must be literals or the component's own props, with literal defaults.
 Arguments and the conditions of a read (`if`, `?:`, `&&`, `||`, `??`) are computed again where the query starts: keep
 them stable and free of effects (no changing getters, proxies, or argument that can throw unguarded).
 
-When an argument changes, the query starts again: the component suspends and a `startPages()` list starts over. With
-React, keep what is on screen until the new data is in: `useDeferredValue(value)` (pattern 8) or `startTransition` (pattern 6).
+When an argument changes, the query starts again: the component suspends and a `startPages()` list starts over;
+the option `keepPrevious: true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 
 ## Patterns
 
-Each pattern compiles as shown. Documents are what `nogql print` prints, on fewer lines and
-without the `__typename` nogql adds to every selection.
+Each pattern compiles as shown; documents are as `nogql print` prints them, without `__typename`.
 
 **1. A hook that owns a query, read by a list and a child component.**
 
@@ -102,8 +101,7 @@ export function CommentItem({ comment }: { comment: Comment }) {
 fragment CommentItem_comment on Comment { author { id name } body id }
 ```
 
-**3. Keep a selection as an id in state** (state, refs, context and stores are not traced),
-and look it up in the current data.
+**3. Keep a selection as an id in state** (state, refs, context, stores are not traced).
 
 ```tsx
 // src/TodoPicker.tsx
@@ -147,7 +145,7 @@ read the fields that change from the result so they are selected, and `refetch()
 the id and the fields that change, in the call: not `{ ...todo, status }` nor options (a
 variable, a spread) that may hold one (NOGQL1070), not without `id` (NOGQL1071), not to add or
 remove items (NOGQL1074); no mirror in `useState`. The call resolves to the root field, rejects
-with urql's `CombinedError`; show it running with `useTransition`/`useActionState` (React).
+with urql's `CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
 
 **5. A Refresh button.**
 
@@ -164,8 +162,10 @@ export function Inbox() {
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
 prop), keeps the data on screen and resolves when fresh data is in, or rejects (the data
 stays); the next render shows it. Lists already refresh after a mutation (pattern 4).
-A failed first load (`startQuery()`, a feed's first page) throws to the nearest error boundary:
-put one above each `<Suspense>`, whose retry renders its children again (they ask again).
+A first load with any error, partial data too, throws to the nearest `<QueryBoundary pending={…}
+fallback={(error, retry) => …}>` (generated module; `retry` asks again). `startQuery({ partial: true })`
+shows partial data, with `errorsOf(query)`. `pollInterval: ms` refetches while visible. With every
+root field under a false condition (`signedIn ? query.viewer : null`) nothing is sent; no `pause`.
 
 **6. Page numbers**: the page is an argument; one page at a time.
 
@@ -185,7 +185,7 @@ export function PagedTodos() {
 query PagedTodosQuery($offset: Int) { todos_dcffc55c: todos(limit: 10, offset: $offset) { id text } }
 ```
 
-`startTransition` keeps the page on screen while the next loads (Preact shows the fallback).
+`startTransition` (or `keepPrevious`) keeps the page on screen while the next loads.
 
 **7. Pages as components**: each page starts its own query; the parent keeps the cursors.
 
@@ -258,21 +258,20 @@ mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { i
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the
-first page's), then the next parameter or `undefined`. With `page.length === 10` a list of
-exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors:
-`(query, after: string | null = null) => query.todoPages({ first: 10, after })`, then
-`(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor ?? undefined : undefined)`
-(`null` is a parameter). Not with Graphcache's `relayPagination()` on that field.
+first page's), then the next parameter, or `null`/`undefined` for none. With `page.length === 10`
+a list of exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors:
+`(query, after: string | null = null) => query.todoPages({ first: 10, after })`, then `(page) =>
+(page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)`. Not with Graphcache's `relayPagination()`.
 
 | `Pages` | |
 |---|---|
-| first page | suspends; partial data is shown (failed fields `null`), no data goes to the error boundary |
+| first page | suspends; an error goes to the `QueryBoundary` (partial data too, unless `partial: true`) |
 | `loadMore()` | sets `loading`; resolves when the page is in or failed, never rejects; calls while loading share it |
 | a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
 | `error` clears | when `loadMore()` or `refetch(feed)` is called |
 | `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
 | a mutation returns a `Todo` | each page refetches; the list changes once all agree |
-| an argument changes | the list starts over from its first page, which suspends |
+| an argument changes | the list starts over from its first page, which suspends (`keepPrevious`: the pages stay meanwhile) |
 
 ## Queries outside components
 
@@ -317,11 +316,9 @@ to the fields you mean); `await api.preload()` in a route loader (blocks navigat
 
 ## Costs to know
 
-- A fragment spread on a list item is fetched for every item: a details panel given
-  `todos.find(...)` adds its fields to every todo of the list. When the schema fetches one
-  item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
-- `todo.comments().length` fetches every comment (its id) to count them. Use a count
-  field when the schema has one, or a limit: `todo.comments({ first: 10 })`.
+- A fragment spread on a list item is fetched for every item: a details panel given `todos.find(...)`
+  adds its fields to every todo. Pass the id instead (`<TodoDetails id={id} />`) and query it there.
+- `todo.comments().length` fetches every comment to count them: use a count field, or a limit.
 
 ## Rules that produce errors
 

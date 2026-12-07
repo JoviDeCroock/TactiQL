@@ -34,6 +34,19 @@ export interface CompiledDefinition {
   readonly read: (query: unknown, arg: unknown) => unknown;
 }
 
+/**
+ * Whether a query sends nothing for these variables: every root field is selected under
+ * conditions, and none of them holds.
+ */
+export function skippedBy(artifact: OperationArtifact, variables: Readonly<Record<string, unknown>>): boolean {
+  return !!artifact.skip && !artifact.skip.unless.some((all) => all.every((name) => variables[name] === true));
+}
+
+/** The root a skipped operation hands out: nothing selected. */
+function emptyRoot(artifact: OperationArtifact): Record<string, unknown> {
+  return Object.freeze({ __typename: artifact.skip!.root }) as Record<string, unknown>;
+}
+
 /** Whether a value is a compiled definition. */
 export function isDefinition(value: unknown): value is CompiledDefinition {
   return (
@@ -343,6 +356,8 @@ export function connect(client: Client): Api {
   if (api) return api;
 
   const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined) => {
+    // Every root field is excluded by its conditions: nothing is sent, the root holds nothing.
+    if (skippedBy(artifact, variables)) return guardData(emptyRoot(artifact), artifact, variables);
     const context = withTypenames(artifact, { ...options?.context, requestPolicy: options?.requestPolicy ?? 'network-only' });
     const sent = sentVariables(variables);
     const result = await client.query(toDocument(artifact), variables, context).toPromise();
@@ -357,6 +372,8 @@ export function connect(client: Client): Api {
       notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
       const compiled = definition(value, 'preload');
       const [variables] = compiled.variables(compiled.arity ? arg : undefined);
+      // Nothing would be sent for this argument: there is nothing to preload.
+      if (skippedBy(compiled.artifact, variables)) return Promise.resolve();
       const query = toDocument(compiled.artifact);
       const context = withTypenames(compiled.artifact, undefined);
       const { key } = createRequest(query, variables);
@@ -426,6 +443,12 @@ export function connect(client: Client): Api {
         const { key } = createRequest(query, variables);
         const watched = { key, param, variables: sentVariables(variables), raw: undefined as unknown, shown: undefined as unknown, stop: () => {} };
         current = watched;
+        if (skippedBy(artifact, variables)) {
+          // Nothing is sent for this argument: the definition reads the empty root.
+          watched.stop = () => {};
+          emit({ data: compiled.read(guardData(emptyRoot(artifact), artifact, watched.variables), param), loading: false, error: undefined });
+          return;
+        }
         if (state.loading === false || state.error) {
           emit({ data: state.data, loading: true, error: undefined });
           // The listener stopped the watch, or watches another argument now: nothing to ask for.

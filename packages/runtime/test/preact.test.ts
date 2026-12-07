@@ -1,7 +1,8 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
-import { Client, CombinedError, cacheExchange, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { Client, CombinedError, cacheExchange, formatDocument, subscriptionExchange, type ExecutionResult } from '@urql/core';
+import { parse, print } from 'graphql';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { renderToStringAsync } from 'preact-render-to-string';
@@ -79,6 +80,25 @@ it('renders two readers of one query on the server with one request', { timeout:
 
   expect(html.replaceAll(/<!--\/?\$s-->/g, '')).toBe('<div><p>Signed in as Ada</p><p>Signed in as Ada</p></div>');
   expect(requests).toBe(1);
+});
+
+it("sends the compiler's documents unchanged: urql's formatting adds nothing", { timeout: 30_000 }, async () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
+  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+  try {
+    let inline = 0;
+    for (const file of ['abstract.ts', 'policy.tsx', 'mutations.tsx', 'TodoList.tsx']) {
+      for (const { document } of compiler.transform(join(root, 'src', file))?.operations ?? []) {
+        if (!document) continue;
+        if (document.includes('... on ')) inline++;
+        // urql adds `__typename` to every selection set below the root that lacks one.
+        expect(print(formatDocument(parse(document)))).toBe(print(parse(document)));
+      }
+    }
+    expect(inline).toBeGreaterThan(0);
+  } finally {
+    compiler.close();
+  }
 });
 
 describe('executors in the browser (Preact)', () => {

@@ -8,7 +8,9 @@
  * page ahead of it.
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import type { OperationArtifact, Pages } from './index.ts';
+import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
+import { markStale } from './guard.ts';
+import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
@@ -33,6 +35,10 @@ export interface PagesHost {
   handOut(data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown;
   queryContext(artifact: OperationArtifact): Partial<OperationContext>;
   toDocument(artifact: OperationArtifact): DocumentInput;
+  /** Whether a request with these variables sends nothing (every root field is excluded). */
+  skipped(artifact: OperationArtifact, variables: Record<string, unknown>): boolean;
+  /** Whether data fetched with `before` has the shape of data fetched with `after`. */
+  sameShape(artifact: OperationArtifact, before: Record<string, unknown>, after: Record<string, unknown>): boolean;
 }
 
 interface Deferred<T = void> {
@@ -125,6 +131,10 @@ interface Feed {
   failedKeys: Set<number>;
   /** Mounted: its pages are subscribed and it may send requests. */
   active: boolean;
+  /** Its first page is excluded by its conditions: nothing is sent, and it has no pages. */
+  skipped: boolean;
+  /** `partial`: a page whose data came with errors shows it. */
+  partial: boolean;
   settling: boolean;
   again: boolean;
 }
@@ -139,6 +149,14 @@ interface Site {
   update(): void;
   loadMore(): Promise<void>;
   last: Pages<unknown> | undefined;
+  /** `keepPrevious`: the list on screen before the arguments changed, shown until the new first page is in. */
+  previous: { shown: Shown; variables: Record<string, unknown>; error: CombinedError | undefined } | undefined;
+}
+
+/** What `errorsOf` and `isStale` say about a `Pages` object handed out. */
+interface Handed {
+  errors: readonly QueryErrorEntry[];
+  stale: boolean;
 }
 
 /**
@@ -164,6 +182,7 @@ const NO_ERROR = undefined;
 export function createPages(host: PagesHost) {
   /** Which call site each `Pages` object handed out belongs to, for `refetch`. */
   const sites = new WeakMap<object, Site>();
+  const handed = new WeakMap<object, Handed>();
 
   /**
    * Orders requests: it advances with every result a page receives, so requests sent
@@ -285,7 +304,8 @@ export function createPages(host: PagesHost) {
   };
 
   /** A request for a page failed. Its failure surfaces in `feed.error`, or as the rejection of the `refetch` that caused it. */
-  const fail = (feed: Feed, page: Page, error: CombinedError) => {
+  const fail = (feed: Feed, page: Page, failure: CombinedError) => {
+    const error = queryError(feed.artifact, feed.query, failure);
     feed.failedKeys.add(page.key);
     const index = feed.pages.indexOf(page);
     if (!page.good && index >= (feed.shown?.values.length ?? 1)) {
@@ -314,7 +334,14 @@ export function createPages(host: PagesHost) {
     page.running = undefined;
     clock++;
     if (page === feed.pages[0]) host.release(feed.client, page.key);
-    if (result.error && (answers || !page.good || result.data !== page.good.data)) {
+    if (result.error && feed.partial && result.data != null) {
+      // `partial`: data that came with errors is what the page shows.
+      if (page.good?.data !== result.data) {
+        page.good = result;
+        page.sent = stamp(result.data, sent);
+      }
+      page.failed = undefined;
+    } else if (result.error && (answers || !page.good || result.data !== page.good.data)) {
       // A result with an error never replaces what a page has, and never adds a page,
       // whatever data comes with it: an exchange may hand the page's own data back.
       fail(feed, page, result.error);
@@ -407,7 +434,7 @@ export function createPages(host: PagesHost) {
         const wanted = feed.wanted;
         if (!wanted) return;
         feed.wanted = undefined;
-        if (param === undefined) return wanted.resolve();
+        if (param == null) return wanted.resolve();
         // Appended now even when this page is being refreshed: if the refresh moves the
         // boundary the new page is replaced, and otherwise requested again once it is behind.
         const added = pageFor(feed, param);
@@ -418,7 +445,7 @@ export function createPages(host: PagesHost) {
       }
       // What a page being refreshed says about the next one waits for the refresh.
       if (page.running !== undefined) continue;
-      if (param === undefined) return drop(feed, index + 1);
+      if (param == null) return drop(feed, index + 1);
       if (!sameParam(param, following.param)) {
         const replacement = pageFor(feed, param);
         replacement.more = following.more;
@@ -449,7 +476,7 @@ export function createPages(host: PagesHost) {
       sources.push(sourceOf(page));
       const param = callbacks.next(chainOf(feed, page, callbacks), page.param);
       const following = pages[index + 1];
-      if (param === undefined) return { values, hasMore: false, sources };
+      if (param == null) return { values, hasMore: false, sources };
       if (!following) return { values, hasMore: true, sources };
       if (!sameParam(param, following.param)) return undefined;
     }
@@ -476,7 +503,7 @@ export function createPages(host: PagesHost) {
   const owners = new WeakMap<Feed, Site>();
   const site = (feed: Feed) => owners.get(feed);
 
-  const startFeed = (client: Client, artifact: OperationArtifact, query: DocumentInput, callbacks: Callbacks): Feed => {
+  const startFeed = (client: Client, artifact: OperationArtifact, query: DocumentInput, callbacks: Callbacks, partial: boolean): Feed => {
     const feed: Feed = {
       client,
       artifact,
@@ -490,10 +517,14 @@ export function createPages(host: PagesHost) {
       refresh: undefined,
       failedKeys: new Set(),
       active: false,
+      skipped: false,
+      partial,
       settling: false,
       again: false,
     };
-    feed.pages.push(pageFor(feed, undefined));
+    const first = pageFor(feed, undefined);
+    feed.pages.push(first);
+    feed.skipped = host.skipped(artifact, first.variables);
     return feed;
   };
 
@@ -532,6 +563,8 @@ export function createPages(host: PagesHost) {
     !!feed.shown?.sources.some((source) => optimism.patch(feed.client, source.page.key, source.good.data, feed.artifact.nullable) !== source.data);
 
   const activate = (feed: Feed) => {
+    // A skipped feed sends nothing; another one starts when the arguments change.
+    if (feed.skipped) return;
     feed.active = true;
     for (const page of feed.pages) open(feed, page);
     settle(feed);
@@ -585,7 +618,8 @@ export function createPages(host: PagesHost) {
    */
   const refetchPages = (site: Site, policy: RequestPolicy): Promise<void> => {
     const feed = site.feed;
-    if (!feed) return Promise.resolve();
+    // A skipped feed sent nothing, and has nothing to refresh.
+    if (!feed || feed.skipped) return Promise.resolve();
     if (feed.refresh) return feed.refresh.promise;
     // A tick of its own: data already in, even when no result advanced the clock since (a
     // feed whose subscriptions have not opened yet), is from before it.
@@ -602,6 +636,7 @@ export function createPages(host: PagesHost) {
     variables: PageVariables,
     page: PageCallback,
     next: NextCallback,
+    options?: PagesOptions,
   ): Pages<unknown> => {
     const client = host.useClient();
     const [, setVersion] = host.useState(() => 0);
@@ -615,19 +650,22 @@ export function createPages(host: PagesHost) {
         },
         loadMore: () => loadMore(created),
         last: undefined,
+        previous: undefined,
       };
       return created;
     });
+    const partial = !!options?.partial;
     const query = host.toDocument(artifact);
     const callbacks: Callbacks = { variables, page, next };
     // The committed feed, or the one a render for these variables already started;
     // a feed for other variables starts over. Nothing committed changes while rendering.
     let feed = matches(site.feed, client, query, callbacks) ? site.feed : matches(site.draft, client, query, callbacks) ? site.draft : undefined;
     if (!feed) {
-      feed = startFeed(client, artifact, query, callbacks);
+      feed = startFeed(client, artifact, query, callbacks, partial);
       owners.set(feed, site);
       site.draft = feed;
     }
+    feed.partial = partial;
     const current = feed;
     // What this render made of the feed, committed with it: a render React does not commit
     // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the
@@ -659,14 +697,36 @@ export function createPages(host: PagesHost) {
       return () => {};
     }, [current, next]);
 
+    if (feed.skipped) {
+      // Every root field of the first page is excluded: nothing is sent, and there are no pages.
+      site.previous = undefined;
+      return handOutPages(site, { values: [], hasMore: false, sources: [] }, false, NO_ERROR, false);
+    }
+
     // The first page suspends, like `startQuery()`; later pages arrive through their subscriptions.
     const first = feed.pages[0]!;
     if (!first.good) {
-      const result = host.awaitResult(client, query, first.variables, first.key, feed.context);
-      if (result.data == null) throw result.error ?? new Error(`nogql: ${artifact.name} returned no data.`);
+      let result: OperationResult;
+      try {
+        result = host.awaitResult(client, query, first.variables, first.key, feed.context);
+      } catch (thrown) {
+        // `keepPrevious`: the list of the previous arguments stays while the first page of
+        // these loads, when it has the same shape. The site renders again once it is in.
+        const shown = site.previous?.shown ?? (site.feed !== feed ? site.feed?.shown : undefined);
+        const before = site.previous?.variables ?? site.feed?.pages[0]?.variables;
+        if (options?.keepPrevious && thrown instanceof Promise && shown && before && host.sameShape(artifact, before, first.variables)) {
+          site.previous = { shown, variables: before, error: site.previous?.error ?? site.feed?.error };
+          void thrown.then(() => site.update());
+          return handOutPages(site, shown, true, site.previous.error, true);
+        }
+        throw thrown;
+      }
+      if (result.error && (result.data == null || !partial)) throw queryError(artifact, query, result.error);
+      if (result.data == null) throw new Error(`nogql: ${artifact.name} returned no data.`);
       first.good = result;
       first.sent = stamp(result.data, clock);
     }
+    site.previous = undefined;
     const now = consistent(feed, callbacks);
     const before = feed.shown;
     let shown: Shown;
@@ -680,17 +740,27 @@ export function createPages(host: PagesHost) {
       // The first page is in, so the feed has been consistent at least with that page alone.
       shown = {
         values: [valueOf(feed, first, callbacks)],
-        hasMore: next(chainOf(feed, first, callbacks), first.param) !== undefined,
+        hasMore: next(chainOf(feed, first, callbacks), first.param) != null,
         sources: [sourceOf(first)],
       };
     }
     rendered.shown = shown;
     const loading = !!feed.wanted || feed.pages.some((candidate) => !!candidate.more);
+    return handOutPages(site, shown, loading, feed.error, false);
+  };
+
+  /** The `Pages` object for a list: the one handed out last when nothing changed. */
+  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: CombinedError | undefined, stale: boolean): Pages<unknown> => {
     const last = site.last;
-    if (last && last.pages === shown.values && last.hasMore === shown.hasMore && last.loading === loading && last.error === feed.error) {
+    for (const value of shown.values) markStale(value, stale);
+    if (last && last.pages === shown.values && last.hasMore === shown.hasMore && last.loading === loading && last.error === error &&
+      handed.get(last)?.stale === stale) {
       return last;
     }
-    const pages: Pages<unknown> = { pages: shown.values, hasMore: shown.hasMore, loading, error: feed.error, loadMore: site.loadMore };
+    const pages: Pages<unknown> = { pages: shown.values, hasMore: !stale && shown.hasMore, loading, error, loadMore: site.loadMore };
+    const feed = site.feed ?? site.draft;
+    const errors = feed?.partial ? shown.sources.flatMap((source) => errorEntries(feed.query, source.good.error)) : [];
+    handed.set(pages, { errors: errors.length ? Object.freeze(errors) : NO_ERRORS, stale });
     sites.set(pages, site);
     site.last = pages;
     return pages;
@@ -698,6 +768,14 @@ export function createPages(host: PagesHost) {
 
   return {
     startPages,
+    /** `errorsOf` for a `Pages` object: the errors of the pages it shows (with `partial`); undefined for anything else. */
+    errorsOf(target: unknown): readonly QueryErrorEntry[] | undefined {
+      return typeof target === 'object' && target !== null ? handed.get(target)?.errors : undefined;
+    },
+    /** `isStale` for a `Pages` object; undefined for anything else. */
+    isStale(target: unknown): boolean | undefined {
+      return typeof target === 'object' && target !== null ? handed.get(target)?.stale : undefined;
+    },
     /** `refetch` for a `Pages` object `startPages()` returned; undefined for anything else. */
     refetcher(target: unknown): ((requestPolicy: RequestPolicy) => Promise<void>) | undefined {
       const site = typeof target === 'object' && target !== null ? sites.get(target) : undefined;

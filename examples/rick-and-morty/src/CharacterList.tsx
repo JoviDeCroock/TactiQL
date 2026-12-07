@@ -1,11 +1,15 @@
 import { startPages, type FilterCharacter } from './graphql';
 import { CharacterCard } from './CharacterCard';
 
-/** Every character the filter matches, a page (20, the API's size) at a time. */
+/**
+ * Every character the filter matches, a page (20, the API's size) at a time. `info.next` is
+ * `null` on the last page, which ends the feed; the list stays while a new filter loads.
+ */
 export function CharacterList({ filter }: { filter: FilterCharacter }) {
   const feed = startPages(
     (query, page = 1) => query.characters({ page, filter }),
-    (characters) => characters?.info?.next ?? undefined,
+    (characters) => characters?.info?.next,
+    { keepPrevious: true },
   );
   const characters = feed.pages.flatMap((page) => page?.results ?? []);
   const count = feed.pages[0]?.info?.count ?? 0;

@@ -161,6 +161,16 @@ describe('nogql CLI', () => {
     expect(list.fragments).toContainEqual(expect.objectContaining({ name: 'List_onSelect_t', merged: true, into: ['Row_todo'] }));
   });
 
+  it('print: when a query is not sent, in the terms of the source', () => {
+    const { stdout } = nogql('print', 'src/policy.tsx');
+    expect(stdout).toContain('# not sent when !signedIn\nquery policy_SignedQuery($signedIn: Boolean!) {');
+    expect(stdout).toContain('# not sent when !a && !b\nquery policy_EitherQuery(');
+    expect(stdout).toContain('# not sent when !enabled\nquery policy_Feed_feedPagesQuery(');
+    const { json } = nogql('print', 'src/policy.tsx', '--json');
+    const sent = Object.fromEntries(json.operations.map((operation: { name: string; notSentWhen?: string }) => [operation.name, operation.notSentWhen]));
+    expect(sent).toMatchObject({ policy_SignedQuery: '!signedIn', policy_SpreadQuery: '!show', policy_AlwaysQuery: undefined, policy_UndecidedQuery: undefined });
+  });
+
   it('why: an untraceable read says which hop could not be followed', () => {
     const { status, json } = nogql('why', 'src/errors.ts:7:15', '--json');
     expect(status).toBe(1);
@@ -479,9 +489,15 @@ describe('nogql init', () => {
     writeFileSync(join(dir, 'api.graphql'), 'type Query { hello: String }');
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['nogql.config.ts', 'src/graphql.ts'] });
+    expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['nogql.config.ts', 'src/graphql.ts', 'src/QueryRoot.tsx'] });
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export interface Query');
+    // A root QueryBoundary, written once.
+    expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toContain("import { QueryBoundary } from './graphql';");
+    writeFileSync(join(dir, 'src', 'QueryRoot.tsx'), '// mine\n');
+    const again = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    expect(JSON.parse(again.stdout).created).toEqual([]);
+    expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toBe('// mine\n');
   });
 
   it('gives Preact hints in a Preact project, and names the custom scalars that need a type', () => {

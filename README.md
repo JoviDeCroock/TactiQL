@@ -76,8 +76,9 @@ export default defineConfig({ plugins: [nogql(), react()] });
 ```
 
 Wrap the app in urql's `Provider` (re-exported from `@nogql/runtime/react`) and render
-components that call `startQuery()` under a `Suspense` boundary and an error boundary: a
-first load that fails throws ([Refetching](#refetching) shows the boundary and its retry). Subscriptions need
+components that call `startQuery()` under a `QueryBoundary` from the generated module
+(`nogql init` writes `src/QueryRoot.tsx` with one): `Suspense` and an error boundary in one,
+which shows a first load that fails, with a retry ([Errors](#errors)). Subscriptions need
 urql's `subscriptionExchange` in the client. For Preact, set
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
@@ -333,8 +334,9 @@ they are assumed stable and free of effects until the read (see [Assumptions](#a
 
 When an argument changes, the query starts again: the component suspends (the nearest
 `<Suspense>` shows its fallback) and a `startPages()` list starts over from its first page.
-With React, keep what is on screen until the new data is in: pass `useDeferredValue(value)`
-(pattern 8) or set the state in `startTransition` (pattern 6). Preact shows the fallback.
+To keep what is on screen until the new data is in, start it with `keepPrevious: true`
+([Query options](#query-options)), in React and Preact alike; with React,
+`useDeferredValue(value)` (pattern 8) or `startTransition` (pattern 6) work too.
 
 `nogql why <file>:<line>:<column>` on an argument says which variable of which operation it
 becomes and the expression computed where the query starts, or the literal it was folded into.
@@ -578,21 +580,21 @@ mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { i
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the
-first page's), then the next parameter or `undefined`. With `page.length === 10` a list of
+first page's), then the next parameter, or `null` or `undefined` when there is none. With `page.length === 10` a list of
 exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors:
 `(query, after: string | null = null) => query.todoPages({ first: 10, after })`, then
-`(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined)` (see
+`(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)` (see
 [Pagination](#pagination)).
 
 | `Pages` | |
 |---|---|
-| first page | suspends; its error goes to the error boundary, and a reset boundary asks again |
+| first page | suspends; its error goes to the `QueryBoundary`, and its retry asks again |
 | `loadMore()` | sets `loading`; resolves when the page is in or failed (or one before it failed), never rejects; calls while loading share it |
 | a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
 | `error` clears | when `loadMore()` or `refetch(feed)` is called |
 | `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
 | a mutation returns a `Todo` | each page refetches; the list changes once all agree |
-| an argument changes | the list starts over from its first page, which suspends |
+| an argument changes | the list starts over from its first page, which suspends; with `keepPrevious`, the pages stay until it is in |
 
 ### Costs to know
 
@@ -776,6 +778,31 @@ const add = async () => {
 };
 ```
 
+### Pending state: `useAction`
+
+```tsx
+// src/SaveTodo.tsx
+import { startMutation, useAction } from './graphql';
+
+export function SaveTodo({ text }: { text: string }) {
+  const mutation = startMutation();
+  const [save, saving, error] = useAction(async (value: string) => (await mutation.addTodo({ text: value })).id);
+  return (
+    <p>
+      <button disabled={saving} onClick={() => save(text)}>{saving ? 'Saving…' : 'Save'}</button>
+      {error && <span role="alert">{error.message}</span>}
+    </p>
+  );
+}
+```
+
+`useAction(fn)` returns `[run, pending, error]`: `run` calls `fn` and never rejects. It
+resolves to what `fn` returns, or to `undefined` when it throws, and then `error` holds what
+it threw (cleared by the next call). `pending` is `true` while a call runs. `run` is the
+same function on every render, and calls the `fn` of the last render. The compiler follows
+it: what `fn` reads of a mutation's result, and what the caller reads of `await run(...)`,
+is selected, as when the mutation is called directly.
+
 ### Optimistic updates
 
 ```tsx
@@ -882,16 +909,13 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   in, and two refetches at once share one request. The fresh data shows in the next
   render; a variable read before the `await` keeps its old value: after
   `await refetch(query)`, `query` is still the data of the render that called it.
-- When it fails, the promise rejects with urql's `CombinedError` and the last good data
-  stays. Only a query's first load throws to an error boundary; resetting the boundary (or
-  mounting the component again) sends the request again.
+- When it fails, the promise rejects with a `QueryError` (urql's `CombinedError`) and the
+  last good data stays. Only a first load throws, to a `QueryBoundary`; its retry (or
+  mounting the component again a moment later) sends the request again.
 - A result with errors is a failure, also when it has partial data (a field's resolver
   threw): it never replaces data already on screen, whether it answers a refetch, new data
-  after a mutation, or a page. A first load is the exception, for `startQuery()` and a
-  feed's first page alike: with partial data it shows it as urql hands it out (the failed
-  fields are `null`, which the schema allows) and does not throw; without data it throws to
-  the error boundary. There is nothing on screen to keep, and a field that may be `null`
-  is one the component already handles.
+  after a mutation, or a page. A first load with errors throws, with partial data too,
+  unless the query asked for it with `partial: true` ([Errors](#errors)).
 - Every mounted component that started the query refetches the request it has on screen
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while
@@ -899,70 +923,163 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
 - You rarely need it after a mutation: lists that can contain what the mutation returns
   refetch by themselves ([the cache](#the-cache)).
 
-### When the first load fails
+## Errors
 
-A query's first load and a feed's first page have nothing to keep on screen: when they
-fail without data they throw, while rendering, to the nearest error boundary. Put one above
-the `Suspense` boundary of every component that starts a query, with a way to try again:
-rendering the children again mounts them anew, and they ask the server again.
+A first load (`startQuery()`, a feed's first page, a query whose variables changed) has
+nothing on screen to keep: when its result has any error, a GraphQL error or a network
+error, with partial data or without, it throws while rendering. `QueryBoundary`, from the
+generated module, catches it: `Suspense` and an error boundary in one.
 
 ```tsx
-// src/ErrorBoundary.tsx
-import { Component, type ReactNode } from 'react';
-
-type Props = { children: ReactNode; fallback: (error: Error, retry: () => void) => ReactNode };
-
-export class ErrorBoundary extends Component<Props, { error: Error | null }> {
-  state = { error: null as Error | null };
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-  render() {
-    const { error } = this.state;
-    return error ? this.props.fallback(error, () => this.setState({ error: null })) : this.props.children;
-  }
-}
-
 // src/InboxScreen.tsx
-import { Suspense } from 'react';
-import { ErrorBoundary } from './ErrorBoundary';
-import { Inbox } from './Inbox';
+import { QueryBoundary, startQuery } from './graphql';
+
+function Inbox() {
+  const todos = startQuery().todos({ limit: 5 });
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
 
 export function InboxScreen() {
   return (
-    <ErrorBoundary fallback={(error, retry) => <p>{error.message} <button onClick={retry}>Try again</button></p>}>
-      <Suspense fallback={<p>Loading…</p>}>
-        <Inbox onRefreshed={() => {}} />
-      </Suspense>
-    </ErrorBoundary>
+    <QueryBoundary pending={<p>Loading…</p>} fallback={(error, retry) => <p>{error.message} <button onClick={retry}>Try again</button></p>}>
+      <Inbox />
+    </QueryBoundary>
   );
 }
 ```
 
-With Preact, the same class works (`Component` from `preact`), or `useErrorBoundary()`:
+- `pending` shows while a query below loads for the first time. `fallback` is an element,
+  or a function of the error and `retry`: `retry` renders the children again, and the
+  queries that failed ask the server again, once per retry. While the error shows, nothing
+  is sent. For a second, every render that asks hands out the same failure (React may yield
+  in the middle of a render and render again); after that, mounting the component again, or
+  resetting an error boundary of another kind, asks again too.
+- It handles every error thrown below it, not only query errors: a boundary that let some
+  through would surprise. Nest one around a part of the page to keep its failures there.
+  It is the same for React and Preact.
+- The error is a `QueryError`, urql's `CombinedError` with a message that names the
+  operation and the failing path (`Inbox_InboxQuery failed at todos.0.text: …`), the
+  operation as `operation` and every error as `errors`. `QueryError` is exported by
+  `@nogql/runtime/react` and `/preact`.
+- Later failures (a refetch, a page after the first, new data after a mutation) never
+  throw: the data stays, `refetch` rejects, a feed sets `error`.
 
-```tsx fragment
-import { Suspense } from 'preact/compat';
-import { useErrorBoundary } from 'preact/hooks';
+### Partial data
 
-export function InboxScreen() {
-  const [error, retry] = useErrorBoundary();
-  if (error) return <p>{error.message} <button onClick={retry}>Try again</button></p>;
-  return <Suspense fallback={<p>Loading…</p>}><Inbox /></Suspense>;
+`startQuery({ partial: true })` (`startPages(page, next, { partial: true })` for a feed's
+pages) shows a result that came with data and errors instead of throwing: the failed fields
+are `null` where the schema allows it. `errorsOf(query)` returns the errors of the result
+that data came from, `{ message, path, extensions }[]`, with `path` in field names
+(`['todos', 0, 'text']`), not the aliases in the document; empty when there are none. A
+refresh with data and errors replaces both; one that fails without data keeps the data and
+its errors.
+
+```tsx
+// src/Authors.tsx
+import { errorsOf, startQuery } from './graphql';
+
+export function Authors() {
+  const query = startQuery({ partial: true });
+  const todos = query.todos({ limit: 5 });
+  const errors = errorsOf(query);
+  return (
+    <section>
+      {errors.length > 0 && <p>Could not load {errors.map((error) => error.path?.join('.')).join(', ')}</p>}
+      <ul>{todos.map((todo) => <li key={todo.id}>{todo.author.name}</li>)}</ul>
+    </section>
+  );
 }
 ```
 
-The error is urql's `CombinedError`. A retry sends the request again; while the error is
-shown nothing is sent. Later failures (a refetch, a page after the first, new data after a
-mutation) never throw: they keep the data on screen and reject or set `error`.
+`errorsOf` takes what `startQuery()` or `startPages()` returned, like `refetch`
+(NOGQL1066). On a query started without `partial: true` it is an error (NOGQL1100): such a
+query never shows data that came with errors, so there are none to read.
+
+## Query options
+
+`startQuery(options)`, and `startPages(page, next, options)` after its two functions:
+
+| Option | `startQuery` | `startPages` | |
+| --- | --- | --- | --- |
+| `requestPolicy` | yes | | `'cache-first'` (default), `'cache-and-network'` or `'network-only'`, see [Request policies](#request-policies) |
+| `partial` | yes | yes | Show data that came with errors, see [Partial data](#partial-data) |
+| `keepPrevious` | yes | yes | Keep the data on screen while new variables load, see [Keeping data on screen](#keeping-data-on-screen) |
+| `pollInterval` | yes | | Refetch every so many milliseconds, see [Polling](#polling) |
+
+There is no `pause`: write the condition around the reads ([Not running a query](#not-running-a-query)).
+A definition rendered with `startQuery(definition, arg, options)` takes the same options and
+behaves the same; `errorsOf`, `isStale` and `refetch` take what it returned.
+
+### Not running a query
+
+```tsx
+// src/Profile.tsx
+import { startQuery } from './graphql';
+
+export function Profile({ signedIn }: { signedIn: boolean }) {
+  const query = startQuery();
+  const viewer = signedIn ? query.viewer : null;
+  return <p>{viewer ? viewer.name : 'Signed out'}</p>;
+}
+```
+
+```graphql
+query ProfileQuery($signedIn: Boolean!) { viewer @include(if: $signedIn) { id name } }
+```
+
+- When every root field of a query is excluded by its conditions, nothing is sent:
+  `startQuery()` hands out the root with nothing in it (`__typename` only), and nothing
+  suspends. `nogql print` says when: `# not sent when !signedIn`. The hook stays, paused,
+  so hooks are called in the same order.
+- Turning the condition on is a first load (it suspends); turning it off lets go of the
+  result. `refetch` of a query that is not sent resolves at once. A feed whose first page
+  is excluded (`(query, after) => (enabled ? query.todoPages({ first: 10, after }) : null)`)
+  has no pages and sends nothing.
+- A condition the compiler cannot decide where the query starts, such as a call
+  (`isTokenValid() ? query.viewer : null`), keeps the query sent, with a warning
+  (NOGQL1101): compute it into a variable before `startQuery()`.
+
+### Polling
+
+`startQuery({ pollInterval: 30_000 })` refetches every 30 seconds while the component is
+mounted and the page is visible, one request at a time; a refetch that fails is ignored and
+the data stays. A page that becomes visible again after an interval passed refetches at
+once. It starts over when the variables change and stops when the component unmounts.
+Feeds do not poll; call `refetch(feed)` from a timer.
+
+### Keeping data on screen
+
+```tsx
+// src/SearchResults.tsx
+import { isStale, startQuery } from './graphql';
+
+export function SearchResults({ text }: { text: string }) {
+  const query = startQuery({ keepPrevious: true });
+  const results = query.search({ text });
+  return (
+    <ul style={{ opacity: isStale(query) ? 0.5 : 1 }}>
+      {results.map((result) => <li key={result.id}>{result.__typename === 'Todo' ? result.text : result.name}</li>)}
+    </ul>
+  );
+}
+```
+
+With `keepPrevious: true`, when the variables change the data of the previous ones stays
+on screen, without a Suspense fallback, until the new data is in; `isStale(query)` is
+`true` meanwhile. Only when no variable of a condition (`@include`) changed: data fetched
+under another condition can lack the fields this render reads, so then it suspends. A feed
+keeps its pages while the first page of the new variables loads (`isStale(feed)`). The
+development check of arguments does not check reads on stale data.
 
 ### Request policies
 
-`startQuery({ requestPolicy })` picks urql's request policy for the query:
-`'cache-first'` (the default), `'cache-and-network'` or `'network-only'`. It is the only
-option; it is passed through as written. With `'network-only'` and `'cache-and-network'`
-a component's first mount sends the query twice: the request it suspends on and urql's
-hook subscribing when the component mounts both go to the network.
+`requestPolicy` is passed to urql as written. With `'network-only'` and
+`'cache-and-network'` a component's first mount sends the query twice: the request it
+suspends on and urql's hook subscribing when the component mounts both go to the network.
+The first render on a client (hydrating what the server rendered) reads
+`'cache-and-network'` as `'cache-first'`: data urql's `ssrExchange` restored is not
+fetched again, and without server rendering the cache is empty then, so the query is sent
+once.
 
 ## Pagination
 
@@ -984,7 +1101,7 @@ import { TodoRow } from './TodoRow';
 export function AllTodos() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 10, after }),
-    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor ?? undefined : undefined),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
   );
   return (
     <section>
@@ -1028,9 +1145,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   variables, computed for each page, so they must be known when a page is requested
   (NOGQL1004); conditions on them become `@include`.
 - The second function gets a page and its parameter and returns the next page's
-  parameter, or `undefined` when there is none. `endCursor` is `String` (nullable) in
-  the Relay spec, and `null` is a parameter (the first page's `after`): write
-  `page.pageInfo.endCursor ?? undefined`. What it reads from the page is selected;
+  parameter, or `null` or `undefined` when there is none: a public API's `null` cursor
+  (`endCursor`, `info.next`) ends the feed as it is. What it reads from the page is selected;
   keep it free of effects. Its parameter is the page's own parameter, so a fragment
   argument or a condition computed from it is a page variable too. Both functions are written inline (NOGQL1060) and start no
   other operation (NOGQL1061). The page parameter is a cursor, an offset or an id, never
@@ -1038,12 +1154,12 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
   (`flatMap`, `map`, passing an item to a component) select fields like reads of query
   data, and so do reads of a feed a hook returns.
-- The first page suspends like a query's first load: without data it throws to an error
-  boundary, with partial data it shows it ([Refetching](#refetching) says why). `loadMore()`
+- The first page suspends like a query's first load: with errors it throws to the
+  `QueryBoundary`, with partial data too unless the feed has `partial: true` ([Errors](#errors)). `loadMore()`
   does not suspend: it sets `loading`, then `error` when the page fails (the pages stay;
   call it again to retry), and resolves when the page is in or failed; it never rejects.
   Calls while a page loads share it. Any later page with partial data (a field failed) is
-  a page that failed.
+  a page that failed, unless the feed has `partial: true`.
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
@@ -1129,14 +1245,20 @@ query queries_todoQuery($id: ID!) {
   Worker or a server (see `examples/worker`). With `/react` or `/preact`, compiled code
   imports `connect` from `@nogql/runtime` itself, so a module of definitions, or one that
   only runs them, loads no view library where it is imported.
+- A definition whose root reads are all excluded for an argument
+  (`(query, signedIn: boolean) => (signedIn ? query.viewer : null)` with `false`) sends
+  nothing, as in [Not running a query](#not-running-a-query): its callback reads the empty
+  root, so `startQuery(definition, arg)` and `await api.fetch(definition, arg)` give what
+  it returns then (`null` here), `api.preload` resolves at once and `api.watch` calls the
+  listener with that, not loading.
 - Call the methods on the object: `api.fetch(todo, id)`. A method taken off it
   (`const { fetch } = api`, `api.watch` passed as a value) is an error (NOGQL1120): the
   compiler finds a definition's readers by those calls.
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request within 30 seconds uses it, once per preload, even with `network-only` or `cache-and-network` (the call's or the client's); a later render follows its policy. After a failure, or partial data with errors, the render asks again. Throws while rendering, in development |
-| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included |
+| `preload(definition, arg)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, never rejects. The first render of that request within 30 seconds uses it, once per preload, even with `network-only` or `cache-and-network` (the call's or the client's); a later render follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)). Throws while rendering, in development |
+| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here) |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
 | `query((query) => ...)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values (calls in flight at once each get their own) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
@@ -1308,7 +1430,17 @@ how the cache learns about a mutation.
 ## Persisted operations
 
 Every operation has a stable id (SHA-256 of its document), sent to urql as
-`documentId`. The same reads always produce the same document and id. With
+`documentId`. The same reads always produce the same document and id. Documents select
+`__typename` in every selection set below the root, inline fragments included, as urql
+adds it there: urql's formatting leaves them as they are, so a server gets the text that
+the manifest has. (Adding it to inline fragments changed the ids of operations that have
+them, once.)
+
+While the documents are kept, urql sends the text and no id: its fetch body carries
+`documentId` only when the document has no text, and its development build rejects such a
+document. To send ids in development, use `@urql/exchange-persisted` with
+`generateHash: persistedHash` (below), which sends the id and, when the server does not
+know it, the text. With
 `persisted` set, builds and `nogql persist` write the `{ id: document }` manifest for
 your server. `stripDocuments` removes the query text from the compiled modules, so
 clients send ids only, for queries, mutations and subscriptions alike (urql sends a
@@ -1512,6 +1644,9 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
+| NOGQL1100 | `errorsOf()` is given a query not started with `partial: true` | Start it with `startQuery({ partial: true })`, or handle the error in a `QueryBoundary` |
+| NOGQL1101 | A guard around a root field cannot be decided when the query starts (warning) | Compute the condition into a `const` before `startQuery()` |
+| NOGQL1102 | `startQuery()` is called in a function that is neither a component nor a hook (warning) | Name the function `use...` and call it while rendering; outside of rendering use `defineQuery()` and `connect()` |
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
@@ -1522,7 +1657,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 
 ## Not built yet
 
-- **Loading earlier pages** (`loadPrevious`) and polling.
+- **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a `startPages()` list outside a component.
 
 ## Examples

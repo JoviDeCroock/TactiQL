@@ -39,6 +39,10 @@ const BUILTIN_SCALARS: Record<string, string> = {
 export const START_QUERY = 'startQuery';
 export const START_PAGES = 'startPages';
 export const REFETCH = 'refetch';
+export const ERRORS_OF = 'errorsOf';
+export const IS_STALE = 'isStale';
+export const USE_ACTION = 'useAction';
+export const QUERY_BOUNDARY = 'QueryBoundary';
 export const START_MUTATION = 'startMutation';
 export const START_SUBSCRIPTION = 'startSubscription';
 export const DEFINE_QUERY = 'defineQuery';
@@ -245,13 +249,19 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   const subscriptionType = model.schema.getSubscriptionType();
   const entries: string[] = [];
   const optionTypes: string[] = [];
-  if (hooks) entries.push(`${START_QUERY} as $${START_QUERY}`);
+  if (hooks) entries.push(`${START_QUERY} as $${START_QUERY}`, `${USE_ACTION} as $${USE_ACTION}`);
   if (model.queryType) {
     entries.push(`${DEFINE_QUERY} as $${DEFINE_QUERY}`);
     optionTypes.push('FetchOptions as $FetchOptions', 'WatchState as $WatchState', 'Watching as $Watching');
     if (hooks) {
-      entries.push(`${START_PAGES} as $${START_PAGES}`, `${REFETCH} as $${REFETCH}`);
-      optionTypes.push('Pages as $Pages', 'QueryOptions as $QueryOptions', 'RefetchOptions as $RefetchOptions');
+      entries.push(`${START_PAGES} as $${START_PAGES}`, `${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`);
+      optionTypes.push(
+        'Pages as $Pages',
+        'PagesOptions as $PagesOptions',
+        'QueryErrorEntry as $QueryErrorEntry',
+        'QueryOptions as $QueryOptions',
+        'RefetchOptions as $RefetchOptions',
+      );
     }
   }
   entries.push(`${CONNECT} as $${CONNECT}`);
@@ -274,6 +284,18 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   if (core) out += `import { ${entries.filter(own).join(', ')} } from ${JSON.stringify(CORE_RUNTIME)};\n`;
   out += `import { ${entries.filter((entry) => !own(entry)).join(', ')} } from ${runtime};\n`;
   out += `import type { ${optionTypes.join(', ')} } from ${runtime};\n`;
+  // The view-only exports: a module for the framework-free runtime has no components or hooks.
+  if (hooks && model.queryType) {
+    out += '\n/** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */\n';
+    out += `export { ${QUERY_BOUNDARY} } from ${runtime};\n`;
+  }
+  if (hooks) {
+    out += '\n/**\n';
+    out += ' * Runs an async function (a mutation, say) and tracks it: `const [run, pending, error] = useAction(fn)`.\n';
+    out += ' * `run` resolves to what `fn` returned, or `undefined` when it failed; it never rejects.\n';
+    out += ' */\n';
+    out += `export const ${USE_ACTION}: typeof $${USE_ACTION} = $${USE_ACTION};\n`;
+  }
   out += '\n';
 
   const types = Object.values(model.schema.getTypeMap())
@@ -352,15 +374,22 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += '\n/**\n';
       out += ' * Reads one list page by page. `page` reads one page from its query, given the page\n';
       out += " * parameter (the first page gets the parameter's default); `next` returns the parameter\n";
-      out += ' * of the page after a page, or `undefined` when there is none. Write both inline.\n';
+      out += ' * of the page after a page, or `null` or `undefined` when there is none. Write both inline.\n';
       out += ' */\n';
       out += `export const ${START_PAGES}: <F extends (query: ${query}) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => ` +
-        `$PageParam<F> | undefined) => ${pages}<ReturnType<F>> = $${START_PAGES} as never;\n`;
+        `$PageParam<F> | null | undefined, options?: $PagesOptions) => ${pages}<ReturnType<F>> = $${START_PAGES} as never;\n`;
       out += '\n/**\n';
       out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';
       out += ' * until the fresh data is in. Call it from an event handler or an effect.\n';
       out += ' */\n';
       out += `export const ${REFETCH}: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $${REFETCH} as never;\n`;
+      out += '\n/**\n';
+      out += ' * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field\n';
+      out += ' * names. Only for a query started with `{ partial: true }`: without it, a result with errors throws.\n';
+      out += ' */\n';
+      out += `export const ${ERRORS_OF}: (target: object) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
+      out += '\n/** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */\n';
+      out += `export const ${IS_STALE}: (target: object) => boolean = $${IS_STALE} as never;\n`;
     }
     out += '\n/** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */\n';
     out += `export interface ${API} {\n`;

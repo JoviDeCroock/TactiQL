@@ -21,8 +21,8 @@ pnpm --filter nogql-example-countries check    # nogql check
 - **A second query that takes an id.** [`CountryDetails`](src/CountryDetails.tsx) fetches one
   country by `code` when it is clicked, so the list does not fetch details for every row. The
   selection is kept as a code in state.
-- **Arguments from state, without flicker.** The continent and the search go through
-  `useDeferredValue` ([App.tsx](src/App.tsx#L33-L35)): the list stays until the next one is in.
+- **Arguments from state, without flicker.** The hook starts its query with `keepPrevious`
+  ([useCountries.ts](src/useCountries.ts)): the list stays until the next one is in.
   The search is turned into the regex the API expects in the component and handed to the hook;
   a hook's parameter may be any value.
 
@@ -61,7 +61,7 @@ query App_ContinentsQuery {
 ## Files
 
 - `schema.graphql`: fetched by introspection, `pnpm fetch-schema` refreshes it, then `pnpm codegen`.
-- `src/Root.tsx`: the urql client (`fetchExchange` to the public endpoint) and an error boundary
+- `src/Root.tsx`: the urql client (`fetchExchange` to the public endpoint) and a `QueryBoundary`
   with Retry, for when the API cannot be reached.
 - `test/`: renders the app in happy-dom against responses recorded from the live API
   (`pnpm record` records them again), so tests never touch the network.

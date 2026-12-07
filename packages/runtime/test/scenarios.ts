@@ -8,6 +8,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
+import { holdFailures } from '../src/bindings.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 
 export interface Bindings {
@@ -188,7 +189,9 @@ export function scenarios(view: View, bindings: Bindings): void {
     variables: PageVariables,
     page: PageCallback,
     next: NextCallback,
+    options?: object,
   ) => Pages<T>;
+  const errorsOf = bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[];
   const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;
   const { refetch } = bindings;
 
@@ -204,18 +207,19 @@ export function scenarios(view: View, bindings: Bindings): void {
   /** What the latest render of a component handed out, for the test to act on as an event handler would. */
   const seen: { query?: unknown; feed?: Pages<unknown>; renders: string[][] } = { renders: [] };
 
-  function Todos(props: { limit: number; policy?: string }) {
-    const query = startQuery(todosQuery, { limit: props.limit }, props.policy ? { requestPolicy: props.policy } : undefined);
+  function Todos(props: { limit: number; policy?: string; partial?: boolean }) {
+    const query = startQuery(todosQuery, { limit: props.limit }, props.policy || props.partial ? { requestPolicy: props.policy, partial: props.partial } : undefined);
     seen.query = query;
     return h('p', null, query.todos.map((todo) => todo.text).join(','));
   }
 
-  function Feed(props: { prefix?: string }) {
+  function Feed(props: { prefix?: string; partial?: boolean }) {
     const feed = startPages<Connection>(
       feedQuery,
       (after = null) => [{ first: 2, after, prefix: props.prefix }, after],
       (query, after) => (query as { todoPages: Connection }).todoPages,
       (page) => (page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined,
+      props.partial ? { partial: true } : undefined,
     );
     seen.feed = feed as Pages<unknown>;
     const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);
@@ -236,7 +240,10 @@ export function scenarios(view: View, bindings: Bindings): void {
     return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}`);
   }
 
-  afterEach(() => view.unmount());
+  afterEach(() => {
+    view.unmount();
+    holdFailures(1000);
+  });
 
   const start = (server: ReturnType<typeof createServer>, child: unknown) => {
     const client = server.client();
@@ -261,13 +268,13 @@ export function scenarios(view: View, bindings: Bindings): void {
     view.unmount();
   });
 
-  it('a failed refetch rejects with the CombinedError and keeps the UI mounted', async () => {
+  it('a failed refetch rejects with a QueryError (a CombinedError) and keeps the UI mounted', async () => {
     const server = createServer();
     start(server, h(Todos, { limit: 2 }));
     await until(() => expect(view.text()).toBe('t1,t2'));
     server.fail = 1;
     const error = await refetch(seen.query).then(() => undefined, (reason: CombinedError) => reason);
-    expect(error?.name).toBe('CombinedError');
+    expect(error?.name).toBe('QueryError');
     expect(error?.message).toContain('The server is down');
     await sleep(20);
     expect(view.text()).toBe('t1,t2');
@@ -571,7 +578,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(server.requests.map((request) => request.variables)).toEqual([{ first: 2, after: null }, { first: 2, after: 't2' }]);
     for (const ids of seen.renders) expect(ids.every((id) => id.endsWith('!')) || ids.every((id) => !id.endsWith('!'))).toBe(true);
     server.fail = 1;
-    await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'CombinedError' });
+    await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'QueryError' });
     expect(view.text()).toBe('t1!,t2!,t3!,t4! +');
     view.unmount();
   });
@@ -644,7 +651,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     const refreshed = refetch(seen.feed).then(() => undefined, (reason: CombinedError) => reason);
     await until(() => expect(server.requests.some(({ variables }) => variables.offset === 2)).toBe(true));
     server.fail = 1;
-    expect(await refreshed).toMatchObject({ name: 'CombinedError' });
+    expect(await refreshed).toMatchObject({ name: 'QueryError' });
     await sleep(50);
     expect(seen.renders.filter((ids) => new Set(ids).size !== ids.length)).toEqual([]);
     // The list on screen stays, all of it, and the next refetch brings the new one.
@@ -687,7 +694,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     server.revise('!');
     server.partialFailure = true;
-    await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'CombinedError' });
+    await expect(refetch(seen.feed)).rejects.toMatchObject({ name: 'QueryError' });
     await sleep(30);
     expect(view.text()).toBe('t1,t2,t3,t4 +');
     server.partialFailure = false;
@@ -695,11 +702,30 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
   });
 
-  it('a first load with partial data shows it and does not throw', async () => {
+  it('a first load with partial data throws to the error boundary, naming the operation and the field', async () => {
     const server = createServer();
     server.partialFailure = true;
     start(server, h(Todos, { limit: 3 }));
+    await until(() => expect(view.text()).toBe('error: TodosQuery failed at todos.0.text: Text resolver failed (and 1 more error)'));
+  });
+
+  it('a first load with partial data shows it with `partial: true`, and errorsOf returns its errors', async () => {
+    const server = createServer();
+    server.partialFailure = true;
+    start(server, h(Todos, { limit: 3, partial: true }));
     await until(() => expect(view.text()).toBe(',t2,'));
+    expect(errorsOf(seen.query).map((error) => [error.message, error.path])).toEqual([
+      ['Text resolver failed', ['todos', 0, 'text']],
+      ['Text resolver failed', ['todos', 2, 'text']],
+    ]);
+    // A refresh that fails keeps the data and its errors; one that succeeds clears them.
+    server.fail = 1;
+    await expect(refetch(seen.query)).rejects.toThrow('TodosQuery failed: The server is down');
+    expect(errorsOf(seen.query)).toHaveLength(2);
+    server.partialFailure = false;
+    await refetch(seen.query);
+    await until(() => expect(view.text()).toBe('t1,t2,t3'));
+    expect(errorsOf(seen.query)).toEqual([]);
   });
 
   it('a mutation that rejects with partial data refetches the queries of its types (urql\'s document cache)', async () => {
@@ -720,23 +746,39 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(server.requests.map((request) => request.operation)).toEqual(['RemoveMutation', 'TodosQuery']);
   });
 
-  it('a first page with partial data shows it and does not throw, like a query', async () => {
+  it('a first page with partial data throws to the error boundary, like a query', async () => {
     const server = createServer();
     server.partialFailure = true;
     start(server, h(Feed, null));
-    await until(() => expect(view.text()).toBe(',t2 +'));
-    await sleep(30);
-    expect(view.text()).toBe(',t2 +');
-    // Later pages with partial data are pages that failed.
+    await until(() => expect(view.text()).toBe('error: Feed_feedPagesQuery failed at todoPages.edges.0.node.text: Text resolver failed'));
+  });
+
+  it('a later page with partial data is a page that failed', async () => {
+    const server = createServer();
+    start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    server.partialFailure = true;
+    server.todos[2] = { ...server.todos[2]!, text: 't3' };
+    server.todos[0] = server.todos[2]!;
     await seen.feed!.loadMore();
-    await until(() => expect(view.text()).toBe(',t2 + !'));
+    await until(() => expect(view.text()).toBe('t1,t2 + !'));
+  });
+
+  it('pages with partial data show with `partial: true`, and errorsOf returns their errors', async () => {
+    const server = createServer();
+    server.partialFailure = true;
+    start(server, h(Feed, { partial: true }));
+    await until(() => expect(view.text()).toBe(',t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe(',t2,,t4 +'));
+    expect(errorsOf(seen.feed).map((error) => error.path?.join('.'))).toEqual(['todoPages.edges.0.node.text', 'todoPages.edges.0.node.text']);
   });
 
   it('a first page without data goes to the error boundary', async () => {
     const server = createServer();
     server.fail = 1;
     start(server, h(Feed, null));
-    await until(() => expect(view.text()).toContain('error: [GraphQL] The server is down'));
+    await until(() => expect(view.text()).toContain('error: Feed_feedPagesQuery failed: The server is down'));
   });
 
   it('keeps an offset feed contiguous if loadMore overlaps a refetch', async () => {
@@ -766,7 +808,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1,t2'));
     server.revise('!');
     server.partialFailure = true;
-    await expect(refetch(seen.query)).rejects.toMatchObject({ name: 'CombinedError' });
+    await expect(refetch(seen.query)).rejects.toMatchObject({ name: 'QueryError' });
     await sleep(50);
     expect(view.text()).toBe('t1,t2');
   });
@@ -1022,8 +1064,12 @@ export function scenarios(view: View, bindings: Bindings): void {
         const server = createServer();
         const client = makeClient(server);
         server.fail = 1;
+        // A failure is held for the renders of its moment (React may render again after
+        // yielding); a remount after that asks again. Held briefly here.
+        holdFailures(20);
         view.render(app(client, h(Component, { limit: 2 })));
         await until(() => expect(view.text()).toContain('The server is down'));
+        await sleep(30);
         view.unmount();
         view.render(app(client, h(Component, { limit: 2 })));
         await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
@@ -1077,7 +1123,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     const result = await refetch(committed).then(() => 'resolved', (error: CombinedError) => error.name);
     await sleep(60);
     expect({ result, text: view.text(), requests: server.requests.map(({ variables }) => variables.limit) }).toEqual({
-      result: 'CombinedError',
+      result: 'QueryError',
       text: 't1,t2',
       requests: [2],
     });

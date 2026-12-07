@@ -94,9 +94,10 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
   for (const [type, inline] of byKey(set.inline)) {
     if (isEmpty(inline)) continue;
     // An inline fragment inherits the key fields its enclosing set selects; at an
-    // operation's root there are none to add.
+    // operation's root there are none to add. `__typename` too, as urql adds it to every
+    // selection set below the root: its formatting then leaves the document as it is.
     const inner = printSelections(inline, indent + '  ', {
-      typename: false,
+      typename: true,
       include: options.include,
       keys: options.keys && keys,
       print: options.print,

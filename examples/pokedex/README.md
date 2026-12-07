@@ -32,9 +32,10 @@ successor, `graphql.pokeapi.co/v1beta2`, whose tables lost the `pokemon_v2_` pre
   whatever the grid shows.
 - **Aggregates over a relation.** [`TypeFilter`](src/TypeFilter.tsx) shows how many Pokémon have
   each type: `type.pokemontypes_aggregate({ where }).aggregate?.count`.
-- **Arguments from state, without flicker.** The search, the type and the team go through
-  `useDeferredValue` ([App.tsx](src/App.tsx#L14-L15)): what is on screen stays until the new data
-  is in. The search applies on submit, one request per search.
+- **Arguments from state, without flicker.** The feed is started with `keepPrevious`
+  ([usePokedex.ts](src/usePokedex.ts)): the grid stays until the next search or type is in. The
+  team goes through `useDeferredValue` ([App.tsx](src/App.tsx#L14-L15)). The search applies on
+  submit, one request per search.
 
 In a Hasura schema every relation takes arguments, all optional: a non-null one reads as a plain
 property (`pokemon.pokemonstats`, `aggregate.count`), or is called with them
@@ -89,7 +90,7 @@ fragment TypeBadge_type on type {
   sentence on every list field): 938 KB, 35,000 lines. `pnpm fetch-schema` refreshes it, then
   `pnpm codegen` (about 0.3 s); `src/graphql.ts` is 1.5 MB.
 - `nogql.config.ts`: Hasura's Postgres scalars (`smallint`, `float8`, `jsonb`) as TypeScript types.
-- `src/Root.tsx`: the urql client (`fetchExchange` to the public endpoint) and an error boundary
+- `src/Root.tsx`: the urql client (`fetchExchange` to the public endpoint) and a `QueryBoundary`
   with Retry, for when the API cannot be reached.
 - `test/`: renders the app in happy-dom against responses recorded from the live API
   (`pnpm record` records them again), so tests never touch the network.

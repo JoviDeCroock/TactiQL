@@ -134,12 +134,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         node_ddac779b: node(id: $id) {
           __typename
           ... on Comment {
+            __typename
             id
           }
           ... on Todo {
+            __typename
             text
           }
           ... on User {
+            __typename
             name
           }
         }
@@ -149,9 +152,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         search_1a8b33e9: search(text: $text) {
           __typename
           ... on Todo {
+            __typename
             text
           }
           ... on User {
+            __typename
             name
           }
         }
@@ -288,6 +293,132 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(code).toContain(
       '{ showAuthor: !!(props.showAuthor), not_details: !(props.details), details: !!(props.details) }',
     );
+  });
+
+  it('tells the runtime when a query is not sent, which variables are guards, and checks errorsOf()', () => {
+    const result = compiler.transform(file('policy.tsx'))!;
+    const artifacts = Object.fromEntries(
+      result.operations.map((operation) => [operation.name.replace(/^policy_/, ''), { skip: operation.skip, guards: operation.guards }]),
+    );
+    expect(artifacts).toMatchInlineSnapshot(`
+      {
+        "AlwaysQuery": {
+          "guards": [
+            "a",
+          ],
+          "skip": undefined,
+        },
+        "EitherQuery": {
+          "guards": [
+            "a",
+            "b",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "a",
+              ],
+              [
+                "b",
+              ],
+            ],
+          },
+        },
+        "Feed_feedPagesQuery": {
+          "guards": [
+            "enabled",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "enabled",
+              ],
+            ],
+          },
+        },
+        "NotPartialQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "OfDataQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "PartialQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "SignedQuery": {
+          "guards": [
+            "signedIn",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "signedIn",
+              ],
+            ],
+          },
+        },
+        "SpreadQuery": {
+          "guards": [
+            "show",
+          ],
+          "skip": {
+            "root": "Query",
+            "unless": [
+              [
+                "show",
+              ],
+            ],
+          },
+        },
+        "UndecidedQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "loadViewerQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+        "viewerNameQuery": {
+          "guards": [],
+          "skip": undefined,
+        },
+      }
+    `);
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.message}`))
+      .toMatchInlineSnapshot(`
+        [
+          "67:10 warning NOGQL1102 startQuery() is a hook, and "loadViewer" is neither a component (a capitalized name) nor a hook (a name that starts with use), and it is called outside of rendering (policy.tsx:70:33), where it fails at runtime with an invalid hook call. Rename it to useLoadViewer and call it while rendering; to load data outside of rendering, define the query with defineQuery() and run it with connect(client): api.fetch(definition, arg).",
+          "36:10 warning NOGQL1101 "isTokenValid()" cannot be decided when the query starts, so "viewer" is fetched regardless: policy_UndecidedQuery is sent even when it is false. Assign it to a const before startQuery() (const ok = isTokenValid();) and test that, so the query sends nothing when no root field is read.",
+          "56:40 error NOGQL1100 errorsOf() returns the errors of data shown in spite of them, and policy_NotPartialQuery is not started with { partial: true }: a result with errors throws to the error boundary, so there is never data with errors to ask about. Start it with startQuery({ partial: true }) to show partial data, or drop errorsOf() and handle the error in the boundary.",
+          "62:33 error NOGQL1066 isStale() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query's data it asks about, and "viewer as never" is something else: data read from a query, or data a component received. Pass the query itself, where it starts; a child component that needs to know takes it as a prop computed there.",
+        ]
+      `);
+  });
+
+  it('follows useAction: reads inside the action and on what run resolves to select fields', () => {
+    expect(documents('actions.tsx')).toMatchInlineSnapshot(`
+      "mutation actions_AddButton_addTodoMutation($value: String!) {
+        addTodo(text: $value) {
+          __typename
+          done
+          text
+        }
+      }
+
+      mutation actions_AddId_addTodoMutation($text: String!) {
+        addTodo(text: $text) {
+          __typename
+          id
+        }
+      }
+      "
+    `);
   });
 
   it('reports reads it cannot attribute to a query', () => {
@@ -1175,6 +1306,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         pin(id: $id) {
           __typename
           ... on Todo {
+            __typename
             done
             id
           }
@@ -2891,8 +3023,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const documents = ['returned_pairQuery', 'returned_eitherQuery', 'returned_rowsQuery'].map((name) => operation(name).document.replace(/\s+/g, ' ').trim());
       expect(documents).toMatchInlineSnapshot(`
         [
-          "query returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { text } } viewer { __typename ... on User { name } } }",
-          "query returned_eitherQuery($mine: Boolean!, $not_mine: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $mine) { __typename ... on Todo { text } } viewer @include(if: $not_mine) { __typename ... on User { name } } }",
+          "query returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { __typename text } } viewer { __typename ... on User { __typename name } } }",
+          "query returned_eitherQuery($mine: Boolean!, $not_mine: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $mine) { __typename ... on Todo { __typename text } } viewer @include(if: $not_mine) { __typename ... on User { __typename name } } }",
           "query returned_rowsQuery { todos_63f06fd0: todos(limit: 3) { __typename author { __typename name } text } }",
         ]
       `);
@@ -3083,6 +3215,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'TodoListQuery',
       'abstract_describeNodeQuery',
       'abstract_searchLabelsQuery',
+      'actions_AddButton_addTodoMutation',
+      'actions_AddId_addTodoMutation',
       'aliasHooks_useListQuery',
       'aliasHooks_useMeQuery',
       'aliasHooks_useProfileQuery',
@@ -3179,6 +3313,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'pagesErrors_RefetchDataQuery',
       'pagesErrors_StartsInside_feedPagesQuery',
       'pagesErrors_feedQuery',
+      'policy_AlwaysQuery',
+      'policy_EitherQuery',
+      'policy_Feed_feedPagesQuery',
+      'policy_NotPartialQuery',
+      'policy_OfDataQuery',
+      'policy_PartialQuery',
+      'policy_SignedQuery',
+      'policy_SpreadQuery',
+      'policy_UndecidedQuery',
+      'policy_loadViewerQuery',
+      'policy_viewerNameQuery',
       'queries_todoQuery',
       'queries_todosQuery',
       'queries_viewerQuery',
@@ -3239,7 +3384,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([156, 8, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([167, 10, 6]);
   });
 });
 
@@ -3251,8 +3396,8 @@ describe('schema module', () => {
     expect(code).not.toMatch(/Mutation|Subscription/);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
-      import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
+      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@nogql/runtime/react";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
     `);
   });
 
@@ -3278,15 +3423,24 @@ describe('schema module', () => {
       /**
        * Reads one list page by page. \`page\` reads one page from its query, given the page
        * parameter (the first page gets the parameter's default); \`next\` returns the parameter
-       * of the page after a page, or \`undefined\` when there is none. Write both inline.
+       * of the page after a page, or \`null\` or \`undefined\` when there is none. Write both inline.
        */
-      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | undefined) => Pages<ReturnType<F>> = $startPages as never;
+      export const startPages: <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions) => Pages<ReturnType<F>> = $startPages as never;
 
       /**
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
        * until the fresh data is in. Call it from an event handler or an effect.
        */
       export const refetch: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+
+      /**
+       * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field
+       * names. Only for a query started with \`{ partial: true }\`: without it, a result with errors throws.
+       */
+      export const errorsOf: (target: object) => readonly $QueryErrorEntry[] = $errorsOf as never;
+
+      /** Whether a query started with \`{ keepPrevious: true }\` shows the data of earlier arguments while new data loads. */
+      export const isStale: (target: object) => boolean = $isStale as never;
 
       /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: \`connect(client)\`. */
       export interface $Api {
@@ -3327,6 +3481,8 @@ describe('schema module', () => {
     expect(code).toContain('export const defineQuery');
     expect(code).toContain('export const connect');
     expect(code).not.toMatch(/startQuery|startPages|startMutation|startSubscription|refetch/);
+    // The view-only exports need a component tree: none of them without a view library.
+    expect(code).not.toMatch(/QueryBoundary|useAction|errorsOf|isStale|QueryOptions|PagesOptions/);
   });
 
   it('generates executors for mutation and subscription roots', () => {
@@ -3347,8 +3503,8 @@ describe('schema module', () => {
     `);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
-      import { startQuery as $startQuery, startPages as $startPages, refetch as $refetch, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
+      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {

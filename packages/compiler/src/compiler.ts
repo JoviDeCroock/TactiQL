@@ -22,6 +22,7 @@ import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
+import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import { type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
@@ -57,6 +58,10 @@ export interface LinkedOperation {
    * with `into`: the operation or printed fragments whose selection holds their fields.
    */
   fragments: readonly { name: string; file: string; merged?: true; into?: readonly string[] }[];
+  /** A query whose every root field is conditional: when it is sent at all. */
+  skip?: SkipInfo | undefined;
+  /** The variables of the document's `@include` conditions. */
+  guards: readonly string[];
   diagnostics: readonly Diagnostic[];
 }
 
@@ -211,14 +216,17 @@ export class Compiler implements AnalysisHost {
     const generated = this.program.getSourceFile(this.config.output)!;
     const missing = new Set<string>();
     for (const statement of generated.statements) {
-      if (statement.kind !== k.ImportDeclaration) continue;
-      const declaration = statement as Ast.ImportDeclaration;
+      // Imports, and re-exports (`export { QueryBoundary } from ...`).
+      if (statement.kind !== k.ImportDeclaration && !(statement.kind === k.ExportDeclaration && (statement as Ast.ExportDeclaration).moduleSpecifier)) continue;
+      const declaration = statement as Ast.ImportDeclaration | Ast.ExportDeclaration;
       // One that is not installed (yet) is the type checker's TS2307, which says so plainly.
-      const module = this.checker.getSymbolAtLocation(declaration.moduleSpecifier);
+      const module = this.checker.getSymbolAtLocation(declaration.moduleSpecifier!);
       if (!module) continue;
       const exported = new Set(this.checker.getExportsOfModule(module).map((symbol) => symbol.name));
-      const bindings = declaration.importClause?.namedBindings;
-      if (!bindings || bindings.kind !== k.NamedImports) continue;
+      const bindings = declaration.kind === k.ImportDeclaration
+        ? (declaration as Ast.ImportDeclaration).importClause?.namedBindings
+        : (declaration as Ast.ExportDeclaration).exportClause;
+      if (!bindings || (bindings.kind !== k.NamedImports && bindings.kind !== k.NamedExports)) continue;
       for (const element of (bindings as Ast.NamedImports).elements) {
         const name = (element.propertyName ?? element.name).text;
         if (!exported.has(name)) missing.add(name);
@@ -430,6 +438,9 @@ export class Compiler implements AnalysisHost {
         if (variable.name.kind === k.Identifier) name = (variable.name as Ast.Identifier).text;
       } else if (node?.kind === k.PropertyAssignment || node?.kind === k.PropertyDeclaration) {
         nameOf((node as Ast.PropertyAssignment).name);
+      } else if (node?.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.Identifier &&
+        ((node as Ast.CallExpression).expression as Ast.Identifier).text === 'useAction') {
+        // `const [run] = useAction(fn)`: called through `run`, in its own module.
       } else if (node?.kind !== k.ExportAssignment) {
         anyName = true;
       }
@@ -821,6 +832,8 @@ export class Compiler implements AnalysisHost {
           ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
           : { name: fragment.name, file: fragment.file }),
       typenames: result.typenames,
+      skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
+      guards: !result.problems.length ? guardVariables(result.document) : [],
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -882,6 +895,8 @@ export class Compiler implements AnalysisHost {
       if (linked.kind === 'query') {
         const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
         if (nullable) artifact.nullable = nullable;
+        if (linked.skip) artifact.skip = linked.skip;
+        if (linked.guards.length) artifact.guards = linked.guards;
       }
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }

@@ -26,8 +26,27 @@ declare module '@nogql/runtime/react' {
   export interface StreamOptions {
     context?: object;
   }
+  export const errorsOf: unknown;
+  export const isStale: unknown;
+  export const QueryBoundary: unknown;
+  export function useAction<A extends unknown[], R>(
+    action: (...args: A) => Promise<R>,
+  ): readonly [run: (...args: A) => Promise<R | undefined>, pending: boolean, error: Error | undefined];
   export interface QueryOptions {
     requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
+    partial?: boolean;
+    pollInterval?: number;
+    keepPrevious?: boolean;
+    pause?: never;
+  }
+  export interface PagesOptions {
+    partial?: boolean;
+    keepPrevious?: boolean;
+  }
+  export interface QueryErrorEntry {
+    readonly message: string;
+    readonly path: readonly (string | number)[] | undefined;
+    readonly extensions: Readonly<Record<string, unknown>> | undefined;
   }
   export interface RefetchOptions {
     requestPolicy?: 'network-only' | 'cache-and-network';

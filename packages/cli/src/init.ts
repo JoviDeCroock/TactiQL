@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { loadConfig, scalarsHint, SchemaModel, unconfiguredScalars, writeSchemaModule } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
 import { writeAgentsFile } from './guide.ts';
@@ -32,6 +32,40 @@ function configSource(schema: string, deps: Record<string, string>): string {
     : `export default ${body};\n`;
 }
 
+/**
+ * `QueryRoot`: Suspense and an error boundary in one, above the components that start
+ * queries, with a retry button. Imports `QueryBoundary` from the generated module.
+ */
+function queryRootSource(generated: string, preact: boolean): string {
+  const children = preact ? "import type { ComponentChildren } from 'preact';" : "import type { ReactNode } from 'react';";
+  return `${children}
+import { QueryBoundary } from './${generated}';
+
+/**
+ * Put it around the app: what shows while queries load for the first time, and what shows
+ * when one fails (or anything else below throws). Retry renders the children again, and the
+ * queries that failed ask again. Nest more of them to keep a failure local.
+ */
+export function QueryRoot({ children }: { children: ${preact ? 'ComponentChildren' : 'ReactNode'} }) {
+  return (
+    <QueryBoundary
+      pending={<p>Loading…</p>}
+      fallback={(error, retry) => (
+        <div role="alert">
+          <p>{error.message}</p>
+          <button type="button" onClick={retry}>
+            Retry
+          </button>
+        </div>
+      )}
+    >
+      {children}
+    </QueryBoundary>
+  );
+}
+`;
+}
+
 export async function initProject(context: Context, options: { agents: boolean }): Promise<number> {
   const { cwd } = context;
   const created: string[] = [];
@@ -51,6 +85,16 @@ export async function initProject(context: Context, options: { agents: boolean }
   if (writeSchemaModule(config, schema)) created.push(context.display(config.output));
   const scalars = scalarsHint(unconfiguredScalars(schema, config.scalars));
 
+  // A root QueryBoundary next to the generated module, unless there is one. Without a view
+  // library (`runtime: '@nogql/runtime'`) there are no components to put under it.
+  const views = config.runtime !== '@nogql/runtime';
+  const root = join(dirname(config.output), 'QueryRoot.tsx');
+  if (views && !existsSync(root)) {
+    const generated = basename(config.output, extname(config.output));
+    writeFileSync(root, queryRootSource(generated, config.runtime === '@nogql/runtime/preact'));
+    created.push(context.display(root));
+  }
+
   if (options.agents) {
     const outcome = writeAgentsFile(join(cwd, 'AGENTS.md'));
     created.push(outcome === 'created' ? 'AGENTS.md' : `AGENTS.md (${outcome})`);
@@ -65,9 +109,10 @@ export async function initProject(context: Context, options: { agents: boolean }
       ? 'Add the Vite plugin: plugins: [nogql(), preact()], nogql from "@nogql/vite-plugin" and preact from "@preact/preset-vite" (other bundlers: @nogql/unplugin; no bundler: nogql transform).'
       : 'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin" (other bundlers: @nogql/unplugin; no bundler: nogql transform).',
     'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
-    preact
-      ? 'Render components that call startQuery() under <Suspense> (from preact/compat) and an error boundary (useErrorBoundary() from preact/hooks): a failed first load throws to it.'
-      : 'Render components that call startQuery() under <Suspense> and an error boundary: a failed first load throws to it (its retry remounts them).',
+    ...(views ? [
+      `Render the app inside <QueryRoot> (${context.display(join(dirname(config.output), 'QueryRoot.tsx'))}): ` +
+        `${preact ? '<Suspense> (from preact/compat)' : 'Suspense'} and an error boundary in one; a failed first load shows its error with a retry button.`,
+    ] : []),
     options.agents
       ? 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli).'
       : 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli); "nogql init --agents" adds the guide for coding agents to AGENTS.md.',

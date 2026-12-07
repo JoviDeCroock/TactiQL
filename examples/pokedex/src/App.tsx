@@ -11,8 +11,8 @@ export function App() {
   const [type, setType] = useState('');
   const [open, setOpen] = useState<number>();
   const [team, setTeam] = useState<number[]>([]);
-  // What is on screen stays until the data for the new values is in.
-  const shown = { search: useDeferredValue(search), type: useDeferredValue(type), team: useDeferredValue(team) };
+  // The team on screen stays until the data for the new one is in.
+  const shownTeam = useDeferredValue(team);
 
   const toggleTeam = (id: number) =>
     setTeam(team.includes(id) ? team.filter((member) => member !== id) : [...team, id].slice(-TEAM_SIZE));
@@ -35,9 +35,9 @@ export function App() {
         <h2>
           Team ({team.length}/{TEAM_SIZE})
         </h2>
-        {shown.team.length > 0 && (
+        {shownTeam.length > 0 && (
           <Suspense fallback={<p>Loading the team…</p>}>
-            <Team ids={shown.team} onOpen={setOpen} onToggle={toggleTeam} />
+            <Team ids={shownTeam} onOpen={setOpen} onToggle={toggleTeam} />
           </Suspense>
         )}
         {open !== undefined && (
@@ -47,7 +47,7 @@ export function App() {
         )}
       </aside>
       <Suspense fallback={<p>Loading Pokémon…</p>}>
-        <PokemonGrid search={shown.search} type={shown.type} team={team} onOpen={setOpen} onToggleTeam={toggleTeam} />
+        <PokemonGrid search={search} type={type} team={team} onOpen={setOpen} onToggleTeam={toggleTeam} />
       </Suspense>
     </main>
   );

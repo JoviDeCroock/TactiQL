@@ -91,6 +91,9 @@ export const codes = {
   adhocCallback: 'NOGQL1097',
   watchListener: 'NOGQL1098',
   streamUse: 'NOGQL1099',
+  errorsWithoutPartial: 'NOGQL1100',
+  rootGuardNotDecided: 'NOGQL1101',
+  queryOutsideComponent: 'NOGQL1102',
   fixtureNeedsMock: 'NOGQL1110',
   apiMethodNotCalled: 'NOGQL1120',
   duplicateName: 'NOGQL2001',
@@ -933,6 +936,56 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Loop over the events with for await',
         before: 'const events = api.subscription.todoAdded()[Symbol.asyncIterator]();\nconst { value } = await events.next();\nshow(value.text);',
         after: 'for await (const todo of api.subscription.todoAdded()) {\n  show(todo.text);\n  break;\n}',
+      },
+    ],
+  },
+  NOGQL1100: {
+    title: '`errorsOf()` is given a query not started with `partial: true`',
+    explanation:
+      'A query whose result has errors throws to the error boundary on its first load, also when the result carries ' +
+      'partial data, and a later result with errors never replaces the data on screen. So the data of a query is never ' +
+      'data with errors, and errorsOf() would always return nothing. Only a query started with { partial: true } shows ' +
+      'data that came with errors (the fields that failed are null); errorsOf() returns those errors, by field names.',
+    recipes: [
+      {
+        title: 'Show partial data, and its errors',
+        before: 'const query = startQuery();\nconst failed = errorsOf(query);',
+        after: 'const query = startQuery({ partial: true });\nconst failed = errorsOf(query); // [{ message, path: [\'viewer\', \'project\'] }]',
+      },
+      {
+        title: 'Or handle the error in the boundary',
+        before: 'const failed = errorsOf(query);',
+        after: '<QueryBoundary fallback={(error, retry) => <ErrorCard error={error} onRetry={retry} />}>...</QueryBoundary>',
+      },
+    ],
+  },
+  NOGQL1101: {
+    title: 'A guard around a root field cannot be decided when the query starts (warning)',
+    explanation:
+      'A query whose every root field is excluded by its conditions sends no request. A condition is evaluated where the ' +
+      'query starts; one that cannot be (a function call, a value computed after the query starts) is left out, so the ' +
+      'field is fetched regardless: the data is there whenever the read happens, but the request is sent even when the ' +
+      'condition is false. This is a warning, not an error: the code works, it only sends more than it needs to.',
+    recipes: [
+      {
+        title: 'Compute the condition before the query starts',
+        before: 'const query = startQuery();\nconst viewer = isTokenValid() ? query.viewer : null;',
+        after: 'const signedIn = isTokenValid();\nconst query = startQuery();\nconst viewer = signedIn ? query.viewer : null;',
+      },
+    ],
+  },
+  NOGQL1102: {
+    title: '`startQuery()` is called in a function that is neither a component nor a hook (warning)',
+    explanation:
+      'startQuery() and startPages() are hooks: they run while a component renders and follow the rules of hooks. Called in ' +
+      'a plain function (an event handler, a loader, a helper whose name does not start with use), they compile, and then ' +
+      'fail at runtime with an invalid hook call. To load data outside of rendering, define the query with defineQuery() and ' +
+      'run it with connect(client) (api.fetch, api.preload); to share a query between components, put it in a hook whose name starts with use.',
+    recipes: [
+      {
+        title: 'Name the function as a hook, and call it while rendering',
+        before: 'function loadViewer() {\n  return startQuery().viewer;\n}',
+        after: 'function useViewer() {\n  return startQuery().viewer;\n}',
       },
     ],
   },

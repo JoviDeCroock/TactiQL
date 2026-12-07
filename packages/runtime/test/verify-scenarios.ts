@@ -55,7 +55,7 @@ const feedQuery: OperationArtifact = {
 
 export function verifyScenarios(view: View, bindings: Bindings & { verifyArguments: unknown }): void {
   const { h, Suspense, Boundary } = view;
-  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => Record<string, unknown>;
+  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => Record<string, unknown>;
   const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;
   const verify = bindings.verifyArguments as Verify;
 
@@ -115,6 +115,24 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     await until(() => expect(view.text()).toMatch(/^t1,t2(,t3)?$/));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(view.text()).toMatch(/^t1,t2(,t3)?$/);
+  });
+
+  it('does not check reads on data kept from earlier variables (keepPrevious)', async () => {
+    function Kept(props: { limit: number }) {
+      const query = startQuery(todosQuery, { limit: props.limit }, { keepPrevious: true });
+      const todos = query[verify(query, 'todos_10fafee0', ['TodosQuery'], ['limit', 'limit'], { limit: props.limit })] as Todo[];
+      return h('p', null, todos.map((todo) => todo.text).join(','));
+    }
+    const server = createServer();
+    const client = server.client();
+    view.render(app(client, h(Kept, { limit: 2 })));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    server.delay = () => 30;
+    // The limit is 3 now, and the data on screen was fetched with 2: no error.
+    view.render(app(client, h(Kept, { limit: 3 })));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(view.text()).toBe('t1,t2');
+    await until(() => expect(view.text()).toBe('t1,t2,t3'));
   });
 
   it('says that a condition changed when a field selected under it is missing', async () => {

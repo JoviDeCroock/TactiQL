@@ -5,7 +5,8 @@ export const PAGE = 24;
 /**
  * Every Pokémon whose name contains `search`, of one type or any (`type` is ''), a page at
  * a time. The `where` input object is built from the arguments; Hasura reads `{}` as "no
- * condition", so an empty type filter is `{}`, not `null`.
+ * condition", so an empty type filter is `{}`, not `null`. `keepPrevious`: the grid stays
+ * on screen while the next search or type loads.
  */
 export function usePokedex(search: string, type: string) {
   // Named, they are the query's variables: `$pattern`, `$ofType`.
@@ -24,6 +25,7 @@ export function usePokedex(search: string, type: string) {
           pokemontypes: ofType,
         },
       }),
-    (page, offset) => (page.length > PAGE ? offset + PAGE : undefined),
+    (page, offset) => (page.length > PAGE ? offset + PAGE : null),
+    { keepPrevious: true },
   );
 }
