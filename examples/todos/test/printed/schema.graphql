@@ -1,0 +1,71 @@
+# What the printed-fixture test renders components of: custom scalars configured as
+# object types and classes, lists, unions and connections.
+scalar DateTime
+scalar JSON
+scalar Money
+scalar URL
+scalar Meta
+
+type Query {
+  todos(limit: Int): [Todo!]!
+  viewer: User!
+  products(first: Int): [Product!]!
+  todoPages(first: Int!, after: String): TodoConnection!
+  feed: [FeedItem!]!
+}
+
+interface Node {
+  id: ID!
+}
+
+type Todo implements Node {
+  id: ID!
+  text: String!
+  done: Boolean!
+  author: User!
+  assignee: User
+  comments(first: Int): [Comment!]!
+  tags: [String!]!
+  createdAt: DateTime!
+  meta: Meta
+}
+
+type TodoConnection {
+  nodes: [Todo]
+  pageInfo: PageInfo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  email: String
+  homepage: URL
+  joined: DateTime!
+}
+
+type Comment implements Node {
+  id: ID!
+  body: String!
+  author: User!
+  postedAt: DateTime
+}
+
+type Product implements Node {
+  id: ID!
+  title: String!
+  price(currency: String!): Money!
+  prices: [Money!]!
+  attributes: JSON
+}
+
+type Photo {
+  url: URL!
+  caption: String
+}
+
+union FeedItem = Todo | Comment | Photo

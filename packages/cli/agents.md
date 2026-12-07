@@ -350,7 +350,7 @@ passed as a value (NOGQL1120: call methods on the object).
    `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
 6. Tests render a component that receives data with `mock<Todo>({ ... })` from `@nogql/runtime/testing` (`nogql print --fixture <Component>`
-   prints one; a plain object reading fields with arguments: NOGQL1110). Vitest: `@nogql/vite-plugin` in its plugins.
+   prints one, a list for a list prop; a plain object reading fields with arguments: NOGQL1110). Vitest: `@nogql/vite-plugin`.
 
 ## Commands
 

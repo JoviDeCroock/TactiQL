@@ -1685,10 +1685,18 @@ by its name, as a value or a function of the arguments the component passes (in
 development builds, where tests run); the compiled read of its response key
 (`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
 it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
-children read, to paste: a placeholder of its type for each field (for a custom scalar, of
-the type `scalars` configures it as). A value of an interface or union is printed as one of
-its object types, the first one the component narrows to, with that type's fields; a
-comment names the others, and `--type User` prints that one instead.
+children read, to paste as the prop it is printed for: a placeholder of its type for each
+field, and a list of one for a list prop (`[mock<Todo>({ ... })]`). What a callback written
+in the component reads (`onSelect={(todo) => todo.author.name}`) is part of the data it is
+called with. A custom scalar gets a value of the type `scalars` configures it as: an object
+literal with a value for each member it must have, `new Date()`, `new URL(...)`, an empty
+`Map` or `Set`. Its value is not schema data: the fixture lists such fields in
+`mock(data, { scalars: ['price'] })`, which hands them out as they are given. A type the
+compiler cannot make a value of (a class of your own) is printed as `undefined as never`,
+and a `// needs a value` line names the field. A value of an interface or union is printed
+as one of its object types, the first one the component narrows to (also when a child it
+hands the narrowed value to reads that type's fields), with that type's fields; a comment
+names the others, and `--type User` prints that one instead.
 
 ```tsx
 // src/TodoCard.tsx
