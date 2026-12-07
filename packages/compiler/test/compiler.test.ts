@@ -483,9 +483,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // Typed `Column<Todo>[]`, handed to the generic table: what it holds is made here, not fetched.
     expect(document('TypedTable')).toContain('text');
     const errors = compiler.transform(file('registry/tableErrors.ts'))!.diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 NOGQL1055', '22 NOGQL1055']);
-    expect(errors[0]!.message).toContain('"growing" is not a list written out that nothing adds to');
+    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 NOGQL1055', '22 NOGQL1055', '28 NOGQL1055', '32 NOGQL1055', '39 NOGQL1055']);
+    expect(errors[0]!.message).toContain('"growing" is changed at tableErrors.ts:6:3 (`growing.push(column)`)');
     expect(errors[1]!.message).toContain('"todoColumns" is a list of another module handed to "table"');
+    // A third module adds to a registry, or changes an item of one: every module of the project is searched for writes.
+    expect(errors[2]!.message).toContain('"addedColumns" is changed at extend.ts:5:1 (`addedColumns.push({ title: \'Done\', cell: (todo) => String...`)');
+    expect(errors[2]!.message).toContain('Write every item where "addedColumns" is declared and have no module add to it or change its items');
+    expect(errors[3]!.message).toContain('"changedColumns" is changed at extend.ts:8:1 (`changedColumns[0]!.cell = (todo) => todo.author?.name ?? \'\'`)');
+    expect(errors[4]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
   });
 
   it('reports reads it cannot attribute to a query', () => {

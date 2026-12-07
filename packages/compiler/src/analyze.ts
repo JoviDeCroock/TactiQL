@@ -176,8 +176,11 @@ export interface AnalysisHost {
    * `index`, then `path` into it), followed through components that pass it on.
    */
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders;
-  /** Whether a `const` list may get other elements in the module that declares it (see `ModuleAnalysis.mutatesList`). */
-  listMutated(variable: Ast.VariableDeclaration): boolean;
+  /**
+   * Where any module of the project may change what a `const` list or object holds (see
+   * `ModuleAnalysis.writesList`), searched in the modules that can name it; undefined when none does.
+   */
+  listWriter(variable: Ast.VariableDeclaration): Ast.Node | undefined;
   /** `file:line:column` of a node anywhere in the project, for messages. */
   position(node: Ast.Node): string;
   /** The fields that find an object of a type on screen, for optimistic values. */
@@ -5664,6 +5667,13 @@ export class ModuleAnalysis {
   }
 
   /** The first line of a node's code, shortened, for messages. */
+  /** The first line of a node of any module, shortened, for messages. */
+  private foreignText(node: Ast.Node): string {
+    const source = node.getSourceFile();
+    const first = source.text.slice(node.getStart(source), node.end).split('\n')[0]!.trim();
+    return first.length > 60 ? `${first.slice(0, 57)}...` : first;
+  }
+
   private codeLine(node: Ast.Node): string {
     const first = this.text(node).split('\n')[0]!.trim();
     return first.length > 60 ? `${first.slice(0, 57)}...` : first;
@@ -13433,7 +13443,11 @@ export class ModuleAnalysis {
       const declaration = this.declarationOf(node);
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
         const variable = declaration as Ast.VariableDeclaration;
-        if (variable.initializer && this.isConstName(variable.name)) return this.propertyValues(variable.initializer, name, depth + 1);
+        if (variable.initializer && this.isConstName(variable.name)) {
+          // An object of this module another module may change (`registry.cell = ...` there): see `importedRegistry`.
+          if (variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable)) return { ...none, unknown: node };
+          return this.propertyValues(variable.initializer, name, depth + 1);
+        }
       }
       const registry = declaration && this.importedRegistry(declaration);
       if (registry) return this.propertyValues(registry, name, depth + 1);
@@ -13471,7 +13485,8 @@ export class ModuleAnalysis {
       const declaration = this.declarationOf(node);
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
         const variable = declaration as Ast.VariableDeclaration;
-        if (variable.initializer && this.isConstName(variable.name) && !this.mutatedList(variable)) {
+        if (variable.initializer && this.isConstName(variable.name) && !this.mutatedList(variable) &&
+            !(variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable))) {
           return this.propertyValues(variable.initializer, ELEMENT, depth + 1);
         }
       }
@@ -13495,35 +13510,114 @@ export class ModuleAnalysis {
     if (file === this.file || isExternalPath(file) || !variable.initializer || !this.isConstName(variable.name)) return undefined;
     const literal = this.skipOuter(variable.initializer);
     if (literal.kind !== k.ArrayLiteralExpression && literal.kind !== k.ObjectLiteralExpression) return undefined;
-    return this.host.listMutated(variable) || this.mutatedList(variable) ? undefined : literal;
+    return this.host.listWriter(variable) ? undefined : literal;
   }
 
-  /** Whether a `const` list of this module may get other elements (see `mutatedList`). */
-  mutatesList(variable: Ast.VariableDeclaration): boolean {
-    return this.mutatedList(variable);
-  }
-
-  /** Whether a `const` list may get other elements: a method that adds them is called on it, or it is handed on. */
-  private mutatedList(variable: Ast.VariableDeclaration): boolean {
-    const symbol = this.symbolAt(variable.name);
-    if (!symbol) return true;
+  /**
+   * The expressions of this module that name a module-level variable of the project: its
+   * own name where it is declared; elsewhere the names it is imported under (`import {
+   * columns as cols }`, through re-exports too) and `ns.columns` of a namespace import.
+   * Undefined when the compiler cannot tell.
+   */
+  private namesOf(variable: Ast.VariableDeclaration): Ast.Node[] | undefined {
     const k = this.kind;
-    return this.checker.getReferencesToSymbolInFile(this.file, symbol).some((handle) => {
-      const reference = handle.resolve();
-      if (!reference || same(reference, variable.name)) return false;
+    const referencesTo = (name: Ast.Node): Ast.Node[] | undefined => {
+      const symbol = this.symbolAt(name);
+      if (!symbol) return undefined;
+      return this.checker.getReferencesToSymbolInFile(this.file, symbol).flatMap((handle) => {
+        const reference = handle.resolve();
+        return reference && !same(reference, name) ? [reference] : [];
+      });
+    };
+    if (variable.getSourceFile().fileName === this.file) return referencesTo(variable.name);
+    const named: Ast.Node[] = [];
+    const namespaces: Ast.Node[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind === k.ImportEqualsDeclaration) namespaces.push((statement as Ast.ImportEqualsDeclaration).name);
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const clause = (statement as Ast.ImportDeclaration).importClause;
+      if (!clause) continue;
+      if (clause.name) named.push(clause.name);
+      const bindings = clause.namedBindings;
+      if (bindings?.kind === k.NamespaceImport) namespaces.push((bindings as Ast.NamespaceImport).name);
+      else if (bindings?.kind === k.NamedImports) for (const element of (bindings as Ast.NamedImports).elements) named.push(element.name);
+    }
+    this.prefetchSymbols([...named, ...namespaces]);
+    const out: Ast.Node[] = [];
+    for (const name of named) {
+      if (!same(this.declarationOf(name), variable)) continue;
+      const found = referencesTo(name);
+      if (!found) return undefined;
+      out.push(...found);
+    }
+    for (const name of namespaces) {
+      for (const reference of referencesTo(name) ?? []) {
+        const parent = reference.parent;
+        if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, reference) &&
+            same(this.declarationOf((parent as Ast.PropertyAccessExpression).name), variable)) out.push(parent);
+      }
+    }
+    return out;
+  }
+
+  /** Where this module may change a `const` list or object of the project (see `listWrite`). */
+  writesList(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    return this.listWrite(variable);
+  }
+
+  /** Whether a `const` list may get other elements in this module (see `listWrite`). */
+  private mutatedList(variable: Ast.VariableDeclaration): boolean {
+    return !!this.listWrite(variable);
+  }
+
+  /**
+   * Where code of this module may change what a `const` list or object holds, or what
+   * its items hold: a method that adds to it (`columns.push(...)`), an assignment,
+   * update or `delete` on a path from it (`columns[0] = ...`, `columns[0].cell = ...`),
+   * a built-in that changes its argument (`Object.assign(columns[0], ...)`), or a second
+   * name for it (`const more = columns`), through which any of those may happen out of
+   * sight. Handing it to a function is not counted (a parameter typed `readonly` cannot add to it).
+   */
+  private listWrite(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    const references = this.namesOf(variable);
+    if (!references) return variable;
+    const k = this.kind;
+    for (const reference of references) {
+      // Up through the access chain that starts at the reference (`columns[0].cell`).
       let node: Ast.Node = reference;
-      while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+      for (;;) {
+        while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+        const parent = node.parent;
+        if (!parent) break;
+        if ((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) && same((parent as Ast.PropertyAccessExpression).expression, node)) {
+          // `columns.push(...)`
+          if (parent.kind === k.PropertyAccessExpression && ARRAY_MUTATORS.has((parent as Ast.PropertyAccessExpression).name.text) &&
+              parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) return parent.parent;
+          node = parent;
+          continue;
+        }
+        break;
+      }
       const parent = node.parent;
-      // `columns.push(...)`, `columns[0] = ...`
-      if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
-        return ARRAY_MUTATORS.has((parent as Ast.PropertyAccessExpression).name.text);
+      if (!parent) continue;
+      if (this.isAssignment(parent) && same(parent.left, node) && !same(node, reference)) return parent;
+      if ((parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression || parent.kind === k.DeleteExpression) && !same(node, reference)) {
+        const operator = (parent as Ast.PrefixUnaryExpression).operator;
+        if (parent.kind === k.DeleteExpression || operator === k.PlusPlusToken || operator === k.MinusMinusToken) return parent;
       }
-      if (parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
-        const outer = parent.parent;
-        return !!outer && this.isAssignment(outer) && same(outer.left, parent);
+      // `Object.assign(columns[0], ...)`, `Reflect.set(columns, ...)`
+      if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node)) {
+        const member = this.calleeMember((parent as Ast.CallExpression).expression);
+        const owner = member?.receiver && this.skipOuter(member.receiver);
+        const builtin = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
+        if (member?.name && ((builtin === 'Object' && OBJECT_MUTATORS.has(member.name)) || (builtin === 'Reflect' && REFLECT_MUTATORS.has(member.name)))) return parent;
       }
-      return false;
-    });
+      // A second name for it, or for one of its items.
+      const whole = same(node, reference) || node.kind === k.ElementAccessExpression;
+      if (whole && parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) return parent;
+      if (whole && this.isAssignment(parent) && same(parent.right, node)) return parent;
+    }
+    return undefined;
   }
 
   /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
@@ -14115,11 +14209,19 @@ export class ModuleAnalysis {
     }
     if (unknown) {
       const list = this.text(registry.list);
+      const held = this.skipOuter(registry.list);
+      const declaration = held.kind === this.kind.Identifier ? this.declarationOf(held) : undefined;
+      const writer = same(unknown, registry.list) && declaration?.kind === this.kind.VariableDeclaration
+        ? this.host.listWriter(declaration as Ast.VariableDeclaration) : undefined;
+      const why = writer
+        ? `"${list}" is changed at ${this.host.position(writer)} (\`${this.foreignText(writer)}\`), so the functions its items hold are not all written where it is declared`
+        : same(unknown, registry.list) ? `"${list}" is not a list written out that nothing adds to` : `"${this.text(unknown)}" in "${list}" may be any function`;
       this.report('error', codes.callbackUnbound, call.expression,
         `Cannot see which functions "${this.text(call.expression)}" may be: it is called with schema data, and what those functions read has to ` +
-        `be added to the query, but ${same(unknown, registry.list) ? `"${list}" is not a list written out that nothing adds to` : `"${this.text(unknown)}" in "${list}" may be any function`}. ` +
-        `Make "${list}" a const of this project that holds a ` +
-        'list written out (nothing adds to it), with functions written in it or declared in this project.');
+        `be added to the query, but ${why}. ` +
+        (writer
+          ? `Write every item where "${list}" is declared and have no module add to it or change its items (\`[...${list}, more]\` makes another list instead).`
+          : `Make "${list}" a const of this project that holds a list written out (nothing adds to it), with functions written in it or declared in this project.`));
       return;
     }
     for (const fn of fns) {

@@ -1,5 +1,5 @@
 import { startQuery, type Todo } from '../graphql';
-import { todoColumns, type Column } from './columns';
+import { addedColumns, changedColumns, todoColumns, type Column } from './columns';
 
 const growing: Column<Todo>[] = [{ title: 'Text', cell: (todo) => todo.text }];
 export function addColumn(column: Column<Todo>) {
@@ -20,4 +20,21 @@ function table<Row>(rows: readonly Row[], columns: readonly Column<Row>[]) {
 export function SharedTable() {
   const todos = startQuery().todos({ limit: 7 });
   return table(todos, todoColumns);
+}
+
+/** Registries a third module (`extend.ts`) adds to, or changes the items of. */
+export function AddedTable() {
+  const todos = startQuery().todos({ limit: 9 });
+  return todos.map((todo) => addedColumns.map((column) => column.cell(todo)));
+}
+export function ChangedTable() {
+  const todos = startQuery().todos({ limit: 11 });
+  return todos.map((todo) => changedColumns.map((column) => column.cell(todo)));
+}
+
+/** This module's registry, which another module imports and adds to. */
+export const ownColumns: Column<Todo>[] = [{ title: 'Text', cell: (todo) => todo.text }];
+export function OwnTable() {
+  const todos = startQuery().todos({ limit: 12 });
+  return todos.map((todo) => ownColumns.map((column) => column.cell(todo)));
 }

@@ -268,6 +268,7 @@ export class Compiler implements AnalysisHost {
   private consumers = new Map<string, readonly Consumer[]>();
   /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
   private providers = new Map<string, readonly string[]>();
+  private listWriters = new Map<string, Ast.Node | undefined>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -362,6 +363,7 @@ export class Compiler implements AnalysisHost {
     this.callSites.clear();
     this.consumers.clear();
     this.providers.clear();
+    this.listWriters.clear();
     this.exportTables.clear();
     this.serverGraph = undefined;
     this.indexFresh = false;
@@ -884,8 +886,19 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
-  listMutated(variable: Ast.VariableDeclaration): boolean {
-    return this.analysisOf(variable.getSourceFile().fileName)?.mutatesList(variable) ?? true;
+  listWriter(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    const key = `${variable.getSourceFile().fileName}:${variable.pos}:${variable.end}`;
+    if (this.listWriters.has(key)) return this.listWriters.get(key);
+    const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+    let writer: Ast.Node | undefined;
+    // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
+    for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      // (The generated schema module has no analysis, and writes nothing of the project.)
+      writer = this.analysisOf(file)?.writesList(variable);
+      if (writer) break;
+    }
+    this.listWriters.set(key, writer);
+    return writer;
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
