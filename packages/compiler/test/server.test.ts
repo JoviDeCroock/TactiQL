@@ -1,0 +1,110 @@
+/**
+ * React Server Components (`serverComponents: true`, the Next.js app router): what server
+ * components read of the data they await, and pass on as props across the `'use client'`
+ * boundary, is selected in the definition's operation; hooks in server modules are errors.
+ * The fixture is an app directory: `app/todos/page.tsx` is a route nothing imports.
+ */
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'rsc');
+const file = (name: string) => join(root, 'src', name);
+
+describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (backend) => {
+  let compiler: Compiler;
+  let plain: Compiler;
+
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, serverComponents: true }));
+    plain = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+  });
+  afterAll(() => {
+    compiler.close();
+    plain.close();
+  });
+
+  const documentOf = (name: string) => compiler.check().operations.find((operation) => operation.name === name)!.document;
+
+  it('selects what server and client components read of awaited data, across the use client boundary', () => {
+    // page.tsx awaits `todoById` and passes it to TodoCard (a server component), which passes it
+    // to Status ('use client'); an async child under Suspense awaits it again and reads `tags`.
+    expect(documentOf('queries_todoByIdQuery')).toMatchInlineSnapshot(`
+      "query queries_todoByIdQuery($id: ID!) {
+        todo_ddac779b: todo(id: $id) {
+          __typename
+          tags
+          ...TodoCard_todo
+        }
+      }
+
+      fragment Status_todo on Todo {
+        __typename
+        author {
+          __typename
+          name
+        }
+        done
+      }
+
+      fragment TodoCard_todo on Todo {
+        __typename
+        text
+        ...Status_todo
+      }
+      "
+    `);
+    // Promise.all of two fetches, with the argument read from the awaited params.
+    expect(documentOf('queries_viewerQuery')).toMatchInlineSnapshot(`
+      "query queries_viewerQuery {
+        viewer {
+          __typename
+          name
+        }
+      }
+      "
+    `);
+    // A client component's startQuery(definition, arg): what it reads is in the definition.
+    expect(documentOf('queries_commentsOfQuery')).toContain('comments_6b375b7f: comments(first: 5) {\n      __typename\n      body\n      id');
+  });
+
+  it('reports a hook in a server module, and a client made at the top of one', () => {
+    const { diagnostics } = compiler.check();
+    const found = diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.severity}`);
+    expect(found.sort()).toEqual([
+      'NOGQL1185 app/bad/LiveTitle.tsx:6:15 error',
+      'NOGQL1185 app/island/Shared.tsx:6:14 error',
+      'NOGQL1186 app/bad/page.tsx:7:20 warning',
+    ]);
+    const hook = diagnostics.find((diagnostic) => diagnostic.file.endsWith('LiveTitle.tsx'))!;
+    expect(hook.message).toBe(
+      "startQuery() is a hook, and this module is a server component: it is imported from src/app/bad/page.tsx:4:27 (a server module) " +
+        "with no 'use client' module on the way. Server components have no hooks. In a server component, await the data and pass it on " +
+        "as props: await api.fetch(definition, arg), with an api of React's cache(() => connect({ url })); for live data, put 'use client' " +
+        'at the top of the module that calls startQuery() and render it from the server component.',
+    );
+    expect(hook.related?.[0]).toMatchObject({ file: file('app/bad/page.tsx'), line: 4, message: 'imported here, from a server module' });
+    // Shared.tsx imports it under another name; Island and Inner are client components; the test file is no route.
+    expect(compiler.transform(file('app/island/Inner.tsx'))!.diagnostics).toEqual([]);
+    expect(compiler.transform(file('app/island/Island.test.tsx'))!.diagnostics).toEqual([]);
+    // Without the option, nothing is a server module.
+    expect(plain.check().diagnostics).toEqual([]);
+  });
+
+  it('wraps snapshot props again where a client component receives them, in development builds only', () => {
+    const verified = compiler.transform(file('app/todos/Status.tsx'), undefined, { verify: true })!.code!;
+    expect(verified.split('\n').slice(0, 6).join('\n')).toMatchInlineSnapshot(`
+      "'use client'; import { guardSnapshot as $nogqlSnapshot } from "@nogql/runtime";
+      import type { Todo } from '../../graphql';
+      import { useState } from '../../react';
+
+      /** A client component handed a snapshot: its reads are selected in the server's operation. */
+      export function Status({ todo }: { todo: Todo }) { todo = $nogqlSnapshot(todo, "Status_todo");"
+    `);
+    expect(compiler.transform(file('app/todos/Status.tsx'))!.code).toBeUndefined();
+    // A server component's props stay as they are: the guard's proxy is what it receives.
+    expect(compiler.transform(file('app/todos/TodoCard.tsx'), undefined, { verify: true })!.code).toBeUndefined();
+    expect(plain.transform(file('app/todos/Status.tsx'), undefined, { verify: true })!.code).toBeUndefined();
+  });
+});

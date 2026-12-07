@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, relative } from 'node:path';
 import { Kind, parse, type SelectionNode } from 'graphql';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
@@ -26,6 +26,7 @@ import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import { walkSelectionSets, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
+import { ServerGraph } from './server.ts';
 import { verifyInfo } from './verify.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
@@ -179,6 +180,9 @@ export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.f
  * `/preact`): what `connect` is imported from in compiled code. Undefined for a runtime
  * of another package, whose exports the compiler cannot vouch for.
  */
+/** What compiled development code calls the runtime's `guardSnapshot` (see `ServerGraph.snapshotEdits`). */
+const SNAPSHOT_BINDING = '$nogqlSnapshot';
+
 function coreRuntimeOf(runtime: string): string | undefined {
   return runtime === CORE_RUNTIME || runtime.startsWith(`${CORE_RUNTIME}/`) ? CORE_RUNTIME : undefined;
 }
@@ -221,6 +225,8 @@ export class Compiler implements AnalysisHost {
   /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
   private providers = new Map<string, readonly string[]>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
+  /** Server and client modules (`serverComponents`), per snapshot. */
+  private serverGraph: ServerGraph | undefined;
 
   private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
     this.config = config;
@@ -295,6 +301,7 @@ export class Compiler implements AnalysisHost {
     this.consumers.clear();
     this.providers.clear();
     this.exportTables.clear();
+    this.serverGraph = undefined;
     this.indexFresh = false;
     this.keyFields.clear();
     this.linker = new Linker({
@@ -969,12 +976,14 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
     const dependencies = [...new Set(operations.flatMap((operation) => operation.dependencies))];
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
     const imports = analysis.importEdits(coreRuntimeOf(this.config.runtime));
-    if (!operations.length && !analysis.edits.length && !imports.length) {
+    // Development builds wrap what a client component receives from a server component again (see `ServerGraph.snapshotEdits`).
+    const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics };
     }
 
@@ -1012,11 +1021,12 @@ export class Compiler implements AnalysisHost {
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify);
-    edits.push(...imports);
+    edits.push(...imports, ...snapshots);
     // The check's helper comes from the framework-free core where there is one: a module of
     // definitions compiled with the check loads no view library either.
     if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
     declarations = analysis.ambientImports() + declarations;
+    if (snapshots.length) declarations = `import { guardSnapshot as ${SNAPSHOT_BINDING} } from ${JSON.stringify(coreRuntimeOf(this.config.runtime) ?? this.config.runtime)};` + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
@@ -1054,6 +1064,47 @@ export class Compiler implements AnalysisHost {
       dependencies,
       diagnostics,
     };
+  }
+
+  /** The source file of a module of the project. */
+  sourceFileOf(file: string): Ast.SourceFile | undefined {
+    return this.program.getSourceFile(file);
+  }
+
+  /** `src/app/page.tsx:4:27`: a path from the root, since a Next.js app has many files of one name. */
+  private where(at: { file: string; start: number; end: number }): string {
+    const { line, column } = this.locate(at.file, at.start, at.end, '');
+    return `${relative(this.config.root, at.file)}:${line}:${column}`;
+  }
+
+  private server(): ServerGraph {
+    return (this.serverGraph ??= new ServerGraph(this));
+  }
+
+  /** With `serverComponents`: hooks in a server module (NOGQL1185), a client made at its top level (NOGQL1186). */
+  private serverDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
+    if (!this.config.serverComponents) return [];
+    const out: Diagnostic[] = [];
+    for (const finding of this.server().findings(this.sourceFileOf(analysis.file)!)) {
+      if (finding.code === 'connect') {
+        out.push(analysis.diagnostic('warning', codes.connectPerProcess, finding.start, finding.end,
+          'This client is made once, when the server loads this module, and serves every request: its cache would hand one ' +
+          "user's data to another, and <Hydrate> would send it to every browser. Make one per request with React's cache(): " +
+          "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'."));
+        continue;
+      }
+      const via = finding.importer
+        ? `it is imported from ${this.where(finding.importer)} (a server module) with no 'use client' module on the way`
+        : 'nothing in the project imports it, so it is a route of its own (a page or a layout)';
+      const diagnostic = analysis.diagnostic('error', codes.hookInServerComponent, finding.start, finding.end,
+        `${finding.name}() is a hook, and this module is a server component: ${via}. Server components have no hooks. ` +
+        'In a server component, await the data and pass it on as props: await api.fetch(definition, arg), with an api of ' +
+        "React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
+        `${finding.name}() and render it from the server component.`);
+      if (finding.importer) diagnostic.related = [this.locate(finding.importer.file, finding.importer.start, finding.importer.end, 'imported here, from a server module')];
+      out.push(diagnostic);
+    }
+    return out;
   }
 
   /**
@@ -1115,7 +1166,7 @@ export class Compiler implements AnalysisHost {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis));
+      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis));
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
         if (other && other.file !== fragment.file) {

@@ -106,6 +106,8 @@ export const codes = {
   ambientProvider: 'NOGQL1137',
   ambientContextOutsideRender: 'NOGQL1138',
   contextData: 'NOGQL1139',
+  hookInServerComponent: 'NOGQL1185',
+  connectPerProcess: 'NOGQL1186',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1204,6 +1206,40 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Provide and read the context in JSX and with its hook, not as a value',
         before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
         after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
+      },
+    ],
+  },
+  NOGQL1185: {
+    title: 'A hook in a server component',
+    explanation:
+      'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
+      "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
+      'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. A module that ' +
+      'server and client modules both import is checked as both.',
+    recipes: [
+      {
+        title: 'Await the definition in the server component, pass the data as props',
+        before: 'export default function Page({ id }) {\n  const todo = startQuery(todoById, id);',
+        after: 'export default async function Page({ params }) {\n  const todo = await getApi().fetch(todoById, (await params).id);',
+      },
+      {
+        title: 'Make the module a client component (live data, mutations)',
+        before: "import { startQuery } from './graphql';",
+        after: "'use client';\nimport { startQuery } from './graphql';",
+      },
+    ],
+  },
+  NOGQL1186: {
+    title: 'A client made once for every request of a server',
+    explanation:
+      'A server module is loaded once per process, so a client made at its top level serves every request: its cache ' +
+      'hands one user\'s data to the next, and <Hydrate> sends it to every browser. Make a client per request with ' +
+      "React's cache(), which keeps one per request.",
+    recipes: [
+      {
+        title: "Wrap it in React's cache()",
+        before: 'export const api = connect({ url: process.env.API_URL! });',
+        after: "import { cache } from 'react';\nexport const getApi = cache(() => connect({ url: process.env.API_URL! }));",
       },
     ],
   },

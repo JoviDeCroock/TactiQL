@@ -53,6 +53,14 @@ export interface NogqlConfig {
    * (and persisted ids) of the mutations that return its type.
    */
   mutationResults?: 'shared' | 'own';
+  /**
+   * React Server Components (the Next.js app router): modules are server components unless
+   * a `'use client'` module imports them. A hook (`startQuery()` and the rest) in a server
+   * module is an error (NOGQL1185), a module-level `connect()` there a warning (NOGQL1186),
+   * and development builds check what client components read of props a server component
+   * passed. Off by default; `@nogql/next` does not turn it on for you.
+   */
+  serverComponents?: boolean;
 }
 
 export interface ResolvedConfig {
@@ -67,6 +75,7 @@ export interface ResolvedConfig {
   fragmentArguments: 'inline' | 'native';
   keyFields: readonly string[];
   mutationResults: 'shared' | 'own';
+  serverComponents: boolean;
 }
 
 /**
@@ -120,6 +129,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     fragmentArguments: config.fragmentArguments ?? 'inline',
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     mutationResults: config.mutationResults ?? 'shared',
+    serverComponents: config.serverComponents ?? false,
   };
 }
 
