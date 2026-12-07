@@ -3,7 +3,7 @@ import { buildSchema, graphql } from 'graphql';
 import { readFileSync } from 'node:fs';
 
 const schema = buildSchema(readFileSync(new URL('../schema.graphql', import.meta.url), 'utf8'));
-const rootValue = { viewer: { id: 'u1', name: 'Ada', email: 'ada@example.com' } };
+const rootValue = { viewer: { id: 'u1', name: 'Ada', email: 'ada@example.com', handle: 'ada', settings: { theme: 'dark' } } };
 
 /** A client whose requests run against the schema in process: the response has what the document selects. */
 export function client(): Client {
