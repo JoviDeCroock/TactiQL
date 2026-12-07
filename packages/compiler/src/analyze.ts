@@ -2302,6 +2302,24 @@ export class ModuleAnalysis {
     return (this.boundNames = names);
   }
 
+  /**
+   * Whether a function's fragment is for a signal of the data (`{ todo }: { todo: ReadonlySignal<Todo | undefined> }`,
+   * which reads `todo.value`): its fixture is `signal(mock<Todo>(...))`.
+   */
+  takesSignal(fragment: FragmentIR): boolean {
+    const fn = this.fragmentFns.get(fragment);
+    const slot = fn && this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === fragment.name);
+    const parameter = slot && fn.parameters[slot.index];
+    if (!parameter) return false;
+    let type = this.typeAt(parameter);
+    for (const name of slot.path) {
+      const property = this.checker.getPropertyOfType(this.checker.getNonNullableType(type), name);
+      if (!property) return false;
+      type = this.checker.getTypeOfSymbol(property);
+    }
+    return this.isSignalType(type);
+  }
+
   private fragmentFor(fn: FnNode, slot: Slot): FragmentIR {
     let fragment = this.fragments.get(slot.fragment);
     if (!fragment) {

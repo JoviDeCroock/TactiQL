@@ -1798,7 +1798,8 @@ read, and is an error (NOGQL1110); one that reads none may be a plain object.
 A component that reads a [live query](#queries-as-signals) is tested through a component
 that takes the signal of its data as a prop (`<TodoView data={todo.data} />`, typed
 `ReadonlySignal<Todo | undefined>`), rendered with a fixture in a signal:
-`<TodoView data={signal(mock<Todo>({ text: 'Write tests' }))} />`. A component that reads
+`<TodoView data={signal(mock<Todo>({ text: 'Write tests' }))} />` (`nogql print --fixture`
+prints it in a signal). A component that reads
 the module's live query itself can be rendered with the module replaced
 (`vi.mock('./queries', ...)`) by `{ data, loading, error }` signals holding a fixture.
 

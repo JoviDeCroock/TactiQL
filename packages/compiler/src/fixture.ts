@@ -76,7 +76,10 @@ function printFixture(compiler: Compiler, fragment: FragmentIR, options: Fixture
   const root = new Map<string, Value>();
   const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap([[root, new Set([fragment.name])]]), types: new Set() };
   collect(context, fragment.set, root, [fragment.name]);
-  return { code: `mock<${fragment.on}>(${print({ kind: 'object', fields: root, list: 0 }, '')})`, types: [...context.types].sort() };
+  const code = `mock<${fragment.on}>(${print({ kind: 'object', fields: root, list: 0 }, '')})`;
+  // A component that takes the signal of its data (a live query's `data`) gets it in a signal of @preact/signals.
+  const signal = compiler.analyze(fragment.file)?.takesSignal(fragment);
+  return { code: signal ? `signal(${code})` : code, types: [...context.types].sort() };
 }
 
 /** The object type a value of `type` is printed as: itself, or for an interface or union the one asked for, the first the reads narrow to, or the first by name. */

@@ -12,7 +12,7 @@ import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { Compiler, resolveConfig, SchemaModel, generateSchemaModule, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { Compiler, fixturesOf, resolveConfig, SchemaModel, generateSchemaModule, why, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, 'fixtures', 'live');
@@ -234,6 +234,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     const signal = <T>(value: T) => ({ value, peek: () => value });
     const run = new Function('signal', 'mock', '$nogqlVerify', `${source}\nreturn rendered();`);
     expect(run(signal, mock, verifyArguments)).toBe('Write tests: 3 comments');
+  });
+
+  it('prints the fixture of a component that takes the signal of its data in a signal', () => {
+    // Detail.tsx's, and liveErrors.tsx's, which counts the comments.
+    expect(fixturesOf(compiler, 'Comments').map((fixture) => fixture.code)).toEqual([
+      "signal(mock<Todo>({ comments: [{ body: 'body' }] }))",
+      'signal(mock<Todo>({ comments: [{}] }))',
+    ]);
+    expect(fixturesOf(compiler, 'Author').map((fixture) => fixture.code)).toEqual(["mock<User>({ name: 'name' })"]);
   });
 
   it('why: a read of a live query\'s data lands in the definition\'s operation', () => {

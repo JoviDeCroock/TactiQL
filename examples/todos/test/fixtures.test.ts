@@ -73,9 +73,12 @@ function entryOf(dir: string, cases: readonly Case[], preact: boolean): string {
         "import { Provider } from '@nogql/runtime/react';",
         'const draw = (component, props) => renderToString(createElement(Provider, { value: client }, createElement(component, props)));',
       ];
+  // A component that takes the signal of its data is printed a fixture in a signal.
+  const signals = cases.some((entry) => Object.values(entry.props).some((code) => code.startsWith('signal(')));
   return [
     "import { Client } from '@urql/core';",
     "import { mock } from '@nogql/runtime/testing';",
+    ...(signals ? [`import { signal } from '${preact ? '@preact/signals' : '@preact/signals-react'}';`] : []),
     ...imports,
     // A client that sends nothing: a component given its data starts no query.
     "const client = new Client({ url: 'http://localhost/fixtures', exchanges: [] });",
