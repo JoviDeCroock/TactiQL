@@ -483,14 +483,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // Typed `Column<Todo>[]`, handed to the generic table: what it holds is made here, not fetched.
     expect(document('TypedTable')).toContain('text');
     const errors = compiler.transform(file('registry/tableErrors.ts'))!.diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 NOGQL1055', '22 NOGQL1055', '28 NOGQL1055', '32 NOGQL1055', '39 NOGQL1055']);
+    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 NOGQL1055', '28 NOGQL1055', '32 NOGQL1055', '39 NOGQL1055']);
     expect(errors[0]!.message).toContain('"growing" is changed at tableErrors.ts:6:3 (`growing.push(column)`)');
-    expect(errors[1]!.message).toContain('"todoColumns" is a list of another module handed to "table"');
+    // Another module's registry handed to a generic table, which nothing writes to: what its cells read is spread on the rows passed with it.
+    const shared = compiler.transform(file('registry/tableErrors.ts'))!.operations.find((operation) => operation.name === 'tableErrors_SharedTableQuery')!;
+    expect(shared.document.replace(/\s+/g, ' ')).toContain('todos_bdede9dc: todos(limit: 7) { __typename author { __typename name } text }');
     // A third module adds to a registry, or changes an item of one: every module of the project is searched for writes.
-    expect(errors[2]!.message).toContain('"addedColumns" is changed at extend.ts:5:1 (`addedColumns.push({ title: \'Done\', cell: (todo) => String...`)');
-    expect(errors[2]!.message).toContain('Write every item where "addedColumns" is declared and have no module add to it or change its items');
-    expect(errors[3]!.message).toContain('"changedColumns" is changed at extend.ts:8:1 (`changedColumns[0]!.cell = (todo) => todo.author?.name ?? \'\'`)');
-    expect(errors[4]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
+    expect(errors[1]!.message).toContain('"addedColumns" is changed at extend.ts:5:1 (`addedColumns.push({ title: \'Done\', cell: (todo) => String...`)');
+    expect(errors[1]!.message).toContain('Write every item where "addedColumns" is declared and have no module add to it or change its items');
+    expect(errors[2]!.message).toContain('"changedColumns" is changed at extend.ts:8:1 (`changedColumns[0]!.cell = (todo) => todo.author?.name ?? \'\'`)');
+    expect(errors[3]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
+  });
+
+  it('reads off the structure of a generic type of the project whether it holds data of its type argument', () => {
+    // `Formatter<Todo>` takes a todo in `format` and holds none; `Getter<Todo>` returns one from `get()`.
+    const generics = compiler.transform(file('registry/generics.ts'))!;
+    expect(generics.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['36 NOGQL1001', '42 NOGQL1007']);
+    // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
+    expect(generics.diagnostics[0]!.message).toContain('the code of "getter.get" is out of sight');
+    expect(generics.operations.find((operation) => operation.name === 'generics_FormattedQuery')!.document).toContain('text');
+    const formatters = compiler.transform(file('registry/formatters.tsx'))!;
+    // A formatter a call makes is no data (was NOGQL1001); one kept in state holds a function the compiler cannot see (was: nothing fetched, no error).
+    expect(formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['30:39 NOGQL1055']);
+    expect(formatters.diagnostics[0]!.message).toContain('Cannot see which function "formatter" puts in "format"');
+    expect(formatters.operations.find((operation) => operation.name === 'formatters_CalledQuery')!.document).toContain('...formatters_Show_todo');
   });
 
   it('reports reads it cannot attribute to a query', () => {

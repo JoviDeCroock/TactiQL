@@ -2274,22 +2274,24 @@ export class ModuleAnalysis {
   }
 
   /** A declared type that can only hold data handed in as a type argument: `T`, `T[]`, `T | null`. */
-  private isGenericData(type: Sync.Type): boolean {
+  private isGenericData(type: Sync.Type, own?: ReadonlySet<number>): boolean {
     const { TypeFlags } = this.host.backend.sync;
-    if (type.flags & TypeFlags.TypeParameter) return true;
+    // With `own`, only the signature's own type parameters: one of a generic interface or
+    // class (`get(): Row` of `Getter<Row>`) is what the object was made with, not what the call is given.
+    if (type.flags & TypeFlags.TypeParameter) return !own || own.has(type.id);
     if (type.flags & TypeFlags.Union) {
       const members = (type as Sync.UnionOrIntersectionType).getTypes().filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
-      return members.length > 0 && members.every((member) => this.isGenericData(member));
+      return members.length > 0 && members.every((member) => this.isGenericData(member, own));
     }
     if (this.facts.isList(type)) {
-      return this.checker.getTypeArguments(type as Sync.TypeReference).every((argument) => this.isGenericData(argument));
+      return this.checker.getTypeArguments(type as Sync.TypeReference).every((argument) => this.isGenericData(argument, own));
     }
     if (type.flags & TypeFlags.Conditional) {
       // `Awaited<T>`: what awaiting data handed in gives, as an async function returns it.
       const alias = type.getAliasSymbol();
       const [argument] = type.getAliasTypeArguments() ?? [];
       return alias?.name === 'Awaited' && alias.declarations.every((declaration) => isExternalPath(declaration.path)) &&
-        !!argument && this.isGenericData(argument);
+        !!argument && this.isGenericData(argument, own);
     }
     return false;
   }
@@ -11646,9 +11648,12 @@ export class ModuleAnalysis {
       // a promise of it (`async <T>(make: () => Promise<T>) => await make()`).
       const typenames = this.carriedAt(call);
       if (!typenames.length && !this.typeHolds(this.typeAt(call))) return EMPTY;
-      const returned = fn ? this.checker.getReturnTypeOfSignature(this.checker.getSignatureFromDeclaration(fn)) : undefined;
-      const awaited = returned && !this.isGenericData(returned) ? this.checker.getAwaitedType(returned) : undefined;
-      if (!returned || !(this.isGenericData(returned) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited)))) {
+      const declared = fn ? this.checker.getSignatureFromDeclaration(fn) : undefined;
+      const returned = declared ? this.checker.getReturnTypeOfSignature(declared) : undefined;
+      // The ids of its own type parameters.
+      const own = new Set<number>(declared?.typeParameters ?? []);
+      const awaited = returned && !this.isGenericData(returned, own) ? this.checker.getAwaitedType(returned) : undefined;
+      if (!returned || !(this.isGenericData(returned, own) || (awaited && awaited.id !== returned.id && this.isGenericData(awaited, own)))) {
         const callee = this.text(call.expression);
         const name = this.calleeName(call);
         const declared = name && this.declarationOf(name);
@@ -13744,9 +13749,10 @@ export class ModuleAnalysis {
       const registry = declaration && this.importedRegistry(declaration);
       if (registry) return this.propertyValues(registry, name, depth + 1);
     }
-    // Anything else may define it when its type has it.
+    // Anything else may define it when its type has it, or says nothing about it (`any`).
     const type = this.withoutNullish(this.typeAt(node));
-    return this.checker.getPropertyOfType(type, name) ? { ...none, unknown: node } : none;
+    const loose = !!(type.flags & (this.host.backend.sync.TypeFlags.Any | this.host.backend.sync.TypeFlags.Unknown));
+    return loose || this.checker.getPropertyOfType(type, name) ? { ...none, unknown: node } : none;
   }
 
   /**
@@ -14748,17 +14754,21 @@ export class ModuleAnalysis {
       return !!(type.flags & (TypeFlags.Object | TypeFlags.Union | TypeFlags.Intersection)) && !this.carriedAt(expression).length &&
         this.callSignaturesOf(type).length > 0;
     };
-    // Objects that may hold functions: their properties are checked whole.
-    const holders = this.isCallLike(node)
-      ? (node.arguments ?? []).filter((arg) => {
-          if (arg.kind === k.SpreadElement || this.isFunctionLiteral(this.skipOuter(arg))) return false;
-          const type = this.withoutNullish(this.typeAt(arg));
-          return !!(type.flags & TypeFlags.Object) && !this.carriedAt(arg).length && !this.callSignaturesOf(type).length;
-        })
-      : [];
+    // Objects that may hold functions: their properties are checked whole. An argument, or
+    // a JSX attribute (`<Row formatter={formatter} />`).
+    const holding = (expression: Ast.Node) => {
+      if (this.isFunctionLiteral(this.skipOuter(expression))) return false;
+      const type = this.withoutNullish(this.typeAt(expression));
+      // An `any` may hold any function where the callee expects one.
+      if (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return true;
+      return !!(type.flags & TypeFlags.Object) && !this.carriedAt(expression).length && !this.callSignaturesOf(type).length;
+    };
+    const holders: { expression: Ast.Node; index: number; name: string | undefined }[] = this.isCallLike(node)
+      ? (node.arguments ?? []).flatMap((arg, index) => (arg.kind !== k.SpreadElement && holding(arg) ? [{ expression: arg, index, name: undefined }] : []))
+      : inputs.flatMap((input) => (!input.spread && input.name !== undefined && holding(input.expression) ? [{ expression: input.expression, index: input.index, name: input.name }] : []));
     if (holders.length) {
       target = this.calleeFunction(node);
-      if (target) this.bindHeldCallbacks(node as Ast.CallExpression, target, holders);
+      if (target) this.bindHeldCallbacks(node, target, holders);
     }
     // Lists handed to a function of this project: callbacks in their items.
     const lists = inputs.filter((input) => !input.spread && !this.primitiveOnly(input.expression) && !this.isFunctionLiteral(this.skipOuter(input.expression)));
@@ -14829,12 +14839,11 @@ export class ModuleAnalysis {
    * `callbacksPassed` finds it (see `propertyValues`), and what the compiler cannot see
    * into is an error, or what the function there reads would not be fetched.
    */
-  private bindHeldCallbacks(call: Ast.CallExpression | Ast.NewExpression, target: FnNode, holders: readonly Ast.Node[]): void {
+  private bindHeldCallbacks(call: CallLike, target: FnNode, holders: readonly { expression: Ast.Node; index: number; name: string | undefined }[]): void {
     const { TypeFlags } = this.host.backend.sync;
     const callee = this.calleeText(call);
-    (call.arguments ?? []).forEach((arg, index) => {
-      if (!holders.includes(arg)) return;
-      const declared = this.expectedAt({ node: call, fn: target, entry: undefined }, index, undefined, arg);
+    holders.forEach(({ expression: arg, index, name }) => {
+      const declared = this.expectedAt({ node: call, fn: target, entry: undefined }, index, name, arg);
       const type = declared && this.withoutNullish(this.constraintOf(declared));
       if (!type || !(type.flags & TypeFlags.Object) || this.callSignaturesOf(type).length || this.carriedAt(arg).length) return;
       for (const property of this.checker.getPropertiesOfType(type)) {
@@ -14861,8 +14870,17 @@ export class ModuleAnalysis {
   private bindListedCallbacks(node: CallLike, target: FnNode, input: Input): void {
     const declared = this.expectedAt({ node, fn: target, entry: undefined }, input.index, input.name, input.expression);
     if (!declared) return;
-    const paths = this.heldCallbackPaths(declared, 0);
-    if (!paths.length) return;
+    let paths = this.heldCallbackPaths(declared, 0);
+    if (!paths.length) {
+      // A generic function (`table<Row>(rows: Row[], columns: Column<Row>[])`): the type at this call, `Column<Todo>[]`.
+      const signature = this.signatureOf(node);
+      if (this.checker.isUnknownSignature(signature) || !signature.typeParameters?.length && !this.checker.getSignatureFromDeclaration(target).typeParameters?.length) return;
+      const parameter = this.checker.getParameterType(signature, input.index);
+      const instantiated = input.name === undefined ? parameter : this.checker.getTypeOfPropertyOfType(this.withoutNullish(parameter), input.name);
+      if (!instantiated) return;
+      paths = this.heldCallbackPaths(instantiated, 0);
+      if (!paths.length) return;
+    }
     this.feeds.add(target.getSourceFile().fileName);
     for (const path of paths) {
       let values: Ast.Node[] = [input.expression];
@@ -14877,13 +14895,46 @@ export class ModuleAnalysis {
         values = next;
       }
       unknown ??= values.map((value) => this.callbacksIn(value).unknown).find((found) => !!found);
-      if (!unknown) continue;
+      if (!unknown) {
+        this.spreadForeignCallbacks(node, input, values.flatMap((value) => this.callbacksIn(value).fns));
+        continue;
+      }
       const name = path.filter((segment) => segment !== ELEMENT).join('.');
       this.report('error', codes.callbackUnbound, unknown,
         `Cannot see which functions "${this.text(unknown)}" holds: "${this.calleeText(node)}" calls the "${name}" of its items with schema data, ` +
         'and what those functions read has to be added to the query. Pass a list written here (or a const holding one that nothing adds to), ' +
         'with functions written in it or declared in this project.');
       return;
+    }
+  }
+
+  /**
+   * Functions of another module held in a list handed to a project function
+   * (`table(todos, todoColumns)` with `todoColumns` a registry of another module that no
+   * module writes to): what each reads is spread on the data handed alongside, as for a
+   * callback passed whole (see `passCallbacks`). A function written in this module reads
+   * its parameter where it is written.
+   */
+  private spreadForeignCallbacks(node: CallLike, input: Input, fns: readonly FnNode[]): void {
+    const foreign = fns.filter((fn) => fn.getSourceFile().fileName !== this.file);
+    if (!foreign.length) return;
+    const { inputs, receiver } = this.callInputs(node);
+    const others = inputs.filter((other) => other !== input && !other.spread && !this.isFunctionLiteral(this.skipOuter(other.expression)));
+    const sources = [receiver, ...others.map((other) => other.expression)].filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0);
+    if (!sources.length) {
+      this.report('error', codes.callbackData, input.expression,
+        `"${this.calleeText(node)}" may call the functions of "${this.text(input.expression)}" with data from anywhere: nothing passed to it ` +
+        'alongside carries the data. Call those functions here with the data, or pass the data with them.');
+      return;
+    }
+    const value = this.union(sources);
+    if (!value.targets.length) {
+      this.untraceable(input.expression, value.why);
+      return;
+    }
+    for (const fn of foreign) {
+      const entry = this.host.entryFor(fn);
+      for (const slot of entry?.slots ?? []) this.addSpread(value.targets, slot, entry!, input.expression, undefined, true);
     }
   }
 
