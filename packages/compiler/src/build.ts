@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative } from 'node:path';
 import { Compiler, type LinkedOperation, type TransformResult } from './compiler.ts';
@@ -52,6 +53,8 @@ export interface BuildMessage {
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
 
+type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[] };
+
 export class BuildSession {
   readonly options: BuildOptions;
   config!: ResolvedConfig;
@@ -65,6 +68,12 @@ export class BuildSession {
   private operations = new Map<string, readonly LinkedOperation[]>();
   /** Modification times of the files the compiler has read, to find changes between builds. */
   private seen = new Map<string, number>();
+  /**
+   * Results `cacheKey` compiled, by module, for the `transform` of the same text that
+   * follows when the cache misses: a module is compiled once per load. Dropped on any
+   * change, since another module's change can change this one's output.
+   */
+  private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
 
   constructor(options: BuildOptions = {}) {
     this.options = options;
@@ -83,6 +92,7 @@ export class BuildSession {
     this.dependents.clear();
     this.operations.clear();
     this.seen.clear();
+    this.prepared.clear();
     for (const file of this.config.schema) this.remember(file);
   }
 
@@ -111,8 +121,13 @@ export class BuildSession {
   }
 
   /** Compiles a module; undefined when it is not one of the project's. */
-  transform(id: string, code: string): (TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[] }) | undefined {
+  transform(id: string, code: string): SessionResult | undefined {
     if (!this.compiler || !this.accepts(id)) return undefined;
+    const prepared = this.prepared.get(id);
+    if (prepared) {
+      this.prepared.delete(id);
+      if (prepared.code === code) return prepared.result;
+    }
     const result = this.compiler.transform(id, code, {
       verify: this.options.verify ?? this.mode.serve,
       stripDocuments: stripsDocuments(this.config, this.mode),
@@ -132,12 +147,35 @@ export class BuildSession {
   }
 
   /**
+   * What a persistent transform cache (Vitest's `fsModuleCache`) must mix into a module's
+   * key besides its own text: a module's output also depends on other modules (a
+   * definition's document holds what its readers read, a component's the fragments of
+   * the components it renders), so the key is a digest of the output itself. Undefined
+   * for a module nogql leaves as it is, false (do not cache) for one with errors or
+   * before the session started. The result is kept for the `transform` that follows.
+   */
+  cacheKey(id: string, code: string): string | false | undefined {
+    if (!this.compiler) return false;
+    if (!this.accepts(id)) return undefined;
+    const result = this.transform(id, code);
+    this.prepared.set(id, { code, result });
+    if (!result) return undefined;
+    if (result.errors.length) return false;
+    if (result.code === undefined) return undefined;
+    const verify = this.options.verify ?? this.mode.serve;
+    const strip = stripsDocuments(this.config, this.mode);
+    const digest = createHash('sha256').update(result.code).digest('hex');
+    return `nogql:${verify ? 'verify' : ''}:${strip ? 'strip' : ''}:${digest}`;
+  }
+
+  /**
    * Brings the compiler up to date with files that changed (watch mode, hot updates);
    * returns the modules whose compiled output changes with them (see `affected`).
    */
   changed(changes: readonly { file: string; event: 'create' | 'update' | 'delete' }[]): string[] {
     const compiler = this.compiler;
     if (!compiler || !changes.length) return [];
+    this.prepared.clear();
     const created: string[] = [];
     const updated: string[] = [];
     const deleted: string[] = [];
@@ -234,6 +272,7 @@ export class BuildSession {
   }
 
   close(): void {
+    this.prepared.clear();
     this.compiler?.close();
     this.compiler = undefined;
   }
