@@ -2031,7 +2031,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   answer for an earlier value is dropped. Pass the signal itself, not `selectedId.value`
   (read once, when the module loads: NOGQL1146); derive one with `computed(() => ...)`. A
   definition whose reads are all excluded for an argument sends nothing and is not loading:
-  `data` is what its callback returns on the empty root.
+  `data` is what its callback returns on the empty root, with that argument (another such
+  argument gives what the callback returns for it).
 - Readers may read a field with an argument or under a condition that reads any signal
   (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`): the live
   query computes every variable of its operation where it runs and follows the signals they

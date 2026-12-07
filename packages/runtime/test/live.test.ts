@@ -265,6 +265,37 @@ describe('api.live()', () => {
     stop();
   });
 
+  it('two arguments that both send nothing: the callback reads each, and subscribers are told (watched and unwatched)', async () => {
+    /** `defineQuery((query, label: string) => (label === 'all' ? query.todos() : `No todos for ${label}`))`. */
+    const labelled: CompiledDefinition = {
+      ...maybe,
+      variables: (label) => [{ limit: null, on: label === 'all' }, label],
+      read: (data, label) => (label === 'all' ? (data as { todos_1: Todo[] }).todos_1 : `No todos for ${label as string}`),
+    };
+    const server = createServer();
+    const api = connect(server.client());
+    const label = signal('first');
+    const todo = api.live(labelled, label);
+    const unwatched = computed(() => todo.data.value);
+    expect(unwatched.value).toBe('No todos for first');
+    label.value = 'second';
+    expect(unwatched.value).toBe('No todos for second');
+    const seen: unknown[] = [];
+    const stop = effect(() => void seen.push(todo.data.value));
+    label.value = 'third';
+    expect(todo.data.peek()).toBe('No todos for third');
+    expect(todo.loading.peek()).toBe(false);
+    // The same argument again: the same value, nothing told.
+    label.value = 'third';
+    expect(seen).toEqual(['No todos for second', 'No todos for third']);
+    label.value = 'all';
+    await until(() => expect((todo.data.peek() as Todo[] | undefined)?.length).toBeGreaterThan(0));
+    label.value = 'fourth';
+    expect(todo.data.peek()).toBe('No todos for fourth');
+    expect(server.requests).toHaveLength(1);
+    stop();
+  });
+
   it('stops for good when disposed', async () => {
     const server = createServer();
     const limit = signal(1);

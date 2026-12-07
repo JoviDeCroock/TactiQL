@@ -282,14 +282,14 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const request = variablesOf(currentArg());
     if ('thrown' in request) return { ...state, data: undefined, loading: false, error: request.thrown, key: undefined, stale: false, errors: NO_ERRORS };
     const { variables, param, key } = request;
+    const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
     if (skippedBy(artifact, variables)) {
-      const sent = sentVariables(variables);
-      return { data: compiled.read(guardData(emptyRoot(artifact), artifact, sent, true), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param };
+      // Nothing is sent for this argument: the definition reads the empty root with it.
+      return { data: show(key, emptyRoot(artifact), param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param };
     }
     // With the errors a cache kept the data of (see `carried`); nothing after a failure, which asks again.
     const cached = readCache(client, query, variables, base);
     if (cached && cached.data != null && (!cached.error || partial)) {
-      const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
       return { data: show(key, cached.data, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors, param };
     }
@@ -338,7 +338,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const { variables, param, key } = request;
     const current = run.current;
     if (current && current.key === key) {
-      // The same request: only what the callback reads with the argument may differ.
+      // The same request (or none, for two arguments that both skip it): only what the callback reads with the argument may differ.
       if (!sameParam(current.param, param)) {
         current.param = param;
         if (current.raw !== undefined) publish({ ...state, data: show(key, current.raw, param, current.variables), param });
@@ -351,8 +351,10 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const watched: Watched = { key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, kept: undefined, stop: () => {} };
     run.current = watched;
     if (skippedBy(artifact, variables)) {
-      // Nothing is sent for this argument: the definition reads the empty root.
-      publish({ data: compiled.read(guardData(emptyRoot(artifact), artifact, sent, true), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param });
+      // Nothing is sent for this argument: the definition reads the empty root, as the answer it has.
+      watched.raw = emptyRoot(artifact);
+      watched.loading = false;
+      publish({ data: show(key, watched.raw, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param });
       return;
     }
     // A preload of this request stands in for the first request, as for a first render.
