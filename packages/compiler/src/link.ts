@@ -34,6 +34,7 @@ import {
   type DocumentNode,
   type GraphQLError,
   type GraphQLInputType,
+  type GraphQLOutputType,
   type GraphQLSchema,
 } from 'graphql';
 import { START_QUERY } from './codegen.ts';
@@ -628,8 +629,8 @@ class OperationLink {
     // they select the objects a payload leads to, and what other queries show of them.
     let noted = false;
     if (operation.operation !== 'query') {
-      noted = this.forTheCache(inlineSet);
-      if (nativeSet) this.forTheCache(nativeSet);
+      noted = this.forTheCache(inlineSet, this.inlineFragments);
+      if (nativeSet) this.forTheCache(nativeSet, this.nativeFragments);
     }
     // A first page that comes with its parent is noted where it is selected (`startPages(issue, ...)`).
     noted ||= hasNote(inlineSet) || [...this.inlineFragments.values()].some((fragment) => hasNote(fragment.set));
@@ -672,20 +673,48 @@ class OperationLink {
    * `mutationResults: 'shared'`, on every object with key fields, the fields without
    * arguments that other queries of the project select on its type (an object field with
    * its key fields only). Fields added are noted for `nogql print`. Returns whether any was.
+   *
+   * An interface or union is selected per type it can be (`... on Todo { id text }`): the
+   * key fields of each, and what queries select on each. A field two of those types return
+   * differently (`Todo.author: User`, `Comment.author: User!`) cannot be selected under one
+   * name, which GraphQL rejects: it is left out where it would be added, for every type, and
+   * a field the caller reads itself always stays.
    */
-  private forTheCache(root: SelectionSet): boolean {
+  private forTheCache(root: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>): boolean {
     const { schema } = this.host;
     const keysOf = (type: string) => this.host.keyFields?.(type) ?? [];
+    const shared = this.host.sharedFields;
     let noted = false;
     const add = (set: SelectionSet, name: string, child: string | undefined, note: string) => {
       if (set.fields.has(name)) return;
       set.fields.set(name, { key: name, name, args: [], set: child === undefined ? undefined : createSelectionSet(child), cond: null, note });
       noted = true;
     };
+    const keyedTypes = (name: string) => {
+      const type = schema.getType(name);
+      if (!type) return [];
+      const types = isAbstractType(type) ? schema.getPossibleTypes(type).map((each) => each.name) : [name];
+      return types.filter((each) => keysOf(each).length > 0);
+    };
     const keyed = (type: string) => !!schema.getType(type) && keysOf(type).length > 0;
     const objectType = (name: string) => {
       const type = schema.getType(name);
       return isObjectType(type) ? type : undefined;
+    };
+    /** An interface or union set: a set per type it can be that has key fields, with those the set does not select. */
+    const concrete = (set: SelectionSet) => {
+      const type = schema.getType(set.type);
+      if (!type || !isAbstractType(type)) return;
+      const inherited = keysOf(set.type);
+      for (const possible of schema.getPossibleTypes(type)) {
+        const keys = keysOf(possible.name);
+        if (!keys.length) continue;
+        let inline = set.inline.get(possible.name);
+        const missing = keys.filter((key) => !inherited.includes(key) && !inline?.fields.has(key));
+        if (!inline && !missing.length && !shared) continue;
+        if (!inline) set.inline.set(possible.name, (inline = createSelectionSet(possible.name)));
+        for (const key of missing) add(inline, key, undefined, 'selected for the cache');
+      }
     };
 
     // The payload: the root field's object, when it has no key fields itself.
@@ -696,15 +725,23 @@ class OperationLink {
       for (const definition of Object.values(payload.getFields())) {
         if (definition.args.length) continue;
         const named = getNamedType(definition.type);
-        if (isCompositeType(named) && keyed(named.name)) add(field.set, definition.name, named.name, 'selected for the cache');
+        if (isCompositeType(named) && keyedTypes(named.name).length) add(field.set, definition.name, named.name, 'selected for the cache');
       }
     }
+    for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, concrete);
 
-    const shared = this.host.sharedFields;
     if (!shared) return noted;
-    // The sets written now, before any is added to.
+    // The sets written now, before any is added to, with the set each inline one merges into.
     const sets: SelectionSet[] = [];
-    for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, (set) => sets.push(set));
+    const parents = new Map<SelectionSet, SelectionSet>();
+    for (const field of root.fields.values()) {
+      if (!field.set) continue;
+      walkSelectionSets(field.set, (set) => {
+        sets.push(set);
+        for (const inline of set.inline.values()) parents.set(inline, parents.get(set) ?? set);
+      });
+    }
+    const candidates: { set: SelectionSet; name: string; child: string | undefined }[] = [];
     for (const set of sets) {
       if (!keysOf(set.type).length) continue;
       const type = schema.getType(set.type);
@@ -715,11 +752,62 @@ class OperationLink {
       if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of shared(parent.name)) names.add(name);
       for (const name of [...names].sort()) {
         const definition = fields[name];
-        if (!definition || definition.args.length || name.startsWith('__')) continue;
+        if (!definition || definition.args.length || name.startsWith('__') || set.fields.has(name)) continue;
+        // The key fields of a type an interface can be: printed where the interface's are not.
+        if (parents.has(set) && keysOf(set.type).includes(name)) continue;
         const named = getNamedType(definition.type);
-        if (!isCompositeType(named)) add(set, name, undefined, 'for other queries');
-        else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) add(set, name, named.name, 'for other queries');
+        if (!isCompositeType(named)) candidates.push({ set, name, child: undefined });
+        else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) candidates.push({ set, name, child: named.name });
       }
+    }
+
+    // Each response key, in the set fields merge into (with its inline fragments and the
+    // fragments spread there), by the shape of its response as GraphQL compares them: the
+    // field, its lists and non-nulls, and which scalar or enum it ends in (`author: {}`
+    // and `author: {}!` cannot merge).
+    const shapes = new Map<SelectionSet, Map<string, Set<string>>>();
+    const shapeOf = (owner: string, name: string) => {
+      const type = schema.getType(owner);
+      const definition = isObjectType(type) || isInterfaceType(type) ? type.getFields()[name] : undefined;
+      if (!definition) return `${name}: ?`;
+      const print = (of: GraphQLOutputType): string =>
+        isNonNullType(of) ? `${print(of.ofType)}!` : isListType(of) ? `[${print(of.ofType)}]` : isCompositeType(of) ? '{}' : of.name;
+      return `${name}: ${print(definition.type)}`;
+    };
+    const keysIn = (group: SelectionSet) => {
+      let known = shapes.get(group);
+      if (known) return known;
+      known = new Map();
+      const seen = new Set<string>();
+      const collect = (set: SelectionSet) => {
+        for (const field of set.fields.values()) {
+          if (field.name.startsWith('__')) continue;
+          let at = known!.get(field.key);
+          if (!at) known!.set(field.key, (at = new Set()));
+          at.add(shapeOf(set.type, field.name));
+        }
+        for (const inline of set.inline.values()) collect(inline);
+        for (const spread of set.spreads.values()) {
+          const fragment = fragments.get(spread.name);
+          if (fragment && !seen.has(spread.name)) {
+            seen.add(spread.name);
+            collect(fragment.set);
+          }
+        }
+      };
+      collect(group);
+      shapes.set(group, known);
+      return known;
+    };
+    for (const { set, name } of candidates) {
+      const known = keysIn(parents.get(set) ?? set);
+      let at = known.get(name);
+      if (!at) known.set(name, (at = new Set()));
+      at.add(shapeOf(set.type, name));
+    }
+    for (const { set, name, child } of candidates) {
+      if ((shapes.get(parents.get(set) ?? set)!.get(name)?.size ?? 0) > 1) continue;
+      add(set, name, child, 'for other queries');
     }
     return noted;
   }

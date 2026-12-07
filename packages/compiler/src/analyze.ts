@@ -19,7 +19,7 @@ import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { listOptions, optimisticShape, optimisticValue, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { listOptions, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -1092,7 +1092,7 @@ export class ModuleAnalysis {
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
   private keyReads: Ast.Node[] = [];
   /** Lists `insert.into` names with arguments known at runtime: read as usual, and named by the response key that gives. */
-  private keyedReads: { access: Ast.Node; emit: (key: string | undefined) => void }[] = [];
+  private keyedReads: { access: Ast.Node; emit: (key: string | undefined, paths: readonly string[] | undefined) => void }[] = [];
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
   private fragmentFns = new Map<FragmentIR, FnNode>();
   private guards = new Map<FragmentIR, Map<string, Guard>>();
@@ -3218,10 +3218,10 @@ export class ModuleAnalysis {
     if (kind === 'mutation' && !spread) {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
-      const optimistic = optimisticValue(host, options, `${field.name}()`);
-      if (optimistic) operation.optimistic = optimisticShape(host, field, optimistic, executor.target);
+      const read = readOptions(host, options, `${field.name}()`);
+      if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
       const entities: NonNullable<OperationIR['entities']> = {};
-      listOptions(this.listOptionsHost(host), field, options, entities);
+      listOptions(this.listOptionsHost(host), field, read, entities);
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
@@ -3247,6 +3247,7 @@ export class ModuleAnalysis {
       notRead: (access) => void this.notReads.add(keyOf(access)),
       readsKeys: (node) => void this.keyReads.push(node),
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
+      firstCall: (node) => this.firstCall(node),
     };
   }
 
@@ -14136,7 +14137,13 @@ export class ModuleAnalysis {
       const id = keyOf(access);
       const alias = this.aliasEdits.get(id);
       for (const part of [id, `${id}:call`, `${id}:close`]) this.aliasEdits.delete(part);
-      emit(alias && /^[A-Za-z_]\w*$/.test(alias.text) ? alias.text : undefined);
+      const key = alias && /^[A-Za-z_]\w*$/.test(alias.text) ? alias.text : undefined;
+      // The variables its arguments are, where only queries read it (a fragment's are its
+      // arguments, which the runtime does not know by name): the runtime inserts into the
+      // list whose query has the values the call passes.
+      const read = this.checkedReads.get(id);
+      const operations = read && read.key === key && [...read.roots.values()].every((places) => places.size === 0);
+      emit(key, operations && read.paths.length ? read.paths : undefined);
     }
     this.edits.push(...this.aliasEdits.values());
     this.groupUntraced();

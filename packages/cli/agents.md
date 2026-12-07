@@ -132,8 +132,8 @@ The result patches every query showing its objects; the queries of its types ref
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }`,
 `{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } }`
-(`into`: a list read from a query or a feed, never a derived array; `value`: every field its items select).
-Mistakes: `{ ...todo, status }` or options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding
+(`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field its
+items select). Mistakes: `{ ...todo, status }`, options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding
 to a list through `optimistic` (NOGQL1074); a scalar result with none of `optimistic`, `remove`, `refetch`
 (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
 `CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
