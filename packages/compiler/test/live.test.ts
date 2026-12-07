@@ -177,6 +177,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       '29:38 NOGQL1110',
       // A field argument computed from the live query's own data.
       '33:48 NOGQL1149',
+      // A signal's value passed on as a field argument to a function.
+      '50:39 NOGQL1012',
     ]);
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(13)).toContain('Bind api.live() to a module-level const');
@@ -194,6 +196,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     );
     expect(message(40)).toContain('reads selected.peek() once');
     expect(message(42)).toContain('reads derived.data.value once');
+    expect(message(50)).toBe(
+      '"count" of liveErrors_firstComments_todo is a field argument, so its value must be known when the query starts, but "selected.value.length" ' +
+        'is not one of this function\'s own parameters. derived computes where it runs the arguments its readers read fields with directly: ' +
+        'read the field here with "selected.value.length" as its argument, or pass a literal.',
+    );
     // The module imports computed: the fix wraps the argument in it.
     const objected = diagnostics.find((diagnostic) => diagnostic.line === 41)!;
     expect(objected.fix?.edits.map((edit) => edit.text)).toEqual(['computed(() => ({ id: selected.value }))']);

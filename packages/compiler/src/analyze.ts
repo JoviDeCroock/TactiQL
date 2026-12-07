@@ -7520,7 +7520,10 @@ export class ModuleAnalysis {
     }
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
-    if (!param) return this.unknownPassed('local', node);
+    if (!param) {
+      const live = this.liveReaders.get(root as FragmentIR);
+      return live ? { ...this.unknownPassed('local', node), live } as PassedValue : this.unknownPassed('local', node);
+    }
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
   }

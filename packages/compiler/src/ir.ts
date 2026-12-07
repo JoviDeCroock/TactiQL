@@ -208,6 +208,8 @@ export type PassedValue =
       /** `default`: nothing is passed, and the default that applies is not a literal. */
       readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default';
       readonly text: string;
+      /** The live query whose reader passes it (`local` only): its variables are computed where it runs. */
+      readonly live?: string | undefined;
       readonly start: number;
       readonly end: number;
     };

@@ -40,3 +40,12 @@ export const defaulted = api.live(errorQuery, selected.value ?? '1');
 export const converted = api.live(errorQuery, String(selected.peek()));
 export const objected = api.live(objectQuery, { id: selected.value });
 export const fromData = api.live(errorQuery, derived.data.value?.id ?? '1');
+
+// A signal's value passed on as a field argument: only what a reader reads directly is computed where the live query runs.
+function firstComments(todo: Todo, count: number) {
+  return todo.comments({ first: count }).length;
+}
+export function passedOn() {
+  const shown = derived.data.value;
+  return shown ? firstComments(shown, selected.value.length) : null;
+}
