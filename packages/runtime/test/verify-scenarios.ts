@@ -5,7 +5,7 @@
  * the variables the operation was started with. The same scenarios run in React and
  * Preact (`react-pages.test.ts`, `preact-pages.test.ts`).
  */
-import type { Client } from '@urql/core';
+import { Client, fetchExchange } from '@urql/core';
 import { afterEach, expect, it } from 'vitest';
 import { setRuntimeGuard } from '../src/guard.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
@@ -168,5 +168,52 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     await until(() => expect(view.text()).toBe('t1,t2'));
     await seen!.loadMore();
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+  });
+
+  it('compares a page with the variables it was sent with when an object argument changes in place while it loads', async () => {
+    /** `startPages((query, offset = 0) => query.todos({ limit: 1, offset, filter: props.filter }), ...)`, compiled. */
+    const filtered: OperationArtifact = {
+      kind: 'query',
+      name: 'FilteredQuery',
+      id: 'filtered',
+      document: 'query FilteredQuery($offset: Int, $filter: TodoFilter) { todos_1: todos(limit: 1, offset: $offset, filter: $filter) { __typename id text } }',
+      typenames: ['Todo'],
+    };
+    let release: (() => void) | undefined;
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [fetchExchange],
+      preferGetMethod: false,
+      fetch: async (_url, init) => {
+        const { variables } = JSON.parse(String(init?.body)) as { variables: { offset: number; filter: { done: boolean } } };
+        if (variables.offset === 1) await new Promise<void>((resolve) => (release = resolve));
+        const text = `${variables.filter.done ? 'done' : 'open'}${variables.offset + 1}`;
+        return Response.json({ data: { todos_1: [{ __typename: 'Todo', id: String(variables.offset + 1), text }] } });
+      },
+    });
+    const props = { filter: { done: false } };
+    let seen: Pages<Todo[]> | undefined;
+    function Feed() {
+      const feed = startPages<Todo[]>(
+        filtered,
+        (offset = 0) => [{ offset, filter: props.filter }, offset],
+        (query, offset) =>
+          (query as Record<string, Todo[]>)[verify(query, 'todos_1', ['FilteredQuery'], ['offset', 'offset', 'filter', 'filter'], { offset, filter: props.filter })],
+        (page, offset) => ((page as Todo[]).length === 1 && offset === 0 ? 1 : undefined),
+      );
+      seen = feed;
+      return h('p', null, feed.pages.flat().map((todo) => todo.text).join(','));
+    }
+    view.render(app(client, h(Feed, null)));
+    await until(() => expect(view.text()).toBe('open1'));
+    const more = seen!.loadMore();
+    await until(() => expect(release).toBeDefined());
+    // The second page was sent with done = false; the page callback now reads done = true.
+    props.filter.done = true;
+    release!();
+    expect(await Promise.race([more.then(() => 'settled'), new Promise((resolve) => setTimeout(resolve, 500, 'pending'))])).toBe('settled');
+    await until(() =>
+      expect(view.text()).toMatch(/^error: nogql: "todos_1" is read from the data of FilteredQuery with filter = \{"done":true\}, but FilteredQuery was started with \$filter = \{"done":false\}/),
+    );
   });
 }

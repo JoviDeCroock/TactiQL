@@ -9,7 +9,7 @@
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
-import { markStale } from './guard.ts';
+import { markStale, sentVariables } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
 
@@ -58,6 +58,12 @@ function deferred<T = void>(): Deferred<T> {
 interface Page {
   param: unknown;
   variables: Record<string, unknown>;
+  /**
+   * The variables as the page's request sends them, copied when it is made (in
+   * development): the development check compares what the page's callbacks read with
+   * these, so an object changed in place while the page loads is not compared with itself.
+   */
+  checked: Record<string, unknown>;
   key: number;
   /** The latest result with data and without an error; undefined until the first. */
   good: OperationResult | undefined;
@@ -137,6 +143,12 @@ interface Feed {
   partial: boolean;
   settling: boolean;
   again: boolean;
+  /**
+   * What a callback threw while the feed settled outside rendering (a page arrived): the
+   * development check of a stale argument, or a bug. The next render throws it to the
+   * error boundary.
+   */
+  thrown: { error: unknown } | undefined;
 }
 
 /** State a `startPages()` call site keeps across renders. */
@@ -205,7 +217,7 @@ export function createPages(host: PagesHost) {
     // Optimistic overlays patch the page's data; the memo holds while the same ones apply.
     const data = optimism.patch(feed.client, page.key, good.data, feed.artifact.nullable);
     if (page.memo?.good === good && page.memo.data === data && page.memo.page === callbacks.page) return page.memo.value;
-    const value = callbacks.page(host.handOut(data, feed.artifact, page.variables), page.param);
+    const value = callbacks.page(host.handOut(data, feed.artifact, page.checked), page.param);
     page.memo = { good, data, page: callbacks.page, value };
     return value;
   };
@@ -220,7 +232,7 @@ export function createPages(host: PagesHost) {
     const good = page.good!;
     if (page.memo!.data === good.data) return value;
     if (page.plain?.good === good && page.plain.page === callbacks.page) return page.plain.value;
-    const plain = callbacks.page(host.handOut(good.data, feed.artifact, page.variables), page.param);
+    const plain = callbacks.page(host.handOut(good.data, feed.artifact, page.checked), page.param);
     page.plain = { good, page: callbacks.page, value: plain };
     return plain;
   };
@@ -245,7 +257,7 @@ export function createPages(host: PagesHost) {
       sources[index] = { page, good, data };
       values[index] = page.good === good && page.memo?.good === good && page.memo.data === data && page.memo.page === callbacks.page
         ? page.memo.value
-        : callbacks.page(host.handOut(data, feed.artifact, page.variables), page.param);
+        : callbacks.page(host.handOut(data, feed.artifact, page.checked), page.param);
     });
     return sources && values ? { values, hasMore: shown.hasMore, sources } : shown;
   };
@@ -256,6 +268,7 @@ export function createPages(host: PagesHost) {
     return {
       param: resolved,
       variables,
+      checked: sentVariables(variables),
       key,
       good: undefined,
       sent: clock,
@@ -358,7 +371,7 @@ export function createPages(host: PagesHost) {
       page.sent = stamp(result.data, sent);
       page.failed = undefined;
     }
-    settle(feed);
+    settleOutside(feed);
     site(feed)?.update();
   };
 
@@ -388,6 +401,30 @@ export function createPages(host: PagesHost) {
     }
     deliver(feed);
     checkRefresh(feed);
+  };
+
+  /**
+   * `settle` where nothing would catch what a callback throws (a result arriving, an
+   * effect, `loadMore`, `refetch`): the feed keeps the error for its next render, which
+   * throws it to the error boundary, and whoever waits on it is done.
+   */
+  const settleOutside = (feed: Feed) => {
+    try {
+      settle(feed);
+    } catch (error) {
+      feed.settling = false;
+      feed.thrown ??= { error };
+      feed.wanted?.resolve();
+      feed.wanted = undefined;
+      for (const page of feed.pages) {
+        page.more?.resolve();
+        page.more = undefined;
+      }
+      feed.refresh?.reject(error);
+      feed.refresh = undefined;
+      const owner = site(feed);
+      if (owner?.mounted) owner.update();
+    }
   };
 
   /**
@@ -526,6 +563,7 @@ export function createPages(host: PagesHost) {
       partial,
       settling: false,
       again: false,
+      thrown: undefined,
     };
     const first = pageFor(feed, undefined);
     feed.pages.push(first);
@@ -551,7 +589,7 @@ export function createPages(host: PagesHost) {
         const owner = site(feed);
         if (owner?.feed !== feed || !patchedAnew(feed)) return;
         // What the pages show changed, not which results they hold: the chain stays as it is.
-        settle(feed);
+        settleOutside(feed);
         owner.update();
       },
       reexecute: (key) => {
@@ -572,7 +610,7 @@ export function createPages(host: PagesHost) {
     if (feed.skipped) return;
     feed.active = true;
     for (const page of feed.pages) open(feed, page);
-    settle(feed);
+    settleOutside(feed);
   };
 
   const deactivate = (feed: Feed) => {
@@ -610,7 +648,7 @@ export function createPages(host: PagesHost) {
       feed.error = NO_ERROR;
       feed.wanted = wanted;
     }
-    settle(feed);
+    settleOutside(feed);
     site.update();
     return wanted.promise;
   };
@@ -632,7 +670,7 @@ export function createPages(host: PagesHost) {
     feed.refresh = refresh;
     feed.error = NO_ERROR;
     for (const page of feed.pages) page.failed = undefined;
-    settle(feed);
+    settleOutside(feed);
     return refresh.promise;
   };
 
@@ -659,6 +697,9 @@ export function createPages(host: PagesHost) {
       };
       return created;
     });
+    // A callback threw while the feed settled outside rendering: it goes to the error boundary.
+    const crashed = site.feed?.thrown ?? site.draft?.thrown;
+    if (crashed) throw crashed.error;
     const partial = !!options?.partial;
     const query = host.toDocument(artifact);
     const callbacks: Callbacks = { variables, page, next };
@@ -698,7 +739,7 @@ export function createPages(host: PagesHost) {
     // The second callback runs with this render's closure: when what it says about the
     // loaded pages changed (a lower cap), the chain is reloaded or cut where it differs.
     host.useEffect(() => {
-      settle(current);
+      settleOutside(current);
       return () => {};
     }, [current, next]);
 
