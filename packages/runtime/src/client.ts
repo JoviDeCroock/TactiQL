@@ -383,7 +383,14 @@ export function connect(client: Client): Api {
     preload(value, arg) {
       notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
       const compiled = definition(value, 'preload');
-      const [variables] = compiled.variables(compiled.arity ? arg : undefined);
+      let variables: Record<string, unknown>;
+      try {
+        [variables] = compiled.variables(compiled.arity ? arg : undefined);
+      } catch {
+        // The definition's default threw: there is nothing to send. The render that runs
+        // it throws the same error to its boundary; a route loader must not throw instead.
+        return Promise.resolve();
+      }
       // Nothing would be sent for this argument: there is nothing to preload.
       if (skippedBy(compiled.artifact, variables)) return Promise.resolve();
       const query = toDocument(compiled.artifact);
@@ -401,12 +408,15 @@ export function connect(client: Client): Api {
         .query(query, variables, { ...context, requestPolicy: 'network-only' })
         .toPromise()
         .then(
-          // A result with any error is not kept as a preload: the render asks again and
-          // follows the first-load rule (a failure throws to its boundary).
-          // A failure without data is not cached either; one with data may be.
+          // A result with any error is not kept as a preload: the render asks again, whatever
+          // its policy, and follows the first-load rule (a failure throws to its boundary).
+          // The cache may hold a failure with data, or an older one when this one had none;
+          // when it holds nothing, the render asks as its policy says.
           (result) => {
-            if (result.data == null) consumePreload(client, key);
-            else recordPreload(client, key, result.error ? 'failed' : Date.now());
+            const kept = result.data != null || client.readQuery(query, variables, { ...context, requestPolicy: 'cache-only' })?.data != null;
+            if (!result.error) recordPreload(client, key, Date.now());
+            else if (kept) recordPreload(client, key, 'failed');
+            else consumePreload(client, key);
           },
           () => consumePreload(client, key),
         );

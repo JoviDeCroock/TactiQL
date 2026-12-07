@@ -106,7 +106,7 @@ describe('connect(client)', () => {
     await connect(warm).fetch(todos, 3);
     await connect(warm).preload(todos, 3);
     expect(preloaded(warm, key(3))).toBe('ready');
-    // A result with an error is not a preload, partial data or none.
+    // A result with an error is not a preload, partial data or none: the render asks again.
     server.partialFailure = true;
     await api.preload(todos, 4);
     expect(preloaded(client, key(4))).toBe('failed');

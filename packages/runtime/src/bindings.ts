@@ -616,15 +616,21 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       update: () => setVersion((version) => version + 1),
     }));
     if (site.hydrating !== key) site.hydrating = undefined;
-    // The first render after a preload of this request reads what the preload brought,
-    // whatever the policy (the call's or the client's): requesting it again would wait for
-    // the network a second time. After a preload that failed it asks again, whatever the
-    // policy: the cache may hold the failure. Once that render commits the preload is used;
-    // this call site keeps the policy it chose while it shows this request.
-    const [shot] = hooks.useState(() => ({ key: undefined as number | undefined, policy: undefined as 'network-only' | 'cache-first' | undefined }));
-    let override: 'network-only' | 'cache-first' | undefined = skipped ? undefined : shot.key === key ? shot.policy : undefined;
+    // The first render after a preload of this request on this client reads what the
+    // preload brought, whatever the policy (the call's or the client's): requesting it again
+    // would wait for the network a second time. After a preload that failed it asks again,
+    // whatever the policy: the cache may hold the failure. Once that render commits the
+    // preload is used, whatever its policy; this call site keeps the policy it chose while it
+    // shows this request on this client.
+    const [shot] = hooks.useState(() => ({
+      client: undefined as Client | undefined,
+      key: undefined as number | undefined,
+      policy: undefined as 'network-only' | 'cache-first' | undefined,
+    }));
+    let override: 'network-only' | 'cache-first' | undefined = skipped ? undefined : shot.client === client && shot.key === key ? shot.policy : undefined;
+    let preload: 'ready' | 'failed' | undefined;
     if (!override && !skipped) {
-      const preload = preloaded(client, key);
+      preload = preloaded(client, key);
       if (preload === 'failed') override = 'network-only';
       else if (preload === 'ready') {
         const policy = requestPolicyOf(client, requested, options?.requestPolicy);
@@ -640,11 +646,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
     const context = queryContext(artifact, policy, keep ? false : (hooks.suspense ?? true));
     useLayoutEffect(() => {
-      if (override) consumePreload(client, key);
+      if (preload) consumePreload(client, key);
+      shot.client = override ? client : undefined;
       shot.key = override ? key : undefined;
       shot.policy = override;
       return () => {};
-    }, [client, key, override]);
+    }, [client, key, override, preload]);
     // A skipped query keeps its hook, paused: hooks are called in the same order every render.
     const [result] = hooks.useQuery({ query, variables, context, pause: skipped });
     const request: Fetch | undefined = skipped ? undefined : { artifact, client, query, variables, key, context };
