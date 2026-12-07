@@ -25,7 +25,7 @@ import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import { walkSelectionSets, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
-import { Linker, type LinkResult } from './link.ts';
+import { asSent, Linker, type LinkResult } from './link.ts';
 import { SchemaModel } from './schema.ts';
 import { ServerGraph } from './server.ts';
 import { verifyInfo } from './verify.ts';
@@ -42,7 +42,12 @@ export interface LinkedOperation {
    */
   document: string;
   /**
-   * The document the persisted manifest stores: `document`, or with
+   * `document` as urql sends it (see `asSent`): the text the compiled module holds. urql
+   * prints a document again before sending it; this is that text, byte for byte.
+   */
+  sent: string;
+  /**
+   * The document the persisted manifest stores: `sent`, or with
    * `fragmentArguments: 'native'` the same operation in fragment arguments syntax.
    */
   persistedDocument: string;
@@ -980,12 +985,16 @@ export class Compiler implements AnalysisHost {
       return diagnostic;
     });
 
-    const persistedDocument = result.native ?? result.document;
+    // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
+    // a text against its id (automatic persisted queries) accepts what arrives.
+    const sent = asSent(result.document);
+    const persistedDocument = result.native ?? sent;
     const linked: LinkedOperation = {
       name: operation.name,
       kind: operation.operation,
       file: operation.file,
       document: result.document,
+      sent,
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
@@ -1051,7 +1060,7 @@ export class Compiler implements AnalysisHost {
     for (const operation of analysis.operations) {
       const linked = linkedOf.get(operation)!;
       const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
-      if (!strip) artifact.document = linked.document;
+      if (!strip) artifact.document = linked.sent;
       if (linked.typenames.length) artifact.typenames = linked.typenames;
       if (verify) {
         const bound = this.linkBindings.get(linked);

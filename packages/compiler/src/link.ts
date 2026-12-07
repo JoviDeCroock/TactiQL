@@ -176,6 +176,22 @@ const TRUE: ArgValue = { kind: 'constant', text: 'true' };
 const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 const variable = (name: string): ArgValue => ({ kind: 'variable', name });
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/** String values: urql leaves them as they are, and changes the text between them. */
+const GRAPHQL_STRING = /("{3}[\s\S]*"{3}|"(?:\\.|[^"])*")/g;
+/** A comment to the end of its line, and the line breaks after it; or the end of a stretch between strings. */
+const LINE_END = /(?:#[^\n\r]+)?(?:[\r\n]+|$)/g;
+
+/**
+ * The text urql sends for a document: it prints the document again (as the compiler does, see
+ * `printSelections`), then drops comments and blank lines, ends each stretch of text before a string value with
+ * a line break (`todo(id: \n"1")`) and trims the end. Emitting that text, rather than letting
+ * urql change it, keeps it equal to the manifest's text whichever cache exchange formats it.
+ * This is `sanitizeDocument` of @urql/core; a test sends every operation of the fixture app and
+ * of examples/todos through urql's own fetchExchange to pin it (`persisted-wire.test.ts`).
+ */
+export const asSent = (text: string): string =>
+  text.split(GRAPHQL_STRING).map((part, index) => (index % 2 === 0 ? part.replace(LINE_END, '\n') : part)).join('').trim();
 const graphqlName = (text: string): string => {
   const name = text.replace(/[^A-Za-z0-9_]/g, '_');
   return /^[0-9]/.test(name) ? `_${name}` : name;

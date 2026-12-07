@@ -2045,7 +2045,13 @@ Every operation has a stable id (SHA-256 of its document), sent to urql as
 `__typename` in every selection set below the root, inline fragments included, as urql
 adds it there: urql's formatting leaves them as they are, so a server gets the text that
 the manifest has. (Adding it to inline fragments changed the ids of operations that have
-them, once.)
+them, once.) The compiled module holds the text urql sends, byte for byte, and the
+manifest's text and the id are of those bytes: urql prints a document again before sending
+it, with one line break between definitions and none at the end, a line break before each
+string value, and a field's arguments on lines of their own past 80 characters, so the
+compiler emits that form (`nogql print` shows the readable one). A server that checks that a
+text hashes to its id (automatic persisted queries) accepts it, by GET or POST, with the
+document cache or Graphcache. (This changed every id once.)
 
 While the documents are kept, urql sends the text and no id: its fetch body carries
 `documentId` only when the document has no text, and its development build rejects such a

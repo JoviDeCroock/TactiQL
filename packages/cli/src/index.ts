@@ -274,7 +274,7 @@ class Context {
       id: operation.id,
       file: this.display(operation.file),
       document: operation.document,
-      ...(operation.persistedDocument !== operation.document ? { persistedDocument: operation.persistedDocument } : {}),
+      ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
       variables: operation.variables.map((variable) => ({
         name: variable.name,
         type: variable.type,
@@ -700,7 +700,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     // What is selected for the cache, or for other queries, is commented (never sent).
     console.log(`${lines.join('\n')}\n${operation.annotated ?? operation.document}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
-    if (operation.persistedDocument !== operation.document) {
+    if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
     }
   }

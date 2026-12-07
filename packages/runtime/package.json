@@ -69,6 +69,7 @@
     "@types/react": "^19.0.0",
     "@urql/core": "^6.0.4",
     "@urql/exchange-graphcache": "^9.0.3",
+    "@urql/exchange-persisted": "^5.0.1",
     "@urql/preact": "^5.0.0",
     "graphql": "^17.1.0",
     "happy-dom": "^20.14.6",
@@ -76,7 +77,7 @@
     "preact-render-to-string": "^6.8.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "urql": "^5.0.5",
-    "react-server-dom-webpack": "19.3.1"
+    "react-server-dom-webpack": "19.3.1",
+    "urql": "^5.0.5"
   }
 }
