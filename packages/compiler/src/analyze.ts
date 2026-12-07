@@ -13100,10 +13100,16 @@ export class ModuleAnalysis {
         const declared = name && this.declarationOf(name);
         // A function passed in (a prop, a parameter): any caller may pass any function.
         const passed = declared && (declared.kind === k.Parameter || declared.kind === k.BindingElement || declared.kind === k.PropertySignature);
+        // A method an interface or type declares (`getter.get()` of `Getter<Todo>`): which object's runs is not followed to what it returns.
+        const member = !body && !passed && (fn?.kind === k.MethodSignature || fn?.kind === k.PropertySignature) ? fn : undefined;
         return {
           targets: EMPTY.targets,
           why: body
             ? `"${callee}" returns schema data from somewhere the compiler cannot follow`
+            : member
+              ? `"${callee}" is a method of a type of the project (${this.foreignText(member)}), and the compiler does not follow which object's ` +
+                'method runs to what it returns. Pass the data itself (a parameter typed with it) instead of an object whose method returns it, ' +
+                'or call a function of the project by its name'
             : passed
               ? `"${callee}" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. ` +
                 'Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead'
@@ -15974,6 +15980,15 @@ export class ModuleAnalysis {
         const slot = slotAt(input.index, input.name === undefined ? [] : [input.name]);
         if (slot) {
           this.spreadOn(input.expression, slot, entry!, node);
+          continue;
+        }
+        // An object written there for a parameter that holds the data in a property
+        // (`holderText({ value: todo })` with `holder: Holder<Todo>`): the holder's fragment reads what it holds.
+        const box = input.name !== undefined && fn ? slotAt(input.index, []) : undefined;
+        const parameter = box && fn!.parameters[input.index];
+        if (box && parameter && !parameter.dotDotDotToken && !this.facts.direct(this.withoutNullish(this.typeAt(parameter))).length &&
+            this.carriedAt(input.expression).length) {
+          this.spreadOn(input.expression, box, entry!, node);
           continue;
         }
         // A whole object passed where the callee takes it apart: `f(view)`, `f(props)`.

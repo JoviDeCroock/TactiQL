@@ -470,6 +470,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('returnedGetter.ts', 'ConditionalGetter', false)).value).toBe('todo 2');
   });
 
+  it('runs the generic holders and formatters of the registry fixtures', async () => {
+    // A formatter written here or made by a call holds no data; a holder holds what it was made with.
+    expect((await run('../registry/generics.ts', 'Formatted')).value).toBe('xtodo 1');
+    expect((await run('../registry/generics.ts', 'Held')).value).toBe('todo 2');
+    expect((await run('../registry/formatterCalls.ts', 'Called')).value).toBe('todo 2');
+  });
+
   it('selects what callbacks in the items of a list read, where the callee calls them', async () => {
     expect((await run('columns.ts', 'Inline')).value).toEqual([['todo 1', 'user 1'], ['todo 2', 'user 2']]);
     expect((await run('columns.ts', 'Named')).value).toEqual([[false, 1]]);
