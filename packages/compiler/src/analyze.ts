@@ -1122,7 +1122,7 @@ export class ModuleAnalysis {
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
   private keyReads: Ast.Node[] = [];
   /** Lists `insert.into` names with arguments known at runtime: read as usual, and named by the response key that gives. */
-  private keyedReads: { access: Ast.Node; emit: (key: string | undefined, paths: readonly string[] | undefined) => void }[] = [];
+  private keyedReads: { access: Ast.Node; emit: (key: string | undefined, paths: readonly string[] | undefined, fields?: readonly string[]) => void }[] = [];
   /** The function each fragment belongs to; its non-schema slots are fragment arguments. */
   private fragmentFns = new Map<FragmentIR, FnNode>();
   private guards = new Map<FragmentIR, Map<string, Guard>>();
@@ -15606,12 +15606,14 @@ export class ModuleAnalysis {
       const alias = this.aliasEdits.get(id);
       for (const part of [id, `${id}:call`, `${id}:close`]) this.aliasEdits.delete(part);
       const key = alias && /^[A-Za-z_]\w*$/.test(alias.text) ? alias.text : undefined;
-      // The variables its arguments are, where only queries read it (a fragment's are its
-      // arguments, which the runtime does not know by name): the runtime inserts into the
-      // list whose query has the values the call passes.
+      // The variables its arguments are, where only queries read it: the runtime inserts into
+      // the list whose query has the values the call passes. A fragment's are its arguments,
+      // which each query names its own way: then the paths into the arguments where they are,
+      // and the runtime reads the values the field has in the query's document.
       const read = this.checkedReads.get(id);
-      const operations = read && read.key === key && [...read.roots.values()].every((places) => places.size === 0);
-      emit(key, operations && read.paths.length ? read.paths : undefined);
+      const same = read && read.key === key && read.paths.length > 0;
+      const operations = same && [...read.roots.values()].every((places) => places.size === 0);
+      emit(key, operations ? read.paths : undefined, same && !operations ? read.paths.filter((_, index) => index % 2 === 0) : undefined);
     }
     this.edits.push(...this.aliasEdits.values());
     this.groupUntraced();

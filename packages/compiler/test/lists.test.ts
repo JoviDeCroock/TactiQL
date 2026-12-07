@@ -63,7 +63,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       "
     `);
     // `InsertNested` reads nothing of its query (it only names the list to insert into): the warning says so.
-    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['NOGQL1175:52']);
+    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['NOGQL1175:67']);
   });
 
   it('selects only what the code reads with mutationResults: own, and the keyed objects of a payload', () => {
@@ -195,6 +195,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "into: { parent: viewer, key: "todos", type: "Todo" }",
         "into: { feed: feed, type: "Todo", edge: "TodoEdge" }",
         "into: { parent: null, key: "todos_10fafee0", type: "Todo", paths: ["limit","limit"], args: { limit } }",
+        "into: { parent: user, key: "todoPages_115ad97c", type: "Todo", edge: "TodoEdge", fields: ["first"], args: { first } }",
         "into: { parent: null, key: "todos", type: "Todo" }",
         "into: { parent: null, key: "todos_10fafee0", type: "Todo", paths: ["limit","limit"], args: { limit } }",
       ]
@@ -202,6 +203,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     // The runtime finds the list whose query has the values the call passes: `paths` pairs where
     // each variable is in the arguments with its name.
     expect(code).toContain('paths: ["limit","limit"], args: { limit } }');
+    // Where a fragment reads the list, its variables are named by each query that spreads it:
+    // `fields` are the paths into the arguments, which the runtime compares with the field's
+    // arguments in the document of each query on screen.
+    expect(operation('executors/lists.tsx', 'lists_InsertFragmentHostQuery').document).toMatch(/todoPages_115ad97c: todoPages\(first: \$\w+\)/);
     // A nested object of an insert gets the field's type written in.
     expect(code).toContain(`author: { __typename: "User", id: 'u2', name: 'Bea' }`);
     // A list read with runtime arguments is read like the list on screen: one field, one response key.

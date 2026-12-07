@@ -647,7 +647,7 @@ export interface ListOptionsHost extends OptimisticHost {
    * The read is a read like any other (its arguments are hoisted as the query's are):
    * `emit` gets the response key it was given once the module is resolved, or undefined.
    */
-  keyOfRead(access: Ast.Node, emit: (key: string | undefined, paths: readonly string[] | undefined) => void): void;
+  keyOfRead(access: Ast.Node, emit: (key: string | undefined, paths: readonly string[] | undefined, fields?: readonly string[]) => void): void;
   /** The first call in an expression, outside the functions written in it. */
   firstCall(node: Ast.Node): Ast.Node | undefined;
 }
@@ -830,22 +830,25 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
         }
       }
     }
-    const emit = (key: string, paths?: readonly string[]) => {
+    const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[]) => {
       const fields = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''}`;
-      const argument = paths && call?.arguments[0];
+      const argument = (paths || argumentPaths) && call?.arguments[0];
+      // The runtime reads the values of the variables at `paths` from the argument, or for a
+      // list a fragment reads, the values at `fields`, which it compares with the field's
+      // arguments in each query's document.
+      const where = paths ? `, paths: ${json(paths)}` : `, fields: ${json(argumentPaths)}`;
       if (root) {
         if (!argument) host.edit(host.start(target), target.end, `{ parent: null${fields} }`);
         else {
-          // The argument stays where it is, with what is compiled inside it: the runtime reads
-          // the values of the variables at `paths` from it.
-          host.edit(host.start(target), host.start(argument), `{ parent: null${fields}, paths: ${json(paths)}, args: `);
+          // The argument stays where it is, with what is compiled inside it.
+          host.edit(host.start(target), host.start(argument), `{ parent: null${fields}${where}, args: `);
           host.edit(argument.end, target.end, ' }');
         }
       } else {
         host.edit(host.start(target), host.start(target), '{ parent: ');
         if (!argument) host.edit(receiver.end, target.end, `${fields} }`);
         else {
-          host.edit(receiver.end, host.start(argument), `${fields}, paths: ${json(paths)}, args: `);
+          host.edit(receiver.end, host.start(argument), `${fields}${where}, args: `);
           host.edit(argument.end, target.end, ' }');
         }
       }
@@ -871,8 +874,8 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       }
       // Arguments known when the code runs (`{ limit }`, a prop): read like the query reads
       // them, with the same variables, so the response key is the one its list has.
-      host.keyOfRead(access, (key, paths) => {
-        if (key !== undefined) emit(key, paths);
+      host.keyOfRead(access, (key, paths, argumentPaths) => {
+        if (key !== undefined) emit(key, paths, argumentPaths);
         else {
           host.report(codes.insertArguments, call!.arguments[0] ?? into,
             `The arguments of "${name}" in insert.into could not be read like a query reads them: write them as in the read that ` +

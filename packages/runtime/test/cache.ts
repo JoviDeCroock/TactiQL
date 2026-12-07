@@ -779,6 +779,36 @@ export function cacheScenarios(view: View, bindings: Bindings & { startSubscript
       }
     });
 
+    it(`inserts into the list a fragment read with the call's argument values only, not another one with the same response key (${label})`, async () => {
+      const server = createServer();
+      const hold = gate();
+      server.hold = ({ operation }) => (operation === 'AddMutation' ? hold.promise : undefined);
+      // Two components read todos({ limit }) through a fragment: the same response key, each
+      // query with its own variable for the fragment's argument.
+      const first = query('FirstFragmented', 'query FirstFragmented($limit_a: Int) { ...List_a } fragment List_a on Query { todos_list: todos(limit: $limit_a) { __typename id done } }');
+      const second = query('SecondFragmented', 'query SecondFragmented($limit_b: Int) { ...List_b } fragment List_b on Query { todos_list: todos(limit: $limit_b) { __typename id done } }');
+      function Fragmented({ artifact, variables }: { artifact: OperationArtifact; variables: object }) {
+        const data = startQuery(artifact, variables) as unknown as { todos_list: Todo[] };
+        return h('p', null, `[${show(data.todos_list)}]`);
+      }
+      start(server.client(exchange()),
+        h(Fragmented, { key: 'one', artifact: first, variables: { limit_a: 1 } }),
+        h(Fragmented, { key: 'two', artifact: second, variables: { limit_b: 2 } }),
+        h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('[t1:o][t1:o t2:o]'));
+      const id = temporaryId();
+      // What the compiler makes of `insert: { into: query.todos({ limit }) }` with limit 2, where a fragment reads the list.
+      const into = { parent: null, key: 'todos_list', type: 'Todo', args: { limit: 2 }, fields: ['limit'] };
+      const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+      try {
+        await until(() => expect(text()).toContain(id));
+        expect(text()).toBe(`[t1:o][${id}:o t1:o t2:o]`);
+      } finally {
+        hold.release();
+        await added;
+      }
+    });
+
     it(`does not ask the network for a stale query whose request policy is cache-only (${label})`, async () => {
       const server = createServer();
       server.requestPolicy = 'cache-only';

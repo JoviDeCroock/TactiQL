@@ -1212,7 +1212,8 @@ export function TodoLines({ limit }: { limit: number }) {
   response key: arguments are literals, constants, or read like the query that shows
   the list reads them (`{ limit }` above, without function calls: NOGQL1128). With values
   read like that, the list is the one whose query has the same values: two mounted
-  `TodoLines` with different limits each show only their own inserts. The list is decided
+  `TodoLines` with different limits each show only their own inserts, also when a fragment
+  reads the list (`todo.comments({ first })` in a component given `todo`). The list is decided
   when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
   and the object a [list that belongs to something](#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another

@@ -120,6 +120,13 @@ interface Inserted {
    */
   readonly variables: Readonly<Record<string, string>> | undefined;
   /**
+   * The values the read in `into` gave the field's arguments, by path into the arguments
+   * (`limit`, `filter.status`), where a fragment reads the list: its variables are named by
+   * each query that spreads it, so the list is the field of a query whose document gives
+   * the field these values.
+   */
+  readonly argumentValues: Readonly<Record<string, string>> | undefined;
+  /**
    * `into: feed`: what `startPages()` handed out. Where the item shows is looked up when
    * the overlay applies (see `feedTargetOf`): a page of the feed, or for page one of a
    * nested feed the list of its parent's object.
@@ -266,8 +273,8 @@ interface Store {
   movingFeeds: boolean;
   /** Per query key: the requests that went to the network and have not answered yet (see `fresh`). */
   readonly wire: Map<number, Set<Sent>>;
-  /** The variables and request policy each query key was last received with. */
-  readonly variables: Map<number, Readonly<Record<string, unknown>> | undefined>;
+  /** The variables and document each query key was last received with. */
+  readonly variables: Map<number, Asked>;
   readonly policies: Map<number, string | undefined>;
   /** Counts the operations seen on `operations$` while active. */
   clock: number;
@@ -303,6 +310,27 @@ interface Store {
   wrapped: Wrapped | undefined;
   /** Temporary keys of inserted objects the server returned an object for, while the insert's overlay lives (see `follow`). */
   readonly aliases: Map<string, Alias>;
+}
+
+type DocumentNode = Operation['query'];
+/** What `sameVariables` reads of a document's fields and argument values. */
+interface FieldNode {
+  readonly alias?: { readonly value: string } | undefined;
+  readonly name: { readonly value: string };
+  readonly arguments?: readonly { readonly name: { readonly value: string }; readonly value: ValueNode }[] | undefined;
+}
+interface ValueNode {
+  readonly kind: string;
+  readonly value?: unknown;
+  readonly name?: { readonly value: string };
+  readonly values?: readonly ValueNode[];
+  readonly fields?: readonly { readonly name: { readonly value: string }; readonly value: ValueNode }[];
+}
+
+/** A query's variables and document, which an insert's list is compared with. */
+interface Asked {
+  readonly variables: Readonly<Record<string, unknown>> | undefined;
+  readonly document: DocumentNode | undefined;
 }
 
 /** The object the server returned for an inserted one: its key, and the overlay of the insert. */
@@ -672,7 +700,7 @@ function apply(
   shapes: Shapes | undefined,
   used: unknown[],
   key?: number,
-  variables?: Readonly<Record<string, unknown>>,
+  variables?: Asked,
 ): unknown {
   const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
 
@@ -992,10 +1020,63 @@ function refetchedPageOf(inserted: Inserted): number | undefined {
   return pageOf(inserted) ?? inserted.origin?.first;
 }
 
-/** Whether a query's variables are those the insert's list was read with. */
-function sameVariables(inserted: Inserted, variables: Readonly<Record<string, unknown>> | undefined): boolean {
+/** Whether a query's variables are those the insert's list was read with (by name, or where a fragment reads it, by the field's arguments). */
+function sameVariables(inserted: Inserted, asked: Asked | undefined): boolean {
+  const variables = asked?.variables;
+  if (inserted.argumentValues) {
+    const fields = asked?.document && fieldsNamed(asked.document).get(inserted.key!);
+    if (!fields) return true;
+    return fields.some((field) => Object.entries(inserted.argumentValues!).every(([path, value]) => stringifyVariables(argumentAt(field, path, variables)) === value));
+  }
   if (!inserted.variables || !variables) return true;
   return Object.entries(inserted.variables).every(([name, value]) => stringifyVariables(variables[name]) === value);
+}
+
+const fieldsByKey = new WeakMap<DocumentNode, Map<string, FieldNode[]>>();
+
+/** The fields of a document by response key, in its operation and its fragments. */
+function fieldsNamed(document: DocumentNode): Map<string, FieldNode[]> {
+  let found = fieldsByKey.get(document);
+  if (found) return found;
+  const fields = new Map<string, FieldNode[]>();
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!isObject(node)) return;
+    if (node.kind === 'Field') {
+      const field = node as unknown as FieldNode;
+      const key = field.alias?.value ?? field.name.value;
+      let list = fields.get(key);
+      if (!list) fields.set(key, (list = []));
+      list.push(field);
+    }
+    const set = node.selectionSet as { selections?: unknown } | undefined;
+    if (set) visit(set.selections);
+    if (node.kind === 'Document') visit(node.definitions);
+  };
+  visit(document);
+  fieldsByKey.set(document, (found = fields));
+  return found;
+}
+
+/** The value a field's arguments have at a path (`filter.status`), with the query's variables. */
+function argumentAt(field: FieldNode, path: string, variables: Readonly<Record<string, unknown>> | undefined): unknown {
+  const [name, ...rest] = path.split('.');
+  const argument = field.arguments?.find((candidate) => candidate.name.value === name);
+  let value: unknown = argument ? valueOf(argument.value, variables) : undefined;
+  for (const step of rest) value = isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined;
+  return value;
+}
+
+function valueOf(node: ValueNode, variables: Readonly<Record<string, unknown>> | undefined): unknown {
+  switch (node.kind) {
+    case 'Variable': return variables?.[node.name!.value];
+    case 'IntValue': return Number.parseInt(String(node.value), 10);
+    case 'FloatValue': return Number.parseFloat(String(node.value));
+    case 'NullValue': return null;
+    case 'ListValue': return node.values!.map((item) => valueOf(item, variables));
+    case 'ObjectValue': return Object.fromEntries(node.fields!.map((field) => [field.name.value, valueOf(field.value, variables)]));
+    default: return node.value;
+  }
 }
 
 /** Whether a key's data has the list an insert names. */
@@ -1382,7 +1463,7 @@ function unwire(store: Store, key: number, sent: Sent): void {
  */
 function fresh(store: Store, key: number, result: Received): void {
   const operation = result.operation;
-  if (operation) store.variables.set(key, operation.variables as Record<string, unknown> | undefined);
+  if (operation) store.variables.set(key, { variables: operation.variables as Record<string, unknown> | undefined, document: operation.query });
   let sent = operation?.context?.nogqlSent as Sent | undefined;
   const hit = (operation?.context?.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
   if (hit || result.stale) return;
@@ -1667,6 +1748,23 @@ function variablesOf(into: Record<string, unknown>): Record<string, string> | un
   return out;
 }
 
+/**
+ * The values the read in `insert.into` gave the field's arguments where a fragment reads
+ * the list: `fields` lists the paths into the argument object (`args`) the compiler found
+ * variables at.
+ */
+function argumentValuesOf(into: Record<string, unknown>): Record<string, string> | undefined {
+  const { args, fields } = into;
+  if (!Array.isArray(fields) || !fields.length) return undefined;
+  const out: Record<string, string> = {};
+  for (const path of fields) {
+    let value: unknown = args;
+    for (const step of String(path).split('.')) value = isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined;
+    out[String(path)] = stringifyVariables(value);
+  }
+  return out;
+}
+
 function overlayFor(store: Store, artifact: OperationArtifact, request: Request, seq = ++sequence): Overlay {
   const shape = artifact.optimistic;
   const entities = new Map<string, Entity>();
@@ -1701,6 +1799,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         parentType: parent ? { typename: parent.typename, keys: Object.keys(parent.keys) } : undefined,
         key: typeof into.key === 'string' ? into.key : undefined,
         variables: variablesOf(into),
+        argumentValues: argumentValuesOf(into),
         feed,
         origin: shows && originOf(shows),
         owner: shows?.given?.owner,

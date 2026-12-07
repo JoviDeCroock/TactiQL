@@ -1,4 +1,4 @@
-import { startMutation, startPages, startQuery, startSubscription, temporaryId, useAction, type Todo } from '../graphql';
+import { startMutation, startPages, startQuery, startSubscription, temporaryId, useAction, type Todo, type User } from '../graphql';
 
 // A payload wrapper is the path to the keyed objects inside it.
 export function Wrapper(props: { id: string }) {
@@ -45,6 +45,21 @@ export function InsertShown({ limit }: { limit: number }) {
   const todos = query.todos({ limit });
   const add = (text: string) => mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false } } });
   return [todos.length, add];
+}
+
+// A list a fragment reads with arguments known when the code runs: each query that spreads the
+// fragment names its variables its own way.
+export function InsertFragment({ user, first }: { user: User; first: number }) {
+  const mutation = startMutation();
+  const pages = user.todoPages({ first });
+  const add = (text: string) =>
+    mutation.addTodo({ text }, { insert: { into: user.todoPages({ first }), value: { id: temporaryId(), text, done: false } } });
+  return [pages.edges.length, add];
+}
+
+export function InsertFragmentHost({ first }: { first: number }) {
+  const query = startQuery();
+  return query.viewer && <InsertFragment user={query.viewer} first={first} />;
 }
 
 // A nested object written in insert has the field's type: the compiler writes its __typename in.
