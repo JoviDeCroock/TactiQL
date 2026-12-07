@@ -5,21 +5,25 @@
  * Two properties, over every fragment of the test fixtures app and of the examples:
  * - the printed `mock()` answers every field the fragment and the fragments it spreads
  *   select, at every path, as a value of the field's type (a concrete `__typename` for an
- *   interface or union, a value of the configured type for a custom scalar);
+ *   interface or union, a value of the configured type for a custom scalar), in as many
+ *   lists as the parameter it is printed for;
+ * - the printed fixture type-checks as it is pasted, given for the parameter (or prop) it
+ *   is printed for of each exported function (one `tsc` per backend);
  * - a function of plain TypeScript whose parameters all receive schema data, compiled with
  *   the argument check on, runs on the fixtures printed for it without throwing: every
  *   field it reads is in the fixture.
  */
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { getNamedType, getNullableType, isEnumType, isListType, isNonNullType, type GraphQLOutputType } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { Compiler, fixtureCode, fixturesOf, loadConfig, resolveConfig, type BackendName } from '../src/index.ts';
+import { Compiler, fixtureOf, fixturesOf, loadConfig, resolveConfig, type BackendName } from '../src/index.ts';
 import type { FragmentIR, SelectionSet } from '../src/ir.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -59,6 +63,12 @@ function missing(compiler: Compiler, fragment: FragmentIR, data: unknown): strin
           ? 'boolean'
           : ['string', 'number', 'boolean'].find((primitive) => scalarType(named.name) === primitive);
     if (expected && typeof value !== expected) problems.push(`${path}: ${JSON.stringify(value)} is not a ${expected}`);
+    // A custom scalar configured as an object type, a class or a list is a value of it.
+    const configured = scalarType(named.name).trim();
+    const instance = ({ Date, URL, RegExp, Map, Set } as Record<string, Function>)[configured];
+    if (instance && !(value instanceof instance)) problems.push(`${path}: ${String(value)} is not a ${configured}`);
+    if (/^\{/.test(configured) && (typeof value !== 'object' || value === null)) problems.push(`${path}: ${JSON.stringify(value)} is not an object`);
+    if (/\[\]$/.test(configured) && !Array.isArray(value)) problems.push(`${path}: ${JSON.stringify(value)} is not a list`);
   };
   const value = (type: GraphQLOutputType, current: unknown, path: string, set: SelectionSet | undefined, ancestors: readonly string[]): void => {
     if (current === null || current === undefined) {
@@ -114,17 +124,89 @@ function unanswered(compiler: Compiler): { checked: number; failures: Record<str
   const failures: Record<string, string[]> = {};
   const all = fragments(compiler);
   for (const fragment of all) {
-    const code = fixtureCode(compiler, fragment);
+    const { code, list = 0 } = fixtureOf(compiler, fragment);
     let problems: string[];
     try {
       // Unwrapped: the walk reads the object as written, not through the proxy of mock().
-      problems = missing(compiler, fragment, new Function('mock', `return ${stripTypeScriptTypes(code)}`)((data: unknown) => data));
+      let data: unknown = new Function('mock', `return ${stripTypeScriptTypes(code)}`)((data: unknown) => data);
+      problems = [];
+      // A list parameter's fixture is a list of one item, in as many lists as the parameter.
+      for (let level = 0; level < list && !problems.length; level++) {
+        if (!Array.isArray(data) || data.length !== 1) problems.push(`not a list of one item at depth ${level}`);
+        else data = data[0];
+      }
+      if (!problems.length) problems = missing(compiler, fragment, data);
     } catch (error) {
       problems = [`does not evaluate: ${(error as Error).message}`];
     }
     if (problems.length) failures[`${fragment.name} ${code}`] = problems;
   }
   return { checked: all.length, failures };
+}
+
+const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
+
+/**
+ * The type errors of every printed fixture of a project as it is pasted: each in a
+ * module next to the project's sources, given for the parameter it is printed for of an
+ * exported function (a prop of a component), checked by one `tsc`. `root` holds the
+ * project's tsconfig.json; the module is written to `dir`, a directory inside it.
+ */
+function typeErrors(compiler: Compiler, root: string, dir: string): { checked: number; errors: string[] } {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const path = (file: string) => JSON.stringify(relative(dir, file).replaceAll('\\', '/').replace(/\.tsx?$/, ''));
+  const modules = new Map<string, string>();
+  const types = new Set<string>();
+  const lines: string[] = [];
+  for (const fragment of fragments(compiler)) {
+    // A module the compiler rejects is not run, so nobody pastes a fixture for it (`Todo & { name: string }`, say).
+    if (compiler.analyze(fragment.file)!.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
+    const fixture = fixtureOf(compiler, fragment);
+    for (const match of fixture.code.matchAll(/mock<(\w+)>/g)) types.add(match[1]!);
+    const owner = compiler.analyze(fragment.file)!.ownerOf(fragment);
+    const source = readFileSync(fragment.file, 'utf8');
+    const exported = !owner.calledBy && !!owner.function && new RegExp(`export\\s+(?:default\\s+)?(?:async\\s+)?(?:function|const)\\s+${owner.function}\\b`).test(source);
+    let check = '';
+    if (exported && fixture.parameter) {
+      let module = modules.get(fragment.file);
+      if (!module) modules.set(fragment.file, (module = `m${modules.size}`));
+      const parameter = `Parameter<typeof ${module}[${JSON.stringify(owner.function)}], ${fixture.parameter.index}>`;
+      check = fixture.parameter.property === undefined ? ` satisfies ${parameter}` : '';
+      if (fixture.parameter.property !== undefined) {
+        lines.push(`export const f${lines.length} = { ${JSON.stringify(fixture.parameter.property)}: ${fixture.code} } satisfies Partial<NonNullable<${parameter}>>;`);
+        continue;
+      }
+    }
+    lines.push(`export const f${lines.length} = ${fixture.code}${check};`);
+  }
+  const generated = join(root, 'src', 'graphql');
+  const text = [
+    `import { mock } from ${JSON.stringify(relative(dir, join(here, '..', '..', 'runtime', 'src', 'testing.ts')).replaceAll('\\', '/'))};`,
+    ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from ${path(generated)};`] : []),
+    ...[...modules].map(([file, name]) => `import * as ${name} from ${path(file)};`),
+    'type Parameter<F, I extends number> = F extends (...args: infer A) => unknown ? A[I] : never;',
+    ...lines,
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, 'check.tsx'), text);
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({ extends: relative(dir, join(root, 'tsconfig.json')), compilerOptions: { noEmit: true, allowImportingTsExtensions: true }, include: ['check.tsx'] }),
+  );
+  let output = '';
+  try {
+    output = execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
+  } catch (error) {
+    output = String((error as { stdout?: string }).stdout ?? error);
+  }
+  // Only the printed fixtures: the project's own modules may hold type errors on purpose.
+  const errors = output.split('\n').filter((line) => line.startsWith('check.tsx')).map((line) => {
+    const at = Number(/^check\.tsx\((\d+),/.exec(line)?.[1]);
+    return `${line}\n  ${text.split('\n')[at - 1]?.slice(0, 400)}`;
+  });
+  rmSync(dir, { recursive: true, force: true });
+  return { checked: lines.length, errors };
 }
 
 describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (backend) => {
@@ -138,6 +220,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
     const { checked, failures } = unanswered(compiler);
     expect(checked).toBeGreaterThan(200);
     expect(failures).toEqual({});
+  });
+
+  it('type-check as printed, as the parameter or prop of each function of the fixtures app they are printed for', () => {
+    const { checked, errors } = typeErrors(compiler, app, join(app, `.printed-${backend}-${process.pid}`));
+    expect(checked).toBeGreaterThan(200);
+    expect(errors).toEqual([]);
   });
 
   it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))(
@@ -162,6 +250,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
     expect(printed('Interface', 'User')).toEqual(["mock<Node>({ __typename: 'User' /* or Comment, Todo: --type <Name> */, name: 'name' })"]);
     expect(fixturesOf(compiler, 'Interface')[0]!.types).toEqual(['Comment', 'Todo', 'User']);
     expect(fixturesOf(compiler, 'Repeat')[0]!.types).toBeUndefined();
+  });
+
+  it('print a list parameter as a list, fold a callback written in the component into the data it gets, and narrow as a child does', () => {
+    const printed = (name: string) => fixturesOf(compiler, name).map(({ code, parameter, list }) => ({ code, parameter, list }));
+    // What the callback reads (`author.name`) is part of `todos`, which is a list; the callback has no fixture of its own.
+    expect(printed('Rows')).toEqual([
+      { code: "[mock<Todo>({ text: 'text', author: { name: 'name' } })]", parameter: { index: 0, property: 'todos' }, list: 1 },
+    ]);
+    expect(printed('MaybeRows')).toEqual([{ code: "[mock<Todo>({ done: false })]", parameter: { index: 0, property: 'todos' }, list: 1 }]);
+    expect(printed('Grid')).toEqual([{ code: "[[mock<Todo>({ text: 'text' })]]", parameter: { index: 0, property: 'rows' }, list: 2 }]);
+    expect(printed('Plain')).toEqual([
+      { code: "[mock<Comment>({ body: 'body' })]", parameter: { index: 1, property: 'items' }, list: 1 },
+      { code: "[mock<Todo>({ text: 'text' })]", parameter: { index: 0 }, list: 1 },
+    ]);
+    // The first type Result narrows to is Todo, whose field the child reads; also for a list handed on whole.
+    expect(printed('Result')[0]!.code).toBe("mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })");
+    expect(printed('Results')[0]!.code).toBe("[mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })]");
   });
 
   /**
@@ -223,7 +328,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
 describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of custom scalars on %s', (backend) => {
   let root: string;
   let compiler: Compiler;
-  const scalars = { Stamp: 'string', Count: 'number', Flag: 'boolean', Big: 'bigint', When: 'Date', Json: 'unknown', Tags: 'string[]', Level: "'low' | 'high'", Opaque: 'MyType' };
+  const scalars = {
+    Stamp: 'string', Count: 'number', Flag: 'boolean', Big: 'bigint', When: 'Date', Json: 'unknown', Tags: 'string[]', Level: "'low' | 'high'", Opaque: 'MyType',
+    Money: '{ amount: number; currency: string; note?: string }', Meta: '{ readonly kind: "a" | "b"; tags: string[]; at: { when: Date }; [key: string]: unknown }',
+    Link: 'URL', Pattern: 'RegExp', Index: 'Map<string, number>', Bag: 'ReadonlySet<string>', Shape: '{ a: 1 } | { b: 2 }', Pair: '[number, string]',
+  };
 
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'nogql-fixture-scalars-'));
@@ -240,7 +349,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of custom s
     writeFileSync(
       join(src, 'EventCard.ts'),
       "import type { Event } from './graphql';\n" +
-        `export function EventCard(item: Event) {\n  return [item.stamp.toUpperCase(), item.count + 1, !item.flag, item.big + 1n, item.when.getTime(), item.json, item.tags.length, item.level, item.opaque, item.maybe];\n}\n`,
+        `export function EventCard(item: Event) {\n  return [item.stamp.toUpperCase(), item.count + 1, !item.flag, item.big + 1n, item.when.getTime(), item.json, item.tags.length, item.level, item.opaque, item.maybe];\n}\n` +
+        `export function Values(item: Event) {\n  return [item.money.amount, item.money.note ?? 'none', item.meta.kind, item.meta.at.when.getTime(), item.link.host, item.pattern.source, item.index.size, item.bag.size, item.shape, item.pair[1]];\n}\n`,
     );
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, scalars }));
   });
@@ -252,9 +362,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of custom s
   it('print a value of the configured type, never null at a non-null position', () => {
     const [fixture] = fixturesOf(compiler, 'EventCard');
     expect(fixture!.code).toBe(
-      "mock<Event>({\n  stamp: '2024-01-01T00:00:00.000Z',\n  count: 0,\n  flag: false,\n  big: 0n,\n  when: new Date(0),\n  json: {},\n  tags: [],\n" +
-        "  level: 'low',\n  opaque: {} as never /* a Opaque: MyType */,\n  maybe: '2024-01-01T00:00:00.000Z',\n})",
+      "mock<Event>({\n  stamp: '2024-01-01T00:00:00.000Z',\n  count: 0,\n  flag: false,\n  big: 0n,\n  when: new Date(),\n  json: {},\n  tags: ['tags'],\n" +
+        "  level: 'low',\n  opaque: undefined as never /* a Opaque: provide one */,\n  maybe: '2024-01-01T00:00:00.000Z',\n}, { scalars: ['json', 'tags'] })",
     );
-    expect(missing(compiler, fragments(compiler)[0]!, evaluate(fixture!.code))).toEqual([]);
+    // A type the compiler cannot make a value of is a value the fixture needs, and says so.
+    expect(fixture!.needs).toEqual(['opaque: a Opaque, configured as MyType']);
+    expect(missing(compiler, fragments(compiler).find((fragment) => fragment.name.endsWith('EventCard_item'))!, evaluate(fixture!.code))).toEqual([
+      'Event.opaque: null at a non-null position',
+    ]);
+  });
+
+  it('print object types, classes and collections as values of them, which mock() hands out as they are', () => {
+    const [fixture] = fixturesOf(compiler, 'Values');
+    expect(fixture!.code).toBe(
+      "mock<Event>({\n  money: { amount: 0, currency: 'currency' },\n  meta: { kind: 'a', tags: ['tags'], at: { when: new Date() } },\n" +
+        "  link: new URL('https://example.com/'),\n  pattern: new RegExp(''),\n  index: new Map(),\n  bag: new Set(),\n  shape: { a: 1 },\n  pair: [0, 'pair'],\n" +
+        "}, { scalars: ['money', 'meta', 'shape', 'pair'] })",
+    );
+    expect(fixture!.needs).toBeUndefined();
+    const values = evaluate(fixture!.code) as Record<string, unknown>;
+    expect(missing(compiler, fragments(compiler).find((fragment) => fragment.name.endsWith('Values_item'))!, values)).toEqual([]);
+    // Read as the component does: a member the scalar object leaves out is undefined, not an error.
+    expect((values.money as { note?: string }).note).toBeUndefined();
+    const money = { amount: 1, currency: 'EUR' };
+    expect(mock<{ money: typeof money }>({ money }, { scalars: ['money'] }).money).toBe(money);
+    // Without the option it is taken for schema data, whose missing fields throw.
+    expect(() => (mock<{ money: typeof money & { note?: string } }>({ money }).money.note)).toThrow(/has no "note"/);
   });
 });

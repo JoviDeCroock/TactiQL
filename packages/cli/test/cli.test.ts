@@ -267,8 +267,16 @@ describe('nogql CLI', () => {
       file: 'src/TodoItem.tsx',
       on: 'Todo',
       code: "mock<Todo>({ author: { name: 'name' }, text: 'text', done: false })",
+      parameter: { index: 0, property: 'todo' },
     }]);
     expect(nogql('print', '--fixture', 'Nothing').status).toBe(2);
+  });
+
+  it('print --fixture: a list prop as a list, with a callback written in the component folded into it', () => {
+    expect(nogql('print', '--fixture', 'Rows').stdout).toBe(
+      "// printed_Rows_todos in src/testing/printed.tsx, todos is a list\n[mock<Todo>({ text: 'text', author: { name: 'name' } })]\n",
+    );
+    expect(nogql('print', '--fixture', 'Rows', '--json').json.fixtures).toEqual([expect.objectContaining({ parameter: { index: 0, property: 'todos' }, list: 1 })]);
   });
 
   it('print --fixture --type: a value of an interface or union printed as the object type asked for', () => {

@@ -13520,6 +13520,51 @@ export class ModuleAnalysis {
     return [...origins].sort().join(',');
   }
 
+  /**
+   * The parameter slot a fragment of a function is the data of, for printing its
+   * fixture: the parameter's index, the property of it (a component's prop), and how
+   * many lists the data is in there (`todos: readonly Todo[]` is one). Asked only by
+   * `print --fixture`, so the types are looked at then.
+   */
+  fixtureSlotOf(fragment: FragmentIR): { index: number; property: string | undefined; list: number } | undefined {
+    const fn = this.fragmentFns.get(fragment);
+    const slot = fn && this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === fragment.name);
+    const parameter = slot && fn.parameters[slot.index];
+    if (!slot || !parameter) return undefined;
+    let type: Sync.Type | undefined = this.typeAt(parameter);
+    for (const name of slot.path) {
+      const base = this.checker.getNonNullableType(type);
+      const property = this.checker.getPropertiesOfType(base).find((candidate) => candidate.name === name);
+      type = property && this.checker.getTypeOfSymbol([property])[0];
+      if (!type) break;
+    }
+    let list = 0;
+    for (let base = type && this.checker.getNonNullableType(type); base && this.facts.isList(base) && list < 8; list++) {
+      const [element] = this.checker.getTypeArguments(base as Sync.TypeReference);
+      base = element && this.checker.getNonNullableType(element);
+    }
+    return { index: slot.index, property: slot.path[0], list };
+  }
+
+  /**
+   * Where the first read that adds a field to each selection set of this module is, for
+   * printing a fixture as the type the component narrows to first.
+   */
+  firstReads(): ReadonlyMap<SelectionSet, number> {
+    if (this.firstReadsOf) return this.firstReadsOf;
+    const out = new Map<SelectionSet, number>();
+    for (const entry of this.provenance.values()) {
+      for (const land of entry.lands) {
+        if (land.structural) continue;
+        const known = out.get(land.set);
+        if (known === undefined || entry.at < known) out.set(land.set, entry.at);
+      }
+    }
+    return (this.firstReadsOf = out);
+  }
+
+  private firstReadsOf: Map<SelectionSet, number> | undefined;
+
   ownerOf(fragment: FragmentIR): {
     function: string | undefined;
     readsFrom: string | undefined;

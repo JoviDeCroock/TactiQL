@@ -35,6 +35,6 @@ export type {
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, why, whyLine } from './why.ts';
-export { fixtureCode, fixturesOf } from './fixture.ts';
+export { fixtureCode, fixtureOf, fixturesOf } from './fixture.ts';
 export type { Fixture } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
