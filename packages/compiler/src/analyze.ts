@@ -153,6 +153,10 @@ export interface AnalysisHost {
   locate(file: string, start: number, end: number, message: string): RelatedLocation;
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
   consumersOf(fn: FnNode): readonly Consumer[];
+  /** The reader fragments of a context across the project (see `ModuleAnalysis.contextReadersOf`). */
+  contextReadersOf(declaration: Ast.VariableDeclaration): readonly Consumer[];
+  /** The modules that provide a context (see `ModuleAnalysis.providesContext`). */
+  contextProvidersOf(declaration: Ast.VariableDeclaration): readonly string[];
   /** What a function declared anywhere in the project writes, by property name (see `FieldWrites`). */
   fieldWritesFor(fn: FnNode): FieldWrites;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
@@ -323,6 +327,17 @@ interface Value {
    * and array callbacks keep its members (`feed.pages.map((page) => page.list)`).
    */
   page?: true | undefined;
+}
+
+/**
+ * A module-level context made with `createContext()` whose value holds schema data: what
+ * its readers read is added to the query of every provider (see `contextFragment`).
+ */
+export interface DataContext {
+  readonly declaration: Ast.VariableDeclaration;
+  readonly name: string;
+  /** Where the value holds schema data, as a summary of what a function returns. */
+  readonly shape: readonly Returned[];
 }
 
 /** What a callee names (see `ModuleAnalysis.calleeTarget`). */
@@ -1045,6 +1060,11 @@ export class ModuleAnalysis {
   private definitionConsumers = new Set<FragmentIR>();
   /** `ambientOf` by expression. */
   private ambientReads = new Map<string, AmbientRead | undefined>();
+  /** Reader fragments of contexts that carry schema data, by the context's name (see `contextFragment`). */
+  private contextReaders = new Map<FragmentIR, string>();
+  /** Contexts that carry schema data, by the key of their declaration (`null`: not one). */
+  private dataContexts = new Map<string, DataContext | null>();
+  private contextBaseNames: Map<string, string> | undefined;
   /** The imports compiled code adds for ambient values, by binding (see `ambientName`). */
   private ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
@@ -6658,6 +6678,15 @@ export class ModuleAnalysis {
         this.recordAmbientArgument(expression, root, path, name);
         return { kind: 'variable', name };
       }
+      const context = this.contextReaders.get(root);
+      if (context !== undefined) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${this.text(expression)}" is not a constant, and the fields read from ${context} are added to the query of every provider ` +
+          'of it, which starts before this value is known. Read the field where the provided data comes from and put the result in ' +
+          'the context\'s value, or use a value every query can compute for itself: a module-level const, a module-level signal\'s ' +
+          'value, useContext() of a module-level context.');
+        return undefined;
+      }
       if (hook !== undefined && this.definitionConsumers.has(root)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is not a constant, and the definition "${hook}" starts its query before it is known: reads of ` +
@@ -7189,6 +7218,472 @@ export class ModuleAnalysis {
     const target = this.calleeTarget((node as Ast.CallExpression).expression, 'literal');
     const declarations = target?.symbol?.declarations ?? [];
     return (target?.symbol?.name ?? target?.text) === 'createContext' && declarations.length > 0 && declarations.every((handle) => isExternalPath(handle.path));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Schema data through context
+  // ---------------------------------------------------------------------------
+
+  /** The context an expression names, when it carries schema data (see `dataContextOf`). */
+  dataContext(node: Ast.Node): DataContext | undefined {
+    const name = this.skipOuter(node);
+    if (name.kind !== this.kind.Identifier) return undefined;
+    const declaration = this.declarationOf(name);
+    return declaration?.kind === this.kind.VariableDeclaration ? this.dataContextOf(declaration as Ast.VariableDeclaration) : undefined;
+  }
+
+  /**
+   * A module-level `const` of the project made with `createContext()` whose value type
+   * holds schema types, directly or as members of an object (`{ viewer, signOut }`).
+   */
+  dataContextOf(variable: Ast.VariableDeclaration): DataContext | undefined {
+    const key = keyOf(variable);
+    const known = this.dataContexts.get(key);
+    if (known !== undefined) return known ?? undefined;
+    let found: DataContext | undefined;
+    const initializer = variable.initializer && this.skipOuter(variable.initializer);
+    if (
+      variable.name.kind === this.kind.Identifier && this.isConstName(variable.name) && !isExternalPath(variable.getSourceFile().fileName) &&
+      this.isModuleLevel(variable) && initializer?.kind === this.kind.CallExpression && this.isContextCreation(initializer)
+    ) {
+      const type = this.typeAt(variable.name);
+      const { ObjectFlags, TypeFlags } = this.host.backend.sync;
+      const reference = type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference;
+      const [value] = reference ? this.checker.getTypeArguments(type as Sync.TypeReference) : [];
+      const shape = value ? this.contextShape(value, 0) : [];
+      if (shape.length) found = { declaration: variable, name: (variable.name as Ast.Identifier).text, shape };
+    }
+    this.dataContexts.set(key, found ?? null);
+    return found;
+  }
+
+  /** Where a context's value holds schema data: the value itself, or members of an object, a few levels down. */
+  private contextShape(type: Sync.Type, depth: number): Returned[] {
+    const base = this.checker.getNonNullableType(type);
+    const direct = this.facts.direct(base);
+    const typenames = direct.length ? direct : this.facts.isList(base) ? this.facts.carried(base) : [];
+    if (typenames.length) {
+      const on = this.schema.typeConditionFor(typenames);
+      return on ? [{ kind: 'query', on }] : [];
+    }
+    const { TypeFlags } = this.host.backend.sync;
+    if (depth >= 3 || !(base.flags & TypeFlags.Object) || this.facts.isList(base) || !this.isObjectish(base)) return [];
+    const properties = this.checker.getPropertiesOfType(base);
+    if (!properties.length || properties.length > 64) return [];
+    const types = this.checker.getTypeOfSymbol(properties);
+    const members = new Map<string, readonly Returned[]>();
+    properties.forEach((property, index) => {
+      const shape = this.contextShape(types[index]!, depth + 1);
+      if (shape.length) members.set(property.name, shape);
+    });
+    return members.size ? [{ kind: 'object', members }] : [];
+  }
+
+  /**
+   * The expression naming the context a node reads, by syntax: `useContext(Ctx)`,
+   * `use(Ctx)` or `<Ctx.Consumer>`. Calls through other names are not readers.
+   */
+  private contextNamed(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (node.kind === k.CallExpression) {
+      const call = node as Ast.CallExpression;
+      if (call.arguments.length !== 1 || this.skipOuter(call.arguments[0]!).kind !== k.Identifier) return undefined;
+      const callee = this.branchName(call.expression);
+      return callee === 'useContext' || callee === 'use' ? call.arguments[0] : undefined;
+    }
+    if (node.kind !== k.JsxOpeningElement && node.kind !== k.JsxSelfClosingElement) return undefined;
+    const tag = (node as Ast.JsxOpeningElement).tagName;
+    if (tag.kind !== k.PropertyAccessExpression || (tag as Ast.PropertyAccessExpression).name.text !== 'Consumer') return undefined;
+    const object = (tag as Ast.PropertyAccessExpression).expression;
+    return object.kind === k.Identifier ? object : undefined;
+  }
+
+  /** The data context a node reads (see `contextNamed`), checked: a library context hook, or a Consumer element. */
+  private contextReadAt(node: Ast.Node): { named: Ast.Node; context: DataContext | undefined } | undefined {
+    const named = this.contextNamed(node);
+    if (!named) return undefined;
+    if (node.kind === this.kind.CallExpression && !this.contextHook(node as Ast.CallExpression)) return undefined;
+    return { named, context: this.dataContext(named) };
+  }
+
+  /**
+   * Base names of the reader fragments of this module's context reads:
+   * `<Module>_<function>_<Context>`, with an ordinal when a function reads the same
+   * context more than once. Only syntax goes into it, as for consumer fragments.
+   */
+  private contextBases(): ReadonlyMap<string, string> {
+    if (this.contextBaseNames) return this.contextBaseNames;
+    const bases = new Map<string, string>();
+    const ordinals = new Map<string, number>();
+    for (const node of this.prepare().calls) {
+      const named = this.contextNamed(node);
+      if (!named) continue;
+      let owner: FnNode | undefined;
+      for (let parent = node.parent; parent && !owner; parent = parent.parent) if (this.isFnNode(parent) && this.functionName(parent)) owner = parent;
+      const text = (named as Ast.Identifier).text;
+      const counter = `${owner ? keyOf(owner) : ''}:${text}`;
+      const ordinal = (ordinals.get(counter) ?? 0) + 1;
+      ordinals.set(counter, ordinal);
+      const base = `${this.qualifiedName(owner && this.functionName(owner))}_${graphqlName(text)}`;
+      bases.set(keyOf(node), ordinal > 1 ? `${base}_${ordinal}` : base);
+    }
+    return (this.contextBaseNames = bases);
+  }
+
+  /** The reads of a context in this module, with the base names of their reader fragments, in source order. */
+  contextReadersOf(declaration: Ast.VariableDeclaration): { base: string; start: number }[] {
+    const out: { base: string; start: number }[] = [];
+    for (const node of this.prepare().calls) {
+      const named = this.contextNamed(node);
+      if (!named || !same(this.declarationOf(named), declaration)) continue;
+      if (node.kind === this.kind.CallExpression && !this.contextHook(node as Ast.CallExpression)) continue;
+      const base = this.contextBases().get(keyOf(node));
+      if (base) out.push({ base, start: node.pos });
+    }
+    return out;
+  }
+
+  /** Whether this module provides a context: `<Ctx.Provider value={...}>` or `<Ctx value={...}>`. */
+  providesContext(declaration: Ast.VariableDeclaration): boolean {
+    return this.prepare().calls.some((node) => {
+      const named = this.providerNamed(node);
+      return !!named && same(this.declarationOf(named), declaration);
+    });
+  }
+
+  /** The expression naming the context a JSX element provides, by syntax. */
+  private providerNamed(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (node.kind !== k.JsxOpeningElement && node.kind !== k.JsxSelfClosingElement) return undefined;
+    const tag = (node as Ast.JsxOpeningElement).tagName;
+    if (tag.kind === k.Identifier) return tag;
+    if (tag.kind !== k.PropertyAccessExpression || (tag as Ast.PropertyAccessExpression).name.text !== 'Provider') return undefined;
+    const object = (tag as Ast.PropertyAccessExpression).expression;
+    return object.kind === k.Identifier ? object : undefined;
+  }
+
+  /** What a read of a context returns: its schema data read through reader fragments. */
+  private contextRead(node: Ast.Node): Value | undefined {
+    const read = this.contextReadAt(node);
+    if (!read) return undefined;
+    if (read.context) return this.fromContextShape(read.context.shape, node, read.context, []);
+    if (node.kind !== this.kind.CallExpression || (!this.carriedAt(node).length && !this.typeHolds(this.typeAt(node)))) return undefined;
+    return {
+      targets: EMPTY.targets,
+      why: `"${this.text(read.named)}" is not a module-level const made with createContext(), so the compiler cannot find where it is ` +
+        'provided. Context is followed when it is one: declare it at the top level of a module, const Ctx = createContext<T | null>(null)',
+    };
+  }
+
+  private fromContextShape(items: readonly Returned[], node: Ast.Node, context: DataContext, path: readonly string[]): Value {
+    return this.mergeLost(items.map((item): Value => {
+      if (item.kind === 'query') {
+        const fragment = this.contextFragment(node, context, path, item.on);
+        return fragment ? { targets: [{ set: fragment.set, root: fragment }] } : { targets: EMPTY.targets, why: REPORTED };
+      }
+      if (item.kind !== 'object') return EMPTY;
+      const lazy = new Map<string, () => Value>();
+      for (const [name, nested] of item.members) lazy.set(name, memo(() => this.fromContextShape(nested, node, context, [...path, name])));
+      return { targets: EMPTY.targets, lazy };
+    }));
+  }
+
+  /**
+   * The fragment a read of a context reads its schema data at a member path through,
+   * merged into the selection of every provider of the context, the way what a hook's
+   * caller reads is merged into the hook's query.
+   */
+  private contextFragment(node: Ast.Node, context: DataContext, path: readonly string[], on: string): FragmentIR | undefined {
+    const base = this.contextBases().get(keyOf(node));
+    if (!base) return undefined;
+    const name = consumerName(base, path);
+    let fragment = this.fragments.get(name);
+    if (fragment && this.contextReaders.get(fragment) !== context.name) {
+      this.report('error', codes.duplicateName, node,
+        `The fragment for what this reads from ${context.name} is named "${name}", like another fragment of this module. Rename the function.`);
+      return undefined;
+    }
+    if (!fragment) {
+      fragment = {
+        kind: 'fragment',
+        name,
+        on,
+        file: this.file,
+        set: createSelectionSet(on),
+        arguments: [],
+        start: node.getStart(this.sourceFile),
+        end: node.end,
+        consumer: context.name,
+      };
+      this.fragments.set(name, fragment);
+      this.consumers.set(fragment, context.name);
+      this.contextReaders.set(fragment, context.name);
+      // Editing what this reads changes the queries of the providers.
+      for (const file of this.host.contextProvidersOf(context.declaration)) if (file !== this.file) this.feeds.add(file);
+    }
+    return fragment;
+  }
+
+  /** Every read of a data context needs its reader fragments, read from or not: its providers spread them. */
+  private ensureContextReaders(calls: readonly CallLike[]): void {
+    for (const node of calls) {
+      const read = this.contextReadAt(node);
+      if (!read?.context) continue;
+      this.visitQueryReturns(read.context.shape, [], (path, on) => this.contextFragment(node, read.context!, path, on));
+    }
+  }
+
+  /**
+   * Spreads the reader fragments of a context, across the project, where each provider's
+   * value comes from: query data, an object literal or `useMemo(() => ({ ... }), deps)`
+   * holding it, a prop that is a fragment.
+   */
+  private spreadContextReaders(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    for (const node of calls) {
+      const named = this.providerNamed(node);
+      const context = named && this.dataContext(named);
+      if (!context) continue;
+      const element = node as Ast.JsxOpeningElement;
+      const properties = element.attributes.properties;
+      const spread = properties.find((property) => property.kind === k.JsxSpreadAttribute);
+      if (spread) {
+        this.untracedProvider(spread, context, 'its props are spread, so the compiler cannot tell what its value is');
+        continue;
+      }
+      const attribute = properties.find((property) =>
+        property.kind === k.JsxAttribute && (property as Ast.JsxAttribute).name.kind === k.Identifier &&
+        ((property as Ast.JsxAttribute).name as Ast.Identifier).text === 'value') as Ast.JsxAttribute | undefined;
+      const initializer = attribute?.initializer;
+      const expression = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+      // No value: the readers read `undefined`.
+      if (!expression) continue;
+      const source = this.memoized(expression);
+      const readers = this.host.contextReadersOf(context.declaration);
+      const start = element.getStart(this.sourceFile);
+      const walk = (items: readonly Returned[], value: Value, syntax: Ast.Node | undefined, path: readonly string[]) => {
+        if (syntax && this.isNullish(syntax)) return;
+        for (const item of items) {
+          if (item.kind === 'query') {
+            if (!value.targets.length) {
+              this.untracedProvider(syntax ?? source, context, value.why);
+              continue;
+            }
+            for (const target of value.targets) {
+              for (const reader of readers) {
+                const name = consumerName(reader.base, path);
+                const key = `${reader.file}#${name}`;
+                if (!target.set.spreads.has(key)) target.set.spreads.set(key, { name, file: reader.file, cond: null, passed: NOTHING_PASSED, start, end: element.end });
+              }
+            }
+          } else if (item.kind === 'object') {
+            for (const [member, nested] of item.members) {
+              const literal = syntax && this.literalMember(syntax, member);
+              walk(nested, literal ? this.resolve(literal) : this.memberOf(value, member, syntax ?? source, undefined), literal, [...path, member]);
+            }
+          }
+        }
+      };
+      walk(context.shape, this.resolve(source), source, []);
+    }
+  }
+
+  /** The `<Ctx.Consumer>` element a function is the child of. */
+  private consumerElementOf(fn: FnNode): Ast.Node | undefined {
+    const k = this.kind;
+    let node: Ast.Node = fn.parent;
+    while (node.kind === k.ParenthesizedExpression) node = node.parent;
+    if (node.kind !== k.JsxExpression || node.parent.kind !== k.JsxElement) return undefined;
+    const opening = (node.parent as Ast.JsxElement).openingElement;
+    return this.contextNamed(opening) ? opening : undefined;
+  }
+
+  /** NOGQL1139 at a provider whose value the compiler cannot follow. */
+  private untracedProvider(node: Ast.Node, context: DataContext, why: string | undefined): void {
+    if (why === REPORTED) return;
+    this.report('error', codes.contextData, node,
+      `This provider of ${context.name} gives its readers schema data the compiler cannot follow${why ? `: ${why}` : ''}. What every reader ` +
+      `of ${context.name} reads is added to the query its provider's value comes from, so provide query data (value={query.viewer}), ` +
+      'an object literal or useMemo(() => ({ ... }), deps) holding it, or a prop that is a fragment.');
+  }
+
+  /**
+   * `useMemo(() => value, deps)`: the value it computes (the provider re-provides it when
+   * it changes), also through a `const` that holds it.
+   */
+  private memoized(expression: Ast.Node): Ast.Node {
+    const k = this.kind;
+    let node = this.skipOuter(expression);
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      const variable = declaration?.kind === k.VariableDeclaration ? declaration as Ast.VariableDeclaration : undefined;
+      if (variable?.initializer && variable.name.kind === k.Identifier && this.isConstName(variable.name) && variable.getSourceFile().fileName === this.file) {
+        const held = this.memoized(variable.initializer);
+        if (held !== variable.initializer) return held;
+      }
+      return expression;
+    }
+    if (node.kind !== k.CallExpression || this.hookName((node as Ast.CallExpression).expression) !== 'useMemo') return expression;
+    const fn = (node as Ast.CallExpression).arguments[0];
+    if (!fn || !this.isFunctionLiteral(this.skipOuter(fn))) return expression;
+    const body = (this.skipOuter(fn) as FnNode).body;
+    if (!body) return expression;
+    if (body.kind !== k.Block) return body;
+    const statements = (body as Ast.Block).statements;
+    const last = statements.length === 1 && statements[0]!.kind === k.ReturnStatement ? (statements[0] as Ast.ReturnStatement).expression : undefined;
+    return last ?? expression;
+  }
+
+  private isNullish(node: Ast.Node): boolean {
+    const k = this.kind;
+    const value = this.skipOuter(node);
+    return value.kind === k.NullKeyword || (value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined') ||
+      value.kind === k.VoidExpression;
+  }
+
+  /** What a property of an object literal is written as, when it is written once and no spread can replace it. */
+  private literalMember(node: Ast.Node, name: string): Ast.Node | undefined {
+    const k = this.kind;
+    const literal = this.skipOuter(node);
+    if (literal.kind !== k.ObjectLiteralExpression) return undefined;
+    let found: Ast.Node | undefined;
+    for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.SpreadAssignment) found = undefined;
+      else if (this.nameOfProperty((property as Ast.PropertyAssignment).name) === name) {
+        found = property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+          : property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : undefined;
+      }
+    }
+    return found;
+  }
+
+  /**
+   * NOGQL1139 for the data contexts of this module: a default value holding schema data,
+   * and a context used other than read with a hook or `<Ctx.Consumer>` or provided in JSX,
+   * which may provide it out of sight.
+   */
+  private checkContextUses(): void {
+    const k = this.kind;
+    const contexts = new Map<string, DataContext>();
+    const maybeContext = (initializer: Ast.Node | undefined) => {
+      const node = initializer && this.skipOuter(initializer);
+      if (node?.kind !== k.CallExpression) return false;
+      const callee = this.skipOuter((node as Ast.CallExpression).expression);
+      const name = callee.kind === k.Identifier ? (callee as Ast.Identifier).text
+        : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text
+        : undefined;
+      return name === 'createContext';
+    };
+    const locals: Ast.Identifier[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind === k.VariableStatement) {
+        for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+          if (!maybeContext(declaration.initializer)) continue;
+          const context = this.dataContextOf(declaration);
+          if (!context) continue;
+          contexts.set(context.name, context);
+          this.checkContextDefault(context);
+        }
+      } else if (statement.kind === k.ImportDeclaration) {
+        const clause = (statement as Ast.ImportDeclaration).importClause;
+        if (!clause) continue;
+        if (clause.name) locals.push(clause.name);
+        const bindings = clause.namedBindings;
+        if (bindings?.kind === k.NamedImports) for (const element of (bindings as Ast.NamedImports).elements) if (!element.isTypeOnly) locals.push(element.name);
+      }
+    }
+    if (locals.length) {
+      this.prefetchSymbols(locals);
+      for (const local of locals) {
+        const declaration = this.declarationOf(local);
+        if (declaration?.kind !== k.VariableDeclaration || !maybeContext((declaration as Ast.VariableDeclaration).initializer)) continue;
+        const context = this.dataContextOf(declaration as Ast.VariableDeclaration);
+        if (context) contexts.set(local.text, context);
+      }
+    }
+    if (!contexts.size) return;
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.Identifier && contexts.has((node as Ast.Identifier).text)) {
+        const context = contexts.get((node as Ast.Identifier).text)!;
+        if (!this.isContextUse(node) && same(this.declarationOf(node), context.declaration)) {
+          const name = (node as Ast.Identifier).text;
+          this.report('error', codes.contextData, node,
+            `"${name}" is used here as a value, so ${context.name} may be provided where the compiler cannot see it, with data no query ` +
+            `selected for its readers. Provide it in JSX (<${name}.Provider value={...}> or <${name} value={...}>) and read it with ` +
+            `useContext(${name}), use(${name}) or <${name}.Consumer>.`);
+        }
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+  }
+
+  /** Whether a reference to a data context reads or provides it where the compiler sees it. */
+  private isContextUse(node: Ast.Node): boolean {
+    const k = this.kind;
+    const parent = node.parent;
+    switch (parent.kind) {
+      case k.ImportSpecifier:
+      case k.ImportClause:
+      case k.ExportSpecifier:
+      case k.NamespaceImport:
+      case k.ExportAssignment:
+      case k.TypeQuery:
+      case k.QualifiedName:
+        return true;
+      case k.VariableDeclaration:
+        return (parent as Ast.VariableDeclaration).name === node;
+      case k.JsxOpeningElement:
+      case k.JsxSelfClosingElement:
+      case k.JsxClosingElement:
+        return (parent as Ast.JsxOpeningElement).tagName === node;
+      case k.PropertyAccessExpression: {
+        const access = parent as Ast.PropertyAccessExpression;
+        if (access.expression !== node) return true;
+        const member = access.name.text;
+        if (member === 'displayName') return true;
+        const element = access.parent;
+        return (member === 'Provider' || member === 'Consumer') &&
+          (element.kind === k.JsxOpeningElement || element.kind === k.JsxSelfClosingElement || element.kind === k.JsxClosingElement) &&
+          (element as Ast.JsxOpeningElement).tagName === access;
+      }
+      case k.CallExpression: {
+        const call = parent as Ast.CallExpression;
+        return call.arguments.length === 1 && call.arguments[0] === node && !!this.contextHook(call);
+      }
+      default:
+        return false;
+    }
+  }
+
+  /** NOGQL1139 at a default value that holds schema data: no query selects anything for it. */
+  private checkContextDefault(context: DataContext): void {
+    const call = this.skipOuter(context.declaration.initializer!) as Ast.CallExpression;
+    const value = call.arguments[0];
+    if (!value) return;
+    const offending = (items: readonly Returned[], node: Ast.Node, path: readonly string[]): { node: Ast.Node; path: readonly string[] } | undefined => {
+      if (this.isNullish(node)) return undefined;
+      for (const item of items) {
+        if (item.kind === 'query') return { node, path };
+        if (item.kind !== 'object') continue;
+        const literal = this.skipOuter(node);
+        if (literal.kind !== this.kind.ObjectLiteralExpression) return { node, path };
+        if ((literal as Ast.ObjectLiteralExpression).properties.some((property) => property.kind === this.kind.SpreadAssignment)) return { node, path };
+        for (const [member, nested] of item.members) {
+          const written = this.literalMember(literal, member);
+          const found = written && offending(nested, written, [...path, member]);
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+    const found = offending(context.shape, value, []);
+    if (!found) return;
+    const where = found.path.length ? ` at "${found.path.join('.')}"` : '';
+    this.report('error', codes.contextData, found.node,
+      `The default value of ${context.name} holds schema data${where}, which no query selects anything for: a reader outside every ` +
+      'provider would read fields that were never fetched. Make it null or undefined there; readers outside a provider then read nothing.');
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
@@ -8362,8 +8857,12 @@ export class ModuleAnalysis {
       }
     }
 
-    // Hooks keep values across renders (state, refs, context, stores): what they return
-    // may come from an earlier render's query, so it is not traced at all.
+    // A context that carries schema data: what is read from it is added to its providers' queries.
+    const read = this.contextRead(call);
+    if (read) return read;
+
+    // Hooks keep values across renders (state, refs, stores): what they return may come
+    // from an earlier render's query, so it is not traced at all. Context is followed.
     const hook = this.stateHook(callee);
     if (hook && (this.carriedAt(call).length || this.typeHolds(this.typeAt(call)))) {
       const pages = this.accumulates(call)
@@ -9211,7 +9710,7 @@ export class ModuleAnalysis {
   }
 
   private acrossRenders(what: string): string {
-    return `${what} keeps its value across renders, so it may hold data of a query that has changed since. ` +
+    return `${what} keeps its value across renders, so it may hold data of a query that has changed since (context is followed; state and refs are not). ` +
       'Keep the id instead (in state, a ref or a store) and look the object up in the current data, ' +
       'e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow';
   }
@@ -9624,6 +10123,10 @@ export class ModuleAnalysis {
   private resolveParameter(parameter: Ast.ParameterDeclaration): Value {
     const fn = parameter.parent as FnNode;
     if (!this.isFnNode(fn)) return EMPTY;
+
+    // `<Ctx.Consumer>{(value) => ...}</Ctx.Consumer>`: what the context holds, read like useContext(Ctx).
+    const consumer = this.consumerElementOf(fn);
+    if (consumer) return same(fn.parameters[0], parameter) ? this.contextRead(consumer) ?? EMPTY : EMPTY;
 
     // The listener of `api.watch(def, arg, (state) => ...)`: `state.data` is what the
     // definition's callback returns, read like the result of `startQuery(def, arg)`.
@@ -11754,7 +12257,10 @@ export class ModuleAnalysis {
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);
     this.ensureConsumers(calls);
+    this.ensureContextReaders(calls);
     for (const fn of this.functions) this.spreadConsumers(fn);
+    this.spreadContextReaders(calls);
+    this.checkContextUses();
     for (const operation of this.operations) if (operation.operation === 'subscription') this.spreadReducer(operation);
     for (const operation of this.operations) this.checkPages(operation);
     this.checkDefinitionUses(calls);
@@ -12273,6 +12779,8 @@ export class ModuleAnalysis {
     readsFrom: string | undefined;
     /** `readsFrom` is a definition (`defineQuery()`), not a function. */
     definition?: true;
+    /** `readsFrom` is a context its providers' queries select for. */
+    context?: true;
     calledBy?: { function: string; as: string } | undefined;
   } {
     const readsFrom = this.consumers.get(fragment);
@@ -12292,7 +12800,12 @@ export class ModuleAnalysis {
       };
       for (let node = find(this.sourceFile)?.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
     }
-    return { function: fn && (this.functionName(fn) ?? '(anonymous)'), readsFrom, ...(this.definitionConsumers.has(fragment) ? { definition: true as const } : {}) };
+    return {
+      function: fn && (this.functionName(fn) ?? '(anonymous)'),
+      readsFrom,
+      ...(this.definitionConsumers.has(fragment) ? { definition: true as const } : {}),
+      ...(this.contextReaders.has(fragment) ? { context: true as const } : {}),
+    };
   }
 
   /** Every read that starts in a range of this module (a line), in source order. */

@@ -93,11 +93,11 @@ describe('one mistake, one diagnostic', () => {
   });
 
   it('reports data lost once, however often it is read, with the other reads as related', () => {
-    // A value from useContext read four times, through a nested object and a callback of map().
+    // A value from useState read four times, through a nested object and a callback of map().
     const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['15:12 NOGQL1001']);
     const [diagnostic] = diagnostics;
-    expect(diagnostic!.message).toContain('"useContext" keeps its value across renders');
+    expect(diagnostic!.message).toContain('"useState" keeps its value across renders');
     expect(diagnostic!.message).toContain('The same data is read in 5 other places (listed as related), which this fixes too.');
     expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
       '16:39 also read here, from the same data: "todo"',

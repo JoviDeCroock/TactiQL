@@ -4,11 +4,11 @@ const TodoContext = createContext<Todo | null>(null);
 
 export function Provider() {
   const todo = startQuery().todo({ id: '1' });
-  return <div data-value={TodoContext}>{todo?.id}</div>;
+  return <div data-value="todo">{todo?.id}</div>;
 }
 
 export function Consumer() {
-  const todo = useContext(TodoContext);
+  const [todo] = useState<Todo | null>(null);
   if (!todo) return null;
   return (
     <div>
