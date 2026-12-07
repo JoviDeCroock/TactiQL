@@ -19,7 +19,7 @@
  * changes, once per batch. A change of such a signal alone keeps the argument's data on
  * screen, marked stale, until the answer for the new variables is in.
  */
-import { batch, effect, Signal, untracked, type ReadonlySignal } from '@preact/signals-core';
+import { batch, computed, effect, Signal, untracked, type ReadonlySignal } from '@preact/signals-core';
 import { createRequest, type Client, type OperationContext, type OperationResult } from '@urql/core';
 import {
   connect as connectCore,
@@ -132,8 +132,12 @@ class Reading<T> extends Signal<T> {
 
 /** What a subscriber started: the argument it follows and the request of the current one. */
 interface Active {
-  /** Stops following a signal argument. */
+  /** Stops following the argument and the signals the variables read. */
   unfollow: (() => void) | undefined;
+  /** The variables now: computed again when the argument or a signal they read changes. */
+  request: ReadonlySignal<Request | { thrown: Error }> | undefined;
+  /** The value of `request` last switched to. */
+  seen: Request | { thrown: Error } | undefined;
   current: Watched | undefined;
 }
 
@@ -206,7 +210,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     if (shown && shown.raw !== raw && shown.variables === variables && sameParam(shown.raw, raw)) raw = shown.raw;
     const patched = optimism.patch(client, key, raw, artifact.nullable);
     if (shown && shown.raw === raw && shown.patched === patched && shown.variables === variables && sameParam(shown.param, param)) return shown.value;
-    const value = compiled.read(guardData(patched, artifact, variables), param);
+    const value = compiled.read(guardData(patched, artifact, variables, true), param);
     shown = { raw, patched, param, variables, value };
     return value;
   };
@@ -263,7 +267,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const { variables, param, key } = request;
     if (skippedBy(artifact, variables)) {
       const sent = sentVariables(variables);
-      return { data: compiled.read(guardData(emptyRoot(artifact), artifact, sent), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param };
+      return { data: compiled.read(guardData(emptyRoot(artifact), artifact, sent, true), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param };
     }
     const cached = client.readQuery(query, variables, { ...base, requestPolicy: 'cache-only' });
     if (cached && cached.data != null && (!cached.error || partial)) {
@@ -279,7 +283,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   /** Brings the signals up to date with the cache while nothing observes them. */
   const sync = () => {
     if (computing) throw ownRead(artifact.name);
-    if (active || disposed) return;
+    if (disposed) return;
+    if (active) return untracked(apply);
     const next = untracked(snapshot);
     if (!sameState(next, state)) publish(next);
     else state = next;
@@ -312,7 +317,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     run.current = watched;
     if (skippedBy(artifact, variables)) {
       // Nothing is sent for this argument: the definition reads the empty root.
-      publish({ data: compiled.read(guardData(emptyRoot(artifact), artifact, sent), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param });
+      publish({ data: compiled.read(guardData(emptyRoot(artifact), artifact, sent, true), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param });
       return;
     }
     // A preload of this request stands in for the first request, as for a first render.
@@ -389,20 +394,30 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       : { data: undefined, loading: true, error: undefined, key, variables: undefined, stale: false, errors: NO_ERRORS });
   };
 
+  /** Switches to the variables now, when they changed since the last switch. */
+  const apply = () => {
+    const run = active;
+    const next = run?.request?.peek();
+    if (!run || !next || next === run.seen) return;
+    run.seen = next;
+    switchTo(next);
+  };
+
   /**
    * Follows the argument and every signal the variables read: a change of any of them runs
-   * the definition again, once per batch. What switching to the request reads is not followed.
+   * the definition again, once per batch. Every read of the signals applies a change first,
+   * so a reader that runs before this effect in the same batch never takes the data of the
+   * old variables for the new ones. What switching reads is not followed.
    */
-  const follow = (to: (request: Request | { thrown: Error }) => void): (() => void) =>
-    effect(() => {
-      const request = variablesOf(isSignal(argument) ? argument.value : argument);
-      untracked(() => to(request));
-    });
-
   const begin = () => {
-    const run: Active = { unfollow: undefined, current: undefined };
+    const run: Active = { unfollow: undefined, request: undefined, seen: undefined, current: undefined };
     active = run;
-    run.unfollow = follow(switchTo);
+    const request = computed(() => variablesOf(isSignal(argument) ? argument.value : argument));
+    run.request = request;
+    run.unfollow = effect(() => {
+      void request.value;
+      untracked(apply);
+    });
   };
 
   const end = () => {
@@ -436,12 +451,14 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   /** `refetch(todo)`: asks the network for the current argument again. */
   const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
     if (disposed) return Promise.resolve();
-    let request: { key: number; variables: Record<string, unknown> } | undefined = active?.current;
-    if (!request) {
-      const asked = untracked(() => variablesOf(currentArg()));
-      if ('thrown' in asked) return Promise.resolve();
-      request = asked;
+    // The variables now: a value they read that is not a signal (a module object) may have changed.
+    const asked = untracked(() => variablesOf(currentArg()));
+    if ('thrown' in asked) return Promise.resolve();
+    if (active) {
+      untracked(apply);
+      if (active.current?.key !== asked.key) untracked(() => switchTo(asked));
     }
+    const request: { key: number; variables: Record<string, unknown> } = active?.current ?? asked;
     const { key, variables } = request;
     // Nothing is sent for this argument: there is nothing to refresh.
     if (skippedBy(artifact, variables)) return Promise.resolve();
