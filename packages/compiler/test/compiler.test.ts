@@ -2835,6 +2835,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$size = CFG[KEY]', '$size_2 = n * 2']);
   });
 
+  it('evaluates a member of a module const when a definition runs, and compiles a function returning a function that fetches', () => {
+    const listed = compiler.transform(file('definitions/also/also.ts'))!;
+    expect(listed.diagnostics).toEqual([]);
+    expect(listed.operations.find((operation) => operation.name === 'also_listedQuery')!.variables.map((variable) => `$${variable.name} = ${variable.expr}`))
+      .toEqual(['$limit = page.limit']);
+    // What a caller reads through later()() is a fragment its module makes only when it reads through it: none here.
+    expect(compiler.transform(file('definitions/also/nested.ts'))!.diagnostics).toEqual([]);
+    const project = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2004' || diagnostic.file.includes('/also/'));
+    expect(project).toEqual([]);
+  });
+
   it('reports a provider of a context a fragment reads anywhere between the query and the read', () => {
     const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
     // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.

@@ -858,7 +858,8 @@ class OperationLink {
     }
     const fragment = this.host.fragmentOf(spread);
     if (!fragment) {
-      this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
+      // What a caller reads through a function it gets back: none, when it never reads through it.
+      if (!spread.optional) this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
       return undefined;
     }
     const existing = this.fragments.get(spread.name);

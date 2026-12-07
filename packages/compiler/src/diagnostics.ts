@@ -838,9 +838,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     title: 'A definition reads something other than its argument and module constants',
     explanation:
       'A definition runs outside components: in a loader, a hover handler, a Worker. The values its query is sent with are ' +
-      'computed from its argument alone (and module constants), so that preloading and rendering with the same argument send ' +
-      'the same request. State, signals, stores and properties of other objects are not known there, and could change ' +
-      'without the definition knowing.',
+      'computed from its argument alone (and module constants and their members, `page.limit`), so that preloading and ' +
+      'rendering with the same argument send the same request. State, signals, stores and properties of other objects are ' +
+      'not known there, and could change without the definition knowing.',
     recipes: [
       {
         title: 'Make it the argument, and pass it where the definition runs',

@@ -3243,7 +3243,8 @@ export class ModuleAnalysis {
       case k.PropertyAccessExpression:
         // A definition is computed from its argument: a property of anything else (a
         // signal's `value`, a store) can change without the definition knowing.
-        if (meta.pages?.kind === 'definition' && !this.readsArgument(node, meta.pages)) return false;
+        // A member of a module-level `const` (`page.limit`) is evaluated when the definition runs.
+        if (meta.pages?.kind === 'definition' && !this.readsArgument(node, meta.pages) && !this.moduleConstMember(node)) return false;
         return this.checkHoist((node as Ast.PropertyAccessExpression).expression, meta);
       case k.CallExpression: {
         // `count.peek()` reads the signal like `count.value`; any other call stays where it is.
@@ -3256,7 +3257,7 @@ export class ModuleAnalysis {
       }
       case k.ElementAccessExpression: {
         const access = node as Ast.ElementAccessExpression;
-        if (meta.pages?.kind === 'definition' && !this.readsArgument(node, meta.pages)) return false;
+        if (meta.pages?.kind === 'definition' && !this.readsArgument(node, meta.pages) && !this.moduleConstMember(node)) return false;
         return all([access.expression, access.argumentExpression]);
       }
       case k.ParenthesizedExpression:
@@ -7214,6 +7215,26 @@ export class ModuleAnalysis {
   }
 
   /** NOGQL1092: a definition reads `expression`, which is neither its argument nor a module constant. */
+  /**
+   * A member of a module-level `const` of the project (`page.limit`, `SIZES['large']`), not
+   * a signal's value: the same object wherever it is read, like the const itself.
+   */
+  private moduleConstMember(node: Ast.Node): boolean {
+    const k = this.kind;
+    let current = this.skipOuter(node);
+    while (current.kind === k.PropertyAccessExpression || current.kind === k.ElementAccessExpression) {
+      if (current.kind === k.PropertyAccessExpression) {
+        if (this.isSignalMember((current as Ast.PropertyAccessExpression).name)) return false;
+      } else if (this.literalKey((current as Ast.ElementAccessExpression).argumentExpression) === undefined) return false;
+      current = this.skipOuter((current as Ast.PropertyAccessExpression).expression);
+    }
+    if (current.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(current);
+    if (declaration?.kind !== k.VariableDeclaration || isExternalPath(declaration.getSourceFile().fileName)) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    return variable.name.kind === k.Identifier && this.isConstName(variable.name) && this.isModuleLevel(variable);
+  }
+
   private definitionReads(expression: Ast.Node, pages: PagesMeta): void {
     const foreign = this.foreignName(expression, pages);
     const named = foreign && this.text(foreign);
@@ -10482,7 +10503,10 @@ export class ModuleAnalysis {
         for (const target of targets) {
           const key = `${consumer.file}#${name}`;
           if (!target.set.spreads.has(key)) {
-            target.set.spreads.set(key, { name, file: consumer.file, cond: null, passed: NOTHING_PASSED, start, end: site.end });
+            target.set.spreads.set(key, {
+              name, file: consumer.file, cond: null, passed: NOTHING_PASSED, start, end: site.end,
+              ...(path.includes(CALLED) ? { optional: true as const } : {}),
+            });
           }
         }
       }

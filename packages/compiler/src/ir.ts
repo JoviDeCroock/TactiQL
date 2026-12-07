@@ -72,6 +72,11 @@ export interface SpreadNode {
    */
   merge?: true | undefined;
   /**
+   * What a caller reads through a function the callee returns (`later()()`): the caller's
+   * module makes the fragment only when it reads through it, so a missing one selects nothing.
+   */
+  optional?: true | undefined;
+  /**
    * Context providers (`<Ctx.Provider value>`, `<Ctx value>`) the site is rendered inside
    * in the root's function: an ambient value of the fragment that reads one of those
    * contexts would differ from what the operation computes.
