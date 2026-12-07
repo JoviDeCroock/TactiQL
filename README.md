@@ -951,9 +951,15 @@ export function InboxScreen() {
 - `pending` shows while a query below loads for the first time. `fallback` is an element,
   or a function of the error and `retry`: `retry` renders the children again, and the
   queries that failed ask the server again, once per retry. While the error shows, nothing
-  is sent. For a second, every render that asks hands out the same failure (React may yield
-  in the middle of a render and render again); after that, mounting the component again, or
-  resetting an error boundary of another kind, asks again too.
+  is sent. A failed first load is held: the renders that ask for it before the boundary
+  shows it (React renders again after an error, siblings under one boundary, a sibling's
+  Suspense resolving) all get the same failure and send nothing. It is let go, and the next
+  render that asks sends the request again, by a `QueryBoundary` retry; by input from the
+  user anywhere in the page (a click, key or pointer press, a form submit, a back or
+  forward navigation), which is what resets a hand-written error boundary or mounts the
+  component again; with Preact, by any commit after it; and otherwise a second after it
+  first showed (a reset or remount done by code alone, in React, which tells a library
+  nothing when it commits).
 - It handles every error thrown below it, not only query errors: a boundary that let some
   through would surprise. Nest one around a part of the page to keep its failures there.
   It is the same for React and Preact.

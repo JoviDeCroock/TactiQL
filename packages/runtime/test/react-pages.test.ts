@@ -21,7 +21,9 @@ class Boundary extends Component<{ children?: unknown }, { error: Error | undefi
     return { error };
   }
   override render() {
-    return this.state.error ? createElement('p', null, `error: ${this.state.error.message}`) : (this.props.children as never);
+    // A hand-written boundary: a click on its button resets it.
+    const reset = () => this.setState({ error: undefined });
+    return this.state.error ? createElement('p', null, createElement('button', { 'data-reset': '', onClick: reset }, `error: ${this.state.error.message}`)) : (this.props.children as never);
   }
 }
 
@@ -37,6 +39,7 @@ const view: View = {
   render(tree) {
     if (!root) {
       container = window.document.createElement('div') as unknown as HTMLElement;
+      window.document.body.appendChild(container as never);
       root = createRoot(container);
     }
     root.render(tree as never);
@@ -45,6 +48,10 @@ const view: View = {
   unmount() {
     root?.unmount();
     root = undefined;
+    container?.remove();
+  },
+  reset() {
+    (container?.querySelector('[data-reset]') as HTMLElement | null)?.click();
   },
 };
 
