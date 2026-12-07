@@ -3150,6 +3150,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('ambient/sight/sightFine.tsx'))!.diagnostics).toEqual([]);
   });
 
+  it('reports a provider further down inside the data\'s provider: through components, in another module, as children, a render prop, a list', () => {
+    const { diagnostics } = compiler.transform(file('ambient/sight/deep.tsx'))!;
+    expect(diagnostics.map((diagnostic) => [diagnostic.line, diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
+      [12, 'NOGQL1137', 'deep_TwoBetweenQuery', 'deep.tsx:22:30'],
+      [28, 'NOGQL1137', 'deep_InOtherModuleQuery', 'french.tsx:6:10'],
+      [38, 'NOGQL1137', 'deep_AsChildrenQuery', 'deep.tsx:45:30'],
+      [51, 'NOGQL1137', 'deep_RenderPropQuery', 'french.tsx:9:10'],
+      [61, 'NOGQL1137', 'deep_InListQuery', 'deep.tsx:64:10'],
+    ]);
+    // A reader of a context's data takes no prop for a field argument: the advice says what works for it.
+    expect(diagnostics[0]!.message).toContain('Provide Locale above the component that starts the query, or render this component outside the provider at deep.tsx:22:30.');
+    // The advice applied, and providers around something else: fine.
+    expect(compiler.transform(file('ambient/sight/deepFine.tsx'))!.diagnostics).toEqual([]);
+  });
+
   it('reports ambient values that a query cannot compute where it starts', () => {
     const { diagnostics } = compiler.transform(file('ambient/errors.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;

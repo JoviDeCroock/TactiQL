@@ -510,7 +510,9 @@ provider), the components between, a component the reader is the children of
 (`<Layout>{element}</Layout>`) or another prop of (`<Layout header={element} />`), a
 project function the element is handed to (`wrap(element)`), and the reader before the read
 (a hook's caller after the call, a context's reader, and, for one that gets its data through
-a context, what the provider of the data holds around it). A write to the value there while rendering is an error at the write
+a context, what the provider of the data holds around it, followed down through the
+components it renders, in any module, and what they put around their `children` and other
+element props). A write to the value there while rendering is an error at the write
 (NOGQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
 `++`, `Object.assign`, `delete`, a project function that does one. A write in an event
 handler or an effect runs after rendering and is fine; set a signal there. A context is
@@ -2688,7 +2690,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
 | NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal or context from its module |
 | NOGQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)` |
-| NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop |
+| NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop (a reader of a hook's or a context's data: render it outside the provider) |
 | NOGQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
 | NOGQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
 | NOGQL1145 | A live query is not bound to a module-level const | `export const todo = api.live(todoQuery, selected)` at module level; with a client per request, use `api.fetch()` or `startQuery()` |

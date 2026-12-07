@@ -10861,30 +10861,70 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The providers written inside a provider's element (`<Data value={x}><Size value={2}>
-   * <Reader /></Size></Data>`), each with the components whose elements it holds: a
-   * reader of `Data` rendered there reads `Size` from it, not from where the query starts.
+   * The providers inside a provider's element (`<Data value={x}><Size value={2}><Reader />
+   * </Size></Data>`), each with the components rendered under it: a reader of `Data`
+   * rendered there reads `Size` from it, not from where the query starts. Followed down
+   * what renders: components written inside, what they render themselves (in any module),
+   * and the providers a component puts around its `children` or an element handed to it
+   * as a prop (`<FrenchLocale><Reader /></FrenchLocale>`), a few components deep.
    */
   private providersInside(element: Ast.Node): { provider: ProviderSite; fns: FnNode[] }[] {
     const k = this.kind;
-    const out: { provider: ProviderSite; fns: FnNode[] }[] = [];
-    const open: { provider: ProviderSite; fns: FnNode[] }[] = [];
-    const visit = (node: Ast.Node): void => {
+    type Entry = { provider: ProviderSite; fns: FnNode[] };
+    const out: Entry[] = [];
+    const seen = new Set<string>();
+    let budget = 64;
+    const enter = (provider: ProviderSite): Entry => {
+      const known = out.find((each) => each.provider.start === provider.start && each.provider.file === provider.file);
+      if (known) return known;
+      const entry = { provider, fns: [] };
+      out.push(entry);
+      return entry;
+    };
+    const visit = (node: Ast.Node, open: readonly Entry[], depth: number): void => {
       if (node.kind === k.FunctionDeclaration || node.kind === k.ClassDeclaration) return;
-      let entered: { provider: ProviderSite; fns: FnNode[] } | undefined;
-      if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement) {
-        const opening = node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node as Ast.JsxSelfClosingElement;
-        const provider = this.providedBy(opening);
-        const fn = provider ? undefined : open.length ? this.componentOf(opening) : undefined;
-        if (fn) for (const each of open) if (!each.fns.some((other) => same(other, fn))) each.fns.push(fn);
-        if (provider && node.kind === k.JsxElement) out.push((entered = { provider, fns: [] }));
+      if (node.kind !== k.JsxElement && node.kind !== k.JsxSelfClosingElement) {
+        node.forEachChild((child) => visit(child, open, depth));
+        return;
       }
-      if (entered) open.push(entered);
-      node.forEachChild(visit);
-      if (entered) open.pop();
+      const opening = node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node as Ast.JsxSelfClosingElement;
+      const children = node.kind === k.JsxElement ? (node as Ast.JsxElement).children : [];
+      const provider = this.providedBy(opening);
+      if (provider) {
+        for (const attribute of opening.attributes.properties) visit(attribute, open, depth);
+        const inner = node.kind === k.JsxElement ? [...open, enter(provider)] : open;
+        for (const child of children) visit(child, inner, depth);
+        return;
+      }
+      const fn = this.componentOf(opening);
+      if (!fn) {
+        opening.forEachChild((child) => visit(child, open, depth));
+        for (const child of children) visit(child, open, depth);
+        return;
+      }
+      for (const each of open) if (!each.fns.some((other) => same(other, fn))) each.fns.push(fn);
+      const deeper = depth < 4 && budget > 0;
+      // What it renders itself, under the same providers and any of its own.
+      const key = `${keyOf(fn)}@${open.map((each) => `${each.provider.file ?? ''}:${each.provider.start}`).join(',')}`;
+      if (deeper && fn.body && !seen.has(key)) {
+        seen.add(key);
+        budget--;
+        visit(fn.body, open, depth + 1);
+      }
+      // What it is handed to render: inside the providers it puts around that prop.
+      const around = (prop: string) => (deeper ? this.providersOfParameter(fn, 0, prop, depth + 1, []).map(enter) : []);
+      for (const attribute of opening.attributes.properties) {
+        const name = attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier
+          ? ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text : undefined;
+        visit(attribute, name === undefined || name === 'key' || name === 'ref' ? open : [...open, ...around(name)], depth);
+      }
+      if (children.length) {
+        const inner = [...open, ...around('children')];
+        for (const child of children) visit(child, inner, depth);
+      }
     };
     const parent = element.parent;
-    if (parent?.kind === k.JsxElement) for (const child of (parent as Ast.JsxElement).children) visit(child);
+    if (parent?.kind === k.JsxElement) for (const child of (parent as Ast.JsxElement).children) visit(child, [], 0);
     return out.filter((each) => each.fns.length);
   }
 
