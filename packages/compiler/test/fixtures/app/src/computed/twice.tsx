@@ -6,17 +6,17 @@ import { startQuery, type User } from '../graphql';
 function Doubled({ user, n }: { user: User; n: number }) {
   return <i>{user.avatar({ size: n * 2 })}</i>;
 }
-function Plain({ user, n }: { user: User; n: number }) {
+function Sized({ user, n }: { user: User; n: number }) {
   return <i>{user.avatar({ size: n })}</i>;
 }
 
 export function PlainLiterals() {
   const viewer = startQuery().viewer;
-  return viewer && <><Plain user={viewer} n={2} /><Plain user={viewer} n={3} /></>;
+  return viewer && <><Sized user={viewer} n={2} /><Sized user={viewer} n={3} /></>;
 }
 export function PlainProps({ a, b }: { a: number; b: number }) {
   const viewer = startQuery().viewer;
-  return viewer && <><Plain user={viewer} n={a} /><Plain user={viewer} n={b} /></>;
+  return viewer && <><Sized user={viewer} n={a} /><Sized user={viewer} n={b} /></>;
 }
 export function ComputedLiterals() {
   const viewer = startQuery().viewer;
@@ -39,5 +39,5 @@ export function DifferentObjects() {
 }
 export function DifferentChildren({ a }: { a: number }) {
   const todo = startQuery().todos({ limit: 1 })[0];
-  return todo?.author && <><Doubled user={todo.author} n={a} /><Plain user={todo.author} n={a} /></>;
+  return todo?.author && <><Doubled user={todo.author} n={a} /><Sized user={todo.author} n={a} /></>;
 }
