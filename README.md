@@ -568,6 +568,9 @@ query ViewerProviderQuery { viewer { id name } }
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
   fragment (compound components: `<Tabs product={product}>` providing it to its panels).
+  An object is taken apart by member however it is made (in place, in `useMemo`, in a
+  `const`, `{ ...base, todos }`, `a ? { ... } : { ... }`): a reader's `session.todos` selects
+  on the `todos` member only.
   A value narrowed to one type of a union or interface (`result.__typename === 'User' &&
   <Person value={result}>`) gets the readers' fields under `... on User`. A reader may provide
   the context again (`<Ctx value={{ ...ctx, extra }}>`): the same data on the way down. A value

@@ -10113,7 +10113,6 @@ export class ModuleAnalysis {
       value.kind === k.VoidExpression;
   }
 
-  /** What a property of an object literal is written as, when it is written once and no spread can replace it. */
   /** Whether an object literal, without spreads, has no member of a name. */
   private omits(node: Ast.Node, name: string): boolean {
     const k = this.kind;
@@ -10130,6 +10129,7 @@ export class ModuleAnalysis {
     return literal.kind === this.kind.ArrayLiteralExpression && !(literal as Ast.ArrayLiteralExpression).elements.length;
   }
 
+  /** What a property of an object literal is written as, when it is written once and no spread can replace it. */
   private literalMember(node: Ast.Node, name: string): Ast.Node | undefined {
     const k = this.kind;
     const literal = this.skipOuter(node);
@@ -15658,10 +15658,26 @@ export class ModuleAnalysis {
     this.prefetchTypes(candidates);
     for (const node of candidates) {
       if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node)))) continue;
+      // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
+      if (this.providedValue(node)) continue;
       const expected = this.checker.getContextualType(node as Ast.Expression);
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
+  }
+
+  /** Whether an expression is the `value` of a provider of a data context: `<Ctx value={value}>`. */
+  private providedValue(node: Ast.Node): boolean {
+    const k = this.kind;
+    let expression = node;
+    while (expression.parent.kind === k.ParenthesizedExpression || expression.parent.kind === k.AsExpression ||
+      expression.parent.kind === k.SatisfiesExpression || expression.parent.kind === k.NonNullExpression) expression = expression.parent;
+    const container = expression.parent;
+    if (container.kind !== k.JsxExpression || container.parent.kind !== k.JsxAttribute) return false;
+    const attribute = container.parent as Ast.JsxAttribute;
+    if (attribute.name.kind !== k.Identifier || (attribute.name as Ast.Identifier).text !== 'value') return false;
+    const named = this.providerNamed(attribute.parent.parent);
+    return !!named && !!this.dataContext(named);
   }
 
   /** Types that say nothing about which fields a value has: `any`, `unknown`, `{ [key: string]: ... }`. */

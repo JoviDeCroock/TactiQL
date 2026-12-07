@@ -2927,6 +2927,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(operation!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n(\s+id\n)?\s+name\n\s+todos \{/);
   });
 
+  it('takes a provider value made with useMemo, a const, a spread or a conditional apart by member, like the literal', () => {
+    const result = compiler.transform(file('context/values/values.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    // The document without its name (and the condition the conditional form adds on viewer).
+    const body = (document: string) => document.replace(/^query \w+(\(\$signedIn: Boolean!\))? /, '').replace(' @include(if: $signedIn)', '');
+    const [literal, ...others] = result.operations;
+    expect(literal!.name).toBe('values_LiteralQuery');
+    expect(literal!.document).not.toMatch(/viewer \{[^}]*todos/);
+    expect(others.map((operation) => operation.name)).toEqual(['values_MemoQuery', 'values_MemoBodyQuery', 'values_HeldQuery', 'values_SpreadQuery', 'values_EitherQuery']);
+    for (const operation of others) expect(body(operation.document)).toBe(body(literal!.document));
+  });
+
   it('names the context and its type when the value type is one it does not follow', () => {
     const { diagnostics } = compiler.transform(file('context/shapes/unfollowed.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:50 NOGQL1001', '10:70 NOGQL1001']);
