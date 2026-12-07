@@ -361,6 +361,112 @@ describe('the tab client (React)', () => {
     act(() => root.unmount());
   });
 
+  describe('under a urql Provider whose client changes (signing out, another account)', () => {
+    const viewer: CompiledDefinition = {
+      arity: 0,
+      artifact: { kind: 'query', name: 'HydrateSwitchViewerQuery', id: 'hydrate-switch-viewer', document: 'query HydrateSwitchViewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+      variables: () => [{}, undefined],
+      read: (data) => (data as { viewer: { name: string } }).viewer.name,
+    };
+    const viewerKey = String(createRequest(toDocument(viewer.artifact), {}).key);
+    const config = { url: 'http://localhost/graphql' };
+    function Viewer() {
+      return bindings.startQuery(viewer) as string;
+    }
+    const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('@urql/exchange-graphcache')).cacheExchange()]] as const;
+    /** A client of one account: the server answers with its name, and each request is counted under it. */
+    const account = async (name: string, cache: () => Promise<import('@urql/core').Exchange>, requests: string[]) => {
+      const { fetchExchange } = await import('@urql/core');
+      return connect({ ...config, exchanges: [await cache(), fetchExchange], fetch: async () => {
+        requests.push(name);
+        return Response.json({ data: { viewer: { __typename: 'User', id: name, name } } });
+      } }).client;
+    };
+    const sentFor = (name: string): HydrationPayload => payload({ [viewerKey]: { viewer: { __typename: 'User', id: name, name } } }, config);
+    const boundary = (client: unknown, results: HydrationPayload, children: unknown) =>
+      createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
+        createElement(HydrateClient, { ...results, children: createElement(React.Suspense, { fallback: 'loading' }, children as never) })));
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    it.each(caches)('everything under it follows the new client, and back (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      const empty: HydrationPayload = { results: {}, sentAt: Date.now(), config };
+      const { container, root } = await render(boundary(alice, empty, createElement(Viewer)));
+      await settle();
+      expect(container.textContent).toBe('Alice');
+      await act(async () => root.render(boundary(bob, empty, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob');
+      expect(requests).toEqual(['Alice', 'Bob']);
+      // Back to the first client: what it has is in its cache, and Bob's client gets nothing more.
+      await act(async () => root.render(boundary(alice, empty, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Alice');
+      expect(requests).toEqual(['Alice', 'Bob']);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('what was restored for the first client is not shown with the new one; a new payload is restored into it (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      const forAlice = sentFor('Alice (server)');
+      const { container, root } = await render(boundary(alice, forAlice, createElement(Viewer)));
+      expect(container.textContent).toBe('Alice (server)');
+      // The Provider switches while the page still has the payload it rendered for Alice.
+      await act(async () => root.render(boundary(bob, forAlice, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob');
+      expect(requests).toEqual(['Bob']);
+      // The server renders the page for Bob (a navigation, router.refresh()): its payload is Bob's client's.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await act(async () => root.render(boundary(bob, sentFor('Bob (server)'), createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob (server)');
+      // Back to Alice: her client has what was restored for her.
+      await act(async () => root.render(boundary(alice, forAlice, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Alice (server)');
+      expect(requests).toEqual(['Bob']);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('two boundaries under one Provider both follow it (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      // The page keeps the payloads it rendered: the same objects in every render.
+      const forAlice = sentFor('Alice (server)');
+      const tree = (client: unknown) => createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
+        createElement(HydrateClient, { ...forAlice, children: createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) }),
+        ' / ',
+        createElement(HydrateClient, { results: {}, sentAt: Date.now(), config, children: createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) })));
+      const { container, root } = await render(tree(alice));
+      await settle();
+      expect(container.textContent).toBe('Alice (server) / Alice (server)');
+      await act(async () => root.render(tree(bob) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob / Bob');
+      expect(requests).toEqual(['Bob']);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('a new payload for the same client (a navigation) is restored and shown without a request (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const { container, root } = await render(boundary(alice, sentFor('Alice (server)'), createElement(Viewer)));
+      expect(container.textContent).toBe('Alice (server)');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await act(async () => root.render(boundary(alice, sentFor('Alice (renamed)'), createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Alice (renamed)');
+      expect(requests).toEqual([]);
+      act(() => root.unmount());
+    });
+  });
+
   it('renders a guarded list as children (react-dom reads `_debugInfo` of lists in development)', async () => {
     const tags = guardSnapshot(['a', 'b'], 'Tags_todo');
     const { container, root } = await render(createElement('p', null, tags as never));

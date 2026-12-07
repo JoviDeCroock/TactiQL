@@ -392,7 +392,7 @@ export function changedHere(client: Client): void {
 const tabClients = new Map<string, Client>();
 
 /** The id of the tab's client for a config, as the browser has it. */
-const tabId = (config: BrowserClientConfig) => {
+export const tabId = (config: BrowserClientConfig): string => {
   const { serverUrl: _, ...browser } = config;
   return JSON.stringify(browser);
 };

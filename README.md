@@ -2174,7 +2174,11 @@ fragment Author_todo on Todo { author { id name } id }
   and failed results are not sent. A query no server component fetched is requested where
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
   fetched streams in the HTML, so the browser does not request it again.
-  `<Hydrate url="/graphql">` gives the browser another address than the server's.
+  `<Hydrate url="/graphql">` gives the browser another address than the server's. Under
+  a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
+  follows it: when the app switches clients (signing out, another account), everything
+  below reads and requests with the new one, and a payload the page rendered for the
+  old client is not restored into it (the next one, after a navigation, is).
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports, or one a server
   component calls or renders (through the project's functions and components), with no
