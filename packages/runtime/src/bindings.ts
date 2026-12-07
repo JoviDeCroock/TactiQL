@@ -30,7 +30,9 @@ import {
   mutationExecutor,
   preloaded,
   requestPolicyOf,
+  sameShape,
   skippedBy,
+  targetOf,
   type CompiledDefinition,
 } from './client.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -260,13 +262,7 @@ interface Handed {
 
 export { skippedBy };
 
-/**
- * Whether data fetched with `before` has the shape a request with `after` gets: no
- * variable of an `@include` condition differs.
- */
-export function sameShape(artifact: OperationArtifact, before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): boolean {
-  return (artifact.guards ?? []).every((name) => !!before[name] === !!after[name]);
-}
+export { sameShape };
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 const IDLE = Object.freeze({ pending: false, error: undefined });
 const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false });
@@ -860,12 +856,16 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     },
 
     errorsOf(target) {
+      const live = targetOf(target);
+      if (live) return live.errors();
       const feed = pages.errorsOf(target);
       if (feed) return feed;
       return (typeof target === 'object' && target !== null && handed.get(target)?.errors) || NO_ERRORS;
     },
 
     isStale(target) {
+      const live = targetOf(target);
+      if (live) return live.stale();
       const feed = pages.isStale(target);
       if (feed !== undefined) return feed;
       return (typeof target === 'object' && target !== null && handed.get(target)?.stale) || false;
@@ -884,6 +884,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         );
       }
       const requestPolicy = options?.requestPolicy ?? 'network-only';
+      // A live query (`api.live()`), or the data it shows.
+      const outside = targetOf(target);
+      if (outside) return outside.refetch(requestPolicy);
       const feed = pages.refetcher(target);
       if (feed) return feed(requestPolicy);
       const root = typeof target === 'object' && target !== null ? roots.get(target) : undefined;

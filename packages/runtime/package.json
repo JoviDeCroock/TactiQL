@@ -18,6 +18,10 @@
       "types": "./dist/preact.d.ts",
       "default": "./dist/preact.js"
     },
+    "./signals": {
+      "types": "./dist/signals.d.ts",
+      "default": "./dist/signals.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
@@ -27,6 +31,7 @@
     "dist"
   ],
   "peerDependencies": {
+    "@preact/signals-core": "^1.9.0",
     "@urql/core": "^6.0.0",
     "@urql/preact": "^5.0.0",
     "preact": ">=10",
@@ -34,6 +39,9 @@
     "urql": "^5.0.0"
   },
   "peerDependenciesMeta": {
+    "@preact/signals-core": {
+      "optional": true
+    },
     "@urql/preact": {
       "optional": true
     },
@@ -48,6 +56,8 @@
     }
   },
   "devDependencies": {
+    "@preact/signals": "^2.11.4",
+    "@preact/signals-core": "^1.14.5",
     "@types/react": "^19.0.0",
     "@urql/core": "^6.0.4",
     "@urql/exchange-graphcache": "^9.0.3",
