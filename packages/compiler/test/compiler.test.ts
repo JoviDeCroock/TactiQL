@@ -2983,9 +2983,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('names the context and its type when the value type is one it does not follow', () => {
     const { diagnostics } = compiler.transform(file('context/shapes/unfollowed.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:50 NOGQL1001', '10:70 NOGQL1001']);
-    expect(diagnostics[0]!.message).toContain('the value of Mixed is typed string | { viewer: User | null; }, which the compiler does not follow');
-    expect(diagnostics[1]!.message).toContain('the value of Deep is typed { a: { b: { c: { viewer: User | null; }; }; }; } | null');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:14 NOGQL1001']);
+    expect(diagnostics[0]!.message).toContain('the value of Deep is typed { a: { b: { c: { viewer: User | null; }; }; }; } | null, which the compiler does not follow');
     for (const diagnostic of diagnostics) {
       expect(diagnostic.message).not.toContain('is not a module-level const');
       expect(diagnostic.message).toContain('Change the type of');
@@ -2994,6 +2993,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const followed = compiler.transform(file('context/shapes/followed.tsx'))!;
     expect(followed.diagnostics).toEqual([]);
     expect(followed.operations[0]!.document).toContain('name');
+  });
+
+  it('follows a context typed as an object or a primitive, which readers narrow with typeof, and says a type guard is not followed', () => {
+    const result = compiler.transform(file('context/shapes/either.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const [either, signedOut] = result.operations;
+    expect(either!.document).toMatch(/todos_\w+: todos\(limit: 2\) \{\n\s+__typename\n(\s+id\n)?\s+text\n/);
+    expect(either!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n(\s+id\n)?\s+name\n/);
+    // A provider of a string gives its readers nothing to read: no query.
+    expect(signedOut).toBeUndefined();
+    const guarded = compiler.transform(file('context/shapes/eitherGuard.tsx'))!.diagnostics;
+    expect(guarded.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['13:24 NOGQL1007']);
+    expect(guarded[0]!.message).toContain('"isSession" is a type guard, and the compiler does not follow data into one: narrow the value with typeof instead');
   });
 
   it('follows a context hook by what it is: a renamed import, a namespace call, Preact\'s under another name', () => {

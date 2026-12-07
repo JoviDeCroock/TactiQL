@@ -571,11 +571,14 @@ query ViewerProviderQuery { viewer { id name } }
   default, and nothing is selected for it (NOGQL1139). Its value holds schema data as the
   query returns it, directly or in members of objects up to three levels down; the object
   type may be written as an intersection (`Session & { depth: number }`), a union of object
-  types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`. A member a
+  types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`, or one of
+  those or a primitive (`{ viewer } | string`: readers narrow it with `typeof` before they read
+  a member; a type guard is not followed into, NOGQL1007; a provider of a string gives them
+  nothing to read). A member a
   provider's object literal leaves out, or an empty `[]`, gives its readers nothing to read.
   In a `Map`, a `Set` or a record keyed by strings it is not followed, and a read of it is
   NOGQL1001 saying so: provide the list and look the item up in the reader. Any other type
-  that holds schema data (`{ viewer: User } | string`, members further down) is NOGQL1001
+  that holds schema data (members further down) is NOGQL1001
   naming the context and the type: change the type.
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a

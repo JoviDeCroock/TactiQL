@@ -10546,6 +10546,25 @@ export class ModuleAnalysis {
     return this.checker.getTypeOfSymbol(properties).some((member) => this.holdsDeep(member, depth + 1));
   }
 
+  /** The members object types share, each where it holds schema data in any of them (see `contextShape`). */
+  private sharedShape(types: readonly Sync.Type[], depth: number): Returned[] {
+    const names = this.checker.getPropertiesOfType(types[0]!).map((property) => property.name)
+      .filter((name) => types.every((type) => this.checker.getPropertiesOfType(type).some((property) => property.name === name)));
+    if (!names.length || names.length > 64) return [];
+    const members = new Map<string, readonly Returned[]>();
+    for (const name of names) {
+      const shape: Returned[] = [];
+      for (const type of types) {
+        const member = this.checker.getTypeOfPropertyOfType(type, name);
+        for (const item of member ? this.contextShape(member, depth + 1) : []) {
+          if (!shape.some((other) => JSON.stringify(other, (_, value) => (value instanceof Map ? [...value] : value)) === JSON.stringify(item, (_, value) => (value instanceof Map ? [...value] : value)))) shape.push(item);
+        }
+      }
+      if (shape.length) members.set(name, shape);
+    }
+    return members.size ? [{ kind: 'object', members }] : [];
+  }
+
   /** Where a context's value holds schema data: the value itself, or members of an object, a few levels down. */
   private contextShape(type: Sync.Type, depth: number): Returned[] {
     const base = this.checker.getNonNullableType(type);
@@ -10562,8 +10581,20 @@ export class ModuleAnalysis {
       : candidate.flags & TypeFlags.Intersection ? (candidate as Sync.UnionOrIntersectionType).getTypes().some(objects)
       : candidate.flags & TypeFlags.Union ? (candidate as Sync.UnionOrIntersectionType).getTypes().every(objects)
       : false;
-    if (depth >= 3 || !objects(base) || this.facts.isList(base) || !this.isObjectish(base)) return [];
-    const properties = this.checker.getPropertiesOfType(base);
+    // An object or a primitive (`{ viewer } | string`): readers narrow it before they read a member (the checker
+    // sees to that), so the members are the object's; a provider of a primitive gives them nothing to read.
+    const primitive = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike;
+    let object = base;
+    if (base.flags & TypeFlags.Union) {
+      const members = (base as Sync.UnionOrIntersectionType).getTypes();
+      const rest = members.filter((member) => !(member.flags & primitive));
+      if (rest.length && rest.length < members.length) {
+        if (rest.length > 1) return depth < 3 && rest.every(objects) ? this.sharedShape(rest, depth) : [];
+        object = rest[0]!;
+      }
+    }
+    if (depth >= 3 || !objects(object) || this.facts.isList(object) || !this.isObjectish(object)) return [];
+    const properties = this.checker.getPropertiesOfType(object);
     if (!properties.length || properties.length > 64) return [];
     const types = this.checker.getTypeOfSymbol(properties);
     const members = new Map<string, readonly Returned[]>();
@@ -10713,7 +10744,7 @@ export class ModuleAnalysis {
         targets: EMPTY.targets,
         why: `the value of ${name} is typed ${this.checker.typeToString(this.typeAt(node))}, which the compiler does not follow from ` +
           `${name}'s providers to its readers. It follows schema data provided as the value itself, a list of it, or members of an ` +
-          `object type up to three levels down (also an intersection, a union of object types, Partial<>, Readonly<> or Pick<>). ` +
+          `object type up to three levels down (also an intersection, a union of object types, one with a primitive, Partial<>, Readonly<> or Pick<>). ` +
           `Change the type of ${name} to one of those, createContext<{ viewer: User | null } | null>(null), or pass the data as a prop`,
       };
     }
@@ -10817,8 +10848,8 @@ export class ModuleAnalysis {
       const start = element.getStart(this.sourceFile);
       let inside: { provider: ProviderSite; fns: FnNode[] }[] | undefined;
       const walk = (items: readonly Returned[], value: Value, syntax: Ast.Node | undefined, path: readonly string[]) => {
-        // `null`, `[]`: nothing for the readers to read.
-        if (syntax && (this.isNullish(syntax) || this.isEmptyArray(syntax))) return;
+        // `null`, `[]`, a string or a number (of a context typed `{ ... } | string`): nothing for the readers to read.
+        if (syntax && (this.isNullish(syntax) || this.isEmptyArray(syntax) || this.primitiveOnly(this.skipOuter(syntax)))) return;
         for (const item of items) {
           if (item.kind === 'query') {
             if (!value.targets.length) {
@@ -11310,8 +11341,8 @@ export class ModuleAnalysis {
     const value = call.arguments[0];
     if (!value) return;
     const offending = (items: readonly Returned[], node: Ast.Node, path: readonly string[]): { node: Ast.Node; path: readonly string[] } | undefined => {
-      // Judged by what is written: `[]`, `{}`, `new Map()` hold nothing, whatever their type says.
-      if (this.isNullish(node) || this.isEmptyLiteral(node) || this.isEmptyCollection(node)) return undefined;
+      // Judged by what is written: `[]`, `{}`, `new Map()`, a string or a number hold nothing, whatever their type says.
+      if (this.isNullish(node) || this.isEmptyLiteral(node) || this.isEmptyCollection(node) || this.primitiveOnly(this.skipOuter(node))) return undefined;
       for (const item of items) {
         if (item.kind === 'query') return { node, path };
         if (item.kind !== 'object') continue;
@@ -17139,6 +17170,11 @@ export class ModuleAnalysis {
       return `"${callee}" is what the higher-order component ${hoc.call} returns, and the compiler cannot see through it to "${hoc.wrapped}" ` +
         `(it does not render "${hoc.wrapped}" with the same props, or its code is out of sight). Render "${hoc.wrapped}" where the data is ` +
         `passed to it, inside what the wrapper adds, or have the wrapper render it with the props it is given (<Inner {...props} />).`;
+    }
+    // `isSession(value) && value.viewer`: a type guard tells which type the value is, and nothing of what is read after it.
+    if (fn?.type?.kind === k.TypePredicate) {
+      return `"${callee}" is a type guard, and the compiler does not follow data into one: narrow the value with typeof instead ` +
+        `(typeof value === 'object', typeof value !== 'string'), which the compiler follows to what is read after it.`;
     }
     if (fn) return `"${callee}" does not get a fragment for it (only named functions do)`;
     const declaration = this.signatureOf(node).declaration;
