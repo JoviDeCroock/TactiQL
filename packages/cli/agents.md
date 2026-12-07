@@ -10,8 +10,7 @@ This project fetches GraphQL data with nogql: a compiler writes the queries from
 3. A parameter typed with a schema type (`{ todo }: { todo: Todo }`, also `Todo | null`) is a fragment: passing
    data to it (a call or JSX) spreads its fields into the caller's query. What a callback prop reads
    (`onSelect={(t) => go(t.id)}`) is selected where the callee calls it.
-4. A parameter typed structurally (`{ author }: { author: { name: string } }`) accepts schema data and plain
-   objects. It selects exactly the fields its type names, where data is passed.
+4. A parameter typed structurally (`{ author }: { author: { name: string } }`) takes schema data and plain objects: it selects what its type names.
 5. A function (a hook) may start a query and return its data: one operation, named after the hook. What
    each caller reads from the result is merged into it (`nogql print` and `nogql why` name the caller).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })` call is an
@@ -316,17 +315,15 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 `query((query) => ...)` (an operation per call), `mutation.field()` and `subscription.field()` (`for await`).
 Mistakes: a second definition or a component's own `startQuery()` repeating one (two requests: run the one
 definition); `defineQuery()` inside a function (NOGQL1090); reading state or a signal in the callback instead of
-taking it as the argument (NOGQL1092); `api.preload()` while rendering (call it from a handler, effect or
-loader); `JSON.stringify(data)` of fields nothing reads (NOGQL1096: map to the fields you mean); `await
-api.preload()` in a route loader (blocks navigation: start it, return); `const { fetch } = api` or `api.watch`
-passed as a value (NOGQL1120: call methods on the object).
+taking it as the argument (NOGQL1092); `api.preload()` while rendering (call it from a handler, effect or loader);
+`JSON.stringify(data)` of fields nothing reads (NOGQL1096: map to the fields you mean); `await api.preload()` in a
+route loader (blocks navigation: start it, return); `const { fetch } = api` (NOGQL1120: call methods on the object).
 
 ## Costs to know
 
-- A fragment spread on a list item is fetched for every item: a details panel given `todos.find(...)` adds its
-  fields to every todo. Pass the id instead (`<TodoDetails id={id} />`) and query it there.
-- `todo.comments().length` fetches every comment to count them: use a count field, or a limit. Every reader of a
-  context adds its fields to every provider's query.
+- A fragment spread on a list item is fetched for every item (a panel given `todos.find(...)`): pass the id
+  instead (`<TodoDetails id={id} />`) and query it there. `todo.comments().length` fetches every comment to count
+  them: use a count field, or a limit. Every reader of a context adds its fields to every provider's query.
 
 ## Rules that produce errors
 

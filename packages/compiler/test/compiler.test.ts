@@ -2550,9 +2550,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       '18:5 NOGQL1004',
       '29:5 NOGQL1004',
       '41:30 NOGQL1004',
+      '56:3 NOGQL1004',
+      '62:3 NOGQL1004',
+      '70:3 NOGQL1004',
     ]);
-    expect(diagnostics.map((diagnostic) => diagnostic.related?.map((related) => `${related.line}:${related.column}`))).toEqual([['11:34'], ['22:31'], ['33:58'], ['42:29']]);
+    expect(diagnostics.map((diagnostic) => diagnostic.related?.map((related) => `${related.line}:${related.column}`))).toEqual([
+      ['11:34'], ['22:31'], ['33:58'], ['42:29'], ['57:31'], ['63:31'], ['71:31'],
+    ]);
     expect(diagnostics[0]!.message).toContain('`first.value = 2` at line 10 changes "first.value"');
+    // A computed is what the signals it reads hold, through computeds of computeds too.
+    expect(diagnostics[4]!.message).toContain('`base.value = 6` at line 56 changes "base.value", which "total.value" is computed from, after that');
+    expect(diagnostics[5]!.message).toContain('changes "step.value", which "doubled.peek()" is computed from');
   });
 
   it('computes ambient values (module consts, signals, contexts) of fragments where each query starts', () => {
@@ -3629,6 +3637,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'review_GuardedQuery',
       'review_ReassignedQuery',
       'review_WithChildrenQuery',
+      'scalar_todoTextQuery',
+      'scalar_viewerNameQuery',
       'script_main_addTodoMutation',
       'script_main_pageQuery',
       'script_main_todoAddedSubscription',
@@ -3667,7 +3677,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([168, 10, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([170, 10, 6]);
   });
 });
 
@@ -3714,16 +3724,16 @@ describe('schema module', () => {
        * Runs what \`startQuery()\` or \`startPages()\` returned again, keeping the data on screen
        * until the fresh data is in. Call it from an event handler or an effect.
        */
-      export const refetch: (target: object, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
+      export const refetch: (target: unknown, options?: $RefetchOptions) => globalThis.Promise<void> = $refetch as never;
 
       /**
        * The GraphQL errors of the result the data of a query (or the pages of a feed) came from, by field
        * names. Only for a query started with \`{ partial: true }\`: without it, a result with errors throws.
        */
-      export const errorsOf: (target: object) => readonly $QueryErrorEntry[] = $errorsOf as never;
+      export const errorsOf: (target: unknown) => readonly $QueryErrorEntry[] = $errorsOf as never;
 
       /** Whether a query started with \`{ keepPrevious: true }\` shows the data of earlier arguments while new data loads. */
-      export const isStale: (target: object) => boolean = $isStale as never;
+      export const isStale: (target: unknown) => boolean = $isStale as never;
 
       /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: \`connect(client)\`. */
       export interface $Api {
