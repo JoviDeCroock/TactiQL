@@ -351,7 +351,7 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 
 ```
 check [files...]           operations: [{ name, kind, id, file }], feeds (with files: other modules' operations their reads are in)
-print [files|names...]     --fixture <Component>: fixtures: [{ component, fragment, file, on, code }]; else
+print [files|names...]     --fixture <Component> [--type <Name>]: fixtures: [{ component, fragment, file, on, code, types? }]; else
                            operations: [{ name, kind, id, file, document, variables: [{ name, type, expression }],
                              rootFields: [{ responseKey, field }], typenames,
                              fragments: [{ name, file, function, readsFrom?, definition?, merged?, into? }] }],

@@ -1370,7 +1370,10 @@ by its name, as a value or a function of the arguments the component passes (in
 development builds, where tests run); the compiled read of its response key
 (`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
 it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
-children read, to paste.
+children read, to paste: a placeholder of its type for each field (for a custom scalar, of
+the type `scalars` configures it as). A value of an interface or union is printed as one of
+its object types, the first one the component narrows to, with that type's fields; a
+comment names the others, and `--type User` prints that one instead.
 
 ```tsx
 // src/TodoCard.tsx
@@ -1479,6 +1482,7 @@ nogql check [files...]           analyze the project, or the given modules, what
                                  operations elsewhere their reads are part of (a hook's query)
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --fixture <Component>: a mock() to paste
+                                 (--type <Name>: an interface or union value printed as that object type)
 nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  --brief: one row per read and operation (line, column, text, kind, operation, path)
 nogql persist [file]             write the persisted operations manifest
