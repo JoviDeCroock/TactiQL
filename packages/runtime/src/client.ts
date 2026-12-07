@@ -422,7 +422,7 @@ export function answerOf<R extends OperationResult>(result: R): R {
  * read, which may have missed (see `readCache`), nor one marked stale or still fetching while
  * a request is on its way, nor one with more to come.
  */
-export const isAnswer = (result: OperationResult): boolean =>
+const isAnswer = (result: OperationResult): boolean =>
   result.operation.context.requestPolicy !== 'cache-only' && !result.stale && !result.hasNext && !(result as { fetching?: boolean }).fetching;
 
 /**

@@ -22,15 +22,15 @@
 import { batch, computed, effect, Signal, untracked, type ReadonlySignal } from '@preact/signals-core';
 import { createRequest, type Client, type OperationContext, type OperationResult } from '@urql/core';
 import {
-  answerOf,
+  carried,
   connect as connectCore,
   consumePreload,
   emptyRoot,
-  isAnswer,
   isDefinition,
   onNetworkAnswer,
   onPreload,
   preloaded,
+  readCache,
   registerTarget,
   requestPolicyOf,
   sameShape,
@@ -273,7 +273,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       const sent = sentVariables(variables);
       return { data: compiled.read(guardData(emptyRoot(artifact), artifact, sent, true), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param };
     }
-    const cached = client.readQuery(query, variables, { ...base, requestPolicy: 'cache-only' });
+    // With the errors a cache kept the data of (see `carried`); nothing after a failure, which asks again.
+    const cached = readCache(client, query, variables, base);
     if (cached && cached.data != null && (!cached.error || partial)) {
       const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
@@ -357,8 +358,9 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     let answered = false;
     const received = (answer: OperationResult) => {
       if (!current_()) return;
-      // An answer with neither data nor errors is a failure (see `answerOf`).
-      const result = isAnswer(answer) ? answerOf(answer) : answer;
+      // The errors a cache kept the data of come back with it, and an answer with neither
+      // data nor errors is a failure: the same code as every other way of running a query.
+      const result = carried(client, answer);
       answered = true;
       optimism.received(client, key, result);
       watched.loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
@@ -472,7 +474,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       .query(query, variables, { ...base, requestPolicy })
       .toPromise()
       .then((answer) => {
-        const result = answerOf(answer);
+        const result = carried(client, answer);
         optimism.answered(client, key, result);
         sync();
         if (result.error) throw queryError(artifact, query, result.error);

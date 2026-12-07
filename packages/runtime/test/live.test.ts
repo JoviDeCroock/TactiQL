@@ -679,3 +679,73 @@ describe('api.live(): a response with neither data nor errors', () => {
     },
   );
 });
+
+describe('api.live(): errors a cache kept the data of', () => {
+  /** `defineQuery((query) => query.viewer)`, reading `friends.name`: a failed name bubbles up to the nullable viewer. */
+  const viewer: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'CachedLivePartialQuery', id: 'cached-live-partial', document: 'query CachedLivePartialQuery { viewer { __typename id friends { name } } }', typenames: ['User'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { viewer: unknown }).viewer,
+  };
+  const setup = () => {
+    const server = { requests: 0 };
+    const api = connect({
+      url: 'http://localhost/graphql',
+      exchanges: [graphcache(), fetchExchange],
+      fetch: async () => {
+        server.requests++;
+        return Response.json({ data: { viewer: null }, errors: [{ message: 'Name unavailable', path: ['viewer', 'friends', 0, 'name'] }] });
+      },
+    });
+    return { server, api };
+  };
+  const loadPartially = async (api: ReturnType<typeof setup>['api']) => {
+    const first = api.live(viewer, { partial: true });
+    const stop = effect(() => void first.data.value);
+    try {
+      await until(() => expect(errorsOf(first).map(({ message }) => message)).toEqual(['Name unavailable']));
+    } finally {
+      stop();
+      first.dispose();
+    }
+  };
+
+  it('Graphcache: new strict and partial readers of the cached result get its errors, with one request in all', async () => {
+    const { server, api } = setup();
+    await loadPartially(api);
+    const strict = api.live(viewer);
+    const partial = api.live(viewer, { partial: true });
+    // Read before anything observes them: never the cached data without its errors.
+    expect(strict.data.peek()).toBeUndefined();
+    expect(partial.data.peek() === undefined || errorsOf(partial.data.peek()).length === 1).toBe(true);
+    const stops = [effect(() => void strict.data.value), effect(() => void partial.data.value)];
+    try {
+      await until(() => expect(strict.loading.peek()).toBe(false));
+      expect(server.requests).toBe(1);
+      expect(strict.data.peek()).toBeUndefined();
+      expect(strict.error.peek()?.message).toContain('Name unavailable');
+      expect(partial.data.peek()).toBeNull();
+      expect(errorsOf(partial).map(({ message }) => message)).toEqual(['Name unavailable']);
+    } finally {
+      for (const stop of stops) stop();
+      strict.dispose();
+      partial.dispose();
+    }
+  });
+
+  it('Graphcache: api.fetch, api.query and api.watch reading the cache after a live query get its errors', async () => {
+    const { server, api } = setup();
+    await loadPartially(api);
+    await expect(api.fetch(viewer, { requestPolicy: 'cache-first' })).rejects.toThrow('Name unavailable');
+    await expect(api.query(viewer.artifact, () => [{}, undefined] as const, viewer.read, { requestPolicy: 'cache-first' })).rejects.toThrow('Name unavailable');
+    const states: { error?: Error }[] = [];
+    const stop = api.watch(viewer, (state: { error?: Error }) => states.push(state));
+    try {
+      await until(() => expect(states.at(-1)?.error?.message).toContain('Name unavailable'));
+    } finally {
+      stop();
+    }
+    expect(server.requests).toBe(1);
+  });
+});

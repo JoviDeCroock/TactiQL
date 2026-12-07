@@ -1424,9 +1424,10 @@ export function InboxScreen() {
   boundary shows the error.
 - An error is never dropped because a cache answered: Graphcache keeps the data of a
   result with errors (the `null` a failed field bubbled up to) and not its errors, so the
-  runtime gives them back to what Graphcache answers later, on every mount, until an answer
-  from the network without errors replaces them. A strict query throws them, and
-  `errorsOf` returns them, whatever the cache.
+  runtime gives them back to what Graphcache answers later, on every mount and to every
+  reader (`api.live()`, `api.fetch()`, `api.query()`, `api.watch()`), until an answer from
+  the network without errors replaces them. A strict query throws them (a live query sets
+  `error`), and `errorsOf` returns them, whatever the cache.
 - It handles every error thrown below it, not only query errors: a boundary that let some
   through would surprise. Nest one around a part of the page to keep its failures there.
   It is the same for React and Preact.
