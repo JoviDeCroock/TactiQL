@@ -49,6 +49,7 @@ import {
   type AmbientBinding,
   type AmbientLive,
   type AmbientSource,
+  type AmbientValue,
   type ProviderSite,
   type AmbientPlace,
   type AmbientWrite,
@@ -116,6 +117,12 @@ interface CheckedRead {
   readonly roots: Map<string, Set<string>>;
   /** Pairs of a path into the argument object (`filter.status`) and the variable sent for it. */
   readonly paths: readonly string[];
+  /**
+   * The same pairs by root, where a read selects in roots that name its variables apart:
+   * a nested feed's page function reads page one through its parent's fragment (its
+   * arguments) and later pages through the pages operation (its variables).
+   */
+  readonly rootPaths: Map<string, readonly string[]>;
 }
 
 /** The response keys from `root` down to `set` (inline fragments add none); undefined when `set` is not under it. */
@@ -142,6 +149,23 @@ function variablePaths(args: readonly Argument[]): string[] {
   };
   for (const arg of args) visit(arg.value, arg.name);
   return out;
+}
+
+/**
+ * The pairs of argument path and variable a checked read hands the runtime: one name per
+ * path where every root names it alike, else the name each root has for it (in `roots`'
+ * order, '' where a root sends no variable there), so that page one of a nested feed is
+ * compared with what its parent bound the fragment's argument to.
+ */
+function checkedPaths(read: CheckedRead, roots: readonly string[]): (string | string[])[] {
+  const own = roots.map((root) => read.rootPaths.get(root) ?? read.paths);
+  if (own.every((paths) => JSON.stringify(paths) === JSON.stringify(own[0]))) return [...(own[0] ?? read.paths)];
+  const order: string[] = [];
+  for (const paths of own) for (let index = 0; index < paths.length; index += 2) if (!order.includes(paths[index]!)) order.push(paths[index]!);
+  return order.flatMap((path) => [path, own.map((paths) => {
+    for (let index = 0; index < paths.length; index += 2) if (paths[index] === path) return paths[index + 1]!;
+    return '';
+  })]);
 }
 
 export interface AnalysisHost {
@@ -171,6 +195,8 @@ export interface AnalysisHost {
   computedOf(declaration: Ast.VariableDeclaration): FnNode | undefined;
   /** What a function declared anywhere in the project writes, by property name (see `FieldWrites`). */
   fieldWritesFor(fn: FnNode): FieldWrites;
+  /** The writes to module-level values a function declared anywhere in the project does while it renders (see `ModuleAnalysis.renderWrites`). */
+  renderWritesFor(fn: FnNode): readonly AmbientWrite[];
   /** Whether running a function declared anywhere in the project may call code out of sight (see `ModuleAnalysis.runsOpaque`). */
   opaqueFor(fn: FnNode, depth: number): OpaqueRun;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
@@ -221,6 +247,8 @@ export interface Consumer {
   readonly file: string;
   /** Name of the caller's consumer fragments, before the member path (see `consumerName`). */
   readonly base: string;
+  /** Where in its module the call or the context read is (its `pos`). */
+  readonly start?: number;
 }
 
 /** A field read on the way from a parameter's data down to what a function returns. */
@@ -1233,6 +1261,11 @@ export class ModuleAnalysis {
   private consumers = new Map<FragmentIR, string>();
   /** Consumer fragments of what a definition returns. */
   private definitionConsumers = new Set<FragmentIR>();
+  /**
+   * Where a consumer fragment's data reaches the function reading it (see `readerWindow`):
+   * the call of the hook whose query it reads, or the context read (`useContext(Ctx)`).
+   */
+  private readerStarts = new Map<FragmentIR, { node: Ast.Node; context: boolean }>();
   /** `ambientOf` by expression. */
   private ambientReads = new Map<string, AmbientRead | undefined>();
   /** Reader fragments of contexts that carry schema data, by the context's name (see `contextFragment`). */
@@ -8060,13 +8093,21 @@ export class ModuleAnalysis {
       // Read from a live query: what it reads is computed where the live query runs.
       const live = this.liveReaders.get(root as FragmentIR);
       if (live) return { ...this.unknownPassed('local', node), live } as PassedValue;
-      // Read from what a definition returns: its query starts with the definition's argument and nothing else.
+      // A value every query can compute for itself, as when the child reads it (but a context, which a definition cannot read).
       const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
+      const ambient = this.ambientOf(node);
+      if (ambient && !('fail' in ambient) && !(definition !== undefined && ambient.contexts.length)) {
+        // A write before it here is reported at the write; the value still binds the argument.
+        this.ambientWritten(node, root as FragmentIR);
+        return { kind: 'ambient', value: this.ambientSource(root as FragmentIR, ambient, node, this.variableHint(node, [])) };
+      }
+      // Read from what a definition returns: its query starts with the definition's argument and nothing else.
       if (definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
       // Computed from this function's own props (`n={count + 1}`): computed again by whoever spreads it.
       const over = fn ? this.computedOver(fn, node) : undefined;
       if (over && 'computed' in over) return { kind: 'computed', computed: over.computed, timely };
-      return this.unknownPassed('local', node);
+      const part = this.unknownPart(node);
+      return { ...this.unknownPassed('local', node), ...(part ? { part } : {}) };
     }
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
@@ -8617,23 +8658,43 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1004 at a write, in the function a fragment belongs to, that runs while it
+   * Where what a fragment reads runs after its query started, while it renders: the
+   * function the fragment belongs to, from its start; for what a hook's caller reads, the
+   * caller from the call of the hook; for a context's reader, the reader from its start
+   * (the providers' queries started above it).
+   */
+  private readerWindow(root: FragmentIR): { boundary: Ast.Node; from: number } | undefined {
+    const fn = this.fragmentFns.get(root);
+    if (fn) return { boundary: fn, from: fn.pos };
+    const start = this.readerStarts.get(root);
+    const boundary = start && this.functionOf(start.node);
+    if (!start || !boundary) return undefined;
+    return { boundary, from: start.context ? boundary.pos : start.node.getStart(this.sourceFile) };
+  }
+
+  /**
+   * NOGQL1004 at a write, in the function reading a fragment's data, that runs while it
    * renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size:
    * CFG.size })`): every query including the fragment computes the value where it
    * starts, before this function runs, so it would send the value from before the write.
-   * Writes in event handlers and effects run after rendering, and are not counted.
+   * The same in a hook's caller after the call, and in a context's reader. Writes in event
+   * handlers and effects run after rendering, and are not counted.
    */
   private ambientWritten(expression: Ast.Node, root: FragmentIR): boolean {
-    const fn = this.fragmentFns.get(root);
-    const boundary = fn && within(expression, fn) ? fn : this.functionOf(expression);
+    const window = this.readerWindow(root);
+    const inside = window && within(expression, window.boundary) ? window : undefined;
+    const boundary = inside?.boundary ?? this.functionOf(expression);
     if (!boundary) return false;
-    const meta: OperationMeta = { call: expression as Ast.CallExpression, callStart: boundary.pos, boundary, render: true };
+    const meta: OperationMeta = { call: expression as Ast.CallExpression, callStart: inside?.from ?? boundary.pos, boundary, render: true };
     const written = this.writtenAfter(expression, meta, 'argument');
     if (!written) return false;
-    const owner = (fn && this.functionName(fn)) ?? 'this component';
+    const owner = this.functionName(boundary as FnNode) ?? 'this component';
+    const start = inside && this.readerStarts.get(root);
+    const where = !start ? `each query including ${owner} starts, before ${owner} renders`
+      : start.context ? `each query providing ${this.contextReaders.get(root)} starts, before ${owner} renders`
+      : `${this.consumers.get(root)}() starts its query, before ${owner} reads what it returns`;
     this.report('error', codes.notHoistable, written.site.at,
-      `"${this.text(expression)}" is computed where each query including ${owner} starts, before ${owner} renders, but ` +
-      `${this.describeStale(written)}`,
+      `"${this.text(expression)}" is computed where ${where}, but ${this.describeStale(written)}`,
       { related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the read of "${this.text(expression)}" it makes stale`)] });
     return true;
   }
@@ -8646,10 +8707,14 @@ export class ModuleAnalysis {
     const base = `ambient_${graphqlName(hint)}`;
     let name = base;
     for (let suffix = 2; ambient.some((value) => value.name === name); suffix++) name = `${base}_${suffix}`;
+    ambient.push({ name, type, ...this.ambientSource(root, read, expression, hint, expr), ...(guard ? { guard } : {}) });
+    return name;
+  }
+
+  /** An ambient value as an operation computes it where it starts, and where it is read (see `AmbientValue`). */
+  private ambientSource(_root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, hint: string, expr = this.text(expression)): Omit<AmbientValue, 'name' | 'type'> {
     const node = this.skipOuter(expression);
-    ambient.push({
-      name,
-      type,
+    return {
       text: this.text(expression),
       expr,
       hint,
@@ -8658,13 +8723,26 @@ export class ModuleAnalysis {
       contexts: read.contexts,
       contextKeys: read.contextKeys,
       ...(read.lives.length ? { lives: read.lives } : {}),
-      ...(guard ? { guard } : {}),
       file: this.file,
       start: node.getStart(this.sourceFile),
       end: node.end,
       ...this.ambientPlaces(node),
-    });
-    return name;
+    };
+  }
+
+  /**
+   * The first part of a value passed on that no query can compute where it starts (a
+   * local, a call, a prop the function does not pass on as a slot), when the value has
+   * others; undefined when it is all of it or the compiler cannot tell.
+   */
+  private unknownPart(expression: Ast.Node): string | undefined {
+    const whole = this.skipOuter(expression);
+    for (const reference of this.referencesIn(whole)) {
+      if (same(this.skipOuter(reference), whole)) return undefined;
+      if (this.literalOf(reference) || this.ambientOf(reference)) continue;
+      return this.text(reference);
+    }
+    return undefined;
   }
 
   /** The module-level values an ambient value reads (see `AmbientValue.places`). */
@@ -8697,20 +8775,34 @@ export class ModuleAnalysis {
    */
   private writesBefore(site: Ast.Node, root: RootIR): AmbientWrite[] {
     const meta = root.kind === 'operation' ? this.operationMeta.get(root) : undefined;
-    const boundary = meta ? meta.boundary : root.kind === 'fragment' ? this.fragmentFns.get(root) : undefined;
+    const window = meta ? { boundary: meta.boundary, from: meta.callStart } : root.kind === 'fragment' ? this.readerWindow(root) : undefined;
+    const boundary = window?.boundary;
     if (!boundary || !within(site, boundary)) return [];
-    const from = meta ? meta.callStart : boundary.pos;
+    const from = window!.from;
     // An element renders after the function returns: every write while it renders comes before.
     const k = this.kind;
     let element = false;
     for (let node: Ast.Node | undefined = site; node && !same(node, boundary) && !this.isFunctionBoundary(node); node = node.parent) {
       if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement || node.kind === k.JsxElement) { element = true; break; }
     }
+    return this.ambientWritesIn(boundary, from, (write) => (!!meta && within(write.site, meta.call)) || (!element && write.site.pos >= site.pos));
+  }
+
+  /**
+   * The writes to module-level values a function does while it renders, anywhere in it:
+   * for an element rendered through it (a component it is the children of, a function it
+   * is handed to), which renders after it returns (see `renderedAround`).
+   */
+  renderWrites(fn: FnNode): AmbientWrite[] {
+    if (!fn.body) return [];
+    return this.ambientWritesIn(fn, fn.pos, () => false).map((write) => ({ ...write, file: this.file }));
+  }
+
+  /** The writes to module-level values in `boundary` from `from` on, while it renders, but those `skip` leaves out. */
+  private ambientWritesIn(boundary: Ast.Node, from: number, skip: (write: FieldSite) => boolean): AmbientWrite[] {
     const out: AmbientWrite[] = [];
     for (const write of this.fieldSitesIn(boundary).sites) {
-      if (write.binding || write.assumed || write.later || !within(write.site, boundary) || write.site.pos < from) continue;
-      if (meta && within(write.site, meta.call)) continue;
-      if (!element && write.site.pos >= site.pos) continue;
+      if (write.binding || write.assumed || write.later || !within(write.site, boundary) || write.site.pos < from || skip(write)) continue;
       if (this.runsAfterRender(write.at, boundary)) continue;
       const place = this.sitePlace(write);
       const binding = place && this.moduleBindingKey(place);
@@ -8725,6 +8817,26 @@ export class ModuleAnalysis {
   }
 
   /**
+   * What is on the way from where `root`'s query starts to what renders at `site`, for
+   * the ambient values a fragment spread there reads: the context providers it renders
+   * inside (see `providersAround`), the writes `root`'s function does after the start
+   * and before it (see `writesBefore`), and the writes of the functions it is rendered
+   * through, which run before it renders (see `renderWrites`). One walk for NOGQL1137
+   * and NOGQL1004 (see `checkProviders` and `checkWrites` in link.ts).
+   */
+  private renderedAround(site: Ast.Node, root: RootIR): { providers: ProviderSite[]; writes: AmbientWrite[] } {
+    const through: FnNode[] = [];
+    const providers = this.providersAround(site, 0, through);
+    const writes = this.writesBefore(site, root);
+    for (const fn of through) {
+      for (const write of this.host.renderWritesFor(fn)) {
+        if (!writes.some((other) => other.start === write.start && (other.file ?? this.file) === (write.file ?? this.file))) writes.push(write);
+      }
+    }
+    return { providers, writes };
+  }
+
+  /**
    * The context providers a call or JSX element is rendered inside: in the function it is
    * written in (callbacks included), and, where the compiler can see it, in what renders
    * it there: a project function it is handed to (`wrap(element)`), a component it is
@@ -8732,73 +8844,110 @@ export class ModuleAnalysis {
    * `<Ctx.Provider value>` and `<Ctx value>` of a module-level context (see
    * `checkProviders` in link.ts).
    */
-  private providersAround(site: Ast.Node, depth = 0): ProviderSite[] {
+  private providersAround(site: Ast.Node, depth = 0, through: FnNode[] = []): ProviderSite[] {
     const k = this.kind;
     const out: ProviderSite[] = [];
     const add = (more: readonly ProviderSite[]) => {
       for (const provider of more) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
     };
     const source = site.getSourceFile();
+    // Whether what is walked up from is an element yet: data handed to a component as a prop is not rendered by it.
+    const isElement = (node: Ast.Node) => node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement || node.kind === k.JsxFragment;
+    let element = isElement(site) || site.kind === k.JsxOpeningElement;
     for (let node = site.parent, child: Ast.Node = site; node; child = node, node = node.parent) {
       if (node.kind === k.FunctionDeclaration || node.kind === k.MethodDeclaration || node.kind === k.SourceFile) break;
+      if (isElement(node)) element = true;
       // A function literal is a callback rendered where it is written (`items.map(...)`, a render prop); a `const` holding one is a component.
       if ((node.kind === k.ArrowFunction || node.kind === k.FunctionExpression) && node.parent?.kind === k.VariableDeclaration) break;
       if (depth < 4 && node.kind === k.VariableDeclaration && same((node as Ast.VariableDeclaration).initializer, child)) {
         // Rendered where the `const` holding it is used.
         const name = (node as Ast.VariableDeclaration).name;
-        if (name.kind === k.Identifier && this.isConstName(name)) for (const use of this.usesOf(name as Ast.Identifier)) add(this.providersAround(use, depth + 1));
+        if (name.kind === k.Identifier && this.isConstName(name)) for (const use of this.usesOf(name as Ast.Identifier)) add(this.providersAround(use, depth + 1, through));
         break;
       }
       if (depth < 4 && node.kind === k.CallExpression) {
         const index = (node as Ast.CallExpression).arguments.findIndex((arg) => same(arg, child));
-        if (index >= 0) for (const fn of this.calleeBodies(node as Ast.CallExpression)) add(this.providersOfParameter(fn, index, false, depth + 1));
+        if (index >= 0) for (const fn of this.calleeBodies(node as Ast.CallExpression)) add(this.providersOfParameter(fn, index, undefined, depth + 1, through));
+        continue;
+      }
+      if (node.kind === k.JsxAttribute && child.kind === k.JsxExpression && element) {
+        // An element handed to a component as a prop (`<Layout header={element} />`), rendered where the component puts it.
+        const attribute = node as Ast.JsxAttribute;
+        const element = attribute.parent?.parent as Ast.JsxOpeningElement | undefined;
+        const prop = attribute.name.kind === k.Identifier ? (attribute.name as Ast.Identifier).text : undefined;
+        if (depth < 4 && element && prop !== undefined && prop !== 'key' && prop !== 'ref' && !this.providedBy(element)) {
+          const fn = this.componentOf(element);
+          if (fn) add(this.providersOfParameter(fn, 0, prop, depth + 1, through));
+        }
         continue;
       }
       if (node.kind !== k.JsxElement || same(child, (node as Ast.JsxElement).openingElement) || same(child, (node as Ast.JsxElement).closingElement)) continue;
       const opening = (node as Ast.JsxElement).openingElement;
-      const hasValue = opening.attributes.properties.some((attribute) =>
-        attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier && ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text === 'value');
-      let tag = this.skipOuter(opening.tagName);
-      if (!hasValue) {
-        // A component it is the children of, which renders them inside a provider.
-        const component = depth < 4 && (tag.kind !== k.Identifier || /^[A-Z]/.test((tag as Ast.Identifier).text));
-        const fn = component ? this.functionFromExpression(tag) : undefined;
-        if (fn) add(this.providersOfParameter(fn, 0, true, depth + 1));
+      const provider = this.providedBy(opening);
+      if (provider) {
+        add([provider]);
         continue;
       }
-      if (tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider') tag = (tag as Ast.PropertyAccessExpression).expression;
-      const context = this.contextBinding(tag);
-      if (context) {
-        add([{
-          context: ambientBindingKey(context), name: context.local, start: opening.getStart(source), end: opening.end,
-          ...(source.fileName !== this.file ? { file: source.fileName } : {}),
-        }]);
-      }
+      // A component it is the children of, which renders them inside a provider.
+      const fn = depth < 4 ? this.componentOf(opening) : undefined;
+      if (fn) add(this.providersOfParameter(fn, 0, 'children', depth + 1, through));
     }
     return out;
   }
 
-  /** The providers a function renders a parameter inside (its `children`, for a component): see `providersAround`. */
-  private providersOfParameter(fn: FnNode, index: number, children: boolean, depth: number): ProviderSite[] {
+  /**
+   * The context a JSX element provides, as a provider site: `<Ctx.Provider>` and `<Ctx>`
+   * of a module-level context, with a `value`, without one (it provides `undefined`) or
+   * with its props spread (`<Ctx {...rest}>`), which provides whatever they hold.
+   */
+  private providedBy(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): ProviderSite | undefined {
+    const k = this.kind;
+    let tag = this.skipOuter(element.tagName);
+    if (tag.kind === k.PropertyAccessExpression && (tag as Ast.PropertyAccessExpression).name.text === 'Provider') tag = (tag as Ast.PropertyAccessExpression).expression;
+    if (tag.kind !== k.Identifier && tag.kind !== k.PropertyAccessExpression) return undefined;
+    const context = this.contextBinding(tag);
+    if (!context) return undefined;
+    const source = element.getSourceFile();
+    const spread = element.attributes.properties.some((attribute) => attribute.kind === k.JsxSpreadAttribute);
+    return {
+      context: ambientBindingKey(context), name: context.local, start: element.getStart(source), end: element.end,
+      ...(source.fileName !== this.file ? { file: source.fileName } : {}), ...(spread ? { spread: true as const } : {}),
+    };
+  }
+
+  /** The project component a JSX element renders, when the compiler finds its code. */
+  private componentOf(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): FnNode | undefined {
+    const tag = this.skipOuter(element.tagName);
+    if (tag.kind === this.kind.Identifier && !/^[A-Z]/.test((tag as Ast.Identifier).text)) return undefined;
+    return this.functionFromExpression(tag);
+  }
+
+  /**
+   * The providers a function renders a parameter inside: the parameter itself, or for a
+   * component the prop `prop` of it (its `children`, or an element handed as another
+   * prop): see `providersAround`.
+   */
+  private providersOfParameter(fn: FnNode, index: number, prop: string | undefined, depth: number, through: FnNode[]): ProviderSite[] {
     const k = this.kind;
     const parameter = fn.parameters[index];
     if (!parameter || !fn.body) return [];
+    if (!through.some((other) => same(other, fn))) through.push(fn);
     const sites: Ast.Node[] = [];
-    if (children && parameter.name.kind === k.ObjectBindingPattern) {
+    if (prop !== undefined && parameter.name.kind === k.ObjectBindingPattern) {
       for (const element of (parameter.name as Ast.ObjectBindingPattern).elements) {
         const name = element.name;
         if (name?.kind !== k.Identifier) continue;
         const key = element.propertyName ? this.nameOfProperty(element.propertyName) : (name as Ast.Identifier).text;
-        if (key === 'children') sites.push(...this.usesOf(name as Ast.Identifier));
+        if (key === prop) sites.push(...this.usesOf(name as Ast.Identifier));
       }
     } else if (parameter.name.kind === k.Identifier) {
       for (const use of this.usesOf(parameter.name as Ast.Identifier)) {
-        if (!children) sites.push(use);
-        else if (use.parent?.kind === k.PropertyAccessExpression && (use.parent as Ast.PropertyAccessExpression).name.text === 'children') sites.push(use.parent);
+        if (prop === undefined) sites.push(use);
+        else if (use.parent?.kind === k.PropertyAccessExpression && (use.parent as Ast.PropertyAccessExpression).name.text === prop) sites.push(use.parent);
       }
     }
     const out: ProviderSite[] = [];
-    for (const site of sites) for (const provider of this.providersAround(site, depth)) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
+    for (const site of sites) for (const provider of this.providersAround(site, depth, through)) if (!out.some((other) => other.start === provider.start && other.file === provider.file)) out.push(provider);
     return out;
   }
 
@@ -9931,6 +10080,21 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /** Whether a type holds schema data anywhere a few levels down: in itself, a list, a union member or a property. */
+  private holdsDeep(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const base = this.checker.getNonNullableType(type);
+    if (this.facts.direct(base).length || this.facts.carried(base).length) return true;
+    if (depth >= 6) return false;
+    if (base.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+      return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsDeep(member, depth + 1));
+    }
+    if (!(base.flags & TypeFlags.Object) || !this.isObjectish(base)) return false;
+    const properties = this.checker.getPropertiesOfType(base);
+    if (!properties.length || properties.length > 64) return false;
+    return this.checker.getTypeOfSymbol(properties).some((member) => this.holdsDeep(member, depth + 1));
+  }
+
   /** Where a context's value holds schema data: the value itself, or members of an object, a few levels down. */
   private contextShape(type: Sync.Type, depth: number): Returned[] {
     const base = this.checker.getNonNullableType(type);
@@ -9941,7 +10105,13 @@ export class ModuleAnalysis {
       return on ? [{ kind: 'query', on }] : [];
     }
     const { TypeFlags } = this.host.backend.sync;
-    if (depth >= 3 || !(base.flags & TypeFlags.Object) || this.facts.isList(base) || !this.isObjectish(base)) return [];
+    // An object type, also written as an intersection (`Session & { depth: number }`) or a union of object
+    // types (the members every one has), through aliases and mapped types (`Partial<>`, `Readonly<>`, `Pick<>`).
+    const objects = (candidate: Sync.Type): boolean => candidate.flags & TypeFlags.Object ? true
+      : candidate.flags & TypeFlags.Intersection ? (candidate as Sync.UnionOrIntersectionType).getTypes().some(objects)
+      : candidate.flags & TypeFlags.Union ? (candidate as Sync.UnionOrIntersectionType).getTypes().every(objects)
+      : false;
+    if (depth >= 3 || !objects(base) || this.facts.isList(base) || !this.isObjectish(base)) return [];
     const properties = this.checker.getPropertiesOfType(base);
     if (!properties.length || properties.length > 64) return [];
     const types = this.checker.getTypeOfSymbol(properties);
@@ -10084,6 +10254,18 @@ export class ModuleAnalysis {
           `{ todos }) and look it up in the reader (todos.find((todo) => todo.id === id)), or pass it as a prop`,
       };
     }
+    // A module-level context whose value type holds schema data in a shape `contextShape` does not take apart.
+    const declared = this.contextBinding(read.named) && this.declarationOf(read.named);
+    if (declared && !isExternalPath(declared.getSourceFile().fileName) && this.holdsDeep(this.typeAt(node), 0)) {
+      const name = this.text(read.named);
+      return {
+        targets: EMPTY.targets,
+        why: `the value of ${name} is typed ${this.checker.typeToString(this.typeAt(node))}, which the compiler does not follow from ` +
+          `${name}'s providers to its readers. It follows schema data provided as the value itself, a list of it, or members of an ` +
+          `object type up to three levels down (also an intersection, a union of object types, Partial<>, Readonly<> or Pick<>). ` +
+          `Change the type of ${name} to one of those, createContext<{ viewer: User | null } | null>(null), or pass the data as a prop`,
+      };
+    }
     if (!this.carriedAt(node).length && !this.typeHolds(this.typeAt(node))) return undefined;
     return {
       targets: EMPTY.targets,
@@ -10135,6 +10317,7 @@ export class ModuleAnalysis {
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, context.name);
       this.contextReaders.set(fragment, context.name);
+      this.readerStarts.set(fragment, { node, context: true });
       this.contextReaderPaths.set(fragment, path.join('.'));
       // Editing what this reads changes the queries of the providers.
       for (const file of this.host.contextProvidersOf(context.declaration)) if (file !== this.file) this.feeds.add(file);
@@ -10181,8 +10364,10 @@ export class ModuleAnalysis {
       const above = this.hookReadsAround(element, context);
       const readers = this.host.contextReadersOf(context.declaration).filter((reader) => reader.file !== this.file || !above.has(reader.base));
       const start = element.getStart(this.sourceFile);
+      let inside: { provider: ProviderSite; fns: FnNode[] }[] | undefined;
       const walk = (items: readonly Returned[], value: Value, syntax: Ast.Node | undefined, path: readonly string[]) => {
-        if (syntax && this.isNullish(syntax)) return;
+        // `null`, `[]`: nothing for the readers to read.
+        if (syntax && (this.isNullish(syntax) || this.isEmptyArray(syntax))) return;
         for (const item of items) {
           if (item.kind === 'query') {
             if (!value.targets.length) {
@@ -10194,14 +10379,26 @@ export class ModuleAnalysis {
               // the same data on the way down, which every provider above already selects all readers' fields on.
               if (target.set === target.root.set && target.root.kind === 'fragment' && this.contextReaders.get(target.root) === context.name &&
                   this.contextReaderPaths.get(target.root) === path.join('.')) continue;
+              // On the way from the query's start to the readers: the providers and writes around this one,
+              // and a provider inside it around the reader's own element.
+              const around = readers.length ? this.renderedAround(element, target.root) : undefined;
               for (const reader of readers) {
                 const name = consumerName(reader.base, path);
                 const key = `${reader.file}#${name}`;
-                if (!target.set.spreads.has(key)) target.set.spreads.set(key, { name, file: reader.file, cond: null, passed: NOTHING_PASSED, start, end: element.end });
+                if (!target.set.spreads.has(key)) {
+                  const providers = [...(around?.providers ?? []), ...(inside ??= this.providersInside(element)).filter((each) => each.fns.some((fn) =>
+                    fn.getSourceFile().fileName === reader.file && reader.start !== undefined && fn.pos <= reader.start && reader.start < fn.end)).map((each) => each.provider)];
+                  target.set.spreads.set(key, {
+                    name, file: reader.file, cond: null, passed: NOTHING_PASSED, start, end: element.end,
+                    ...(providers.length ? { providers } : {}), ...(around?.writes.length ? { writes: around.writes } : {}),
+                  });
+                }
               }
             }
           } else if (item.kind === 'object') {
             for (const [member, nested] of item.members) {
+              // A member an object literal leaves out (an optional one): the readers read `undefined`.
+              if (syntax && this.omits(syntax, member)) continue;
               const literal = syntax && this.literalMember(syntax, member);
               walk(nested, literal ? this.resolve(literal) : this.memberOf(value, member, syntax ?? source, undefined), literal, [...path, member]);
             }
@@ -10210,6 +10407,34 @@ export class ModuleAnalysis {
       };
       walk(context.shape, this.resolve(source), source, []);
     }
+  }
+
+  /**
+   * The providers written inside a provider's element (`<Data value={x}><Size value={2}>
+   * <Reader /></Size></Data>`), each with the components whose elements it holds: a
+   * reader of `Data` rendered there reads `Size` from it, not from where the query starts.
+   */
+  private providersInside(element: Ast.Node): { provider: ProviderSite; fns: FnNode[] }[] {
+    const k = this.kind;
+    const out: { provider: ProviderSite; fns: FnNode[] }[] = [];
+    const open: { provider: ProviderSite; fns: FnNode[] }[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.FunctionDeclaration || node.kind === k.ClassDeclaration) return;
+      let entered: { provider: ProviderSite; fns: FnNode[] } | undefined;
+      if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement) {
+        const opening = node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node as Ast.JsxSelfClosingElement;
+        const provider = this.providedBy(opening);
+        const fn = provider ? undefined : open.length ? this.componentOf(opening) : undefined;
+        if (fn) for (const each of open) if (!each.fns.some((other) => same(other, fn))) each.fns.push(fn);
+        if (provider && node.kind === k.JsxElement) out.push((entered = { provider, fns: [] }));
+      }
+      if (entered) open.push(entered);
+      node.forEachChild(visit);
+      if (entered) open.pop();
+    };
+    const parent = element.parent;
+    if (parent?.kind === k.JsxElement) for (const child of (parent as Ast.JsxElement).children) visit(child);
+    return out.filter((each) => each.fns.length);
   }
 
   /** Base names of the reader fragments of `useContext(Ctx)`/`use(Ctx)` calls in the function a provider element is in. */
@@ -10415,6 +10640,22 @@ export class ModuleAnalysis {
     const value = this.skipOuter(node);
     return value.kind === k.NullKeyword || (value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined') ||
       value.kind === k.VoidExpression;
+  }
+
+  /** Whether an object literal, without spreads, has no member of a name. */
+  private omits(node: Ast.Node, name: string): boolean {
+    const k = this.kind;
+    const literal = this.skipOuter(node);
+    if (literal.kind !== k.ObjectLiteralExpression) return false;
+    return (literal as Ast.ObjectLiteralExpression).properties.every((property) =>
+      property.kind !== k.SpreadAssignment && property.name !== undefined && this.nameOfProperty(property.name) !== undefined &&
+      this.nameOfProperty(property.name) !== name);
+  }
+
+  /** An array literal with no elements. */
+  private isEmptyArray(node: Ast.Node): boolean {
+    const literal = this.skipOuter(node);
+    return literal.kind === this.kind.ArrayLiteralExpression && !(literal as Ast.ArrayLiteralExpression).elements.length;
   }
 
   /** What a property of an object literal is written as, when it is written once and no spread can replace it. */
@@ -10869,8 +11110,9 @@ export class ModuleAnalysis {
     const id = keyOf(access);
     let known = this.checkedReads.get(id);
     // Equal keys mean equal printed arguments, so the same variables at the same paths.
-    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), paths }));
+    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), paths, rootPaths: new Map() }));
     else if (known.key !== key) return;
+    if (!known.rootPaths.has(root.name)) known.rootPaths.set(root.name, paths);
     let places = known.roots.get(root.name);
     if (!places) known.roots.set(root.name, (places = new Set()));
     if (root.kind !== 'fragment') return;
@@ -12796,6 +13038,7 @@ export class ModuleAnalysis {
       };
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, fragment.consumer!);
+      this.readerStarts.set(fragment, { node: call, context: false });
       if (this.isDefinitionCallback(fn)) this.definitionConsumers.add(fragment);
       this.feeds.add(fn.getSourceFile().fileName);
     }
@@ -12878,14 +13121,16 @@ export class ModuleAnalysis {
     const consumers = this.host.consumersOf(fn);
     for (const { path, targets, site } of own.values()) {
       const start = site.getStart(this.sourceFile);
-      for (const consumer of consumers) {
-        const name = consumerName(consumer.base, path);
-        for (const target of targets) {
+      for (const target of targets) {
+        // Writes in the function after its query starts, before it returns the data, come before what callers read.
+        const writes = consumers.length ? this.writesBefore(site, target.root) : [];
+        for (const consumer of consumers) {
+          const name = consumerName(consumer.base, path);
           const key = `${consumer.file}#${name}`;
           if (!target.set.spreads.has(key)) {
             target.set.spreads.set(key, {
               name, file: consumer.file, cond: null, passed: NOTHING_PASSED, start, end: site.end,
-              ...(path.includes(CALLED) ? { optional: true as const } : {}),
+              ...(path.includes(CALLED) ? { optional: true as const } : {}), ...(writes.length ? { writes } : {}),
             });
           }
         }
@@ -14414,13 +14659,12 @@ export class ModuleAnalysis {
       const id = `${entry.file}#${slot.fragment}`;
       const key = passedId ? `${id}(${passedId})` : id;
       const existing = target.set.spreads.get(key);
-      const providers = this.providersAround(site);
-      const writes = this.writesBefore(site, target.root);
+      const { providers, writes } = this.renderedAround(site, target.root);
       if (existing) {
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
         if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
-        const added = writes.filter((write) => !existing.writes?.some((other) => other.start === write.start));
+        const added = writes.filter((write) => !existing.writes?.some((other) => other.start === write.start && other.file === write.file));
         if (added.length) existing.writes = [...(existing.writes ?? []), ...added];
       } else {
         const start = site.getStart(this.sourceFile);
@@ -16152,10 +16396,26 @@ export class ModuleAnalysis {
     this.prefetchTypes(candidates);
     for (const node of candidates) {
       if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node)))) continue;
+      // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
+      if (this.providedValue(node)) continue;
       const expected = this.checker.getContextualType(node as Ast.Expression);
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
+  }
+
+  /** Whether an expression is the `value` of a provider of a data context: `<Ctx value={value}>`. */
+  private providedValue(node: Ast.Node): boolean {
+    const k = this.kind;
+    let expression = node;
+    while (expression.parent.kind === k.ParenthesizedExpression || expression.parent.kind === k.AsExpression ||
+      expression.parent.kind === k.SatisfiesExpression || expression.parent.kind === k.NonNullExpression) expression = expression.parent;
+    const container = expression.parent;
+    if (container.kind !== k.JsxExpression || container.parent.kind !== k.JsxAttribute) return false;
+    const attribute = container.parent as Ast.JsxAttribute;
+    if (attribute.name.kind !== k.Identifier || (attribute.name as Ast.Identifier).text !== 'value') return false;
+    const named = this.providerNamed(attribute.parent.parent);
+    return !!named && !!this.dataContext(named);
   }
 
   /** Types that say nothing about which fields a value has: `any`, `unknown`, `{ [key: string]: ... }`. */
@@ -16663,8 +16923,9 @@ export class ModuleAnalysis {
     const held = named ? this.text(plain) : this.binding(RECEIVER_BINDING);
     const first = call.arguments[0];
     // An operation by its name; a fragment with the places of the receiver inside it.
-    const roots = [...read.roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, places]) => (places.size ? [name, ...[...places].sort()] : name));
-    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify(roots)}, ${JSON.stringify(read.paths)}, ${first ? text(first) : 'undefined'})`;
+    const sorted = [...read.roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const roots = sorted.map(([name, places]) => (places.size ? [name, ...[...places].sort()] : name));
+    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify(roots)}, ${JSON.stringify(checkedPaths(read, sorted.map(([name]) => name)))}, ${first ? text(first) : 'undefined'})`;
     let index = check;
     if (access.kind === k.ElementAccessExpression) {
       const argument = (access as Ast.ElementAccessExpression).argumentExpression;

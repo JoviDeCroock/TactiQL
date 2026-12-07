@@ -486,25 +486,31 @@ reads after `startQuery()` (`const settings = useContext(Settings)`) is such a v
 prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
 src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
 `nogql why` on the argument names it. Nothing passes it on the way down: a render callback
-need not forward it. A field argument is computed from props and literals (see [Fragment
-arguments](#fragment-arguments)), or from such values and literals, not from both: `n + CFG.size`
+need not forward it. A field argument is a prop as the parent passes it, or such a value,
+also passed on as a child's prop by a component that receives data (`<Avatar
+user={todo.author} size={AVATAR.size} />`: computed where the query starts, checked on the
+way like the child's own read). Operators combine props and literals (see [Fragment
+arguments](#fragment-arguments)), or such values and literals, not both: `n + CFG.size`
 mixes a prop with a module-level value, and is NOGQL1005, which names both (pass `CFG.size` in
 as a prop too, or compute the value in the parent).
 
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
 which starts it again with the new value, once (`keepPrevious: true` keeps the page on
-screen meanwhile). The value is computed before the reader renders, so a write to it the
-compiler can see while a component on the way renders is an error at the write (NOGQL1004,
-the read related): in the reader before the read (`CFG.size = 64`, `currency.value = 'USD'`,
-through an alias, `++`, `Object.assign`, `delete`, a project function that does one), in the
-component that starts the query after `startQuery()`, and in a component between them. A
-write in an event handler or an effect runs after rendering and is fine; set a signal
-there. A context is read again where the query starts, which gives the reader
-the same value unless a provider of that context sits between the two: where the compiler
-sees one, that is an error (NOGQL1137): in the component that starts the query, a component
-between, a hook's caller, a project function the element is handed to (`wrap(element)`), a
-component it is the children of (`<Layout>{element}</Layout>`). Otherwise the development
+screen meanwhile). The value is computed before the reader renders, so the compiler checks
+the way from where the query starts to the read: the function that starts it after
+`startQuery()` (a hook until it returns the data, a provider's component until the
+provider), the components between, a component the reader is the children of
+(`<Layout>{element}</Layout>`) or another prop of (`<Layout header={element} />`), a
+project function the element is handed to (`wrap(element)`), and the reader before the read
+(a hook's caller after the call, a context's reader, and, for one that gets its data through
+a context, what the provider of the data holds around it). A write to the value there while rendering is an error at the write
+(NOGQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
+`++`, `Object.assign`, `delete`, a project function that does one. A write in an event
+handler or an effect runs after rendering and is fine; set a signal there. A context is
+read again where the query starts, which gives the reader the same value unless a provider
+of that context sits on that way: where the compiler sees one, that is an error
+(NOGQL1137), whatever its props (`<Ctx {...rest}>` provides too). Otherwise the development
 check throws at the read, naming the context: the argument check, or, for a condition, the
 read of the field it left out. A context made in a component, or read through anything but a
 module-level `const`, is NOGQL1136. `defineQuery()` runs outside components, where no context
@@ -552,12 +558,20 @@ query ViewerProviderQuery { viewer { id name } }
   Its default must hold no schema data (`null` or `undefined` there, or `[]`, `new Map()`,
   judged by what is written, not by the type): a reader outside every provider reads the
   default, and nothing is selected for it (NOGQL1139). Its value holds schema data as the
-  query returns it, directly or in members of objects; in a `Map`, a `Set` or a record keyed
-  by strings it is not followed, and a read of it is NOGQL1001 saying so: provide the list
-  and look the item up in the reader.
+  query returns it, directly or in members of objects up to three levels down; the object
+  type may be written as an intersection (`Session & { depth: number }`), a union of object
+  types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`. A member a
+  provider's object literal leaves out, or an empty `[]`, gives its readers nothing to read.
+  In a `Map`, a `Set` or a record keyed by strings it is not followed, and a read of it is
+  NOGQL1001 saying so: provide the list and look the item up in the reader. Any other type
+  that holds schema data (`{ viewer: User } | string`, members further down) is NOGQL1001
+  naming the context and the type: change the type.
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
   fragment (compound components: `<Tabs product={product}>` providing it to its panels).
+  An object is taken apart by member however it is made (in place, in `useMemo`, in a
+  `const`, `{ ...base, todos }`, `a ? { ... } : { ... }`): a reader's `session.todos` selects
+  on the `todos` member only.
   A value narrowed to one type of a union or interface (`result.__typename === 'User' &&
   <Person value={result}>`) gets the readers' fields under `... on User`. A reader may provide
   the context again (`<Ctx value={{ ...ctx, extra }}>`): the same data on the way down. A value
@@ -1779,7 +1793,10 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   query, its variables and the path to the list.
 - In development, a later page whose entity is not the one page one came with (a
   `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
-  The check compares key fields: a parent without them cannot be told from another one,
+  The argument check compares page one with what the parent's query was started with (a
+  value every query computes, read again where the parent starts) and later pages with
+  their own request, so one list is never made of pages fetched with two values.
+  The entity check compares key fields: a parent without them cannot be told from another one,
   and its later pages are not checked.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
   `useState`), and for top-level lists whose route does not render their parent.

@@ -293,7 +293,9 @@ export async function fetchQuery<Data = unknown>(
  * `generateHash` for `@urql/exchange-persisted`: sends the compiler's id for each
  * operation while keeping the document text available to client-side caches.
  */
-export function persistedHash(_query: string, document: { documentId?: string }): Promise<string> {
-  if (!document.documentId) throw new Error('nogql: this document was not produced by the nogql compiler.');
-  return Promise.resolve(document.documentId);
+export function persistedHash(_query: string, document: object): Promise<string> {
+  // Typed as any object: urql's `generateHash` passes a document node, which declares no `documentId`.
+  const { documentId } = document as { documentId?: string };
+  if (!documentId) throw new Error('nogql: this document was not produced by the nogql compiler.');
+  return Promise.resolve(documentId);
 }

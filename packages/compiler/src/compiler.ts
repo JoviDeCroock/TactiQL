@@ -25,7 +25,7 @@ import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
-import { walkSelectionSets, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
+import { walkSelectionSets, type AmbientWrite, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { asSent, Linker, type LinkResult } from './link.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph } from './server.ts';
@@ -201,7 +201,7 @@ const ARRAY_METHODS = new Set([
 function sortConsumers(found: ReadonlyMap<string, Consumer & { start: number }>): Consumer[] {
   return [...found.values()]
     .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start))
-    .map(({ file, base }) => ({ file, base }));
+    .map(({ file, base, start }) => ({ file, base, start }));
 }
 
 function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
@@ -536,6 +536,10 @@ export class Compiler implements AnalysisHost {
 
   fieldWritesFor(fn: FnNode): FieldWrites {
     return this.analysisOf(fn.getSourceFile().fileName)?.fieldWrites(fn) ?? { writes: [], callsNow: [] };
+  }
+
+  renderWritesFor(fn: FnNode): readonly AmbientWrite[] {
+    return this.analysisOf(fn.getSourceFile().fileName)?.renderWrites(fn) ?? [];
   }
 
   opaqueFor(fn: FnNode, depth: number): OpaqueRun {

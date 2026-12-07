@@ -210,9 +210,10 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
       'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
       'functions or reading query data (which does not exist yet). Nothing may change what they read before the read: ' +
-      'a write the compiler sees land on that value is reported at the write. So is a write, while a component on the way ' +
-      'renders, to a module-level const or signal a fragment reads in an argument or condition, which every query computes ' +
-      'where it starts; a write in an event handler or an effect runs after rendering.',
+      'a write the compiler sees land on that value is reported at the write. So is a write, while a function on the way ' +
+      'from the query\'s start to the read renders (the starter after the start, a component between or around the reader, ' +
+      'a hook\'s caller, a context\'s reader), to a module-level const or signal a fragment reads in an argument or ' +
+      'condition, which every query computes where it starts; a write in an event handler or an effect runs after rendering.',
     recipes: [
       {
         title: 'Compute the final value before the query starts, or change a copy',
@@ -359,8 +360,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'A prop used in a child\'s field argument becomes a fragment argument, bound where the child is rendered. Its value ' +
       'must be known when the query starts: a literal, a value the query can hoist (props or state of the component that ' +
-      'starts the query), or a prop of the parent passed straight through. Query data, values computed in loops and ' +
-      'spread attributes are not. Data read from a definition (`startQuery(todoQuery, id)`) comes from a query that starts ' +
+      'starts the query), a prop of the parent passed straight through, or a value every query can compute for itself (a ' +
+      'module-level const or signal, a context). Query data, a component\'s own state, values computed in loops and ' +
+      'spread attributes are not; such a value read in the child itself, where the child can compute it, needs no prop. Data read from a definition (`startQuery(todoQuery, id)`) comes from a query that starts ' +
       'with the definition\'s argument alone: a value the reader has is not known there.',
     recipes: [
       {
@@ -1200,8 +1202,9 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'A context read in a fragment\'s field argument or guard is computed where the query starts, from the context there. ' +
       'A provider of the same context between that component and the reader gives the reader another value, so the ' +
       'response would hold the field for the wrong one. The compiler reports the providers it sees on the way (components ' +
-      'between, a hook\'s caller, a function or component the element is handed to); the development check catches the ' +
-      'others at the read, naming the context.',
+      'between, a hook\'s caller, a function or component the element is handed to as children or another prop, one inside ' +
+      'the provider of the data around its reader; with a `value`, without one or with its props spread); the development ' +
+      'check catches the others at the read, naming the context.',
     recipes: [
       {
         title: 'Provide the context above the component that starts the query',

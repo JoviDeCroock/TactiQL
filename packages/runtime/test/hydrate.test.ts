@@ -187,18 +187,18 @@ describe('the tab client (React)', () => {
     expect(sent).toBeDefined();
     const { container, root } = await render(
       createElement(React.Suspense, { fallback: 'loading' },
-        createElement(HydrateClient, { results: { [keyOf(2)]: sent!.results[keyOf(2)]! }, config: sent!.config },
+        createElement(HydrateClient, { results: { [keyOf(2)]: sent!.results[keyOf(2)]! }, sentAt: sent!.sentAt, config: sent!.config },
           createElement(Texts, { limit: 2 }), ' / ',
-          createElement(HydrateClient, { results: { [keyOf(3)]: sent!.results[keyOf(3)]! }, config: sent!.config }, createElement(Texts, { limit: 3 })))),
+          createElement(HydrateClient, { results: { [keyOf(3)]: sent!.results[keyOf(3)]! }, sentAt: sent!.sentAt, config: sent!.config }, createElement(Texts, { limit: 3 })))),
     );
     expect(container.textContent).toBe('t1 t2 / t1 t2 t3');
     expect(requests).toEqual([]);
     // Another <Hydrate> in the tab uses the same client: what it has is in its cache.
-    const again = await render(createElement(HydrateClient, { results: {}, config: sent!.config }, createElement(Texts, { limit: 2 })));
+    const again = await render(createElement(HydrateClient, { results: {}, sentAt: sent!.sentAt, config: sent!.config }, createElement(Texts, { limit: 2 })));
     expect(again.container.textContent).toBe('t1 t2');
     expect(requests).toEqual([]);
     // What nothing sent is requested as usual.
-    const other = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { results: {}, config: sent!.config }, createElement(Texts, { limit: 4 }))));
+    const other = await render(createElement(React.Suspense, { fallback: 'loading' }, createElement(HydrateClient, { results: {}, sentAt: sent!.sentAt, config: sent!.config }, createElement(Texts, { limit: 4 }))));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(other.container.textContent).toBe('t1 t2 t3 t4');
     expect(requests).toEqual(['queries_todosQuery']);
