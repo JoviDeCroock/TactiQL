@@ -160,8 +160,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext)[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext)[fn](...args);
     return { value, sent };
   };
 
@@ -368,6 +368,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       await expect(run('ambient.ts', 'Nested', provide)).rejects.toThrow(
         'with $size = 32 for it, read from Theme where the query starts: a provider of Theme between that component and this one gives this read another value',
       );
+    } finally {
+      provided = undefined;
+    }
+  });
+
+  it('fetches what every reader of a context reads in the query of its provider, and a provider out of sight is caught at the read', async () => {
+    const provider = compile('contextProvider.tsx');
+    expect(failures(provider.diagnostics)).toEqual([]);
+    /** What a provider's query gives its readers, with the development guard on. */
+    const providedBy = (operation: { name: string; id: string; document: string }) => {
+      const result = executeSync({ schema, document: parse(operation.document), rootValue: rootValue() });
+      expect(result.errors).toBeUndefined();
+      const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', ...operation }) as { viewer: unknown };
+      return { viewer: data.viewer, signOut: () => {} };
+    };
+    try {
+      provided = providedBy(provider.operations[0]!);
+      expect((await run('contextReaders.ts', 'Name')).value).toBe('user 0');
+      expect((await run('contextReaders.ts', 'Avatar')).value).toBe('avatar-40');
+      expect((await run('contextReaders.ts', 'Written')).value).toEqual([]);
+      // A provider the compiler cannot see, with data of a query that selected nothing for the readers: the guard catches the read.
+      provided = providedBy({ name: 'Elsewhere', id: 'elsewhere', document: 'query Elsewhere { viewer { __typename id } }' });
+      await expect(run('contextReaders.ts', 'Name')).rejects.toThrow(/name/);
     } finally {
       provided = undefined;
     }
