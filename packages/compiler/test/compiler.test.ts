@@ -26,6 +26,7 @@ import {
   resolveConfig,
   why,
   type BackendName,
+  type Diagnostic,
   type LinkedOperation,
 } from '../src/index.ts';
 
@@ -2453,7 +2454,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       .toMatchInlineSnapshot(`
         [
           "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "8:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result.",
+          "8:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
         ]
       `);
   });
@@ -2552,6 +2553,158 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     expect(diagnostics.map((diagnostic) => diagnostic.related?.map((related) => `${related.line}:${related.column}`))).toEqual([['11:34'], ['22:31'], ['33:58'], ['42:29']]);
     expect(diagnostics[0]!.message).toContain('`first.value = 2` at line 10 changes "first.value"');
+  });
+
+  it('computes ambient values (module consts, signals, contexts) of fragments where each query starts', () => {
+    const result = compiler.transform(file('ambient/List.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const [list] = result.operations;
+    // No prop on the way: Row passes the todo and nothing else.
+    expect(list!.variables.map((variable) => `$${variable.name}: ${variable.type} = ${variable.expr}`)).toEqual([
+      '$locale: String = locale.value',
+      '$avatar: Int! = sizes.avatar',
+      '$first: Int = settings.locale === \'en\' ? 2 : 3',
+      '$detailed: Boolean! = !!(detailed)',
+    ]);
+    expect(list!.document).toContain('note_e7ebe99e: note(locale: $locale)');
+    expect(list!.document).toContain('tags @include(if: $detailed)');
+    // The owner computes them with its own names for what they read, importing those.
+    expect(result.code).toContain('import { locale as $nogql_locale, sizes as $nogql_sizes, LocaleContext as $nogql_LocaleContext } from "./session";');
+    expect(result.code).toContain(
+      'startQuery($nogql_ListQuery, { locale: $nogql_locale.value, avatar: $nogql_sizes.avatar, ' +
+        'first: (useContext($nogql_LocaleContext)).locale === \'en\' ? 2 : 3, detailed: !!((useContext($nogql_LocaleContext)).detailed) })',
+    );
+    // In its own module, a binding needs no export and no import.
+    const same = compiler.transform(file('ambient/Themed.tsx'))!;
+    expect(same.diagnostics).toEqual([]);
+    expect(same.code).toContain('startQuery($nogql_Themed_SameModuleQuery, { theme: theme.value })');
+    expect(same.code).not.toContain('import { theme');
+    // The native document uses the operation's variables in the fragments, not arguments.
+    const nativeList = native.transform(file('ambient/List.tsx'))!;
+    expect(nativeList.diagnostics).toEqual([]);
+    expect(nativeList.operations[0]!.persistedDocument).toContain('query ListQuery($locale: String, $avatar: Int!, $first: Int, $detailed: Boolean!)');
+    // A hook's caller: merged into the hook's query, computed where it starts.
+    const hooks = compiler.transform(file('ambient/hooks.tsx'))!;
+    const useTodos = hooks.operations.find((operation) => operation.name === 'hooks_useTodosQuery')!;
+    expect(useTodos.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$locale = locale.value']);
+    // A definition's reader: a signal is evaluated when the definition runs, a context cannot be.
+    const page = hooks.operations.find((operation) => operation.name === 'hooks_pageQuery')!;
+    expect(page.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$after = $nogql_param', '$locale = locale.value']);
+    expect(hooks.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['19:113 NOGQL1138']);
+  });
+
+  it('computes an ambient value next to a prop, through a render callback that forwards only the prop', () => {
+    const result = compiler.transform(file('ambient/Shop.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$first = first', '$locale = locale.value']);
+    expect(result.code).toContain('startQuery($nogql_ShopQuery, { first: first, locale: $nogql_locale.value })');
+    expect(result.code).toContain('renderItem={(todo) => <Card todo={todo} first={first} />}');
+  });
+
+  it('adds what readers of a context read to the query of every provider, through objects, render props and fragment props', () => {
+    const app = compiler.transform(file('context/App.tsx'))!;
+    expect(app.diagnostics).toEqual([]);
+    const [session, page] = app.operations;
+    // Three readers in two modules (useContext, use, a Consumer render prop), merged into the provider's query.
+    expect(session!.document).toMatchInlineSnapshot(`
+      "query AppQuery($size: Int!) {
+        viewer {
+          __typename
+          avatar_659d836a: avatar(size: $size)
+          id
+          name
+          todos {
+            __typename
+          }
+        }
+      }
+      "
+    `);
+    expect(session!.fragments.map((fragment) => fragment.name).sort()).toEqual([
+      'Header_ViewerContext_viewer',
+      'Menu_Badge_ViewerContext_viewer',
+      'Menu_ViewerContext_viewer',
+    ]);
+    // A reader's ambient argument is computed where the provider's query starts.
+    expect(session!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(["$size = locale.value === 'en' ? 32 : 48"]);
+    // A provider whose value is a prop that is a fragment: the reader's fields go into that fragment.
+    expect(page!.document).toContain('fragment App_Tabs_todo on Todo {\n  __typename\n  text\n}');
+    // Readers compile on their own, and rewrite their reads like any other.
+    const header = compiler.transform(file('context/Header.tsx'))!;
+    expect(header.diagnostics).toEqual([]);
+    expect(header.code).toContain('session?.viewer?.avatar_659d836a');
+    expect(compiler.transform(file('context/Menu.tsx'))!.diagnostics).toEqual([]);
+    // Editing a reader recompiles the modules of the providers' queries.
+    expect(compiler.dependentsOf(file('context/Header.tsx'))).toEqual([file('context/App.tsx')]);
+    expect(app.dependencies).toEqual(expect.arrayContaining([file('context/Header.tsx'), file('context/Menu.tsx')]));
+    // A reader with no provider anywhere compiles: it reads the default, and nothing is selected for it.
+    expect(compiler.transform(file('state.tsx'))!.diagnostics.map((diagnostic) => diagnostic.column)).not.toContain(47);
+  });
+
+  it('recompiles the providers of a context when a module starts reading it', () => {
+    const later = file('context/later.tsx');
+    const original = readFileSync(later, 'utf8');
+    expect(compiler.dependentsOf(later)).toEqual([]);
+    try {
+      compiler.update({
+        overlay: { [later]: "import { ViewerContext } from './viewer';\nexport function Later() {\n  return useContext(ViewerContext)?.viewer?.avatar({ size: 8 });\n}\n" },
+      });
+      // What a watcher asks when the reader changes: the provider's module has to be recompiled.
+      expect(compiler.dependentsOf(later)).toEqual([file('context/App.tsx')]);
+      const app = compiler.transform(file('context/App.tsx'))!;
+      expect(app.dependencies).toContain(later);
+      expect(app.operations[0]!.document).toContain('avatar(size: 8)');
+    } finally {
+      compiler.update({ overlay: { [later]: original } });
+    }
+    expect(compiler.transform(file('context/App.tsx'))!.operations[0]!.document).not.toContain('avatar(size: 8)');
+  });
+
+  it('reports contexts whose providers, defaults or readers the compiler cannot follow', () => {
+    const { diagnostics } = compiler.transform(file('context/errors.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toEqual([
+      // Contexts passed on as values: they may be provided out of sight.
+      '13:26 NOGQL1139',
+      '13:41 NOGQL1139',
+      // A default holding schema data.
+      '17:71 NOGQL1139',
+      // A reader's argument that is not a constant.
+      '21:58 NOGQL1005',
+      // A context made in a component is not followed.
+      '28:14 NOGQL1001',
+      // A provider whose value comes from state.
+      '9:37 NOGQL1139',
+    ]);
+    const message = (line: number, code: string) => diagnostics.find((diagnostic) => diagnostic.line === line && diagnostic.code === code)!.message;
+    expect(message(9, 'NOGQL1139')).toContain('This provider of Session gives its readers schema data the compiler cannot follow: "useState" keeps its value');
+    expect(message(13, 'NOGQL1139')).toContain('"ViewerContext" is used here as a value, so ViewerContext may be provided where the compiler cannot see it');
+    expect(message(17, 'NOGQL1139')).toContain('The default value of Defaulted holds schema data at "todo"');
+    expect(message(21, 'NOGQL1005')).toContain('the fields read from Session are added to the query of every provider of it');
+    expect(message(28, 'NOGQL1001')).toContain('"Made" is not a module-level const made with createContext()');
+  });
+
+  it('reports ambient values that a query cannot compute where it starts', () => {
+    const { diagnostics } = compiler.transform(file('ambient/errors.tsx'))!;
+    const at = (diagnostic: Diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
+    expect(diagnostics.map(at)).toEqual([
+      'ambient/errors.tsx:13:41 NOGQL1136',
+      'ambient/errors.tsx:39:30 NOGQL1005',
+      'ambient/Themed.tsx:8:34 NOGQL1135',
+      'ambient/Note.tsx:20:31 NOGQL1137',
+      'ambient/Note.tsx:20:31 NOGQL1138',
+    ]);
+    const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!;
+    expect(message('NOGQL1135').message).toContain('which imports "theme" from Themed.tsx for it, but that module does not export it. Export it');
+    // The provider and the query, both named.
+    expect(message('NOGQL1137').message).toContain('a provider of LocaleContext at errors.tsx:20:5 is between them');
+    expect(message('NOGQL1137').related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['20:5 the provider of LocaleContext']);
+    expect(message('NOGQL1138').message).toContain('the definition "first" runs outside components');
+    expect(message('NOGQL1005').message).toContain('A value every query can compute for itself needs no prop');
+    // `nogql why` on an ambient argument names it.
+    const lines = readFileSync(file('ambient/Note.tsx'), 'utf8').split('\n');
+    const line = lines.findIndex((text) => text.includes('locale: locale.value')) + 1;
+    const argument = why(compiler, file('ambient/Note.tsx'), line, lines[line - 1]!.indexOf('locale.value') + 1)!;
+    expect(argument.arguments[0]).toMatchObject({ root: { kind: 'fragment', name: 'Note_todo' }, ambient: { name: 'ambient_locale', type: 'String', expr: 'locale.value' } });
   });
 
   it('compiles plain objects spread as props, and feeds and query roots in hook dependency lists', () => {
@@ -2662,14 +2815,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       '16:11 NOGQL1001',
       '16:27 NOGQL1001',
-      '16:47 NOGQL1001',
+      // A context made with createContext() at module level is followed (see context/): its reads go to its providers.
       '16:66 NOGQL1001',
     ]);
-    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Cannot tell where "selected" comes from: "useState" keeps its value across renders, so it may hold data of a query that has changed since. Keep the id instead (in state, a ref or a store) and look the object up in the current data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to."`);
+    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Cannot tell where "selected" comes from: "useState" keeps its value across renders, so it may hold data of a query that has changed since (context is followed; state and refs are not). Keep the id instead (in state, a ref or a store) and look the object up in the current data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to."`);
     expect(diagnostics.map((diagnostic) => /"(use\w+)" keeps its value across renders/.exec(diagnostic.message)?.[1])).toEqual([
       'useState',
       'useRef',
-      'useContext',
       'useStore',
     ]);
     // The recipe: keep the id, look the object up in the current data.
@@ -3214,8 +3366,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     for (const operation of all) expect(manifest[operation.id]).toBe(operation.document);
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/ and src/flows/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/ and src/context/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

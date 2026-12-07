@@ -96,6 +96,11 @@ export const codes = {
   queryOutsideComponent: 'NOGQL1102',
   fixtureNeedsMock: 'NOGQL1110',
   apiMethodNotCalled: 'NOGQL1120',
+  ambientNotExported: 'NOGQL1135',
+  ambientContext: 'NOGQL1136',
+  ambientProvider: 'NOGQL1137',
+  ambientContextOutsideRender: 'NOGQL1138',
+  contextData: 'NOGQL1139',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1019,6 +1024,95 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Call the method on what connect(client) returned',
         before: 'const { fetch } = connect(client);\nconst todo = await fetch(todoById, id);',
         after: 'const api = connect(client);\nconst todo = await api.fetch(todoById, id);',
+      },
+    ],
+  },
+  NOGQL1135: {
+    title: 'A value every query computes for itself is not exported',
+    explanation:
+      'A module-level const, signal or context a fragment reads in a field argument or guard is computed again where each ' +
+      'query that includes the fragment starts, in the module of that query, which imports it. A binding its module does ' +
+      'not export cannot be imported there.',
+    recipes: [
+      {
+        title: 'Export it',
+        before: "const currency = signal<Currency>('USD');",
+        after: "export const currency = signal<Currency>('USD');",
+      },
+    ],
+  },
+  NOGQL1136: {
+    title: 'A context read is not of a module-level context',
+    explanation:
+      'A context the compiler follows (a value every query computes for itself, or schema data passed through a provider) ' +
+      'is read where the query starts with the same useContext() call, so it must be one object the compiler can name: a ' +
+      'module-level const made with createContext(). A context made in a component, passed as a prop or picked at runtime ' +
+      'cannot be read there.',
+    recipes: [
+      {
+        title: 'Create the context once, at the top of a module',
+        before: "function Shop() {\n  const CurrencyContext = createContext('USD');\n  ...\n}",
+        after: "export const CurrencyContext = createContext<Currency>('USD');",
+      },
+    ],
+  },
+  NOGQL1137: {
+    title: 'A context is provided between the query and a read of it',
+    explanation:
+      'A context read in a fragment\'s field argument or guard is computed where the query starts, from the context there. ' +
+      'A provider of the same context between that component and the reader gives the reader another value, so the ' +
+      'response would hold the field for the wrong one. The compiler reports the providers it sees on the way; the ' +
+      'development argument check catches the others at the read.',
+    recipes: [
+      {
+        title: 'Provide the context above the component that starts the query',
+        before: 'const page = startQuery().products();\nreturn <CurrencyContext value="EUR"><ProductList products={page} /></CurrencyContext>;',
+        after: '<CurrencyContext value="EUR"><ProductPage /></CurrencyContext>\n// ProductPage starts the query',
+      },
+      {
+        title: 'Or pass the value as a prop',
+        before: '<CurrencyContext value="EUR"><Price money={product.price} /></CurrencyContext>',
+        after: '<Price money={product.price} currency="EUR" />',
+      },
+    ],
+  },
+  NOGQL1138: {
+    title: 'A context is read where a query starts outside components',
+    explanation:
+      'A value read from a context in a fragment\'s field argument is computed where the query starts. A definition ' +
+      '(defineQuery) runs outside components (api.preload, api.fetch, a route loader), and so do api.query(), mutations ' +
+      'and subscriptions sent from a handler: no context can be read there. Module-level consts and signals are fine.',
+    recipes: [
+      {
+        title: 'Make the value part of the definition\'s argument, and pass it as a prop',
+        before: "const product = defineQuery((query, id: string) => query.product({ id }));\n// Price reads useContext(CurrencyContext)",
+        after: "const product = defineQuery((query, { id, currency }: { id: string; currency: Currency }) => query.product({ id }));\n// Price takes currency as a prop",
+      },
+    ],
+  },
+  NOGQL1139: {
+    title: 'Schema data passed through a context cannot be followed',
+    explanation:
+      'What components read from a context holding schema data is added to the query of every provider of that context. ' +
+      'That needs every provider in sight with a value the compiler can trace (query data, an object literal or useMemo ' +
+      'holding it, a fragment prop), and a default that holds no data (null or undefined): a reader with no provider above ' +
+      'it gets the default. A context used as a value (passed on, put in a list, given to createElement) may be provided ' +
+      'where the compiler cannot see it.',
+    recipes: [
+      {
+        title: 'Provide query data, or an object literal holding it',
+        before: '<ViewerContext value={load()}>{children}</ViewerContext>',
+        after: 'const viewer = startQuery().viewer;\nreturn <ViewerContext value={viewer}>{children}</ViewerContext>;',
+      },
+      {
+        title: 'Give the context a default without data',
+        before: 'export const ViewerContext = createContext<User>(guest);',
+        after: 'export const ViewerContext = createContext<User | null>(null);',
+      },
+      {
+        title: 'Provide and read the context in JSX and with its hook, not as a value',
+        before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
+        after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
       },
     ],
   },

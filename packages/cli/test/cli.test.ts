@@ -148,6 +148,20 @@ describe('nogql CLI', () => {
     });
   });
 
+  it('print and why: what readers of a context read, merged into the query of every provider', () => {
+    const { stdout } = nogql('print', 'src/context/App.tsx');
+    expect(stdout).toContain('# merges Header_ViewerContext_viewer from src/context/Header.tsx (Header, read through ViewerContext) into AppQuery\n');
+    expect(stdout).toContain('# merges Menu_Badge_ViewerContext_viewer from src/context/Menu.tsx (Badge, read through ViewerContext) into AppQuery\n');
+    // A reader's ambient argument, computed where the provider's query starts.
+    expect(stdout).toContain("# $size: Int! = locale.value === 'en' ? 32 : 48 (ambient, read in src/context/Header.tsx)\n");
+    const reader = nogql('print', 'src/context/Header.tsx');
+    expect(reader.stdout).toContain('(read through ViewerContext, merged into the query of every provider: its fields are in AppQuery; not sent as a fragment)');
+    expect(nogql('print', 'src/context/Header.tsx', '--json').json.fragments[0]).toMatchObject({ context: 'ViewerContext', into: ['AppQuery'] });
+    // why names the provider's operation.
+    const why = nogql('why', 'src/context/Header.tsx:9:25', '--json').json;
+    expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'AppQuery', file: 'src/context/App.tsx' }) })]);
+  });
+
   it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
     // Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
     const { stdout } = nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');

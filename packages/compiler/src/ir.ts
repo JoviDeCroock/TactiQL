@@ -69,6 +69,21 @@ export interface SpreadNode {
    * what the callback reads, merged into the set when it can be (see `isMerged` in link.ts).
    */
   merge?: true | undefined;
+  /**
+   * Context providers (`<Ctx.Provider value>`, `<Ctx value>`) the site is rendered inside
+   * in the root's function: an ambient value of the fragment that reads one of those
+   * contexts would differ from what the operation computes.
+   */
+  providers?: readonly ProviderSite[] | undefined;
+}
+
+export interface ProviderSite {
+  /** The context's binding, by `ambientBindingKey`. */
+  readonly context: string;
+  /** Its name, for messages. */
+  readonly name: string;
+  readonly start: number;
+  readonly end: number;
 }
 
 /**
@@ -184,7 +199,72 @@ export interface VariableDef {
   expr: string;
   /** Printed GraphQL default value, used when the expression evaluates to `undefined`. */
   default?: string | undefined;
+  /**
+   * Set on a variable a fragment's ambient value becomes (see `AmbientValue`): `expr` is
+   * the expression as the reader writes it, and the owner's module computes it from
+   * `template`, importing the bindings it reads.
+   */
+  ambient?: AmbientSource | undefined;
 }
+
+/**
+ * A module-level binding an ambient value reads, which the module that starts the query
+ * imports to compute it: a `const` of the project (`file`), an export of a library
+ * (`module`, as the reader imports it), or a global.
+ */
+export interface AmbientBinding {
+  /** Module of the project declaring it. */
+  readonly file?: string | undefined;
+  /** Library module it is imported from (`react`), by the specifier the reader writes. */
+  readonly module?: string | undefined;
+  /** The name it is exported under; undefined for a project binding its module does not export, or a global. */
+  readonly export: string | undefined;
+  /** The name it is declared with in its module (a global's name). */
+  readonly local: string;
+}
+
+/** Identifies a binding: the same one, however a module imports it. */
+export const ambientBindingKey = (binding: AmbientBinding): string =>
+  binding.file !== undefined ? `${binding.file}#${binding.local}` : binding.module !== undefined ? `${binding.module}:${binding.export}` : `global:${binding.local}`;
+
+/** How a module that starts a query computes an ambient value, and where it is read. */
+export interface AmbientSource {
+  /** JavaScript text, with each binding at its index in `bindings`. */
+  readonly template: readonly (string | number)[];
+  readonly bindings: readonly AmbientBinding[];
+  /** The contexts it reads (`useContext(CurrencyContext)`), by name: only a component or hook can. */
+  readonly contexts: readonly string[];
+  /** The binding of each of those contexts (by `ambientBindingKey`), in the same order. */
+  readonly contextKeys: readonly string[];
+  /** Where it is read: the module, and the range of the expression. */
+  readonly file: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * A value inside a fragment that every operation including it can compute for itself,
+ * where its query starts (an "ambient" value): a module-level constant, a read of a
+ * module-level signal, a context read with `useContext(Ctx)` or `use(Ctx)`, and
+ * expressions over them and literals. It needs no fragment argument: each operation
+ * spreading the fragment gets a variable of its own computed from it.
+ */
+export interface AmbientValue extends AmbientSource {
+  /** The variable the fragment's reads use for it; linking replaces it with the operation's. */
+  readonly name: string;
+  /** Printed GraphQL input type; `Boolean!` for a guard. */
+  readonly type: string;
+  /** The source text as the reader writes it, for messages. */
+  readonly text: string;
+  /** What the variable is, in the reader's terms (`!!(detailed)` for a guard on `detailed`), for `nogql print`. */
+  readonly expr: string;
+  /** The name of the operation variable it becomes, before uniquing. */
+  readonly hint: string;
+}
+
+/** Identifies an ambient value: the same expression of the same bindings, of the same type. */
+export const ambientKey = (value: Pick<AmbientValue, 'template' | 'bindings' | 'type'>): string =>
+  JSON.stringify([value.type, value.template, value.bindings.map(ambientBindingKey)]);
 
 export type OperationType = 'query' | 'mutation' | 'subscription';
 
@@ -204,6 +284,12 @@ export interface OperationIR {
   optimistic?: OptimisticShape | undefined;
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */
   definition?: string | undefined;
+  /**
+   * Why the operation's variables are not computed while a component renders (a
+   * definition, `api.query()`, a mutation or subscription sent from a handler): no
+   * ambient value of it may read a context.
+   */
+  outsideRender?: string | undefined;
 }
 
 /** What the runtime gets for each object written in an optimistic value: its typenames' key fields, and its nested objects. */
@@ -238,6 +324,8 @@ export interface FragmentIR {
    * into the set it is spread on instead of printing it.
    */
   consumer?: string;
+  /** Values of its reads that every operation computes for itself (see `AmbientValue`). */
+  ambient?: AmbientValue[];
 }
 
 export type RootIR = OperationIR | FragmentIR;

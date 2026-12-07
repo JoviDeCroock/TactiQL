@@ -141,6 +141,15 @@ export class TypeFacts {
     return symbol?.name === name && symbol.declarations.some((declaration) => declaration.path === this.generatedPath);
   }
 
+  /** What `createContext()` of React or Preact returns: a library `Context<T>` with a `Provider` and a `Consumer`. */
+  isContext(type: Sync.Type): boolean {
+    const symbol = type.getSymbol();
+    if (symbol?.name !== 'Context' || !symbol.declarations.length) return false;
+    if (!symbol.declarations.every((declaration) => declaration.path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(declaration.path))) return false;
+    const properties = new Set(this.checker.getPropertiesOfType(type).map((property) => property.name));
+    return properties.has('Provider') && properties.has('Consumer');
+  }
+
   /** What `defineQuery()` returns: it names the data its callback reads, but holds none. */
   isDefinition(type: Sync.Type): boolean {
     let known = this.definitions.get(type.id);
@@ -224,7 +233,9 @@ export class TypeFacts {
           type.flags & TypeFlags.Object &&
           (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference &&
           // A definition names the type of what its callback reads, but holds no data.
-          !this.isDefinition(type)
+          !this.isDefinition(type) &&
+          // A context names the type of its value, but holds none: its readers read through it (see `dataContext`).
+          !this.isContext(type)
         ) {
           for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) {
             for (const name of this.carried(argument, depth + 1)) set.add(name);

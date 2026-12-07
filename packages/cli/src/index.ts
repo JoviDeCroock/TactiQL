@@ -271,6 +271,8 @@ class Context {
         type: variable.type,
         expression: variable.expr,
         ...(variable.default !== undefined ? { default: variable.default } : {}),
+        // A value the operation computes for itself where the query starts, read in a fragment.
+        ...(variable.ambient ? { ambient: { readIn: this.display(variable.ambient.file), contexts: variable.ambient.contexts } } : {}),
       })),
       // Where the data of each root field is: aliased when it has arguments.
       rootFields: rootFieldsOf(operation.document).map((field) => ({ responseKey: field.key, field: field.field })),
@@ -295,7 +297,7 @@ class Context {
 function ownerOf(
   compiler: Compiler,
   fragment: { name: string; file: string },
-): { function?: string; readsFrom?: string; definition?: true; calledBy?: { function: string; as: string } } {
+): { function?: string; readsFrom?: string; definition?: true; context?: true; calledBy?: { function: string; as: string } } {
   const analysis = compiler.analyze(fragment.file);
   const ir = analysis?.fragments.get(fragment.name);
   if (!analysis || !ir) return {};
@@ -304,6 +306,7 @@ function ownerOf(
     ...(owner.function ? { function: owner.function } : {}),
     ...(owner.readsFrom ? { readsFrom: owner.readsFrom } : {}),
     ...(owner.definition ? { definition: owner.definition } : {}),
+    ...(owner.context ? { context: owner.context } : {}),
     ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
   };
 }
@@ -601,6 +604,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
       // The query merged into is a definition's (`defineQuery()`), not a function's.
       ...(fragment.consumer && owner.definition ? { definition: true } : {}),
+      // What a component reads from a context: merged into the query of every provider.
+      ...(fragment.consumer && owner.context ? { context: fragment.consumer } : {}),
       // What a callback reads of the data it is called with: merged where it is called.
       ...(owner.calledBy ? { calledBy: owner.calledBy } : {}),
       // Where a merged fragment's fields are: the operation, or the fragment as sent.
@@ -619,13 +624,19 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
   }
   for (const operation of selected) {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
-    for (const variable of operation.variables) lines.push(`# $${variable.name}: ${variable.type} = ${variable.expr}`);
+    for (const variable of operation.variables) {
+      // An ambient value: computed where the query starts, read where the fragment is.
+      const ambient = variable.ambient ? ` (ambient, read in ${context.display(variable.ambient.file)})` : '';
+      lines.push(`# $${variable.name}: ${variable.type} = ${variable.expr}${ambient}`);
+    }
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
-        ? `, what it reads from ${owner.definition ? `the definition ${owner.readsFrom}` : `${owner.readsFrom}()`}`
+        ? owner.context
+          ? `, read through ${owner.readsFrom}`
+          : `, what it reads from ${owner.definition ? `the definition ${owner.readsFrom}` : `${owner.readsFrom}()`}`
         : owner.calledBy ? `, what ${owner.calledBy.function} passes to ${owner.calledBy.as}` : '';
       const who = owner.function ? ` (${owner.function}${via})` : '';
       // A caller's reads of a hook's data, and a callback's reads of what it is called
@@ -642,7 +653,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
   for (const fragment of fragments) {
     const into = fragment.into ? `: its fields are in ${fragment.into.join(', ')}` : '';
     const merged = fragment.mergedInto
-      ? ` (merged into the query of ${fragment.definition ? `the definition ${fragment.mergedInto}` : `${fragment.mergedInto}()`}${into}; not sent as a fragment)`
+      ? fragment.context
+        ? ` (read through ${fragment.context}, merged into the query of every provider${into}; not sent as a fragment)`
+        : ` (merged into the query of ${fragment.definition ? `the definition ${fragment.mergedInto}` : `${fragment.mergedInto}()`}${into}; not sent as a fragment)`
       : fragment.calledBy
         ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)`
         : fragment.into ? ` (merged where it is spread${into}; not sent as a fragment)` : '';
@@ -694,7 +707,7 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
       if (!results.length) console.log(formatCalls(where, calls));
       for (const row of rows) {
         const at = row.kind === 'argument'
-          ? row.variable ? `${row.operation} $${row.variable.name} = ${row.variable.expr}` : `${row.operation} ${row.literal}`
+          ? row.variable ? `${row.operation} $${row.variable.name} = ${row.variable.expr}${row.ambient ? ' (ambient)' : ''}` : `${row.operation} ${row.literal}`
           : row.operation ? `${row.operation} data.${row.path}` : row.path ? `(no operation) ${row.path}` : '';
         const lost = row.lost ? `lost at ${row.lost.file ? `${row.lost.file}:` : ''}${row.lost.line}:${row.lost.column} ${row.lost.text}` : '';
         console.log([`${row.line}:${row.column}`, row.text, row.kind, at, lost].filter(Boolean).join('  '));
@@ -746,6 +759,8 @@ interface BriefRow {
   variable?: { name: string; type: string; expr: string };
   /** For an argument expression folded into the document: the literal. */
   literal?: string;
+  /** For an ambient value: computed by every operation including the fragment, where it starts. */
+  ambient?: true;
 }
 
 /** `why --brief` rows of argument expressions: `operation` is the one whose variable (`path`: `$n`) it becomes. */
@@ -756,8 +771,10 @@ function argumentRows(result: WhyResult): BriefRow[] {
     text: argument.text,
     kind: 'argument' as const,
     operation: argument.root.name,
-    path: argument.variable ? `$${argument.variable.name}` : null,
-    ...(argument.variable ? { variable: argument.variable } : { literal: argument.literal! }),
+    path: argument.variable ? `$${argument.variable.name}` : argument.ambient ? `$${argument.ambient.name}` : null,
+    ...(argument.ambient
+      ? { variable: argument.ambient, ambient: true as const }
+      : argument.variable ? { variable: argument.variable } : { literal: argument.literal! }),
   }));
 }
 
@@ -820,6 +837,10 @@ function formatArguments(result: WhyResult): string[] {
     const at = `  ${argument.line}:${argument.column} ${argument.text} (argument ${argument.argument})`;
     const root = `${argument.root.kind} ${argument.root.name}`;
     if (argument.literal !== undefined) return `${at}: a constant, written into the document of ${root} as ${argument.literal}`;
+    if (argument.ambient) {
+      const { name, type, expr } = argument.ambient;
+      return `${at}: ambient, $${name}: ${type} of ${root}; every query including it computes it where it starts, as: ${expr}`;
+    }
     const variable = argument.variable!;
     return `${at}: variable $${variable.name}: ${variable.type} of ${root}, computed where it starts as: ${variable.expr}`;
   });

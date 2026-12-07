@@ -60,6 +60,14 @@ interface Artifact {
   document: string;
 }
 
+/** Stand-ins for `@preact/signals` and React's contexts in compiled modules (see `run`). */
+const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
+/** What a provider gives `useContext` instead of the context's default; `provide` sets it, as a provider in between would. */
+let provided: unknown;
+const provide = (value: unknown) => void (provided = value);
+const createContext = <T>(value: T) => ({ value });
+const useContext = <T>(context: { value: T }): T => (provided ?? context.value) as T;
+
 /** What running a compiled module did: the variables each operation was sent with. */
 interface Run {
   value: unknown;
@@ -148,10 +156,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         // A helper module next to it is inlined: one module runs.
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => readFileSync(file(`${helper}.ts`), 'utf8'))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
-        .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
+        // Signals and contexts: the stand-ins below.
+        .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
+        .replace(/\bexport\s+(?=(?:async\s+)?function|const)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments)[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext)[fn](...args);
     return { value, sent };
   };
 
@@ -353,7 +363,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   });
 
   it('reads signals where the query starts, guards included, with the check on', async () => {
-    const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
     const peeked = await run('signals.ts', 'Peeked', signal(2), signal(true));
     expect(peeked.value).toEqual([['todo 1', 'todo 2'], 'user 0']);
     expect(peeked.sent).toEqual([{ operation: 'signals_PeekedQuery', variables: { limit: 2, show: true } }]);
@@ -361,6 +370,49 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const effect = await run('signals.ts', 'Effect', signal(1));
     expect(effect.value).toEqual([1, 1]);
     expect(effect.sent).toEqual([{ operation: 'signals_EffectQuery', variables: { first: 1 } }]);
+  });
+
+  it('sends what ambient values of fragments are where the query starts, and catches a provider out of sight at the read', async () => {
+    provided = undefined;
+    // A signal and a constant read in fragments: the server received what the reads compute.
+    const signals = await run('ambient.ts', 'Signal');
+    expect(signals.value).toEqual(['avatar-24', 3]);
+    expect(signals.sent).toEqual([{ operation: 'ambient_SignalQuery', variables: { size: 24, comments: 3 } }]);
+    // A context: read again where the query starts.
+    const context = await run('ambient.ts', 'Context');
+    expect(context.value).toEqual(['avatar-32', 1]);
+    expect(context.sent).toEqual([{ operation: 'ambient_ContextQuery', variables: { size: 32, comments: 1 } }]);
+    // A provider between the start and the read gives the reader another value: the check says which context.
+    try {
+      await expect(run('ambient.ts', 'Nested', provide)).rejects.toThrow(
+        'with $size = 32 for it, read from Theme where the query starts: a provider of Theme between that component and this one gives this read another value',
+      );
+    } finally {
+      provided = undefined;
+    }
+  });
+
+  it('fetches what every reader of a context reads in the query of its provider, and a provider out of sight is caught at the read', async () => {
+    const provider = compile('contextProvider.tsx');
+    expect(failures(provider.diagnostics)).toEqual([]);
+    /** What a provider's query gives its readers, with the development guard on. */
+    const providedBy = (operation: { name: string; id: string; document: string }) => {
+      const result = executeSync({ schema, document: parse(operation.document), rootValue: rootValue() });
+      expect(result.errors).toBeUndefined();
+      const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', ...operation }) as { viewer: unknown };
+      return { viewer: data.viewer, signOut: () => {} };
+    };
+    try {
+      provided = providedBy(provider.operations[0]!);
+      expect((await run('contextReaders.ts', 'Name')).value).toBe('user 0');
+      expect((await run('contextReaders.ts', 'Avatar')).value).toBe('avatar-40');
+      expect((await run('contextReaders.ts', 'Written')).value).toEqual([]);
+      // A provider the compiler cannot see, with data of a query that selected nothing for the readers: the guard catches the read.
+      provided = providedBy({ name: 'Elsewhere', id: 'elsewhere', document: 'query Elsewhere { viewer { __typename id } }' });
+      await expect(run('contextReaders.ts', 'Name')).rejects.toThrow(/name/);
+    } finally {
+      provided = undefined;
+    }
   });
 
   it('checks each read with hoisted arguments against its own data, however it is written, and nothing else', async () => {

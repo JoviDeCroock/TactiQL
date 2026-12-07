@@ -4,6 +4,7 @@ import { todoDetails } from './details';
 import { connect, refetch, startQuery } from './graphql';
 import { TodoDetails } from './TodoDetails';
 import { TodoItem } from './TodoItem';
+import { ViewerContext } from './viewer';
 
 export function TodoList({ limit, showComments }: { limit: number; showComments: boolean }) {
   const query = startQuery();
@@ -13,6 +14,8 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
   const api = connect(useClient());
 
   return (
+    // The viewer is provided to everything below: TodoItem and TodoDetails read it.
+    <ViewerContext value={query.viewer}>
     <section>
       <p>
         Signed in as {query.viewer.name}, {todos.length} todos{' '}
@@ -43,5 +46,6 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
         </Suspense>
       )}
     </section>
+    </ViewerContext>
   );
 }

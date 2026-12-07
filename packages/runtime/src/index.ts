@@ -34,6 +34,8 @@ export interface OperationArtifact {
     defaults?: Readonly<Record<string, unknown>>;
     /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */
     conditions?: Readonly<Record<string, readonly string[]>>;
+    /** Variables computed from a context where the query starts (ambient values of fragments), with the contexts they read. */
+    contexts?: Readonly<Record<string, readonly string[]>>;
   };
   /**
    * Set on a mutation called with `optimistic`: how to find the objects its literal

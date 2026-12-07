@@ -122,6 +122,10 @@ describe('example app, compiled by the vite plugin', () => {
     // Subscriptions start in the browser, not while rendering on the server.
     expect(html).toContain('Nothing added yet.');
 
+    // A context: TodoItem reads the viewer TodoList provides, and its fields are in TodoList's query.
+    expect(html).toContain(' (yours)');
+    expect(requests.find((request) => request.query?.includes('query TodoListQuery'))!.query).toMatch(/viewer \{[^}]*\bid\b[^}]*\bname\b/);
+
     // A custom hook with its own query: the fields its caller reads are fetched by the hook.
     expect(html).toContain('Hello, <!-- -->Ada');
     const viewer = requests.find((request) => request.query?.includes('query useViewerQuery'))!;
@@ -184,7 +188,8 @@ describe('example app, compiled by the vite plugin', () => {
     expect(pages).toContainEqual({ after: 't2' });
     // refetch() fetched what changed on the server, without showing a fallback.
     // A todo's details, preloaded on hover: shown on click without a fallback or a second request.
-    expect(result.details).toBe('<h3>Ship persisted operations</h3><p>By Ada, open</p><ul><li>Looks good</li><li>Ship it</li></ul>');
+    // "you": the viewer, read from the context TodoList provides, fetched by TodoList's query.
+    expect(result.details).toBe('<h3>Ship persisted operations</h3><p>By you, open</p><ul><li>Looks good</li><li>Ship it</li></ul>');
     expect(result.detailsFallback).toBe('false');
     expect(result.detailsRequests).toBe('1');
     const detailsQuery = find(requests, documents.manifest, 'query details_todoDetailsQuery')[0]!;

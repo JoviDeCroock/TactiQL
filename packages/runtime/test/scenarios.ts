@@ -31,6 +31,8 @@ export interface View {
   render(tree: unknown): void;
   text(): string;
   unmount(): void;
+  /** `createContext`, `useContext` and `useState` of the framework. */
+  hooks?: { createContext(value: unknown): unknown; useContext(context: unknown): unknown; useState<T>(value: T): [T, (value: T) => void] };
 }
 
 const schema = buildSchema(`
@@ -39,7 +41,7 @@ const schema = buildSchema(`
     todoPages(first: Int!, after: String, prefix: String): TodoConnection!
     todoList(offset: Int!, limit: Int!): [Todo!]!
   }
-  type Todo { id: ID! text: String }
+  type Todo { id: ID! text: String price(currency: String): String }
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
@@ -121,6 +123,8 @@ export function createServer(count = 7) {
         if (server.partialFailure && info.parentType.name === 'Todo' && info.fieldName === 'text' && source === server.todos[2]) {
           throw new Error('Text resolver failed');
         }
+        // Every todo costs its number, in the currency asked for.
+        if (info.parentType.name === 'Todo' && info.fieldName === 'price') return `${String(source.id).slice(1)} ${String(args.currency)}`;
         const value = source[info.fieldName];
         return typeof value === 'function' ? value.call(source, args, context, info) : value;
       },

@@ -142,6 +142,13 @@ const ARRAY_METHODS = new Set([
 ]);
 
 /** A problem at a spread site shows up for every operation that includes it: report it once. */
+/** Spreads print in the order they are added: keep it independent of the search order. */
+function sortConsumers(found: ReadonlyMap<string, Consumer & { start: number }>): Consumer[] {
+  return [...found.values()]
+    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start))
+    .map(({ file, base }) => ({ file, base }));
+}
+
 function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
   const seen = new Set<string>();
   return diagnostics.filter((diagnostic) => {
@@ -193,6 +200,8 @@ export class Compiler implements AnalysisHost {
   private readonly callers = new CallerIndex();
   private indexFresh = false;
   private consumers = new Map<string, readonly Consumer[]>();
+  /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
+  private providers = new Map<string, readonly string[]>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
 
   private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
@@ -265,6 +274,7 @@ export class Compiler implements AnalysisHost {
     this.binders.clear();
     this.callSites.clear();
     this.consumers.clear();
+    this.providers.clear();
     this.exportTables.clear();
     this.indexFresh = false;
     this.keyFields.clear();
@@ -448,7 +458,62 @@ export class Compiler implements AnalysisHost {
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${fn.kind}`;
     const cached = this.consumers.get(key);
     if (cached) return cached;
+    const found = new Map<string, Consumer & { start: number }>();
+    for (const file of this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn))) {
+      // The caller's module decides whether it reads through the call, and names it.
+      const analysis = this.analysisOf(file);
+      if (!analysis) continue;
+      for (const { base, start } of analysis.callersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
+    }
+    const consumers = sortConsumers(found);
+    this.consumers.set(key, consumers);
+    return consumers;
+  }
 
+  /**
+   * The reads of a context that carries schema data across the project (`useContext(Ctx)`,
+   * `use(Ctx)`, `<Ctx.Consumer>`), each named by its reader's module: its providers spread
+   * them. Found like the callers of a function, by the names the context is visible under.
+   */
+  contextReadersOf(declaration: Ast.VariableDeclaration): readonly Consumer[] {
+    const key = `context:${declaration.getSourceFile().fileName}:${declaration.pos}:${declaration.end}`;
+    const cached = this.consumers.get(key);
+    if (cached) return cached;
+    const name = declaration.name.kind === this.backend.ast.SyntaxKind.Identifier ? (declaration.name as Ast.Identifier).text : undefined;
+    const found = new Map<string, Consumer & { start: number }>();
+    for (const file of this.modulesNaming(declaration, name, false, (other) => same(other, declaration))) {
+      const analysis = this.analysisOf(file);
+      if (!analysis) continue;
+      for (const { base, start } of analysis.contextReadersOf(declaration)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
+    }
+    const readers = sortConsumers(found);
+    this.consumers.set(key, readers);
+    return readers;
+  }
+
+  /** The modules that provide a context that carries schema data, whose queries its readers add to. */
+  contextProvidersOf(declaration: Ast.VariableDeclaration): readonly string[] {
+    const key = `${declaration.getSourceFile().fileName}:${declaration.pos}:${declaration.end}`;
+    const cached = this.providers.get(key);
+    if (cached) return cached;
+    const name = declaration.name.kind === this.backend.ast.SyntaxKind.Identifier ? (declaration.name as Ast.Identifier).text : undefined;
+    const files = new Set<string>();
+    for (const file of this.modulesNaming(declaration, name, false, (other) => same(other, declaration))) {
+      const analysis = this.analysisOf(file);
+      if (analysis?.providesContext(declaration)) files.add(analysis.file);
+    }
+    const providers = [...files].sort();
+    this.providers.set(key, providers);
+    return providers;
+  }
+
+  /**
+   * The modules that can name a declaration: its own, those whose text holds a name it is
+   * visible under (its own, or one a module exports it as, found through export tables),
+   * and, where a module exports it as `default` or `export =`, the modules importing that
+   * one and those reading a `.default` property. See `CallerIndex` for why that is all of them.
+   */
+  private modulesNaming(origin: Ast.Node, name: string | undefined, anyName: boolean, denotes: (declaration: Ast.Node) => boolean): string[] {
     const index = this.callerIndex();
     const names = new Set<string>();
     const visited = new Set<string>();
@@ -465,14 +530,13 @@ export class Compiler implements AnalysisHost {
       const files = isIdentifierName(named) ? index.filesWith(named) : /^[0-9]/.test(named) ? index.allFiles() : index.filesContaining(named);
       for (const file of files) visit(file);
     };
-    visit(fn.getSourceFile().fileName);
+    visit(origin.getSourceFile().fileName);
     if (name !== undefined) addName(name);
     if (anyName) for (const file of index.allFiles()) visit(file);
-    const found = new Map<string, Consumer & { start: number }>();
     while (queue.length) {
       const file = queue.pop()!;
       for (const entry of this.exportsOf(file)) {
-        if (!this.denotes(entry.declaration, fn)) continue;
+        if (!denotes(entry.declaration)) continue;
         if (entry.name === 'default' || entry.name === 'export=') {
           // Imported without its name (`import x from`, `import x = require()`): by the modules importing this one.
           const importers = entry.module !== undefined ? index.importersOfSpecifier(entry.module) : index.importersOf(file);
@@ -482,17 +546,8 @@ export class Compiler implements AnalysisHost {
           addName(entry.name);
         }
       }
-      // The caller's module decides whether it reads through the call, and names it.
-      const analysis = this.analysisOf(file);
-      if (!analysis) continue;
-      for (const { base, start } of analysis.callersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
     }
-    // Spreads print in the order they are added: keep it independent of the search order.
-    const consumers = [...found.values()]
-      .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start))
-      .map(({ file, base }) => ({ file, base }));
-    this.consumers.set(key, consumers);
-    return consumers;
+    return [...visited];
   }
 
   /**
@@ -888,7 +943,9 @@ export class Compiler implements AnalysisHost {
       if (linked.typenames.length) artifact.typenames = linked.typenames;
       if (verify) {
         const bound = this.linkBindings.get(linked);
-        const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized);
+        const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>
+          (variable.ambient?.contexts.length ? [[variable.name, [...variable.ambient.contexts]] as const] : [])));
+        const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized, contexts);
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
@@ -900,9 +957,11 @@ export class Compiler implements AnalysisHost {
       }
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
-    const edits = analysis.rewrites((operation) => linkedOf.get(operation)!.variables, verify);
+    // Ambient values are computed here with this module's names for what they read.
+    const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify);
     edits.push(...imports);
     if (verify) declarations = analysis.verifyDeclarations(this.config.runtime) + declarations;
+    declarations = analysis.ambientImports() + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
     const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
