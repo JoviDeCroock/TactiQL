@@ -560,3 +560,35 @@ describe('mockLive() of @nogql/runtime/testing', () => {
     expect(() => mockLive({ data: signal(1), loading: signal(false), error: signal(undefined), dispose() {} } as never, 1)).toThrow('mockLive() takes what api.live() returns');
   });
 });
+
+describe('api.live(): the context option', () => {
+  it('goes with every request it makes (the first, a changed argument, refetch) and with the cache reads, with the definition\'s typenames', async () => {
+    const server = createServer();
+    const seen: { policy: string | undefined; url: string; typenames: readonly string[] | undefined }[] = [];
+    const client = server.client(true, [
+      mapExchange({
+        onOperation: (operation) => void (operation.kind === 'query' && seen.push({
+          policy: operation.context.requestPolicy,
+          url: (operation.context as { marker?: string }).marker ?? '',
+          typenames: operation.context.additionalTypenames,
+        })),
+      }),
+    ]);
+    const limit = signal(1);
+    const todo = connect(client).live(todos, limit, { context: { marker: 'live', additionalTypenames: ['User'] } as never });
+    expect(todo.data.peek()).toBeUndefined();
+    const stop = effect(() => void todo.data.value);
+    await until(() => expect(texts(todo.data.peek())).toBe('t1'));
+    limit.value = 2;
+    await until(() => expect(texts(todo.data.peek())).toBe('t1 t2'));
+    await refetch(todo);
+    stop();
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    for (const operation of seen) {
+      expect(operation.url).toBe('live');
+      expect(operation.typenames).toEqual(['Todo', 'User']);
+    }
+    expect(seen.map((operation) => operation.policy)).toContain('cache-only');
+    expect(seen.map((operation) => operation.policy)).toContain('network-only');
+  });
+});
