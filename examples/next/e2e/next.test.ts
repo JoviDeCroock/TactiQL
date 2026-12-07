@@ -154,6 +154,56 @@ export default function ClientOnlyPage() {
   );
 }
 `,
+  // A promise a server component starts and does not await; a client component waits with use().
+  'streamed/Reader.tsx': `'use client';
+import { use } from 'react';
+import type { Todo } from '../../../graphql';
+
+export function StreamedReader({ todo }: { todo: Promise<Todo | null> }) {
+  const value = use(todo);
+  return <p id="streamed">{value?.text} by {value?.author.name}</p>;
+}
+`,
+  'streamed/page.tsx': `import { Suspense } from 'react';
+import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+import { StreamedReader } from './Reader';
+
+export const dynamic = 'force-dynamic';
+
+export default function StreamedPage() {
+  const todo = getApi().fetch(todoById, 't2');
+  return <Suspense fallback={<p>Loading</p>}><StreamedReader todo={todo} /></Suspense>;
+}
+`,
+  // One module (no 'use client') with a helper the server calls and a component only a client component renders: no NOGQL1185.
+  'mixed/Shared.tsx': `import { startQuery } from '../../../graphql';
+import { allTodos } from '../../../queries';
+
+export const label = () => 'Server label';
+
+export function ClientPanel() {
+  return <p id="panel">{startQuery(allTodos).length} todos</p>;
+}
+`,
+  'mixed/Island.tsx': `'use client';
+import { ClientPanel } from './Shared';
+
+export function Island() {
+  return <ClientPanel />;
+}
+`,
+  'mixed/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { Island } from './Island';
+import { label } from './Shared';
+
+export const dynamic = 'force-dynamic';
+
+export default function MixedPage() {
+  return <Hydrate api={getApi()} url="/graphql"><h1 id="label">{label()}</h1><Island /></Hydrate>;
+}
+`,
 };
 function writeFixtures(): void {
   for (const [file, text] of Object.entries(FIXTURES)) {
@@ -176,7 +226,10 @@ function newBrowser(): Browser {
           async beforeAsyncRequest({ request }) {
             if (new URL(request.url).pathname !== '/graphql' || request.method !== 'POST') return;
             try {
-              browserRequests.push(((await request.clone().json()) as unknown as { operationName: string }).operationName);
+              const body = (await request.clone().json()) as unknown as { operationName?: string; documentId?: string; query?: string };
+              // A request by id alone names its operation through the manifest.
+              const named = body.operationName ?? /^(?:query|mutation) (\w+)/.exec(body.query ?? manifestOf()[body.documentId ?? ''] ?? '')?.[1];
+              browserRequests.push(named ?? JSON.stringify(body));
             } catch {}
           },
         },
@@ -190,6 +243,15 @@ interface Requests {
   server: string[];
   html: string[];
   browser: string[];
+}
+
+/** The persisted documents of the last build, by id. */
+function manifestOf(): Record<string, string> {
+  try {
+    return JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8'));
+  } catch {
+    return {};
+  }
 }
 
 async function requestsOf(server: Server): Promise<Requests> {
@@ -527,6 +589,19 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     browser = newBrowser();
   });
 
+  it('streams a promise the server started to a client component that reads it with use(), with what it reads in the document', async () => {
+    const { status, html, document } = await visit(server, '/e2e/streamed');
+    expect(status).toBe(200);
+    expect(html).toMatch(/<p id="streamed">[^<]+<!-- --> by <!-- -->[A-Z][a-z]+<\/p>/);
+    expect(document).toMatch(/\w*StreamedReader_todo on Todo \{[^}]*author \{[^}]*name/);
+  });
+
+  it('serves a module whose helper the server calls and whose component only a client component renders', async () => {
+    const html = await (await fetch(`${server.url}/e2e/mixed`)).text();
+    expect(html).toContain('<h1 id="label">Server label</h1>');
+    expect(html).toMatch(/<p id="panel">\d+<!-- --> todos<\/p>/);
+  });
+
   it('renders server components with the data of the operations it sends, by id', async () => {
     await clear(server);
     const html = await (await fetch(`${server.url}/todos/t1`)).text();
@@ -595,6 +670,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       ],
       ['/search?q=a', (page) => isHydrated($(page, '#results')), { server: ['queries_searchForQuery', 'queries_allTodosQuery'], html: [], browser: [] }],
       ['/e2e/client-only', (page) => isHydrated($(page, '#live')), { server: [], html: ['queries_todoByIdQuery'], browser: [] }],
+      ['/e2e/streamed', (page) => isHydrated($(page, '#streamed')), { server: ['queries_todoByIdQuery'], html: [], browser: [] }],
+      ['/e2e/mixed', (page) => isHydrated($(page, '#panel')), { server: [], html: ['queries_allTodosQuery'], browser: [] }],
     ];
     for (const [path, ready, expected] of pages) {
       const { page, requests } = await load(server, browser, path, ready);
