@@ -1046,19 +1046,8 @@ export function AddForm() {
 }
 ```
 
-Preact has neither: keep a pending state (or a signal) around the call.
-
-```tsx fragment
-const [pending, setPending] = useState(false);
-const add = async () => {
-  setPending(true);
-  try {
-    await mutation.addTodo({ text });
-  } finally {
-    setPending(false);
-  }
-};
-```
+Preact has neither: use `useAction` (below), which gives the pending state and the error
+in React and Preact alike.
 
 ### Pending state: `useAction`
 
@@ -2359,6 +2348,19 @@ how the cache learns about a mutation.
   has), and `keyFields: false` selects only what the code reads (Graphcache then warns
   about objects without a key). There is no per-type setting yet; Graphcache's own `keys`
   config still decides how it identifies objects.
+- **Give Graphcache the schema when it has interfaces or unions**: without it, Graphcache
+  cannot tell which fragment on an interface or union applies to an object, and warns
+  about heuristic fragment matching. Pass the introspection made from your SDL:
+
+  ```ts fragment
+  import { buildSchema, introspectionFromSchema } from 'graphql';
+  const schema = introspectionFromSchema(buildSchema(sdl));
+  const cache = cacheExchange({ schema });
+  ```
+
+  With the schema Graphcache also answers a query it has only in part (a nullable field
+  it lacks is `null`); nogql shows that only to a query with `partial: true` (see
+  [The cache](#the-cache)).
 
 ## Coming from Relay
 
