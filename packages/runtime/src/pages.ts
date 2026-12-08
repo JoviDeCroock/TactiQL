@@ -1340,8 +1340,12 @@ export function createPages(host: PagesHost) {
     // pages' subscriptions go by, nor the list they keep on screen.
     const rendered: { callbacks: Callbacks; shown: Shown | undefined } = { callbacks, shown: undefined };
     host.useLayoutEffect(() => {
+      const before = site.feed;
       site.feed = current;
       if (site.draft === current) site.draft = undefined;
+      // The feed it replaces starts nothing from now on (Preact cleans up its passive effect
+      // after paint: a refresh of it could ask for a page of arguments no longer shown).
+      if (before && before !== current && before.active) deactivate(before);
       return () => {};
     }, [site, current]);
 

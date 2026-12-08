@@ -19,7 +19,7 @@
  */
 import { Window } from 'happy-dom';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
-import type { Client } from '@urql/core';
+import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { createServer, until } from './scenarios.ts';
@@ -123,7 +123,9 @@ const expected: Record<string, { sent: string[] | { react: string[]; preact: str
   'layout effect|refetch twice': { sent: ['0+1'], screen: 't1!' },
   'layout effect|loadMore twice': { sent: ['1+1'], screen: 't1,t2' },
   'layout effect|the argument changes during refetch': { sent: ['0+1', '0+2'], screen: 't1!,t2!' },
-  'layout effect|the argument changes during loadMore': { sent: ['1+1', '0+2'], screen: 't1,t2' },
+  // Preact opens the feed's subscriptions after paint: the argument changed before the page
+  // `loadMore()` asked for went out, and a feed no longer shown starts nothing.
+  'layout effect|the argument changes during loadMore': { sent: { react: ['1+1', '0+2'], preact: ['0+2'] }, screen: 't1,t2' },
   'before the first result|refetch, then loadMore': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|loadMore, then refetch': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|refetch and loadMore in one tick': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
@@ -227,4 +229,94 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       });
     });
   });
+});
+
+/**
+ * A feed its call site no longer shows starts nothing: Preact runs the cleanup of the
+ * replaced feed's passive effect after paint, and a refresh of it running meanwhile must
+ * not ask for a page of the arguments no longer shown when that page's answer comes in.
+ */
+describe.each(['react', 'preact'] as const)('%s: a feed replaced by new arguments', (framework) => {
+  it.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)(
+    'asks for nothing of the arguments no longer shown while its refresh runs (%s)',
+    async (_name, cache) => {
+      const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
+      const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
+      const useLayoutEffect = (framework === 'react' ? react.useLayoutEffect : preactHooks.useLayoutEffect) as (effect: () => void, deps: unknown[]) => void;
+      const artifact: OperationArtifact = {
+        kind: 'query',
+        name: 'ReplacedFeedPagesQuery',
+        id: 'replaced-feed-pages',
+        document: 'query ReplacedFeedPagesQuery($limit: Int!) { todos(limit: $limit) { __typename id } }',
+        typenames: ['Todo'],
+      };
+      const limits: number[] = [];
+      let releaseOld!: () => void;
+      const old = new Promise<void>((resolve) => (releaseOld = resolve));
+      let releaseNew!: () => void;
+      const fresh = new Promise<void>((resolve) => (releaseNew = resolve));
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cache(), fetchExchange],
+        preferGetMethod: false,
+        fetch: async (_url, init) => {
+          const { variables: { limit } } = JSON.parse(String(init?.body)) as { variables: { limit: number } };
+          limits.push(limit);
+          if (limit === 2) await old;
+          if (limit === 3) await fresh;
+          return Response.json({ data: { todos: Array.from({ length: limit }, (_, index) => ({ __typename: 'Todo', id: String(index + 1) })) } });
+        },
+      });
+      type Row = { id: string };
+      let refresh: Promise<void> | undefined;
+      function List({ limit }: { limit: number }) {
+        const feed = bindings.startPages(artifact, (param: unknown) => [{ limit }, param],
+          (data: unknown) => (data as { todos: Row[] }).todos, () => null, { keepPrevious: true });
+        useLayoutEffect(() => {
+          if (limit === 2 && !refresh && bindings.isStale(feed)) refresh = bindings.refetch(feed);
+        }, [limit, feed]);
+        return jsx('p', null, (feed.pages as Row[][]).flat().map((row) => row.id).join(','));
+      }
+      const container = document.createElement('div');
+      const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
+      const show = (limit: number) => {
+        const tree = jsx(bindings.Provider, { value: client }, jsx(bindings.QueryBoundary, { pending: 'loading', fallback: 'failed' }, jsx(List, { limit })));
+        if (root) react.act(() => root.render(tree));
+        else preact.render(tree, container);
+      };
+      // Preact: passive effects wait for a frame this test paints, so they stay queued.
+      const original = preact.options.requestAnimationFrame;
+      const frames: FrameRequestCallback[] = [];
+      if (framework === 'preact') preact.options.requestAnimationFrame = (callback) => frames.push(callback);
+      const paint = () => {
+        for (const frame of frames.splice(0)) frame(Date.now());
+      };
+      try {
+        show(1);
+        await until(() => expect(container.textContent).toBe('1'));
+        paint();
+        show(2);
+        await until(() => expect(limits).toEqual([1, 2]));
+        paint();
+        show(3);
+        await until(() => expect(limits).toEqual([1, 2, 3]));
+        // The answer for the arguments no longer shown arrives before the old feed is cleaned up.
+        releaseOld();
+        await sleep(30);
+        expect(limits).toEqual([1, 2, 3]);
+        paint();
+        releaseNew();
+        await until(() => expect(container.textContent).toBe('1,2,3'));
+        await refresh;
+        expect(limits).toEqual([1, 2, 3]);
+      } finally {
+        releaseOld();
+        releaseNew();
+        if (root) react.act(() => root.unmount());
+        else preact.render(null, container);
+        paint();
+        preact.options.requestAnimationFrame = original;
+      }
+    },
+  );
 });
