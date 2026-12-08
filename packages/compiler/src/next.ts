@@ -101,9 +101,10 @@ export async function loadNextOptions(root: string): Promise<NextOptions | undef
 /** What of a Next.js config decides where its routes are: `withNogql()` and `loadNextOptions` both take them with this. */
 export function nextOptionsOf(config: Readonly<Record<string, unknown>>): NextOptions {
   const { distDir, pageExtensions } = config;
+  // Only the keys that are set: Turbopack takes loader options as JSON, and refuses an undefined.
   return {
-    distDir: typeof distDir === 'string' ? distDir : undefined,
-    pageExtensions: Array.isArray(pageExtensions) ? pageExtensions.filter((extension): extension is string => typeof extension === 'string') : undefined,
+    ...(typeof distDir === 'string' ? { distDir } : {}),
+    ...(Array.isArray(pageExtensions) ? { pageExtensions: pageExtensions.filter((extension): extension is string => typeof extension === 'string') } : {}),
   };
 }
 

@@ -68,4 +68,13 @@ describe('the routes of a Next.js project', () => {
     // The route by its extension is flagged; page.tsx is no route with these extensions, so what it renders is not.
     expect(checked.filter((line) => line.startsWith('NOGQL1185'))).toEqual(['NOGQL1185 src/app/bad/LiveTitle.tsx:6:15']);
   });
+
+  it('are handed to the loader as plain JSON, which Turbopack requires, whatever the config leaves out', () => {
+    for (const nextConfig of [{}, { distDir: 'out' }, { pageExtensions: ['tsx'] }, { distDir: 'out', pageExtensions: ['tsx'] }]) {
+      const rules = withNogql(nextConfig, { root }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+      const options = Object.values(rules)[0]!.loaders[0]!.options;
+      expect(JSON.parse(JSON.stringify(options)), JSON.stringify(nextConfig)).toEqual(options);
+      expect(Object.values(options.next ?? {}).includes(undefined)).toBe(false);
+    }
+  });
 });
