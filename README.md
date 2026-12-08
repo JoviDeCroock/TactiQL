@@ -2192,7 +2192,9 @@ fragment Author_todo on Todo { author { id name } id }
   (a test, a story, another route). `withNogql()` hands those to the compiler and `nogql
   check` reads `next.config.*`. Elsewhere (another framework), a route is a module nothing
   in the project imports but tests; `serverComponents: { entries: ['src/routes/*.tsx'] }`
-  names more.
+  names more. Dev servers (Vite, webpack, Turbopack) report it on the edit that causes it,
+  without a restart: a route file created, a module that starts rendering the component a
+  page hands it, though it does not import the module with the hook.
 - **One client per request**: `connect({ url })` at the top of a module a server imports
   serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
   `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or

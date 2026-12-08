@@ -133,6 +133,9 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
       if (result.operations.length) {
         for (const file of running.times.keys()) this.addDependency(file);
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
+      } else if (result.watchesProject) {
+        // A module with a hook outside a 'use client' module: a route created now can render it on the server (NOGQL1185).
+        for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       }
       for (const warning of result.warnings) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
       if (result.errors.length) {

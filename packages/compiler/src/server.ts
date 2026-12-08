@@ -878,14 +878,43 @@ export class ServerGraph {
   }
 
   /**
+   * What decides the findings of each module, by file: whether it is a server module and
+   * through which import, and what the server runs in it and how it gets there. A module
+   * whose signature changes between two graphs can report something else, though it imports
+   * none of the files that changed: a value (a component handed on as a prop, a function
+   * returned) reaches it through modules that are not among its importers.
+   */
+  signatures(): Map<string, string> {
+    const parts = new Map<string, string[]>();
+    const add = (file: string, part: string) => {
+      let list = parts.get(file);
+      if (!list) parts.set(file, (list = []));
+      list.push(part);
+    };
+    for (const [file, by] of this.serverModules()) add(file, `server ${by ? `${by.file}:${by.node.pos}` : 'root'}`);
+    const origin = (o: ServerOrigin | undefined) => (o ? `${o.kind}:${o.name}:${o.file}` : '');
+    for (const [key, how] of this.serverRun()) {
+      // `file:pos:end:kind`: the file is what comes before the last three fields.
+      const file = key.split(':').slice(0, -3).join(':');
+      const at = key.slice(file.length + 1);
+      add(file, 'how' in how
+        ? `${at} ${how.how} ${how.file}:${how.start}:${how.end} ${how.by ?? ''} ${origin(how.origin)} ${how.direct ? 1 : 0}`
+        : `${at} ${origin(how)}`);
+    }
+    const out = new Map<string, string>();
+    for (const [file, list] of parts) out.set(file, list.sort().join('\n'));
+    return out;
+  }
+
+  /**
    * Whether what this module compiles to can depend on the modules that import it: it calls
    * something that may be a hook or `connect`, which is a finding when the server runs it
    * (see `findings`): when a server module reaches it with no `'use client'` module on the
    * way, and calls or renders the function the call is in. Those modules all reach it
-   * through imports. Its own text says so.
+   * through imports. Its own text says so; a `'use client'` module is never a server module.
    */
   dependsOnImporters(sourceFile: Ast.SourceFile): boolean {
-    return this.named(sourceFile).length > 0;
+    return this.directiveOf(sourceFile) !== 'use client' && this.named(sourceFile).length > 0;
   }
 
   /** The hooks the server runs in a module, and a module-level `connect()` in it. */

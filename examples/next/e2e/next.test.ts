@@ -445,15 +445,26 @@ async function toggle(server: Server, id: string): Promise<void> {
   });
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
+/** The first free port of 4400–4499 not handed out yet (one range for the test's servers), else any free port. */
+const handedPorts = new Set<number>();
+async function freePort(): Promise<number> {
+  const tryPort = (port: number) =>
+    new Promise<number | undefined>((resolve) => {
+      const server = createServer();
+      server.once('error', () => resolve(undefined));
+      server.listen(port, () => {
+        const { port: bound } = server.address() as { port: number };
+        server.close(() => resolve(bound));
+      });
     });
-  });
+  for (let port = 4400; port < 4500; port++) {
+    if (handedPorts.has(port)) continue;
+    if ((await tryPort(port)) === port) {
+      handedPorts.add(port);
+      return port;
+    }
+  }
+  return (await tryPort(0))!;
 }
 
 function env(distDir: string): NodeJS.ProcessEnv {
@@ -637,6 +648,55 @@ export default function IslandPage() {
   writeFileSync(join(dir, 'page.tsx'), page(false));
   return {
     serverImports: () => writeFileSync(join(dir, 'page.tsx'), page(true)),
+    remove: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+/**
+ * A module with a hook that a page hands to a shell, a server component that does not import it:
+ * the shell starts rendering it, then stops; then a route re-exports it.
+ */
+const SHELLED = 'src/app/shelled';
+function addShelled(): { render(on: boolean): void; reexport(): void; remove(): void } {
+  const dir = join(root, SHELLED);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, 'Island.tsx'),
+    `import { startQuery } from '../../graphql';
+import { allTodos } from '../../queries';
+
+export function Island() {
+  return <p id="island">{startQuery(allTodos).length}</p>;
+}
+`,
+  );
+  const shell = (on: boolean) => `import type { ComponentType } from 'react';
+
+export function Shell({ Body }: { Body: ComponentType }) {
+  return <div id="shell">${on ? '<Body />' : 'empty'}</div>;
+}
+`;
+  writeFileSync(join(dir, 'Shell.tsx'), shell(false));
+  writeFileSync(
+    join(dir, 'page.tsx'),
+    `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../api';
+import { Island } from './Island';
+import { Shell } from './Shell';
+
+export const dynamic = 'force-dynamic';
+
+export default function ShelledPage() {
+  return <Hydrate api={getApi()} url="/graphql"><Shell Body={Island} /></Hydrate>;
+}
+`,
+  );
+  return {
+    render: (on) => writeFileSync(join(dir, 'Shell.tsx'), shell(on)),
+    reexport: () => {
+      mkdirSync(join(dir, 'again'), { recursive: true });
+      writeFileSync(join(dir, 'again', 'page.tsx'), "export { Island as default } from '../Island';\n");
+    },
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -1104,6 +1164,31 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       }, 30_000, () => server.output());
     } finally {
       island.remove();
+      await server.stop();
+    }
+  });
+
+  it('reports NOGQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
+    const shelled = addShelled();
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    const status = async (path: string) => (await fetch(server.url + path)).status;
+    try {
+      let html = '';
+      await until(async () => (html = await (await fetch(`${server.url}/shelled`)).text()).includes('<div id="shell">'), 30_000, () => server.output());
+      expect(html).toContain('<div id="shell">empty</div>');
+      expect(server.output()).not.toContain('NOGQL1185');
+      // The shell does not import the module with the hook: what it renders changes what the server runs there.
+      shelled.render(true);
+      await until(async () => (await status('/shelled')) === 500 && server.output().includes('NOGQL1185'), 30_000, () => server.output());
+      expect(server.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
+      shelled.render(false);
+      await until(async () => (await status('/shelled')) === 200, 30_000, () => server.output());
+      const before = server.output().length;
+      shelled.reexport();
+      await until(async () => (await status('/shelled/again')) === 500 && server.output().slice(before).includes('NOGQL1185'), 30_000, () => server.output().slice(before));
+      expect(server.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
+    } finally {
+      shelled.remove();
       await server.stop();
     }
   });
