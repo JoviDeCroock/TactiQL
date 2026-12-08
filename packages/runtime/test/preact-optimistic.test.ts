@@ -8,7 +8,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 
 const { Component, h, render } = await import('preact');
-const { Suspense } = await import('preact/compat');
+const { StrictMode, Suspense } = await import('preact/compat');
 const bindings = await import('../src/preact.ts');
 
 class Boundary extends Component<{ children?: unknown }, { error: Error | undefined }> {
@@ -28,6 +28,7 @@ describe('optimistic updates (Preact)', () => {
     {
       h: h as never,
       Suspense,
+      StrictMode,
       Boundary,
       render(tree) {
         container ??= window.document.createElement('div') as unknown as Element;

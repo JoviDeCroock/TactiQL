@@ -288,3 +288,77 @@ describe('connect(client)', () => {
     expect(unsubscribed).toBe(1);
   });
 });
+
+describe('connect(client): a response with neither data nor errors is a failure', () => {
+  const viewer: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'EmptyViewerQuery', id: 'empty-viewer', document: 'query EmptyViewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { viewer: { name: string } }).viewer.name,
+  };
+  const ada = { data: { viewer: { __typename: 'User', id: '1', name: 'Ada' } } };
+  const setup = (cache: boolean) => {
+    const server = { response: { data: null } as unknown, requests: 0 };
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: cache ? [cacheExchange, fetchExchange] : [fetchExchange],
+      fetch: async () => {
+        server.requests++;
+        return Response.json(server.response);
+      },
+    });
+    return { server, api: connect(client) };
+  };
+
+  it.each([true, false])('api.fetch and api.query reject (cache: %s)', async (cache) => {
+    const { api } = setup(cache);
+    await expect(api.fetch(viewer)).rejects.toThrow('[Network] The response has neither data nor errors.');
+    const variables = () => [{}, undefined] as const;
+    await expect(api.query(viewer.artifact, variables, viewer.read)).rejects.toThrow('neither data nor errors');
+  });
+
+  it('api.preload is no preload: what reads next asks again', async () => {
+    const { server, api } = setup(true);
+    await api.preload(viewer);
+    const key = createRequest(toDocument(viewer.artifact), {}).key;
+    expect(preloaded(api.client, key)).not.toBe('ready');
+    server.response = ada;
+    expect(await api.fetch(viewer, { requestPolicy: 'cache-first' })).toBe('Ada');
+    expect(server.requests).toBe(2);
+  });
+
+  it('api.watch hands its listener the error, not loading', async () => {
+    const { server, api } = setup(true);
+    const states: WatchState<unknown>[] = [];
+    const stop = api.watch(viewer, (state: WatchState<unknown>) => states.push(state));
+    try {
+      await until(() => expect(states.at(-1)?.loading).toBe(false));
+      expect(states.at(-1)?.data).toBeUndefined();
+      expect(states.at(-1)?.error?.message).toBe('[Network] The response has neither data nor errors.');
+      expect(server.requests).toBe(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each([true, false])('a subscription event without data or errors ends the stream with an error (first event: %s)', async (first) => {
+    let sink: { next(result: ExecutionResult): void } | undefined;
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }) })],
+    });
+    const artifact: OperationArtifact = { kind: 'subscription', name: 'EmptyTickSubscription', id: 'empty-tick', document: 'subscription EmptyTickSubscription { tick }' };
+    const iterator = (connect(client).subscription(artifact, 'tick', undefined) as AsyncIterable<number>)[Symbol.asyncIterator]();
+    const reading = iterator.next();
+    await until(() => expect(sink).toBeDefined());
+    let pending = reading;
+    if (!first) {
+      sink!.next({ data: { tick: 1 } });
+      expect(await reading).toEqual({ value: 1, done: false });
+      pending = iterator.next();
+    }
+    sink!.next({ data: null } as ExecutionResult);
+    await expect(pending).rejects.toThrow('neither data nor errors');
+    expect(await iterator.next()).toEqual({ value: undefined, done: true });
+  });
+});

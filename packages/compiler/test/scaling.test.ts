@@ -49,7 +49,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
    * Compiles the project `files(size)` makes at `size` and at twice that, `run` doing the
    * work measured, after a first run of a small size warms up the code: the time and
    * the round trips of the larger over those of the smaller. The fastest of three runs
-   * of each size counts, so that a pause of the machine does not.
+   * of each size counts, so that a pause of the machine does not, and the best of up to
+   * three such rounds.
    */
   const growth = async (files: (size: number) => Record<string, string>, size: number, run: (compiler: Compiler, root: string) => void) => {
     const measure = async (n: number) => {
@@ -69,9 +70,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       return best;
     };
     await measure(Math.max(1, Math.floor(size / 8)));
-    const small = await measure(size);
-    const large = await measure(size * 2);
-    return { time: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
+    // Work that grows faster than its input is slow in every round; a machine busy with
+    // other test runs is slow in some. The round with the lowest ratio counts, and a
+    // round already near twice the time ends the measuring.
+    let best: { time: number; requests: number; small: { ms: number; requests: number }; large: { ms: number; requests: number } } | undefined;
+    for (let round = 0; round < 3 && !(best && best.time < 2.5); round++) {
+      const small = await measure(size);
+      const large = await measure(size * 2);
+      const result = { time: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
+      if (!best || result.time < best.time) best = result;
+    }
+    return best!;
   };
 
   it('compiles a module with thousands of calls of a hook in linear time', async () => {

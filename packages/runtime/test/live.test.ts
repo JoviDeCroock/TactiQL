@@ -3,13 +3,15 @@
  * GraphQL executor behind urql's document cache.
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
-import { mapExchange } from '@urql/core';
+import { cacheExchange, Client, fetchExchange, mapExchange, subscriptionExchange, type Exchange, type ExecutionResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
 import { unguarded, type OperationArtifact } from '../src/index.ts';
 import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
 import { mock, mockLive, restoreLive } from '../src/testing.ts';
+import { overlayCount } from '../src/optimistic.ts';
+import { createServer as createOptimisticServer, gate, query as optimisticQuery, show as showTodos } from './optimistic.ts';
 import { createServer, until } from './scenarios.ts';
 
 interface Todo {
@@ -263,6 +265,37 @@ describe('api.live()', () => {
     stop();
   });
 
+  it('two arguments that both send nothing: the callback reads each, and subscribers are told (watched and unwatched)', async () => {
+    /** `defineQuery((query, label: string) => (label === 'all' ? query.todos() : `No todos for ${label}`))`. */
+    const labelled: CompiledDefinition = {
+      ...maybe,
+      variables: (label) => [{ limit: null, on: label === 'all' }, label],
+      read: (data, label) => (label === 'all' ? (data as { todos_1: Todo[] }).todos_1 : `No todos for ${label as string}`),
+    };
+    const server = createServer();
+    const api = connect(server.client());
+    const label = signal('first');
+    const todo = api.live(labelled, label);
+    const unwatched = computed(() => todo.data.value);
+    expect(unwatched.value).toBe('No todos for first');
+    label.value = 'second';
+    expect(unwatched.value).toBe('No todos for second');
+    const seen: unknown[] = [];
+    const stop = effect(() => void seen.push(todo.data.value));
+    label.value = 'third';
+    expect(todo.data.peek()).toBe('No todos for third');
+    expect(todo.loading.peek()).toBe(false);
+    // The same argument again: the same value, nothing told.
+    label.value = 'third';
+    expect(seen).toEqual(['No todos for second', 'No todos for third']);
+    label.value = 'all';
+    await until(() => expect((todo.data.peek() as Todo[] | undefined)?.length).toBeGreaterThan(0));
+    label.value = 'fourth';
+    expect(todo.data.peek()).toBe('No todos for fourth');
+    expect(server.requests).toHaveLength(1);
+    stop();
+  });
+
   it('stops for good when disposed', async () => {
     const server = createServer();
     const limit = signal(1);
@@ -505,6 +538,78 @@ describe('api.live(): what nobody watches', () => {
     },
   );
 
+  it.each([['the document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)(
+    'with %s, an unwatched computed follows a signal argument to what the cache has for it, and sends nothing',
+    async (_name, cache) => {
+      const server = createServer();
+      const api = connect(server.client(cache()));
+      await api.fetch(todos, 1);
+      await api.fetch(todos, 2);
+      const limit = signal(1);
+      const live = api.live(todos, limit);
+      const count = computed(() => (live.data.value as Todo[] | undefined)?.length);
+      const busy = computed(() => live.loading.value);
+      expect(count.value).toBe(1);
+      limit.value = 2;
+      expect(count.value).toBe(2);
+      expect(busy.value).toBe(false);
+      limit.value = 1;
+      expect(count.value).toBe(1);
+      await tick();
+      expect(server.requests).toHaveLength(2);
+    },
+  );
+
+  it('an unwatched computed follows a signal the variables read, keeping the argument\'s data stale until the cache has the new variables', async () => {
+    const size = signal(1);
+    const sized: CompiledDefinition = { ...todos, arity: 0, variables: () => [{ limit: size.value }, undefined] };
+    const server = createServer();
+    const api = connect(server.client());
+    await api.fetch(sized);
+    const live = api.live(sized);
+    const count = computed(() => (live.data.value as Todo[] | undefined)?.length);
+    const stale = computed(() => (live.data.value, isStale(live)));
+    const busy = computed(() => live.loading.value);
+    expect(count.value).toBe(1);
+    expect(stale.value).toBe(false);
+    expect(busy.value).toBe(false);
+    size.value = 2;
+    expect(count.value).toBe(1);
+    expect(stale.value).toBe(true);
+    expect(busy.value).toBe(true);
+    await api.fetch(todos, 2);
+    expect(count.value).toBe(2);
+    expect(stale.value).toBe(false);
+    expect(busy.value).toBe(false);
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it('an unwatched computed over an argument nothing is cached for reads no data and starts nothing (keepPrevious keeps the previous data, stale); a subscriber starts it', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    await api.fetch(todos, 1);
+    const limit = signal(1);
+    const plain = api.live(todos, limit);
+    const kept = api.live(todos, limit, { keepPrevious: true });
+    const plainText = computed(() => texts(plain.data.value));
+    const keptText = computed(() => `${texts(kept.data.value)}:${kept.loading.value}`);
+    expect(plainText.value).toBe('t1');
+    expect(keptText.value).toBe('t1:false');
+    limit.value = 3;
+    expect(plainText.value).toBeUndefined();
+    expect(plain.loading.value).toBe(true);
+    expect(keptText.value).toBe('t1:true');
+    expect(isStale(kept)).toBe(true);
+    await sleep(10);
+    expect(server.requests).toHaveLength(1);
+    // A subscriber starts the argument now, once for both.
+    const stop = effect(() => void plainText.value);
+    await until(() => expect(plainText.value).toBe('t1 t2 t3'));
+    expect(keptText.value).toBe('t1 t2 t3:false');
+    expect(server.requests).toHaveLength(2);
+    stop();
+  });
+
   it('dispose() during the first load settles the signals: not loading, no data, and nothing is started by a read after it', async () => {
     const server = createServer();
     server.delay = () => 30;
@@ -522,6 +627,160 @@ describe('api.live(): what nobody watches', () => {
     await sleep(40);
     expect(server.requests.length).toBe(1);
     again();
+  });
+});
+
+describe('api.live(): what refetch() learns with nothing subscribed', () => {
+  const caches = [['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const;
+  const kinds = caches.flatMap(([name, cache]) => [[name, 'a GraphQL error', cache, false], [name, 'a network error', cache, true]] as const);
+
+  it.each(kinds)('%s, %s: the data stays, the error shows (also to an unwatched computed), and a refetch that succeeds clears it', async (_name, _kind, cache, network) => {
+    const server = createServer();
+    const api = connect(server.client(cache()));
+    await api.fetch(todos, 1);
+    const live = api.live(todos, 1);
+    const failure = computed(() => live.error.value?.message);
+    expect(texts(live.data.peek())).toBe('t1');
+    expect(failure.value).toBeUndefined();
+    server.fail = 1;
+    server.network = network;
+    await expect(refetch(live)).rejects.toThrow('The server is down');
+    expect(texts(live.data.peek())).toBe('t1');
+    expect(live.loading.peek()).toBe(false);
+    expect(live.error.peek()?.message).toContain('The server is down');
+    expect(failure.value).toContain('The server is down');
+    // Read again, it stays: nothing newer came.
+    expect(live.error.value?.message).toContain('The server is down');
+    server.revise('!');
+    await refetch(live);
+    expect(live.error.peek()).toBeUndefined();
+    expect(failure.value).toBeUndefined();
+    expect(texts(live.data.peek())).toBe('t1!');
+  });
+
+  it.each(caches)('data with errors (%s): partial shows it with the error, strict keeps the data it had and shows the error', async (_name, cache) => {
+    const server = createServer();
+    const api = connect(server.client(cache()));
+    await api.fetch(todos, 2);
+    const strict = api.live(todos, 2);
+    const partial = api.live(todos, 2, { partial: true });
+    expect(texts(strict.data.peek())).toBe('t1 t2');
+    server.revise('!');
+    server.partialFailure = true;
+    await expect(refetch(strict)).rejects.toThrow('Text resolver failed');
+    expect(texts(strict.data.value)).toBe('t1 t2');
+    expect(strict.error.value?.message).toContain('Text resolver failed');
+    await expect(refetch(partial)).rejects.toThrow('Text resolver failed');
+    expect(texts(partial.data.value)).toBe(' t2!');
+    expect(partial.error.value?.message).toContain('Text resolver failed');
+    expect(errorsOf(partial.data.peek())).toHaveLength(1);
+    expect(server.requests).toHaveLength(3);
+  });
+
+  it('a refresh that failed while watched still shows its error to a read after the subscriber left', async () => {
+    const server = createServer();
+    const api = connect(server.client());
+    const live = api.live(todos, 1);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('t1'));
+    server.fail = 1;
+    await expect(refetch(live)).rejects.toThrow('The server is down');
+    expect(live.error.peek()?.message).toContain('The server is down');
+    stop();
+    await tick();
+    expect(texts(live.data.value)).toBe('t1');
+    expect(live.error.value?.message).toContain('The server is down');
+  });
+});
+
+describe('api.live(): the request of refetch() is let go of with the live query', () => {
+  /** A client whose second and later requests wait for `release`, and record their abort signal. */
+  function held(cache: () => Exchange) {
+    const signals: AbortSignal[] = [];
+    let requests = 0;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const answer = (text: string) => Response.json({ data: { todos_1: [{ __typename: 'Todo', id: 't1', text }] } });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      fetch: async (_url, init) => {
+        if (++requests === 1) return answer('before');
+        signals.push(init!.signal!);
+        await released;
+        return answer('after');
+      },
+    });
+    return { client, signals, release };
+  }
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  it.each(caches)('dispose() lets go of a refetch made while subscribed: the fetch aborts and the promise rejects with an AbortError (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const live = connect(client).live(todos, 1);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('before'));
+    const pending = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    stop();
+    live.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals[0]!.aborted).toBe(true);
+    expect(live.loading.peek()).toBe(false);
+    release();
+  });
+
+  it.each(caches)('the last subscriber leaving lets go of it too; leaving and coming back in the same turn does not (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const live = connect(client).live(todos, 1);
+    let stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('before'));
+    const first = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    // StrictMode: away and back before the microtask.
+    stop();
+    stop = effect(() => void live.data.value);
+    await tick();
+    expect(signals[0]!.aborted).toBe(false);
+    stop();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals[0]!.aborted).toBe(true);
+    release();
+    live.dispose();
+  });
+
+  it.each(caches)('a refetch made with nothing subscribed is let go of by dispose() only, not by a subscriber that comes and goes (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const api = connect(client);
+    await api.fetch(todos, 1);
+    const live = api.live(todos, 1);
+    expect(texts(live.data.peek())).toBe('before');
+    const pending = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    const stop = effect(() => void live.data.value);
+    await tick();
+    stop();
+    await tick();
+    await tick();
+    expect(signals[0]!.aborted).toBe(false);
+    live.dispose();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals[0]!.aborted).toBe(true);
+    release();
+  });
+
+  it.each(caches)('a refetch answered before the live query goes resolves, with the data in the signals (%s)', async (_name, cache) => {
+    const { client, signals, release } = held(cache);
+    const live = connect(client).live(todos, 1);
+    const stop = effect(() => void live.data.value);
+    await until(() => expect(texts(live.data.peek())).toBe('before'));
+    const pending = refetch(live);
+    await until(() => expect(signals).toHaveLength(1));
+    release();
+    await pending;
+    expect(texts(live.data.peek())).toBe('after');
+    stop();
+    live.dispose();
   });
 });
 
@@ -590,5 +849,441 @@ describe('api.live(): the context option', () => {
     }
     expect(seen.map((operation) => operation.policy)).toContain('cache-only');
     expect(seen.map((operation) => operation.policy)).toContain('network-only');
+  });
+});
+
+describe('api.live(): a response with neither data nor errors', () => {
+  /** `defineQuery((query) => query.viewer.name)`: one request, answered as `respond` says. */
+  const viewer: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'LiveEmptyQuery', id: 'live-empty', document: 'query LiveEmptyQuery { viewer { __typename id name } }', typenames: ['User'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { viewer: { name: string } }).viewer.name,
+  };
+  const ada = { data: { viewer: { __typename: 'User', id: '1', name: 'Ada' } } };
+  const setup = (cache: () => Exchange) => {
+    const server = { response: { data: null } as unknown, requests: 0 };
+    const api = connect({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      fetch: async () => {
+        server.requests++;
+        return Response.json(server.response);
+      },
+    });
+    return { server, api };
+  };
+
+  it.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)(
+    'is a failure (%s): a first load sets error and stops loading, refetch rejects, and asks again',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      const current = api.live(viewer);
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.error.peek()?.message).toMatch(/LiveEmptyQuery failed.*neither data nor errors/));
+        expect(current.loading.peek()).toBe(false);
+        expect(current.data.peek()).toBeUndefined();
+        await expect(refetch(current)).rejects.toThrow(/neither data nor errors/);
+        expect(current.loading.peek()).toBe(false);
+        server.response = ada;
+        await refetch(current);
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        expect(current.error.peek()).toBeUndefined();
+        expect(server.requests).toBe(3);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
+
+  it.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)(
+    'is a failed refresh (%s): the data stays, error is set, refetch rejects',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      server.response = ada;
+      const current = api.live(viewer);
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        server.response = { data: null };
+        await expect(refetch(current)).rejects.toThrow(/neither data nor errors/);
+        await until(() => expect(current.error.peek()?.message).toMatch(/neither data nor errors/));
+        expect(current.data.peek()).toBe('Ada');
+        expect(current.loading.peek()).toBe(false);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
+
+  it.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)(
+    'is never what an unwatched read or a new reader takes from the cache (%s)',
+    async (_name, cache) => {
+      const { server, api } = setup(cache);
+      await expect(api.fetch(viewer)).rejects.toThrow(/neither data nor errors/);
+      const current = api.live(viewer);
+      expect(current.data.peek()).toBeUndefined();
+      server.response = ada;
+      const stop = effect(() => void current.data.value);
+      try {
+        await until(() => expect(current.data.peek()).toBe('Ada'));
+        expect(server.requests).toBe(2);
+      } finally {
+        stop();
+        current.dispose();
+      }
+    },
+  );
+});
+
+describe('api.live(): errors a cache kept the data of', () => {
+  /** `defineQuery((query) => query.viewer)`, reading `friends.name`: a failed name bubbles up to the nullable viewer. */
+  const viewer: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'CachedLivePartialQuery', id: 'cached-live-partial', document: 'query CachedLivePartialQuery { viewer { __typename id friends { name } } }', typenames: ['User'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { viewer: unknown }).viewer,
+  };
+  const setup = () => {
+    const server = { requests: 0 };
+    const api = connect({
+      url: 'http://localhost/graphql',
+      exchanges: [graphcache(), fetchExchange],
+      fetch: async () => {
+        server.requests++;
+        return Response.json({ data: { viewer: null }, errors: [{ message: 'Name unavailable', path: ['viewer', 'friends', 0, 'name'] }] });
+      },
+    });
+    return { server, api };
+  };
+  const loadPartially = async (api: ReturnType<typeof setup>['api']) => {
+    const first = api.live(viewer, { partial: true });
+    const stop = effect(() => void first.data.value);
+    try {
+      await until(() => expect(errorsOf(first).map(({ message }) => message)).toEqual(['Name unavailable']));
+    } finally {
+      stop();
+      first.dispose();
+    }
+  };
+
+  it('Graphcache: new strict and partial readers of the cached result get its errors, with one request in all', async () => {
+    const { server, api } = setup();
+    await loadPartially(api);
+    const strict = api.live(viewer);
+    const partial = api.live(viewer, { partial: true });
+    // Read before anything observes them: never the cached data without its errors.
+    expect(strict.data.peek()).toBeUndefined();
+    expect(partial.data.peek() === undefined || errorsOf(partial.data.peek()).length === 1).toBe(true);
+    const stops = [effect(() => void strict.data.value), effect(() => void partial.data.value)];
+    try {
+      await until(() => expect(strict.loading.peek()).toBe(false));
+      expect(server.requests).toBe(1);
+      expect(strict.data.peek()).toBeUndefined();
+      expect(strict.error.peek()?.message).toContain('Name unavailable');
+      expect(partial.data.peek()).toBeNull();
+      expect(errorsOf(partial).map(({ message }) => message)).toEqual(['Name unavailable']);
+    } finally {
+      for (const stop of stops) stop();
+      strict.dispose();
+      partial.dispose();
+    }
+  });
+
+  it('Graphcache: api.fetch, api.query and api.watch reading the cache after a live query get its errors', async () => {
+    const { server, api } = setup();
+    await loadPartially(api);
+    await expect(api.fetch(viewer, { requestPolicy: 'cache-first' })).rejects.toThrow('Name unavailable');
+    await expect(api.query(viewer.artifact, () => [{}, undefined] as const, viewer.read, { requestPolicy: 'cache-first' })).rejects.toThrow('Name unavailable');
+    const states: { error?: Error }[] = [];
+    const stop = api.watch(viewer, (state: { error?: Error }) => states.push(state));
+    try {
+      await until(() => expect(states.at(-1)?.error?.message).toContain('Name unavailable'));
+    } finally {
+      stop();
+    }
+    expect(server.requests).toBe(1);
+  });
+});
+
+describe('api.live(): kept data shows the overlays pending now', () => {
+  type Row = { id: string; done: boolean };
+  const rows: CompiledDefinition = {
+    arity: 1,
+    artifact: optimisticQuery('KeptLiveQuery', 'query KeptLiveQuery($limit: Int) { todos(limit: $limit) { __typename id done } }'),
+    variables: (limit) => [{ limit }, limit],
+    read: (data) => (data as { todos: Row[] }).todos,
+  };
+  /** The limit is read by the variables only: a change of it keeps the data, stale, without `keepPrevious`. */
+  const width = signal(1);
+  const widthRows: CompiledDefinition = {
+    arity: 0,
+    artifact: optimisticQuery('KeptWidthQuery', 'query KeptWidthQuery($limit: Int) { todos(limit: $limit) { __typename id done } }'),
+    variables: () => [{ limit: width.value }, undefined],
+    read: (data) => (data as { todos: Row[] }).todos,
+  };
+  const toggle: OperationArtifact = {
+    kind: 'mutation',
+    name: 'KeptToggleMutation',
+    id: 'kept-toggle',
+    document: 'mutation KeptToggleMutation($id: ID!) { toggleTodo(id: $id) { __typename id done } }',
+    typenames: ['Todo'],
+    optimistic: { keys: { Todo: ['id'] } },
+  };
+  const changed: OperationArtifact = {
+    kind: 'subscription',
+    name: 'KeptChangedSubscription',
+    id: 'kept-changed',
+    document: 'subscription KeptChangedSubscription { todoChanged { __typename id done } }',
+    typenames: ['Todo'],
+    entities: { Todo: { keys: ['id'], fields: ['done'] } },
+  };
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  /**
+   * A live query of `t1` shown, a pending optimistic toggle of it, then something that keeps
+   * the data on screen while a held request loads: `how` says what.
+   */
+  const scenario = async (cache: () => Exchange, how: 'keepPrevious' | 'variables' | 'failed refresh', outcome: 'fails' | 'succeeds') => {
+    const server = createOptimisticServer();
+    const answer = gate();
+    const mutation = gate();
+    let holding = false;
+    server.hold = ({ operation }) => (operation === toggle.name ? mutation.promise : holding && operation !== toggle.name ? answer.promise : undefined);
+    server.fail = ({ operation }) => (operation === toggle.name && outcome === 'fails') || (how === 'failed refresh' && holding && operation !== toggle.name);
+    const api = connect(server.client(cache()));
+    width.value = 1;
+    const limit = signal(1);
+    const live = how === 'variables' ? api.live(widthRows) : api.live(rows, limit, { keepPrevious: true });
+    const text = () => showTodos((live.data.value as Row[] | undefined) ?? []);
+    const stop = effect(() => void text());
+    try {
+      await until(() => expect(text()).toBe('t1:o'));
+      const done = api.mutation(toggle, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } }).then(() => 'confirmed', () => 'failed');
+      await until(() => expect(text()).toBe('t1:x'));
+      holding = true;
+      let refreshing: Promise<unknown> | undefined;
+      if (how === 'keepPrevious') limit.value = 2;
+      else if (how === 'variables') width.value = 2;
+      else refreshing = refetch(live).catch(() => 'refresh failed');
+      if (how !== 'failed refresh') expect(isStale(live)).toBe(true);
+      expect(text()).toBe('t1:x');
+      if (refreshing) {
+        answer.release();
+        expect(await refreshing).toBe('refresh failed');
+        expect(text()).toBe('t1:x');
+        holding = false;
+      }
+      mutation.release();
+      expect(await done).toBe(outcome === 'fails' ? 'failed' : 'confirmed');
+      // The data kept on screen is the server's with the overlays pending now.
+      await until(() => expect(text()).toBe(outcome === 'fails' ? 't1:o' : 't1:x'));
+      if (outcome === 'fails') expect(overlayCount(api.client)).toBe(0);
+      if (how !== 'failed refresh') {
+        expect(live.loading.value).toBe(true);
+        expect(isStale(live)).toBe(true);
+        answer.release();
+        await until(() => expect(text()).toBe(outcome === 'fails' ? 't1:o t2:o' : 't1:x t2:o'));
+      }
+      await until(() => expect(overlayCount(api.client)).toBe(0));
+    } finally {
+      answer.release();
+      mutation.release();
+      stop();
+      live.dispose();
+    }
+  };
+
+  for (const how of ['keepPrevious', 'variables', 'failed refresh'] as const) {
+    for (const outcome of ['fails', 'succeeds'] as const) {
+      it.each(caches)(`${how}: a mutation that ${outcome} while the data is kept (%s)`, async (_name, cache) => {
+        await scenario(cache, how, outcome);
+      });
+    }
+  }
+
+  it.each(caches)('keepPrevious: a subscription event patches the data kept while the new argument loads (%s)', async (_name, cache) => {
+    const server = createOptimisticServer();
+    const answer = gate();
+    server.hold = ({ variables }) => (variables.limit === 2 ? answer.promise : undefined);
+    let sink: { next(result: ExecutionResult): void } | undefined;
+    const api = connect(server.client(cache(), subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }) })));
+    const limit = signal(1);
+    const live = api.live(rows, limit, { keepPrevious: true });
+    const text = () => showTodos((live.data.value as Row[] | undefined) ?? []);
+    const stop = effect(() => void text());
+    const events = (api.subscription(changed, 'todoChanged') as AsyncIterable<Row>)[Symbol.asyncIterator]();
+    try {
+      await until(() => expect(text()).toBe('t1:o'));
+      const event = events.next();
+      limit.value = 2;
+      expect(isStale(live)).toBe(true);
+      await until(() => expect(sink).toBeDefined());
+      sink!.next({ data: { todoChanged: { __typename: 'Todo', id: 't1', done: true } } });
+      expect((await event).value).toEqual({ __typename: 'Todo', id: 't1', done: true });
+      await until(() => expect(text()).toBe('t1:x'));
+      expect(isStale(live)).toBe(true);
+    } finally {
+      answer.release();
+      void events.return?.();
+      stop();
+      live.dispose();
+    }
+  });
+
+  it.each(caches)('api.watch: the previous argument\'s data kept while another loads takes back a failed optimistic value (%s)', async (_name, cache) => {
+    const server = createOptimisticServer();
+    const answer = gate();
+    const mutation = gate();
+    server.hold = ({ operation, variables }) => (operation === toggle.name ? mutation.promise : variables.limit === 2 ? answer.promise : undefined);
+    server.fail = ({ operation }) => operation === toggle.name;
+    const api = connect(server.client(cache()));
+    const texts: string[] = [];
+    const watching = api.watch(rows, 1, (state: { data?: unknown }) => texts.push(showTodos((state.data as Row[] | undefined) ?? [])));
+    try {
+      await until(() => expect(texts.at(-1)).toBe('t1:o'));
+      const done = api.mutation(toggle, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } }).catch(() => 'failed');
+      await until(() => expect(texts.at(-1)).toBe('t1:x'));
+      watching.update(2);
+      expect(texts.at(-1)).toBe('t1:x');
+      mutation.release();
+      expect(await done).toBe('failed');
+      await until(() => expect(texts.at(-1)).toBe('t1:o'));
+      answer.release();
+      await until(() => expect(texts.at(-1)).toBe('t1:o t2:o'));
+    } finally {
+      answer.release();
+      mutation.release();
+      watching();
+    }
+  });
+
+  it.each(caches)('unwatched: the data kept for a new argument takes back a failed optimistic value (%s)', async (_name, cache) => {
+    const server = createOptimisticServer();
+    const mutation = gate();
+    server.hold = ({ operation }) => (operation === toggle.name ? mutation.promise : undefined);
+    server.fail = ({ operation }) => operation === toggle.name;
+    const api = connect(server.client(cache()));
+    const limit = signal(1);
+    const live = api.live(rows, limit, { keepPrevious: true });
+    const text = () => showTodos((live.data.value as Row[] | undefined) ?? []);
+    const stop = effect(() => void text());
+    await until(() => expect(text()).toBe('t1:o'));
+    const done = api.mutation(toggle, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } }).catch(() => 'failed');
+    await until(() => expect(text()).toBe('t1:x'));
+    stop();
+    await tick();
+    // Nothing observes it: a read shows the argument's data, kept, for an argument nothing is cached for.
+    limit.value = 3;
+    expect(text()).toBe('t1:x');
+    expect(isStale(live)).toBe(true);
+    mutation.release();
+    expect(await done).toBe('failed');
+    expect(text()).toBe('t1:o');
+    live.dispose();
+  });
+});
+
+describe('a response requested before a mutation settled', () => {
+  type Todo = { done: boolean };
+  const pending: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'PendingTodoQuery', id: 'pending-todo', document: 'query PendingTodoQuery { todo { __typename id done } }', typenames: ['Todo'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { todo: Todo }).todo,
+  };
+  const toggle: OperationArtifact = {
+    kind: 'mutation',
+    name: 'ConfirmTodoMutation',
+    id: 'confirm-todo',
+    document: 'mutation ConfirmTodoMutation { toggleTodo { __typename id done } }',
+    typenames: ['Todo'],
+    entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    optimistic: { keys: { Todo: ['id'] } },
+  };
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+  /** The first query is held until `release()`; the server answers it with the state it had when it arrived. */
+  const setup = (cache: () => Exchange) => {
+    const server = { queries: 0, archived: false, release: () => {} };
+    const first = new Promise<void>((resolve) => (server.release = resolve));
+    const todo = (done: boolean) => ({ __typename: 'Todo', id: 't1', done });
+    const api = connect({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      preferGetMethod: false,
+      fetch: async (_url, init) => {
+        if (JSON.parse(String(init?.body)).operationName === toggle.name) {
+          server.archived = true;
+          return Response.json({ data: { toggleTodo: todo(server.archived) } });
+        }
+        const snapshot = todo(server.archived);
+        if (++server.queries === 1) await first;
+        return Response.json({ data: { todo: snapshot } });
+      },
+    });
+    const mutate = () => api.mutation(toggle, 'toggleTodo', {}, { optimistic: { id: 't1', done: true }, refetch: false });
+    return { server, api, mutate };
+  };
+
+  it.each(caches)('api.fetch after a mutation settled asks once: its request went out after it (%s)', async (_name, cache) => {
+    const { server, api } = setup(cache);
+    server.release();
+    expect(((await api.fetch(pending)) as Todo).done).toBe(false);
+    await api.mutation(toggle, 'toggleTodo', {}, { refetch: false });
+    expect(((await api.fetch(pending)) as Todo).done).toBe(true);
+    await api.mutation(toggle, 'toggleTodo', {}, { optimistic: { id: 't1', done: true }, refetch: false });
+    expect(((await api.fetch(pending)) as Todo).done).toBe(true);
+    expect(server.queries).toBe(3);
+  });
+
+  it.each(caches)('a live query\'s first load never shows data older than the mutation\'s result (%s)', async (_name, cache) => {
+    const { server, api, mutate } = setup(cache);
+    const live = api.live(pending);
+    const done = () => (live.data.value as Todo | undefined)?.done;
+    const seen: (boolean | undefined)[] = [];
+    const stop = effect(() => void seen.push(done()));
+    try {
+      await until(() => expect(server.queries).toBe(1));
+      expect(done()).toBeUndefined();
+      await mutate();
+      server.release();
+      await until(() => expect(live.loading.peek()).toBe(false));
+      await until(() => expect(overlayCount(api.client)).toBe(0));
+      await until(() => expect(done()).toBe(true));
+      expect(seen).not.toContain(false);
+    } finally {
+      server.release();
+      stop();
+      live.dispose();
+    }
+  });
+
+  it.each(caches)('api.watch\'s first state never shows data older than the mutation\'s result (%s)', async (_name, cache) => {
+    const { server, api, mutate } = setup(cache);
+    const seen: (boolean | undefined)[] = [];
+    const stop = api.watch(pending, (state: { data?: unknown }) => seen.push((state.data as Todo | undefined)?.done));
+    try {
+      await until(() => expect(server.queries).toBe(1));
+      await mutate();
+      server.release();
+      await until(() => expect(seen.at(-1)).toBe(true));
+      await until(() => expect(overlayCount(api.client)).toBe(0));
+      expect(seen).not.toContain(false);
+    } finally {
+      server.release();
+      stop();
+    }
+  });
+
+  it.each(caches)('api.fetch resolves with data no older than the mutation\'s result (%s)', async (_name, cache) => {
+    const { server, api, mutate } = setup(cache);
+    const fetching = api.fetch(pending);
+    await until(() => expect(server.queries).toBe(1));
+    await mutate();
+    server.release();
+    expect(await fetching).toEqual({ __typename: 'Todo', id: 't1', done: true });
   });
 });
