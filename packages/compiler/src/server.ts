@@ -62,6 +62,27 @@ export interface ServerFinding {
   root?: RootKind | undefined;
 }
 
+/**
+ * How the server reaches a value: called or rendered (at `at`, by the call or JSX element
+ * `site`, whose arguments the callee's parameters take), or exported by a root it runs.
+ */
+interface Use {
+  how: 'called' | 'rendered' | 'exported';
+  file: string;
+  at?: Ast.Node | undefined;
+  root?: RootKind | undefined;
+  site?: Ast.Node | undefined;
+  /** What the call returns is what is called or rendered (`const Boxed = boxed(Inner)`): follow the callee's returned values. */
+  result?: boolean | undefined;
+  /** The members taken of the value (`tabs.a`: `['a']`; `tabs[key]`: `['*']`, any of them). */
+  path?: readonly string[] | undefined;
+  /** For `a.b` whose `b` is a member of a type (a prop): `a`, to take `b` of. */
+  object?: Ast.Node | undefined;
+}
+
+/** Library functions that render what they are handed: `memo(A)`, `forwardRef(A)`, `createElement(A)`. */
+const RENDERS = new Set(['memo', 'forwardRef', 'createElement', 'cloneElement']);
+
 /** A top-level declaration: a function, a variable, a class, or `export default ...`. */
 type Unit = Ast.Node;
 
@@ -221,13 +242,16 @@ export class ServerGraph {
   }
 
   /**
-   * The top-level declarations the server runs. A module being a server module is not enough:
-   * one module may export a helper the server calls and a component only client components
-   * render. So start from what runs for sure (what a route or a `'use server'` module
-   * exports, and the top-level code of every server module), and follow the calls and JSX
-   * renders of project functions from there. A function passed around as a value (chosen
-   * from an object at run time, handed to another function) is not followed: the compiler
-   * cannot tell where it runs, and React's own error is the backstop there.
+   * The functions the server runs. A module being a server module is not enough: one module
+   * may export a helper the server calls and a component only client components render. So
+   * start from what runs for sure (what a route or a server action exports, and the
+   * top-level code of every server module), and follow what that code calls and renders:
+   * project functions by name, and the values that name them on the way (`const Tab =
+   * tabs.a`, `cond ? A : B`, a component passed as a prop or an argument and rendered where
+   * it is received, what a higher-order function returns, `memo(A)`, `createElement(A)`).
+   * What a library function is handed
+   * (`items.map(Row)`) counts as called. Not followed: values kept where only the run
+   * decides (a `let` assigned later, an array, a Map, a function's mutable state).
    */
   private serverRun(): Map<string, ServerReach | RootKind> {
     if (this.run) return this.run;
@@ -236,54 +260,241 @@ export class ServerGraph {
     const project = this.build();
     const roots = this.rootsOf();
     const run = new Map<string, ServerReach | RootKind>();
-    let next: Unit[] = [];
-    const reach = (unit: Unit, how: ServerReach | RootKind) => {
-      const key = this.keyOf(unit);
+    let next: Ast.Node[] = [];
+    let pending: { node: Ast.Node; use: Use }[] = [];
+    /** The calls and renders of each function the server reaches, and the uses of its parameters waiting for them. */
+    const sites = new Map<string, Use[]>();
+    const params = new Map<string, { index: number; path: readonly string[]; use: Use }[]>();
+    const seen = new Set<string>();
+    const once = (key: string) => (seen.has(key) ? false : (seen.add(key), true));
+    const useKey = (use: Use) => `${use.how}|${use.root ?? ''}|${(use.path ?? []).join('.')}|${use.result ? 1 : 0}|${use.site ? this.keyOf(use.site) : ''}`;
+
+    const reach = (node: Ast.Node, use: Use) => {
+      const key = this.keyOf(node);
       if (run.has(key)) return;
-      run.set(key, how);
-      next.push(unit);
+      run.set(key, use.how === 'exported' ? use.root! : { how: use.how, file: use.file, start: use.at!.getStart(), end: use.at!.end, node: use.at! });
+      next.push(node);
     };
-    // References waiting to be resolved, with how they reach what they name ('exported': a root's export, run by the framework).
-    let references: { node: Ast.Node; file: string; how: 'called' | 'rendered' | 'exported'; root?: RootKind }[] = [];
-    /**
-     * What a root exports runs: its exported declarations, what `export default memo(Page)`
-     * renders, and what it re-exports (`export { default } from './Impl'`, `export { GET as
-     * POST }`, `export * from './handlers'`, which leaves out `default`), through barrels.
-     */
+
+    /** What an expression may be when the server calls or renders it (or takes `use.path` of it). */
+    const value = (expression: Ast.Node, use: Use): void => {
+      const node = this.unwrap(expression);
+      if (!once(`v|${this.keyOf(node)}|${useKey(use)}`)) return;
+      const path = use.path ?? [];
+      switch (node.kind) {
+        case k.Identifier:
+          pending.push({ node, use });
+          return;
+        case k.PropertyAccessExpression: {
+          // The checker names the member (`tabs.a`, `UI.Hook`); when it is a type's (a prop), take it of the object.
+          const access = node as Ast.PropertyAccessExpression;
+          pending.push({ node: access.name, use: { ...use, object: access.expression } });
+          return;
+        }
+        case k.ElementAccessExpression: {
+          const access = node as Ast.ElementAccessExpression;
+          const argument = access.argumentExpression;
+          const member = argument.kind === k.StringLiteral || argument.kind === k.NumericLiteral ? (argument as Ast.StringLiteral).text : '*';
+          value(access.expression, { ...use, path: [member, ...path] });
+          return;
+        }
+        case k.ConditionalExpression:
+          value((node as Ast.ConditionalExpression).whenTrue, use);
+          value((node as Ast.ConditionalExpression).whenFalse, use);
+          return;
+        case k.BinaryExpression: {
+          const binary = node as Ast.BinaryExpression;
+          const operator = binary.operatorToken.kind;
+          if (operator === k.QuestionQuestionToken || operator === k.BarBarToken) value(binary.left, use);
+          if (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken || operator === k.CommaToken) value(binary.right, use);
+          return;
+        }
+        case k.ArrowFunction:
+        case k.FunctionExpression:
+          func(node, use);
+          return;
+        case k.ClassExpression:
+          if (!path.length) reach(node, use);
+          return;
+        case k.ObjectLiteralExpression:
+          for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+            const key = (property as { name?: Ast.Node }).name;
+            const name = key && this.propertyName(key);
+            if (!path.length || (path[0] !== '*' && name !== path[0])) continue;
+            declared(property, { ...use, path: path.slice(1) });
+          }
+          return;
+        case k.CallExpression: {
+          const call = node as Ast.CallExpression;
+          // What the call returns: the callee's returned values (a higher-order function), or what a library makes of its arguments.
+          value(call.expression, { ...use, site: call, result: true });
+          return;
+        }
+        default:
+          return;
+      }
+    };
+
+    /** A function the server calls or renders: it runs, its parameters take the arguments, and its result may be used. */
+    const func = (fn: Ast.Node, use: Use) => {
+      if (!(fn as { body?: Ast.Node }).body) return library(use);
+      if (use.path?.length) return;
+      reach(fn, use);
+      const key = this.keyOf(fn);
+      if (use.site && once(`s|${key}|${this.keyOf(use.site)}`)) {
+        let list = sites.get(key);
+        if (!list) sites.set(key, (list = []));
+        list.push(use);
+        for (const parameter of params.get(key) ?? []) flow(use, parameter);
+      }
+      if (use.result) {
+        const result: Use = { how: use.how, file: use.file, ...(use.at ? { at: use.at } : {}), ...(use.root ? { root: use.root } : {}) };
+        for (const returned of this.returnsOf(fn)) value(returned, result);
+      }
+    };
+
+    /** A call of something outside the project (or only declared): what it is handed runs. */
+    const library = (use: Use) => {
+      if (!use.site || use.site.kind !== k.CallExpression) return;
+      const call = use.site as Ast.CallExpression;
+      const callee = this.calleeName(call.expression);
+      const renders = callee !== undefined && RENDERS.has(callee);
+      for (const argument of call.arguments) {
+        value(argument, { how: renders ? 'rendered' : 'called', file: use.file, at: this.atOf(argument) });
+      }
+    };
+
+    /** A parameter used as a function (or a member of one): what the function's calls and renders pass there. */
+    const parameter = (declaration: Ast.ParameterDeclaration, path: readonly string[], use: Use) => {
+      const fn = declaration.parent;
+      const index = (fn as { parameters?: readonly Ast.Node[] }).parameters?.indexOf(declaration) ?? -1;
+      if (index < 0) return;
+      const key = this.keyOf(fn);
+      const entry = { index, path: [...path, ...(use.path ?? [])], use: { ...use, path: [] } };
+      if (!once(`p|${key}|${index}|${entry.path.join('.')}|${useKey(use)}`)) return;
+      let list = params.get(key);
+      if (!list) params.set(key, (list = []));
+      list.push(entry);
+      for (const site of sites.get(key) ?? []) flow(site, entry);
+    };
+
+    /** The argument a call or render passes to a parameter's member. */
+    const flow = (site: Use, entry: { index: number; path: readonly string[]; use: Use }) => {
+      const node = site.site!;
+      if (node.kind === k.CallExpression) {
+        const argument = (node as Ast.CallExpression).arguments[entry.index];
+        if (argument) value(argument, { ...entry.use, path: entry.path });
+        return;
+      }
+      // A JSX element passes its props: the attribute of the member's name (`slot={Hook}`).
+      if (entry.index !== 0 || !entry.path.length) return;
+      const [name, ...rest] = entry.path;
+      for (const attribute of this.attributesOf(node)) {
+        if (attribute.kind !== k.JsxAttribute) continue;
+        const jsx = attribute as Ast.JsxAttribute;
+        if (this.propertyName(jsx.name) !== name || !jsx.initializer || jsx.initializer.kind !== k.JsxExpression) continue;
+        const expression = (jsx.initializer as Ast.JsxExpression).expression;
+        if (expression) value(expression, { ...entry.use, path: rest });
+      }
+    };
+
+    /** What a declaration the server calls, renders or takes a member of makes run. */
+    const declared = (declaration: Ast.Node, reached: Use): void => {
+      if (!once(`d|${this.keyOf(declaration)}|${useKey(reached)}`)) return;
+      // The object a member was read from matters only when the member is a type's.
+      const { object } = reached;
+      const use: Use = object ? { ...reached, object: undefined } : reached;
+      switch (declaration.kind) {
+        case k.FunctionDeclaration:
+        case k.FunctionExpression:
+        case k.ArrowFunction:
+        case k.MethodDeclaration:
+        case k.GetAccessor:
+          func(declaration, use);
+          return;
+        case k.ClassDeclaration:
+          if (!use.path?.length) reach(declaration, use);
+          return;
+        case k.VariableDeclaration: {
+          const init = (declaration as Ast.VariableDeclaration).initializer;
+          if (init) value(init, use);
+          return;
+        }
+        case k.PropertyAssignment:
+          value((declaration as Ast.PropertyAssignment).initializer, use);
+          return;
+        case k.ShorthandPropertyAssignment: {
+          // `{ List, Grid }`: the value the name stands for (one round trip each; objects of components are few).
+          const symbol = this.host.checker.getShorthandAssignmentValueSymbol(declaration);
+          const target = symbol && this.declarationOf(symbol);
+          if (target) resolved(target, use);
+          return;
+        }
+        case k.ExportAssignment:
+          value((declaration as Ast.ExportAssignment).expression, use);
+          return;
+        case k.Parameter:
+          parameter(declaration as Ast.ParameterDeclaration, [], use);
+          return;
+        case k.BindingElement: {
+          // `{ slot: Slot }` of a parameter or a variable: the member of what it destructures.
+          const path: string[] = [];
+          let element: Ast.Node = declaration;
+          while (element.kind === k.BindingElement && element.parent.kind === k.ObjectBindingPattern) {
+            const binding = element as Ast.BindingElement;
+            const key = binding.propertyName ?? binding.name;
+            const name = key && this.propertyName(key);
+            if (name === undefined) return;
+            path.unshift(name);
+            element = element.parent.parent;
+          }
+          if (element.kind === k.Parameter) parameter(element as Ast.ParameterDeclaration, path, use);
+          else if (element.kind === k.VariableDeclaration && (element as Ast.VariableDeclaration).initializer) {
+            value((element as Ast.VariableDeclaration).initializer!, { ...use, path: [...path, ...(use.path ?? [])] });
+          }
+          return;
+        }
+        default:
+          // A member of a type (a prop's declared type): take it of the object it was read from.
+          if (object) {
+            const name = (declaration as { name?: Ast.Node }).name;
+            const member = name && this.propertyName(name);
+            if (member !== undefined) value(object, { ...use, path: [member, ...(use.path ?? [])] });
+          }
+      }
+    };
+
+    /** A declaration a name resolved to: in the project (with no 'use client' module on the way), or a library's. */
+    const resolved = (declaration: Ast.Node, use: Use) => {
+      const file = declaration.getSourceFile().fileName;
+      if (/\.d\.[cm]?ts$/.test(file) || !project.has(file)) return library(use);
+      // Past a 'use client' module, the server only has a reference to what the browser runs
+      // (`path` is folded to lower case on some systems: compare file names).
+      if (!reachable.has(file)) return;
+      declared(declaration, use);
+    };
+
+    // Roots: what a root exports, through what it re-exports ('export *' leaves out default).
     const exported = new Set<string>();
     const seed = (file: string, withDefault: boolean, root: RootKind) => {
-      const key = `${file}:${withDefault}`;
       const sourceFile = this.host.sourceFileOf(file);
-      if (exported.has(key) || !sourceFile) return;
-      exported.add(key);
+      if (!sourceFile || !once(`r|${file}|${withDefault}`)) return;
+      exported.add(file);
+      const use: Use = { how: 'exported', file, root };
       for (const statement of sourceFile.statements) {
-        if (this.isExported(statement) && (withDefault || !this.isDefault(statement))) for (const unit of this.unitsOf(statement)) reach(unit, root);
-        if (statement.kind === k.ExportAssignment && withDefault) {
-          // `export default Page`, `export default memo(Page)`: what the framework renders.
-          const expression = (statement as Ast.ExportAssignment).expression;
-          const named = expression.kind === k.CallExpression ? (expression as Ast.CallExpression).arguments : [expression];
-          for (const argument of named) if (argument.kind === k.Identifier) references.push({ node: argument, file, how: 'rendered' });
-        }
-        if (statement.kind !== k.ExportDeclaration || (statement as Ast.ExportDeclaration).isTypeOnly) continue;
-        const clause = (statement as Ast.ExportDeclaration).exportClause;
-        if (clause && clause.kind === k.NamedExports) {
-          // The checker follows each name to its declaration, here or in the module it comes from.
+        if (statement.kind === k.ExportDeclaration) {
+          const clause = (statement as Ast.ExportDeclaration).exportClause;
+          if ((statement as Ast.ExportDeclaration).isTypeOnly || !clause || clause.kind !== k.NamedExports) continue;
           for (const element of (clause as Ast.NamedExports).elements) {
-            if (element.isTypeOnly || (!withDefault && element.name.kind === k.Identifier && (element.name as Ast.Identifier).text === 'default')) continue;
-            references.push({ node: element.name, file, how: 'exported', root });
+            if (!element.isTypeOnly && (withDefault || this.propertyName(element.name) !== 'default')) pending.push({ node: element.name, use });
           }
+        } else if (this.isExported(statement) && (withDefault || !this.isDefault(statement))) {
+          for (const unit of this.unitsOf(statement)) declared(unit, use);
         }
       }
       for (const target of project.get(file)?.stars ?? []) seed(target, false, root);
     };
-    for (const file of modules.keys()) {
-      const sourceFile = this.host.sourceFileOf(file);
-      if (!sourceFile) continue;
-      const root = roots.get(file);
-      if (root) seed(file, true, root);
-      // Top-level code runs when the server loads the module (function bodies only when called).
-      for (const statement of sourceFile.statements) this.collect(statement, file, references, false);
-    }
+
     // A function marked 'use server' is a server action wherever it is written (a server
     // component's form action, a module client components import): its body runs on the server,
     // and so do the modules it imports (with no 'use client' module on the way).
@@ -294,7 +505,7 @@ export class ServerGraph {
       let found = false;
       const visit = (node: Ast.Node) => {
         if (this.isFunction(node) && this.isServerFunction(node)) {
-          reach(node, 'server action');
+          reach(node, { how: 'exported', file, root: 'server action' });
           found = true;
         }
         node.forEachChild(visit);
@@ -311,47 +522,118 @@ export class ServerGraph {
         }
       }
     }
+    for (const file of modules.keys()) {
+      const sourceFile = this.host.sourceFileOf(file);
+      if (!sourceFile) continue;
+      const root = roots.get(file);
+      if (root) seed(file, true, root);
+      // Top-level code runs when the server loads the module (function bodies only when called).
+      for (const statement of sourceFile.statements) this.collect(statement, file, value, false);
+    }
+
     const { SymbolFlags } = this.host.backend.sync;
-    while (next.length || references.length) {
-      for (const unit of next) this.collect(unit, unit.getSourceFile().fileName, references, true);
+    while (next.length || pending.length) {
+      for (const unit of next) this.collect(unit, unit.getSourceFile().fileName, value, true);
       next = [];
-      if (!references.length) break;
-      const batch = references;
-      references = [];
+      if (!pending.length) break;
+      const batch = pending;
+      pending = [];
       const symbols = this.host.checker.getSymbolAtLocation(batch.map((reference) => reference.node));
-      batch.forEach((reference, index) => {
+      batch.forEach(({ node, use }, index) => {
         let symbol = symbols[index];
         if (symbol && symbol.flags & SymbolFlags.Alias) symbol = this.host.facts.aliased(symbol);
-        // A declaration in a module the server reaches with no 'use client' module on the way:
-        // past one, the server only has a reference to what the browser runs (`path` is folded
-        // to lower case on some systems: compare file names).
-        const resolved = symbol?.declarations?.[0]?.resolve();
-        if (!resolved || !reachable.has(resolved.getSourceFile().fileName)) return;
-        // Only a declaration at the top of its module: a local (`const View = views[kind]`) is a value.
-        const node = resolved && this.unitsOf(this.topOf(resolved)).find((unit) => unit.pos === resolved.pos && unit.end === resolved.end);
-        if (!node) return;
-        const at = reference.node;
-        reach(node, reference.how === 'exported' ? reference.root! : { how: reference.how, file: reference.file, start: at.getStart(), end: at.end, node: at });
+        const declaration = symbol && this.declarationOf(symbol);
+        if (declaration) resolved(declaration, use);
+        else if (use.object) value(use.object, { ...use, object: undefined, path: [(node as Ast.Identifier).text, ...(use.path ?? [])] } as Use);
+        else if (use.site) library(use);
       });
     }
     this.run = run;
     return run;
   }
 
-  /** Calls and JSX renders of named things in a node; inside functions too when `deep`. */
-  private collect(root: Ast.Node, file: string, out: { node: Ast.Node; file: string; how: 'called' | 'rendered' | 'exported' }[], deep: boolean) {
+  /** The declaration a symbol stands for, as a node of its module. */
+  private declarationOf(symbol: Sync.Symbol): Ast.Node | undefined {
+    return symbol.declarations?.[0]?.resolve();
+  }
+
+  /** What `use` reaches the server through, after the parentheses and assertions around it. */
+  private unwrap(node: Ast.Node): Ast.Node {
     const k = this.kind;
-    const nameOf = (callee: Ast.Node) =>
-      callee.kind === k.Identifier ? callee : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name : undefined;
+    let at = node;
+    for (;;) {
+      if (at.kind === k.ParenthesizedExpression || at.kind === k.AsExpression || at.kind === k.NonNullExpression ||
+        at.kind === k.SatisfiesExpression || at.kind === k.TypeAssertionExpression || at.kind === k.AwaitExpression) {
+        at = (at as Ast.ParenthesizedExpression).expression;
+      } else {
+        return at;
+      }
+    }
+  }
+
+  /** The values a function returns: its expression body, or what its `return` statements return (not those of functions in it). */
+  private returnsOf(fn: Ast.Node): Ast.Node[] {
+    const k = this.kind;
+    const body = (fn as { body?: Ast.Node }).body;
+    if (!body) return [];
+    if (body.kind !== k.Block) return [body];
+    const out: Ast.Node[] = [];
+    const visit = (node: Ast.Node) => {
+      if (this.isFunction(node)) return;
+      if (node.kind === k.ReturnStatement) {
+        const expression = (node as Ast.ReturnStatement).expression;
+        if (expression) out.push(expression);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    body.forEachChild(visit);
+    return out;
+  }
+
+  /** The text of a property or binding name (`a`, `'a'`, `0`); none for a computed one. */
+  private propertyName(name: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (name.kind === k.Identifier || name.kind === k.StringLiteral || name.kind === k.NumericLiteral || name.kind === k.PrivateIdentifier) return (name as Ast.Identifier).text;
+    return undefined;
+  }
+
+  /** The name a callee goes by (`memo`, `React.memo`). */
+  private calleeName(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (callee.kind === k.Identifier) return (callee as Ast.Identifier).text;
+    if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
+    return undefined;
+  }
+
+  /** Where a message points for a value: its name. */
+  private atOf(node: Ast.Node): Ast.Node {
+    const at = this.unwrap(node);
+    return at.kind === this.kind.PropertyAccessExpression ? (at as Ast.PropertyAccessExpression).name : at;
+  }
+
+  /** A JSX element's attributes. */
+  private attributesOf(element: Ast.Node): readonly Ast.Node[] {
+    const k = this.kind;
+    const opening = element.kind === k.JsxElement ? (element as Ast.JsxElement).openingElement : element;
+    if (opening.kind !== k.JsxOpeningElement && opening.kind !== k.JsxSelfClosingElement) return [];
+    return (opening as Ast.JsxOpeningElement).attributes.properties;
+  }
+
+  /** The calls and JSX renders in a node, as values the server calls or renders; inside functions too when `deep`. */
+  private collect(root: Ast.Node, file: string, value: (expression: Ast.Node, use: Use) => void, deep: boolean) {
+    const k = this.kind;
     const visit = (node: Ast.Node) => {
       if (!deep && this.isFunction(node)) return;
       if (node.kind === k.CallExpression) {
-        const name = nameOf((node as Ast.CallExpression).expression);
-        if (name) out.push({ node: name, file, how: 'called' });
+        const callee = (node as Ast.CallExpression).expression;
+        if (callee.kind !== k.ImportKeyword && callee.kind !== k.SuperKeyword) value(callee, { how: 'called', file, at: this.atOf(callee), site: node });
       } else if (node.kind === k.JsxOpeningElement || node.kind === k.JsxSelfClosingElement) {
-        const tag = nameOf((node as Ast.JsxOpeningElement).tagName);
+        const tag = (node as Ast.JsxOpeningElement).tagName;
         // A lowercase tag is an element of the host (`<div>`), not a component.
-        if (tag && !(tag === (node as Ast.JsxOpeningElement).tagName && /^[a-z]/.test((tag as Ast.Identifier).text))) out.push({ node: tag, file, how: 'rendered' });
+        if (!(tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) && tag.kind !== k.ThisKeyword) {
+          value(tag, { how: 'rendered', file, at: this.atOf(tag), site: node });
+        }
       }
       node.forEachChild(visit);
     };
@@ -367,7 +649,8 @@ export class ServerGraph {
 
   /** A unit's identity: nodes handed back for a declaration may be other objects than the module's own. */
   private keyOf(unit: Unit): string {
-    return `${unit.getSourceFile().fileName}:${unit.pos}:${unit.kind}`;
+    // `a.b` and `a.b().c` start at one position: the end tells them apart.
+    return `${unit.getSourceFile().fileName}:${unit.pos}:${unit.end}:${unit.kind}`;
   }
 
   /** A function whose body starts with `'use server'`: an inline server action. */
@@ -389,7 +672,6 @@ export class ServerGraph {
   private runAround(node: Ast.Node): { unit: Ast.Node; how: ServerReach | RootKind } | undefined {
     const run = this.serverRun();
     for (let at = node.parent; at && at.kind !== this.kind.SourceFile; at = at.parent) {
-      if (!this.isFunction(at) && at.parent?.kind !== this.kind.SourceFile && at.kind !== this.kind.VariableDeclaration) continue;
       const how = run.get(this.keyOf(at));
       if (how !== undefined) return { unit: at, how };
     }
@@ -403,8 +685,11 @@ export class ServerGraph {
     const own = this.nameOf(unit);
     if (own) return own;
     const parent = unit.parent;
-    if (parent && (parent.kind === k.VariableDeclaration || parent.kind === k.PropertyAssignment)) {
-      const name = (parent as { name?: Ast.Node }).name;
+    if (parent?.kind === k.ExportAssignment) return 'the default export';
+    // `const Ref = forwardRef((props, ref) => ...)`: the constant's name.
+    const holder = parent?.kind === k.CallExpression ? parent.parent : parent;
+    if (holder && (holder.kind === k.VariableDeclaration || holder.kind === k.PropertyAssignment || holder.kind === k.MethodDeclaration)) {
+      const name = (holder as { name?: Ast.Node }).name;
       if (name && name.kind === k.Identifier) return (name as Ast.Identifier).text;
     }
     return 'a function';

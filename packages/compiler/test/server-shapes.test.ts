@@ -42,10 +42,7 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** Cases whose shape is not followed yet: no NOGQL1185 for them (each item that follows one takes it out). */
-const PENDING = new Set([
-  'c05', 'c06', 'c11', 'c57', // lazy loading
-  'c07', 'c09', 'c09b', 'c10', 'c30', 'c36', 'c45', 'c59', 'c60', 'c61', 'c62', 'c63', 'c64', // values
-]);
+const PENDING = new Set<string>(['c05', 'c06', 'c11', 'c57']); // lazy loading
 
 /** The NOGQL1185 of each case, as `file:line` under `src/`. */
 function flaggedByCase(diagnostics: readonly Diagnostic[]): Record<string, string[]> {

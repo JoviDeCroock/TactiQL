@@ -2172,8 +2172,14 @@ fragment Author_todo on Todo { author { id name } id }
   `export { default } from './Impl'`, `export * from`, through barrels), a server action
   (the exports of a `'use server'` module, or a function whose body starts with `'use
   server'`, whoever imports it: a client component's button, usually), or one a server
-  component calls or renders (through the project's functions and components), with no
-  `'use client'` module on the way; the error names where it is called or rendered. A
+  component calls or renders (through the project's functions and components, and the
+  values on the way: `tabs.a` and `tabs[key]` of a constant object, `cond ? A : B`, a
+  component passed as a prop or an argument and rendered where it is received, what a
+  higher-order function returns or renders, `memo(A)`, `forwardRef(A)`, `createElement(A)`,
+  what a library function is handed: `items.map(Row)`), with no `'use client'` module on
+  the way; the error names where it is called or rendered. Not followed: a component kept
+  where only the run decides (a `let` assigned later, an array or a `Map` filled at run
+  time); React's own error reports that one when the page renders. A
   module may export both a helper the server calls and a component only client components
   render. Put `'use client'` at the top of the module that calls the hook. In a Next.js
   project the routes are its route files by their place (`page`, `layout`, `template`,

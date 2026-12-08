@@ -1362,7 +1362,10 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'project\'s functions and components. In a Next.js project the routes are the route files by their place (page, layout, route, proxy, ' +
       'instrumentation, ..., under app/ with the pageExtensions and distDir of next.config.*), whoever else imports them; ' +
       'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
-      'A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
+      'Values on the way are followed: a constant object\'s member (tabs.a, tabs[key]), cond ? A : B, a component passed as ' +
+      'a prop or an argument and rendered where it is received, what a higher-order function returns or renders, memo(A), ' +
+      'forwardRef(A), createElement(A), and what a library function is handed (items.map(Row)). Not followed: a component ' +
+      'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
     recipes: [
       {
         title: 'Await the definition in the server component, pass the data as props',

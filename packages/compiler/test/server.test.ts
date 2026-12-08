@@ -130,6 +130,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       'NOGQL1185 app/bad/LiveTitle.tsx:6:15 error',
       'NOGQL1185 app/island/Shared.tsx:6:14 error',
       'NOGQL1185 app/mixed/Shared.tsx:14:14 error',
+      'NOGQL1185 app/mixed/Shared.tsx:19:14 error',
       'NOGQL1186 app/bad/page.tsx:7:20 warning',
     ]);
     const hook = diagnostics.find((diagnostic) => diagnostic.file.endsWith('LiveTitle.tsx'))!;
@@ -140,11 +141,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
         'at the top of the module that calls startQuery() and render it from the server component.',
     );
     expect(hook.related?.[0]).toMatchObject({ file: file('app/bad/page.tsx'), line: 10, message: 'rendered here, in a server component' });
-    // Reported by the function the server runs, not by the module: the server calls label() and
-    // renders Deep (through section()), never ClientPanel; Passed is chosen at run time, which
-    // the compiler cannot follow, so it says nothing (React's error is the backstop).
-    const deep = diagnostics.find((diagnostic) => diagnostic.file.endsWith('mixed/Shared.tsx'))!;
-    expect(deep.message).toContain('and Deep runs as a server component: it is rendered at src/app/mixed/section.tsx:5:16, in a server component');
+    // Reported by the function the server runs, not by the module: the server calls label(),
+    // renders Deep (through section()) and Passed (views[view], of a constant object), never ClientPanel.
+    const [deep, passed] = diagnostics.filter((diagnostic) => diagnostic.file.endsWith('mixed/Shared.tsx')).sort((a, b) => a.line - b.line);
+    expect(deep!.message).toContain('and Deep runs as a server component: it is rendered at src/app/mixed/section.tsx:5:16, in a server component');
+    expect(passed!.message).toContain('and Passed runs as a server component: it is rendered at src/app/mixed/page.tsx:9:66');
     // Shared.tsx imports it under another name; Island and Inner are client components; the test file is no route.
     expect(compiler.transform(file('app/island/Inner.tsx'))!.diagnostics).toEqual([]);
     expect(compiler.transform(file('app/island/Island.test.tsx'))!.diagnostics).toEqual([]);
