@@ -22,10 +22,11 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
+import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
-import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
+import { codes, enrich, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
-import { identityFields, nullableShapes } from './optimistic.ts';
+import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import { walkSelectionSets, type AmbientWrite, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { asSent, Linker, type LinkResult } from './link.ts';
@@ -214,14 +215,49 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
   });
 }
 
-/** Generates the schema module for a config; returns whether the file changed. */
+/**
+ * The files `nogql codegen` writes for a config: the schema module, and next to it
+ * `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache.
+ */
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): { path: string; code: string }[] {
+  const files = [{
+    path: config.output,
+    code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals }),
+  }];
+  if (config.graphcache ?? dependsOnGraphcache(config.root)) {
+    files.push({
+      path: companionPath(config.output, 'cache'),
+      code: generateGraphcacheModule(schema, { keyFields: config.keyFields, schema: config.graphcache === 'schema' }),
+    });
+  }
+  // `mockClient()` bound to the schema, for tests; it imports `@nogql/runtime/testing`.
+  if (config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`)) {
+    files.push({
+      path: companionPath(config.output, 'testing'),
+      // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
+      code: generateTestingModule(schema, basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js')),
+    });
+  }
+  return files;
+}
+
+/** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`). */
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): string[] {
+  return generatedFiles(config, schema)
+    .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
+    .map(({ path }) => path);
+}
+
+/** Generates the schema module (and its companions) for a config; returns whether a file changed. */
 export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): boolean {
-  const code = generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals });
-  const { output } = config;
-  if (existsSync(output) && readFileSync(output, 'utf8') === code) return false;
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, code);
-  return true;
+  let changed = false;
+  for (const { path, code } of generatedFiles(config, schema)) {
+    if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, code);
+    changed = true;
+  }
+  return changed;
 }
 
 /**
@@ -312,6 +348,12 @@ export class Compiler implements AnalysisHost {
       throw new Error(`nogql: ${codes.refetchConfig} the config's refetch does not fit the schema. ${problems.join(' ')} Each entry names a ` +
         'Query field that returns the type and takes its key fields as arguments.');
     }
+  }
+
+  /** NOGQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
+  graphcacheDiagnostic(): Diagnostic | undefined {
+    if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
+    return graphcacheVersionDiagnostic(this.config.root);
   }
 
   /** The `Query` field the config's `refetch` names for a type. */
@@ -438,7 +480,7 @@ export class Compiler implements AnalysisHost {
   keyFieldsOf(type: string): readonly string[] {
     let keys = this.keyFields.get(type);
     if (!keys) {
-      keys = this.config.keyFields.filter((name) => this.schema.field(type, name)?.args.length === 0);
+      keys = keyFieldsOf(this.schema, this.config.keyFields, type);
       this.keyFields.set(type, keys);
     }
     return keys;
@@ -480,7 +522,8 @@ export class Compiler implements AnalysisHost {
   reloadSchema(): void {
     this.schema = SchemaModel.fromFiles(this.config.schema);
     this.writeSchemaModule();
-    this.update({ changed: [this.config.output] });
+    // The companions (graphql.cache.ts) change with the schema too.
+    this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
   }
 
   close(): void {
@@ -1650,6 +1693,8 @@ export class Compiler implements AnalysisHost {
     }
 
     diagnostics.push(...this.duplicateDefinitions(operations));
+    const graphcache = this.graphcacheDiagnostic();
+    if (graphcache) diagnostics.push(enrich(graphcache));
 
     const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);

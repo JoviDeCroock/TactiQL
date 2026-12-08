@@ -29,9 +29,9 @@ function nogql(...args: string[]) {
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-// Every test starts the CLI two to five times, and each run analyses the whole fixture app
-// (about 6 s of CPU); on a machine shared with other test runs that is more than a minute.
-describe('nogql CLI', { timeout: 180_000 }, () => {
+// Every test starts the CLI two to six times, and each run analyses the whole fixture app
+// (about 12 s of CPU); on a machine shared with other test runs that is several minutes.
+describe('nogql CLI', { timeout: 600_000 }, () => {
   it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', () => {
     const { status, json } = nogql('check', '--json');
     expect(status).toBe(1);
@@ -221,12 +221,48 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
     expect(run('print', '--fixture', 'Header').stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
   });
 
-  it('print: comments what a mutation selects for the cache and for other queries, which is never sent', () => {
+  it('print: comments why each field no read selected is there, which is never sent', () => {
     const { stdout } = nogql('print', 'src/executors/lists.tsx');
-    expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {\n    __typename\n    todo {  # selected for the cache\n');
+    expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
     expect(stdout).toContain('      tags  # for other queries\n');
+    expect(stdout).toContain('}\n# why each field: nogql print lists_Plain_saveTodoMutation --json --fields\n');
     const { json } = nogql('print', 'src/executors/lists.tsx', '--json');
     expect(JSON.stringify(json)).not.toContain('# for other queries');
+    expect(json.operations[0].fields).toBeUndefined();
+  });
+
+  it('print --json --fields: why each field is there, joined to why --brief rows on operation, path and when', () => {
+    // By name, the whole fixture app is checked (its deliberate errors make the status 1).
+    const { json } = nogql('print', 'conditions_ConditionalQuery', '--json', '--fields');
+    expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['conditions_ConditionalQuery']);
+    const [operation] = json.operations;
+    type Row = { path: string; on: string; field: string; when?: string; because: { kind: string; file?: string; line?: number; column?: number }[] };
+    const rows: Row[] = operation.fields;
+    for (const row of rows) {
+      expect(Object.keys(row).filter((key) => key !== 'when')).toEqual(['path', 'on', 'field', 'because']);
+      expect(row.because.length).toBeGreaterThan(0);
+    }
+    // Every `why --brief` row of the operation is a field row: same path and when, the read among its reasons.
+    let joined = 0;
+    for (const line of [9, 10, 11]) {
+      for (const read of nogql('why', `src/conditions.tsx:${line}`, '--brief', '--json').json.reads) {
+        if (read.operation !== 'conditions_ConditionalQuery') continue;
+        const row = rows.find((each) => each.path === read.path);
+        expect(row, read.path).toBeDefined();
+        expect(row!.when).toBe(read.when);
+        expect(row!.because).toContainEqual(expect.objectContaining({ kind: 'read', file: 'src/conditions.tsx', line, column: read.column }));
+        joined++;
+      }
+    }
+    expect(joined).toBeGreaterThanOrEqual(3);
+    expect(rows.find((row) => row.field === '__typename')!.because).toEqual([{ kind: 'typename' }]);
+    // A guard the query could not keep: fetched whatever it says, and the text says how many.
+    const guarded = nogql('print', 'policy_UndecidedQuery', '--json', '--fields').json.operations[0].fields as Row[];
+    expect(guarded.find((row) => row.path === 'viewer')!.because).toContainEqual(expect.objectContaining({
+      kind: 'read',
+      ignoredGuard: { text: 'isTokenValid()', file: 'src/policy.tsx', line: 36, column: 10, why: 'a call' },
+    }));
+    expect(nogql('print', 'policy_UndecidedQuery').stdout).toContain('# 2 fields are fetched whatever their guard says\n');
   });
 
   it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
@@ -338,6 +374,24 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
       "// printed_Rows_todos in src/testing/printed.tsx, todos is a list\n[mock<Todo>({ text: 'text', author: { name: 'name' } })]\n",
     );
     expect(nogql('print', '--fixture', 'Rows', '--json').json.fixtures).toEqual([expect.objectContaining({ parameter: { index: 0, property: 'todos' }, list: 1 })]);
+  });
+
+  it('print --fixture: a screen that starts queries, there and in what it renders, as the mockClient() call that answers them', () => {
+    const { stdout } = nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
+    expect(stdout).toMatchInlineSnapshot(`
+      "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={...}><App /></Provider>, or connect(...) where it gets its api
+      // import { mockClient } from '../../graphql.testing';
+      mockClient({ query: { viewer: { avatar: 'avatar', id: '1', todos: [{ id: '1' }], name: 'name' } } })
+      "
+    `);
+    const { json } = nogql('print', 'src/context/narrowed/narrowed.tsx', '--fixture', 'Abstract', '--json');
+    expect(json.fixtures).toEqual([]);
+    expect(json.screen).toEqual(expect.objectContaining({ component: 'Abstract', file: 'src/context/narrowed/narrowed.tsx', import: "import { mockClient } from '../../graphql.testing';" }));
+    expect(json.screen.code).toContain("__typename: '");
+    // Another module's function of the same name is another screen: the first is printed, the others named; files choose.
+    expect(nogql('print', '--fixture', 'App').stdout).toContain('// also a screen of this name in ');
+    expect(nogql('print', '--fixture', 'App', '--json').json.screen.others).toContain('src/context/consumers/Named.tsx');
+    expect(nogql('print', 'src/TodoItem.tsx', '--fixture', 'App').status).toBe(2);
   });
 
   it('print --fixture --type: a value of an interface or union printed as the object type asked for', () => {
@@ -650,7 +704,7 @@ describe('nogql init', () => {
       "scalars: { DateTime: 'string' }.";
     expect(result.stdout).toContain(hint);
     const codegen = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
-    expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\n${hint}\n`);
+    expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\nUp to date: src/graphql.testing.ts\n${hint}\n`);
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).not.toContain('signals');
   });
 
@@ -661,6 +715,61 @@ describe('nogql init', () => {
     expect(spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain('  signals: true,\n');
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('import { connect as $connect } from "@nogql/runtime/signals";');
+  });
+});
+
+describe('graphql.cache.ts', () => {
+  const graphcacheProject = (version: string) => {
+    const dir = mkdtempSync(join(scratch, 'graphcache-'));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { a: A } type A { name: String } type B { id: ID! } union U = A | B');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@urql/exchange-graphcache': `^${version}` } }, null, 2));
+    mkdirSync(join(dir, 'node_modules', '@urql', 'exchange-graphcache'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules', '@urql', 'exchange-graphcache', 'package.json'), JSON.stringify({ version }));
+    return dir;
+  };
+
+  it('init writes it, and a client module with the generated options spread in', () => {
+    const dir = graphcacheProject('9.0.3');
+    const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    const json = JSON.parse(result.stdout);
+    expect(json.created).toEqual(['nogql.config.ts', 'src/graphql.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
+    expect(json.next).toContain('Graphcache: cacheExchange({ ...graphcache, updates }) with graphcache from src/graphql.cache.ts (written by codegen; src/client.ts has it).');
+    expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
+    const client = readFileSync(join(dir, 'src', 'client.ts'), 'utf8');
+    expect(client).toContain("import { graphcache } from './graphql.cache';");
+    expect(client).toContain('cacheExchange({ ...graphcache, updates: {} })');
+  });
+
+  it('check warns about a Graphcache older than 8.1, at its dependency', () => {
+    const root = project('graphcache-check', { schema: 'schema.graphql', graphcache: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@urql/exchange-graphcache': '^8.0.0' } }, null, 2));
+    mkdirSync(join(root, 'node_modules', '@urql', 'exchange-graphcache'), { recursive: true });
+    writeFileSync(join(root, 'node_modules', '@urql', 'exchange-graphcache', 'package.json'), JSON.stringify({ version: '8.0.0' }));
+    const { status, json } = nogqlIn(root, 'check', '--json');
+    expect(status).toBe(0);
+    expect(json.diagnostics).toEqual([expect.objectContaining({ code: 'NOGQL1250', severity: 'warning', file: 'package.json', range: expect.objectContaining({ start: expect.objectContaining({ line: 4, column: 5 }) }) })]);
+    expect(existsSync(join(root, 'src', 'graphql.cache.ts'))).toBe(true);
+  });
+
+  it('codegen --check fails on a stale file and writes nothing; codegen warns about an old Graphcache', () => {
+    const dir = graphcacheProject('7.1.0');
+    writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
+    const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'codegen', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    const check = run('--check', '--json');
+    expect(check.status).toBe(1);
+    expect(JSON.parse(check.stdout)).toMatchObject({ ok: false, stale: ['src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts'], changed: false });
+    expect(existsSync(join(dir, 'src', 'graphql.cache.ts'))).toBe(false);
+    const write = run();
+    expect(write.status).toBe(0);
+    expect(write.stdout).toContain('Wrote src/graphql.cache.ts');
+    expect(write.stderr).toContain('warning NOGQL1250: @urql/exchange-graphcache 7.1.0 is installed, which ignores the generated possibleTypes');
+    expect(run('--check').status).toBe(0);
+    writeFileSync(join(dir, 'src', 'graphql.cache.ts'), '// edited\n');
+    const stale = run('--check');
+    expect(stale.status).toBe(1);
+    expect(stale.stdout).toContain('Out of date: src/graphql.cache.ts');
+    expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toBe('// edited\n');
   });
 });
 

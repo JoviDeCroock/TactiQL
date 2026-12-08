@@ -125,6 +125,7 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
+  graphcacheVersion: 'NOGQL1250',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1584,6 +1585,25 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Start the feed in a component that gets the value once it is there',
         before: 'const viewer = startQuery().viewer;\nconst feed = startPages(viewer, (viewer, after = null) => viewer.todoPages({ first: 10, after }), next);',
         after: 'const viewer = startQuery().viewer;\nreturn viewer && <Todos user={viewer} />;\n// in Todos({ user }: { user: User }):\nconst feed = startPages(user, (user, after = null) => user.todoPages({ first: 10, after }), next);',
+      },
+    ],
+  },
+  NOGQL1250: {
+    title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
+    explanation:
+      'graphql.cache.ts gives Graphcache each interface and union with its object types (possibleTypes), so it matches ' +
+      'fragments by the schema. Graphcache reads that option since 8.1.0; an older one ignores it without a word, keeps ' +
+      'guessing which fragments match ("Heuristic Fragment Matching") and can answer a narrowed field as missing.',
+    recipes: [
+      {
+        title: 'Update Graphcache',
+        before: '"@urql/exchange-graphcache": "^7.0.0"',
+        after: '"@urql/exchange-graphcache": "^9.0.0"',
+      },
+      {
+        title: 'Or stop generating the options (the config)',
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ngraphcache: false,",
       },
     ],
   },

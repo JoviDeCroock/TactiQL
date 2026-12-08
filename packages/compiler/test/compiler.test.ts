@@ -3913,8 +3913,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
       expect(notes).toMatchInlineSnapshot(`
         [
+          "nested_UserTodos_feedPagesQuery: node_ddac779b: node(id: $id) {  # how nested_UserTodos_feedPagesQuery finds its entity",
+          "nested_UserTodos_feedPagesQuery: id  # how nested_UserTodos_feedPagesQuery finds its entity",
           "nested_ProfileQuery: todoPages_6ff4bf27: todoPages(after: null, first: 5) {  # first page of nested_UserTodos_feedPagesQuery",
           "nested_AuthorsQuery: todoPages_6ff4bf27: todoPages(after: null, first: 20) {  # first page of nested_UserTodos_feedPagesQuery",
+          "nested_useUserTodosPagesQuery: node_ddac779b: node(id: $id) {  # how nested_useUserTodosPagesQuery finds its entity",
+          "nested_useUserTodosPagesQuery: id  # how nested_useUserTodosPagesQuery finds its entity",
           "nested_RootTodosQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_RootTodos_feedPagesQuery",
           "nested_BoardsQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_BoardTodos_feedPagesQuery",
           "nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of nested_useUserTodosPagesQuery",

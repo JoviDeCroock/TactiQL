@@ -6,8 +6,9 @@
  */
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { relayPagination } from '@urql/exchange-graphcache/extras';
 import { buildSchema, execute, parse } from 'graphql';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { temporaryId, type OperationArtifact, type Pages } from '../src/index.ts';
 import { connect } from '../src/client.ts';
 import { overlayCount } from '../src/optimistic.ts';
@@ -346,6 +347,36 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         server.hold = () => false;
         for (const entry of server.held.splice(0)) entry.go();
         await added;
+      }
+    });
+
+    it(`warns once in development when pages come back merged by a relayPagination() resolver, not without it (${cacheName})`, async () => {
+      const rootPages = query('MergedCommentsPages', `query MergedCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`);
+      const next = (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
+      for (const merging of cacheName === 'Graphcache' ? [true, false] : [false]) {
+        const server = createServer();
+        const client = server.client(merging ? graphcache({ resolvers: { Query: { rootComments: relayPagination() } } }) : exchange());
+        let feed!: Pages<Connection>;
+        function Root() {
+          feed = startPages(rootPages, (after: string | null = null) => [{ after, id: '1' }, after],
+            (data: { rootComments: Connection }) => data.rootComments, next) as Pages<Connection>;
+          return h('p', null, feed.pages.flatMap(({ edges }) => edges).map(({ node }) => node.body).join(','));
+        }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          view.render(app(client, h(Root, null)));
+          await until(() => expect(view.text()).toBe('1c1,1c2'));
+          await feed.loadMore();
+          await until(() => expect(feed.loading).toBe(false));
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const merged = warn.mock.calls.map((call) => String(call[0])).filter((message) => /came back with every item of page 1/.test(message));
+          expect(merged).toEqual(merging
+            ? [expect.stringMatching(/^nogql: page 2 of MergedCommentsPages came back with every item of page 1 at its start.*relayPagination\(\)/)]
+            : []);
+        } finally {
+          warn.mockRestore();
+          view.unmount();
+        }
       }
     });
 
