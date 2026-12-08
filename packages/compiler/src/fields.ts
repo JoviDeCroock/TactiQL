@@ -22,7 +22,7 @@
  */
 import { getNamedType, Kind, parse, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import type { Compiler, LinkedOperation } from './compiler.ts';
-import { conditionsAt, formatConditions, structuralSites, whyFile } from './why.ts';
+import { conditionsAt, formatConditions, structuralSites, whyFile, type WhyOptions } from './why.ts';
 
 export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic'] as const;
 export type BecauseKind = (typeof BECAUSE_KINDS)[number];
@@ -83,14 +83,15 @@ export type ReadIndex = Map<string, Map<string, FieldBecause[]>>;
 /**
  * Every read of the project (`why` of each module), indexed for `operationFields`; of the
  * modules given, for some operations: their own and those of the fragments they include
- * (see `fieldModules`), where every read that lands in them is.
+ * (see `fieldModules`), where every read that lands in them is. With `options.operations`,
+ * what lands in those operations only (every operation of their names, for the same index).
  */
-export function readIndex(compiler: Compiler, files: readonly string[] = compiler.sourceFiles()): ReadIndex {
+export function readIndex(compiler: Compiler, files: readonly string[] = compiler.sourceFiles(), options: WhyOptions = {}): ReadIndex {
   const index: ReadIndex = new Map();
   for (const file of new Set(files)) {
     const analysis = compiler.analyze(file);
     if (!analysis || analysis.file !== file) continue;
-    for (const result of whyFile(compiler, file) ?? []) {
+    for (const result of whyFile(compiler, file, options) ?? []) {
       if (result.kind !== 'read' && result.kind !== 'structural') continue;
       const context = result.read ? analysis.readContext(result.read.start) : { function: undefined };
       const guard = context.ignoredGuard && { ...analysis.diagnostic('error', '', context.ignoredGuard.start, context.ignoredGuard.end, '') };
@@ -113,7 +114,7 @@ export function readIndex(compiler: Compiler, files: readonly string[] = compile
       }
     }
     // What a structural type names is selected where the data is handed to it, read or not.
-    for (const site of structuralSites(compiler, file)) {
+    for (const site of structuralSites(compiler, file, options)) {
       const context = analysis.readContext(site.line > 0 ? positionOf(analysis.sourceText, site.line, site.column) : 0);
       for (const inclusion of site.operations) {
         record(index, inclusion.operation.name, inclusion.path, {

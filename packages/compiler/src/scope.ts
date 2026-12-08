@@ -70,6 +70,11 @@ export function answerFromProject(compiler: Compiler, project = true): void {
   state.including.clear();
 }
 
+/** Whether this compiler answers every question from the whole project (`answerFromProject`). */
+export function answersFromProject(compiler: Compiler): boolean {
+  return stateOf(compiler).project;
+}
+
 /** `project` when a question asked since the last reset analysed the whole project. */
 export function questionScope(compiler: Compiler): QuestionScope {
   const state = stateOf(compiler);
@@ -284,7 +289,7 @@ export function modulesNamingOperations(compiler: Compiler, names: readonly stri
  */
 export function operationsNamed(compiler: Compiler, names: readonly string[], exact = false): LinkedOperation[] | undefined {
   const matches = (operation: { name: string }) => names.some((name) => (exact ? operation.name === name : operation.name.includes(name)));
-  if (stateOf(compiler).project) return inProjectOrder(compiler, compiler.check().operations.filter(matches));
+  if (answersFromProject(compiler)) return inProjectOrder(compiler, compiler.check().operations.filter(matches));
   const found: LinkedOperation[] = [];
   const seen = new Set<ModuleAnalysis>();
   for (const file of modulesNamingOperations(compiler, names, exact)) {
@@ -303,7 +308,7 @@ export function operationsNamed(compiler: Compiler, names: readonly string[], ex
  */
 export function modulesNamingFunction(compiler: Compiler, name: string): string[] {
   const sources = compiler.sourceFiles();
-  if (stateOf(compiler).project) return sources;
+  if (answersFromProject(compiler)) return sources;
   const index = compiler.callerIndexOfProgram();
   const found = new Set<string>(index.filesContaining(name));
   // `Class_method`: a class name and a member name, each in the text.
