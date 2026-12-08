@@ -5,12 +5,20 @@
  * to its code with that recipe chosen; its `after` must compile without it, and select the
  * fields `reads` names, so a recipe cannot pass by deleting the feature or adding a cast.
  * Recipes that cannot be compiled alone are listed below, with the reason.
+ *
+ * The recipes of the call-shape, optimistic, remove and insert codes are written against
+ * a world of their own (WORLD_CODES): a todo list whose rows read text, done, the author's
+ * name and the labels, notifications marked read by a mutation that returns a Boolean,
+ * issues changed through a payload wrapper, and a board without key fields. Each `before`
+ * is a snippet in an event handler of that world and has its code with that recipe chosen;
+ * each `after` has no diagnostic at all.
  */
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, registry, resolveConfig, type BackendName, type NogqlConfig as Config, type Diagnostic, type Recipe } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -56,13 +64,96 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1055/call-items-here': 'no program found: a list of another module passed to a component of the project is followed (src/recipes/columns.ts), and one passed to a library is reported only when the library calls its functions with data',
   'NOGQL2003/read-in-own-query': 'needs a schema where two union members return one field with different types: diagnostics.test.ts "an invalid document"',
   'NOGQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
+  'NOGQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
+  'NOGQL1250/stop-generating': 'a nogql.config.ts change',
 };
 
-/**
- * Codes another round is rewriting (what optimistic values, remove and insert accept, and
- * their help): their call sites do not choose a recipe yet.
- */
-export const rewrittenElsewhere = new Set(['NOGQL1070', 'NOGQL1071', 'NOGQL1072', 'NOGQL1073', 'NOGQL1074', 'NOGQL1125', 'NOGQL1126', 'NOGQL1127', 'NOGQL1128', 'NOGQL1129']);
+/** The codes whose recipes are compiled in the world below rather than in the fixture app. */
+const WORLD_CODES = new Set([
+  'NOGQL1032', 'NOGQL1070', 'NOGQL1071', 'NOGQL1072', 'NOGQL1073', 'NOGQL1074', 'NOGQL1075',
+  'NOGQL1125', 'NOGQL1126', 'NOGQL1127', 'NOGQL1128', 'NOGQL1129',
+]);
+
+const SDL = `
+type Query {
+  todos(limit: Int): [Todo!]!
+  viewer: User!
+  search(text: String!): [SearchResult!]!
+  notifications: [Notification!]!
+  board: Board!
+}
+interface Node { id: ID! }
+type Todo implements Node {
+  id: ID!
+  text: String!
+  done: Boolean!
+  pinned: Boolean!
+  author: User
+  labels: [Label!]!
+  comments(first: Int): [Comment!]!
+}
+type User implements Node { id: ID! name: String! }
+type Label { id: ID! name: String! }
+type Comment { id: ID! body: String! }
+type Notification { id: ID! read: Boolean! }
+type Issue { id: ID! title: String! }
+type IssuePayload { issue: Issue clientMutationId: String }
+"""No key fields: its lists cannot be told apart, and nothing finds it on screen."""
+type Board { name: String! todos: [Todo!]! }
+type Banner { text: String! }
+union SearchResult = Todo | User
+type Mutation {
+  addTodo(text: String!): Todo!
+  addTodos(texts: [String!]!): [Todo!]!
+  toggleTodo(id: ID!): Todo!
+  renameTodo(id: ID!, text: String!): Todo!
+  assignTodo(id: ID!, userId: ID): Todo!
+  deleteTodo(id: ID!): Boolean!
+  archiveTodo(id: ID!): Boolean!
+  markAllRead: Boolean!
+  pin(id: ID!): Node!
+  updateIssue(id: ID!, title: String!): IssuePayload!
+  dismiss(text: String!): Boolean!
+}
+`;
+
+/** A component of the world with `snippet` in an event handler. */
+const module = (snippet: string) => `import { startMutation, startQuery, temporaryId, type Notification, type Todo, type User } from './graphql';
+
+function Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text} {todo.done ? 'done' : ''} {todo.author?.name} {todo.labels.map((label) => label.name).join(', ')}</li>;
+}
+
+export function Recipe(props: {
+  todo: Todo;
+  item: Todo;
+  user: User | null;
+  unread: Notification[];
+  picked: string[];
+  text: string;
+  title: string;
+  id: string;
+  limit: number;
+  options: { context?: object; optimistic?: { id: string; done?: boolean } };
+}) {
+  const { todo, item, user, unread, picked, text, title, id, limit, options } = props;
+  const query = startQuery();
+  const mutation = startMutation();
+  const viewer = query.viewer;
+  const todos = query.todos({ limit: 10 });
+  const run = () => {
+${snippet.split('\n').map((line) => `    ${line};`).join('\n')}
+  };
+  void [todo, item, user, unread, picked, text, title, id, limit, options, viewer, run];
+  return (
+    <ul>
+      {todos.map((each) => <Row key={each.id} todo={each} />)}
+      {query.todos({ limit }).map((each) => <Row key={each.id} todo={each} />)}
+      <li>{query.search({ text }).map((hit) => hit.id).join(', ')}</li>
+    </ul>
+  );
+}
+`;
 
 /**
  * Other codes a recipe's `before` is reported with, by `CODE/id`: a second diagnostic of
@@ -111,7 +202,8 @@ const alternativeTo: Record<string, string> = {
 const configs: Record<string, Partial<Config>> = {};
 
 const all = Object.entries(registry).flatMap(([code, info]) => info.recipes.map((recipe) => ({ code, recipe, key: `${code}/${recipe.id}` })));
-const compiled = all.filter(({ code, key }) => !(key in notCompiled) && !rewrittenElsewhere.has(code));
+const compiled = all.filter(({ code, key }) => !(key in notCompiled) && !WORLD_CODES.has(code));
+const inWorld = all.filter(({ code, key }) => !(key in notCompiled) && WORLD_CODES.has(code));
 
 /** What the generated module exports, for the imports a program needs. */
 const exportsOf = (generated: string) =>
@@ -145,9 +237,6 @@ function selected(documents: readonly string[]): Set<string> {
 const show = (diagnostics: readonly Diagnostic[]) =>
   diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe ?? '-'}] ${diagnostic.message}`);
 
-/** The optimistic codes, whose acceptance and help another round is rewriting: their sites choose no recipe yet, and their ids are as they were. */
-const optimistic = /^NOGQL(107[0-4]|112[5-9])$/;
-
 describe('the recipe list', () => {
   it('names a recipe that exists for each one not compiled, and every code with several causes says when each is for', () => {
     const keys = new Set(all.map(({ key }) => key));
@@ -157,7 +246,6 @@ describe('the recipe list', () => {
       const ids = info.recipes.map((recipe) => recipe.id);
       expect(new Set(ids).size, code).toBe(ids.length);
       expect(info.rule, code).toBeTruthy();
-      if (optimistic.test(code)) continue;
       for (const id of ids) expect(id, code).toMatch(/^[a-z][a-z0-9-]*$/);
       if (info.recipes.length > 1) for (const recipe of info.recipes) expect(recipe.when, `${code}/${recipe.id}`).toBeTruthy();
     }
@@ -208,10 +296,52 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the fixture app on %s', (bac
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     try {
       const unchosen = compiler.check().diagnostics.filter((diagnostic) =>
-        (registry[diagnostic.code]?.recipes.length ?? 0) > 1 && !rewrittenElsewhere.has(diagnostic.code) && diagnostic.recipe === undefined);
+        (registry[diagnostic.code]?.recipes.length ?? 0) > 1 && diagnostic.recipe === undefined);
       expect(show(unchosen)).toEqual([]);
     } finally {
       compiler.close();
     }
+  });
+});
+
+describe.each<BackendName>(['typescript', 'tsrs'])('recipes in the world of mutations on %s', (backend) => {
+  let compiler: Compiler;
+  let world: string;
+  const results = new Map<string, Diagnostic[]>();
+  const fileOf = (key: string, side: string) => `${key.replace('/', '_')}_${side}`;
+  beforeAll(async () => {
+    world = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-recipes-')));
+    mkdirSync(join(world, 'src'));
+    writeFileSync(join(world, 'schema.graphql'), SDL);
+    writeFileSync(join(world, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, types: [] },
+      include: ['src'],
+    }));
+    for (const { key, recipe } of inWorld) {
+      writeFileSync(join(world, 'src', `${fileOf(key, 'before')}.tsx`), module(recipe.before));
+      writeFileSync(join(world, 'src', `${fileOf(key, 'after')}.tsx`), module(recipe.after));
+    }
+    const config = resolveConfig({ root: world, schema: 'schema.graphql', backend });
+    compiler = await Compiler.create(config);
+    compiler.writeSchemaModule();
+    compiler.update({ created: [config.output] });
+    for (const diagnostic of compiler.check().diagnostics) {
+      const name = diagnostic.file.split('/').pop()!.replace(/\.tsx$/, '');
+      results.set(name, [...results.get(name) ?? [], diagnostic]);
+    }
+  });
+  afterAll(() => {
+    compiler?.close();
+    rmSync(world, { recursive: true, force: true });
+  });
+
+  it.each(inWorld)('$key', ({ code, recipe, key }) => {
+    const before = results.get(fileOf(key, 'before')) ?? [];
+    const after = results.get(fileOf(key, 'after')) ?? [];
+    // The before has the code, with this recipe chosen and shown as its help; the after compiles clean.
+    const mine = before.filter((diagnostic) => diagnostic.code === code);
+    expect(show(mine), show(before).join('\n')).not.toEqual([]);
+    expect(mine.some((diagnostic) => diagnostic.recipe === recipe.id && diagnostic.help?.includes(`${recipe.title}:`)), show(before).join('\n')).toBe(true);
+    expect(show(after)).toEqual([]);
   });
 });

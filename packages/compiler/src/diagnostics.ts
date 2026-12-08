@@ -130,6 +130,7 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
+  graphcacheVersion: 'NOGQL1250',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1050,19 +1051,50 @@ const entries = {
     ],
   },
   NOGQL1032: {
-    title: 'Spread arguments in a mutation or subscription call',
-    rule: 'Pass an arguments object and options, not a spread',
+    title: 'A mutation or subscription call does not have its arguments and options where they go',
+    rule: 'Pass the arguments object, then one options object',
     explanation:
-      'The compiler rewrites the call: the first argument becomes the variables, and a reducer or options follow. With ' +
-      'spread arguments it cannot tell which is which.',
+      'The compiler rewrites the call: a mutation takes its arguments object (when the field has arguments) and then its ' +
+      'options, `addTodo({ text }, { optimistic })`; a mutation without arguments takes only the options, ' +
+      '`markAllRead({ optimistic })`; a subscription takes its arguments, a reducer and options. The compiler reads the ' +
+      'options where the runtime does, so a call with more values than that, options written where the arguments go, an ' +
+      'option the runtime does not have (`context`, `optimistic`, `refetch`, `remove` and `insert` are the options), or ' +
+      'spread arguments, whose values could go anywhere, is an error.',
     recipes: [
       {
-        id: 'pass-one-by-one',
-        title: 'Pass the arguments object and the options one by one',
-        before: 'return (await mutation.addTodo(...args)).id;',
-        after: 'const [input] = args;\nreturn (await mutation.addTodo(input)).id;',
-        setup: 'export async function add(args: [{ text: string }]) {\n  const mutation = startMutation();\n  {{recipe}}\n}',
-        reads: ['Mutation.addTodo', 'Todo.id'],
+        id: 'spread',
+        when: 'The arguments are spread from an array or tuple',
+        title: 'Pass the arguments object and the options explicitly',
+        before: 'const args = [{ text }, { refetch: false }] as const;\nmutation.addTodo(...args)',
+        after: 'mutation.addTodo({ text }, { refetch: false })',
+      },
+      {
+        id: 'none',
+        when: 'A mutation without arguments is given an arguments object before its options',
+        title: 'Pass only the options to a mutation without arguments',
+        before: "mutation.markAllRead({}, { optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
+        after: "mutation.markAllRead({ optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
+      },
+      {
+        id: 'arity',
+        when: 'The call has more values than the arguments object and one options object',
+        title: 'Pass the arguments object, then one options object',
+        before: 'mutation.addTodo({ text }, { refetch: false }, { context: {} })',
+        after: 'mutation.addTodo({ text }, { refetch: false, context: {} })',
+      },
+      {
+        id: 'order',
+        when: 'Options are written into the arguments object',
+        title: 'Pass the options second, after the arguments',
+        before: 'mutation.toggleTodo({ id: todo.id, optimistic: { id: todo.id, done: !todo.done } })',
+        after: 'mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: !todo.done } })',
+      },
+      {
+        id: 'option',
+        when: 'An option the runtime does not have',
+        title: 'Use the options the runtime has',
+        before: "mutation.addTodo({ text }, { refetchQueries: ['Todo'] })",
+        after: "mutation.addTodo({ text }, { refetch: ['Todo'] })",
       },
     ],
   },
@@ -1361,7 +1393,7 @@ const entries = {
   },
   NOGQL1070: {
     title: 'The optimistic value, remove or insert is not written where the compiler can read it',
-    rule: 'Write the fields that change, and the id',
+    rule: 'Write the value and options as literals in the call',
     explanation:
       'Every field written in an optimistic value is selected by the mutation, so the server answers with its own value for ' +
       'each of them, and the runtime finds each object written in it by its key fields. The compiler has to see the fields: ' +
@@ -1370,29 +1402,49 @@ const entries = {
       'the objects remove takes, and resolves the list insert names): options in a variable, a spread or a computed name ' +
       'whose type allows one of them could hide it, or replace the one written in the call after the compiler read it. One ' +
       'diagnostic names every option such a place may hold. A computed name the checker types as exactly one name ' +
-      "(`const key = 'remove'`) is read as that name. Options whose type has none of them, like { context }, can be spread.",
+      "(`const key = 'remove'`) is read as that name. Options whose type has none of them, like { context }, can be spread. " +
+      'A value that depends on a condition is written as one: `c ? { ... } : { ... }`, `c ? { ... } : null` or `c && { ... }`, ' +
+      'for the whole value, a nested object or an item of a list, each arm a literal the compiler checks alone.',
     recipes: [
       {
-        id: 'write-fields-change',
-        title: 'Write the fields that change, and the id',
+        id: 'literal',
+        when: 'The optimistic value is a variable or an expression, not an object literal',
+        title: "Write the value as a literal, or a condition between literals",
+        before: "const patch = todo.done ? { id: todo.id, done: false } : { id: todo.id, done: true };\nmutation.toggleTodo({ id: todo.id }, { optimistic: patch })",
+        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: todo.done ? { id: todo.id, done: false } : { id: todo.id, done: true } })",
+      },
+      {
+        id: 'nested-literal',
+        when: 'A nested object of the value is a variable, not a literal',
+        title: "Write a nested object as a literal, or null",
+        before: "mutation.assignTodo({ id: todo.id, userId: user?.id }, { optimistic: { id: todo.id, author: user } })",
+        after: "mutation.assignTodo({ id: todo.id, userId: user?.id }, { optimistic: { id: todo.id, author: user ? { id: user.id, name: user.name } : null } })",
+      },
+      {
+        id: 'spread',
+        when: 'The value spreads an object',
+        title: "Write the fields that change, and the id",
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { ...todo, done: !todo.done } })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: !todo.done } })",
       },
       {
-        id: 'write-literal-call',
-        title: 'Write the literal in the call instead of a variable',
+        id: 'variable',
+        when: 'The value is held in a variable or a computed name',
+        title: "Write the literal in the call instead of a variable",
         before: "const optimistic = { id: todo.id, done: true };\nmutation.toggleTodo({ id: todo.id }, { optimistic })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
       },
       {
-        id: 'spread-only-options',
-        title: 'Spread only options without an optimistic value',
+        id: 'spread-options',
+        when: 'The options spread an object whose type may hold optimistic, remove or insert',
+        title: "Spread only options without an optimistic value",
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true }, ...options })",
         after: "mutation.toggleTodo({ id: todo.id }, { context: options.context, optimistic: { id: todo.id, done: true } })",
       },
       {
-        id: 'write-remove-insert',
-        title: 'Write remove and insert in the call',
+        id: 'options',
+        when: 'The options are a variable or have a computed name',
+        title: "Write the options in the call, with plain names",
         before: "const options = { remove: todo };\nmutation.deleteTodo({ id: todo.id }, options)",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
@@ -1400,7 +1452,7 @@ const entries = {
   },
   NOGQL1071: {
     title: 'An object in the optimistic value has no key fields',
-    rule: 'Write the id of the object that changes',
+    rule: 'Write the key of the object that changes',
     explanation:
       'An optimistic value changes objects that are already on screen, found by their key fields (the keyFields config, `id` ' +
       'by default). An object of a type with key fields changes nothing without them. An object of a type without key ' +
@@ -1409,28 +1461,31 @@ const entries = {
       'with `insert: { into, value }`.',
     recipes: [
       {
-        id: 'write-id-object',
-        title: 'Write the id of the object that changes',
+        id: 'key',
+        when: 'The object changes one that exists: the mutation takes its key',
+        title: "Write the id of the object that changes",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { text } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },
       {
-        id: 'write-payload-wrapper',
-        title: 'Write a payload wrapper as the path to the object inside it',
-        before: "mutation.updateIssue({ id, title }, { optimistic: { clientMutationId: '1', issue: { title } } })",
-        after: "mutation.updateIssue({ id, title }, { optimistic: { issue: { id, title } } })",
+        id: 'insert-created',
+        when: 'The mutation creates the object, which has no id yet',
+        title: "Insert an object that is being created",
+        before: "mutation.addTodo({ text }, { optimistic: { text, done: false } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        id: 'insert-object-being',
-        title: 'Insert an object that is being created',
-        before: "mutation.addTodo({ text }, { optimistic: { text, done: false } })",
-        after: "mutation.addTodo({ text }, { insert: { into: list.todos, value: { id: temporaryId(), text, done: false } } })",
+        id: 'payload',
+        when: 'The object is of a type without key fields (a payload wrapper)',
+        title: "Write a payload wrapper as the path to the object inside it",
+        before: "mutation.updateIssue({ id, title }, { optimistic: { clientMutationId: '1', issue: { title } } })",
+        after: "mutation.updateIssue({ id, title }, { optimistic: { issue: { id, title } } })",
       },
     ],
   },
   NOGQL1072: {
     title: 'The optimistic value does not say which type its object is',
-    rule: 'Write the __typename',
+    rule: 'Write the __typename as a literal the field can return',
     explanation:
       'When the mutation returns an interface or a union, the object could be any of its types, and two types can share an ' +
       'id. The runtime finds the objects to change by typename and key fields, so a value for an abstract type writes its ' +
@@ -1439,9 +1494,24 @@ const entries = {
       'changes the same way.',
     recipes: [
       {
-        id: 'write-__typename',
-        title: 'Write the __typename',
+        id: 'missing',
+        when: 'The value of an interface or union has no __typename',
+        title: "Write the __typename",
         before: "mutation.pin({ id: item.id }, { optimistic: { id: item.id, pinned: true } })",
+        after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
+      },
+      {
+        id: 'literal',
+        when: 'The __typename is not a string literal',
+        title: "Write the __typename as a string literal",
+        before: "mutation.pin({ id: item.id }, { optimistic: { __typename: item.__typename, id: item.id, pinned: true } })",
+        after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
+      },
+      {
+        id: 'wrong',
+        when: 'The __typename names a type the field cannot return',
+        title: "Write a type the field can return",
+        before: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Label', id: item.id, pinned: true } })",
         after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
       },
     ],
@@ -1454,10 +1524,10 @@ const entries = {
       'changes. The field shows its new value when the mutation returns.',
     recipes: [
       {
-        id: 'leave-field-out',
-        title: 'Leave the field out',
-        before: "{ optimistic: { id: todo.id, done: true, comments: [] } }",
-        after: "{ optimistic: { id: todo.id, done: true } }",
+        id: 'arguments',
+        title: "Leave the field out",
+        before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true, comments: [] } })",
+        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
       },
     ],
   },
@@ -1471,10 +1541,18 @@ const entries = {
       "list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
-        id: 'leave-list-out',
-        title: 'Leave the list out, or change the objects in it',
-        before: "mutation.clearCompleted({}, { optimistic: { todos: [] } })",
-        after: "mutation.clearCompleted({})",
+        id: 'result',
+        when: 'The mutation returns a list',
+        title: "Leave the value out: the list refreshes when the mutation returns",
+        before: "mutation.addTodos({ texts: [text] }, { optimistic: [{ id: temporaryId(), text }] })",
+        after: "mutation.addTodos({ texts: [text] })",
+      },
+      {
+        id: 'field',
+        when: 'A field of the value is a list of objects',
+        title: "Leave the list out; insert and remove change lists",
+        before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
+        after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },
     ],
   },
@@ -1486,13 +1564,10 @@ const entries = {
       'mutation that returns a scalar has no object to show, and a field its type does not have cannot be shown either.',
     recipes: [
       {
-        id: 'fields-of-result',
-        title: 'Write fields of the type the mutation returns',
-        before: 'mutation.updateTodo({ input: { id: todo.id } }, { optimistic: { id: todo.id, isDone: true } })',
-        after: 'mutation.updateTodo({ input: { id: todo.id } }, { optimistic: { id: todo.id, done: true } })',
-        setup: 'export function Toggle({ todo }: { todo: Todo }) {\n  const mutation = startMutation();\n  return <button onClick={() => {{recipe}}}>{todo.text}</button>;\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Toggle todo={todo} />;\n}",
-        reads: ['Todo.done'],
+        id: 'field',
+        title: "Write fields of the type the mutation returns",
+        before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, isDone: true } })",
+        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
       },
     ],
   },
@@ -1861,20 +1936,30 @@ const entries = {
     explanation:
       'A mutation that returns a scalar, like `deleteProject: Boolean`, has no object to show. Its optimistic value names ' +
       'the objects it changes instead: an object literal with a `__typename` (a string literal of an object type), its key ' +
-      'fields and the fields to show, or an array of them. The patch is held until the mutation settles; on success the ' +
-      'queries that show those objects refetch, on failure the patch is taken back.',
+      'fields and the fields to show, a list of them, or a list made with `xs.map((x) => ({ ... }))` (`flatMap`, after ' +
+      '`filter` too) whose callback returns one such literal: every object of the list is patched, an empty list patches ' +
+      'nothing, and an object named twice gets the fields of the last. The patch is held until the mutation settles; on ' +
+      'success the queries that show those objects refetch, on failure the whole patch is taken back.',
     recipes: [
       {
-        id: 'name-object-__typename',
+        id: 'typename',
+        when: 'An object of the patch has no __typename of an object type',
         title: 'Name the object with __typename and its key fields',
-        before: "mutation.archiveProject({ id }, { optimistic: { archived: true } })",
-        after: "mutation.archiveProject({ id }, { optimistic: { __typename: 'Project', id, archived: true } })",
+        before: "mutation.archiveTodo({ id: todo.id }, { optimistic: { done: true } })",
+        after: "mutation.archiveTodo({ id: todo.id }, { optimistic: { __typename: 'Todo', id: todo.id, done: true } })",
+      },
+      {
+        id: 'literal',
+        when: 'The patch, or an item of it, is not a literal or a map that returns one',
+        title: 'Write each object as a literal, or map a list to one',
+        before: "const read = (n: Notification) => ({ __typename: 'Notification' as const, id: n.id, read: true });\nmutation.markAllRead({ optimistic: unread.map(read) })",
+        after: "mutation.markAllRead({ optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
       },
     ],
   },
   NOGQL1126: {
     title: 'remove does not name an object, or remove.from is not a feed',
-    rule: 'Name the feed, or hide the object everywhere',
+    rule: 'Remove query data, or a literal with __typename and key',
     explanation:
       '`remove` hides objects from every list on screen until the mutation settles and the lists have their new data. It ' +
       'finds them by typename and key fields, so it takes schema data read from a query (an object with a `__typename` the ' +
@@ -1883,28 +1968,45 @@ const entries = {
       'compile time like `insert.into`.',
     recipes: [
       {
-        id: 'name-feed-hide',
-        title: 'Name the feed, or hide the object everywhere',
+        id: 'feed',
+        when: 'remove.from is not a feed of startPages()',
+        title: "Hide the object from every list, or name a feed",
         before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos, value: todo } })",
-        after: "mutation.deleteTodo({ id: todo.id }, { remove: { from: feed, value: todo } })",
-      },
-      {
-        id: 'pass-object-query',
-        title: 'Pass the object from the query',
-        before: "mutation.deleteTodo({ id }, { remove: { id } })",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
       {
-        id: 'write-typename-id',
-        title: 'Or write its typename and id',
+        id: 'object',
+        when: 'The removed value has the key of query data, but no type',
+        title: "Pass the object from the query",
+        before: "mutation.deleteTodo({ id: todo.id }, { remove: { id: todo.id } })",
+        after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
+      },
+      {
+        id: 'typename-and-id',
+        when: 'The removed value names no type, and no query data is at hand',
+        title: "Or write its typename and id",
         before: "mutation.deleteTodo({ id }, { remove: { id } })",
         after: "mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })",
+      },
+      {
+        id: 'key',
+        when: 'The removed object literal has a __typename but not its key fields',
+        title: "Write the key fields of the object",
+        before: "mutation.deleteTodo({ id }, { remove: { __typename: 'Todo' } })",
+        after: "mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })",
+      },
+      {
+        id: 'keyless',
+        when: 'The removed type has no key fields',
+        title: "Leave remove out: the lists refresh when the mutation returns",
+        before: "mutation.dismiss({ text }, { remove: { __typename: 'Banner', text } })",
+        after: "mutation.dismiss({ text })",
       },
     ],
   },
   NOGQL1127: {
     title: 'insert.into is not a list of a query',
-    rule: 'Insert into the field read, not a derived array',
+    rule: 'Insert into a list read from a query',
     explanation:
       '`insert.into` is resolved at compile time to the list it names: the parent object (by key), the field and its ' +
       'arguments, or a root field of a query, or a feed. It must be written as a field read of schema data (`list.todos`, ' +
@@ -1913,10 +2015,32 @@ const entries = {
       'found again, and a parent object without key fields cannot be found either.',
     recipes: [
       {
-        id: 'insert-into-field',
-        title: 'Insert into the field read, not a derived array',
-        before: "const open = list.todos.filter((todo) => !todo.done);\nmutation.addTodo({ text }, { insert: { into: open, value } })",
-        after: "mutation.addTodo({ text }, { insert: { into: list.todos, value } })",
+        id: 'literal',
+        when: 'insert is a variable, not written in the call',
+        title: "Write insert in the call",
+        before: "const insert = { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } };\nmutation.addTodo({ text }, { insert })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'derived',
+        when: 'insert.into is an array made in code',
+        title: "Insert into the field read, not a derived array",
+        before: "const open = todos.filter((each) => !each.done);\nmutation.addTodo({ text }, { insert: { into: open, value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'field',
+        when: 'insert.into is not a list of objects',
+        title: "Name a list of objects",
+        before: "mutation.addTodo({ text }, { insert: { into: query.viewer, value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'keyless',
+        when: 'The list belongs to an object without key fields',
+        title: "Leave insert out: the list refreshes when the mutation returns",
+        before: "mutation.addTodo({ text }, { insert: { into: query.board.todos, value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+        after: "mutation.addTodo({ text })",
       },
     ],
   },
@@ -1932,33 +2056,87 @@ const entries = {
       'screen was read with its value.',
     recipes: [
       {
-        id: 'name-list-way',
-        title: 'Name the list the way the component reads it',
-        before: "{ insert: { into: project.issues(options), value } }",
-        after: "{ insert: { into: project.issues({ first: pageSize }), value } }",
-      },
-      {
-        id: 'pass-value-list',
-        title: 'Pass the value the list was read with, not a call',
-        before: "{ insert: { into: query.todos({ limit: Math.min(limit, 50) }), value } }",
-        after: "const shown = Math.min(limit, 50); // before startQuery(), and query.todos({ limit: shown }) for the list\n{ insert: { into: query.todos({ limit: shown }), value } }",
+        id: 'call',
+        title: "Pass the arguments the way the list is read: the same values, no call",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: Math.min(limit, 50) }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
     ],
   },
   NOGQL1129: {
-    title: 'insert.value is not an object of the list',
-    rule: 'Give the new object a temporary id',
+    title: 'insert.value is not an object of the list, or lacks a field the list reads',
+    rule: 'Insert a literal with every field the list reads',
     explanation:
       '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
       'item type, its key fields (use `temporaryId()` for an object that has no id yet) and a `__typename` when the list ' +
-      'holds an interface or union. Fields with arguments and lists of objects cannot be written. A nested object can be ' +
-      'data from a query, like the current user. It shows only in lists whose selection it satisfies.',
+      'holds an interface or union. A nested object is a literal or data from a query, like the current user; a list of ' +
+      'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Fields ' +
+      'with arguments cannot be written. The list `insert.into` names shows the value at once, so it has to have every field ' +
+      'that list\'s items read (`null` or `[]` where the type allows them): a field left out is an error naming the component ' +
+      'that reads it. Other lists of the same type show it where it has every field their items read.',
     recipes: [
       {
-        id: 'give-new-object',
-        title: 'Give the new object a temporary id',
-        before: "{ insert: { into: list.todos, value: { text, done: false } } }",
-        after: "{ insert: { into: list.todos, value: { id: temporaryId(), text, done: false } } }",
+        id: 'key',
+        when: 'The new object has no key fields',
+        title: "Give the new object a temporary id",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { text, done: false, author: null, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'fill',
+        when: "The new object lacks a field the list's items read",
+        title: "Write every field the list's items read: null or [] for what the new object has none of yet",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'data',
+        when: 'Query data in the value does not select what the list reads',
+        title: "Read what the list shows of query data where it comes from, or write it as a literal",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: viewer, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: { id: viewer.id, name: viewer.name }, labels: [] } } })",
+      },
+      {
+        id: 'list',
+        when: 'A list in the value is not [], literals, or a map that returns objects',
+        title: "Write a list of objects as [], a list of literals, or a map that returns one",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked.map((name) => ({ id: temporaryId(), name })) } } })",
+      },
+      {
+        id: 'item',
+        when: 'An item of an inserted list may be nothing',
+        title: "Leave out the items that are not there, before the map",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked.map((name) => (name ? { id: temporaryId(), name } : null)) } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked.filter((name) => name).map((name) => ({ id: temporaryId(), name })) } } })",
+      },
+      {
+        id: 'field',
+        when: 'A field of the value is not on the item type',
+        title: "Write fields of the list's item type",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, isDone: false, author: null, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'type',
+        when: 'An object of an interface or union list names no type',
+        title: "Say which type an object of an interface or union is",
+        before: "mutation.addTodo({ text }, { insert: { into: query.search({ text }), value: { id: temporaryId(), text } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.search({ text }), value: { __typename: 'Todo', id: temporaryId(), text } } })",
+      },
+      {
+        id: 'literal',
+        when: 'The inserted value is not an object literal',
+        title: "Write the value as an object literal in the call",
+        before: "const value = { id: temporaryId(), text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'spread',
+        when: 'The inserted value spreads an object',
+        title: "Write the fields one by one instead of spreading",
+        before: "const draft = { text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), ...draft } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
     ],
   },
@@ -2516,6 +2694,30 @@ const entries = {
       },
     ],
   },
+  NOGQL1250: {
+    title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
+    rule: 'Update Graphcache to 8.1 or later',
+    explanation:
+      'graphql.cache.ts gives Graphcache each interface and union with its object types (possibleTypes), so it matches ' +
+      'fragments by the schema. Graphcache reads that option since 8.1.0; an older one ignores it without a word, keeps ' +
+      'guessing which fragments match ("Heuristic Fragment Matching") and can answer a narrowed field as missing.',
+    recipes: [
+      {
+        id: 'update-graphcache',
+        when: 'The installed Graphcache predates possibleTypes (8.1.0)',
+        title: 'Update Graphcache',
+        before: '"@urql/exchange-graphcache": "^7.0.0"',
+        after: '"@urql/exchange-graphcache": "^9.0.0"',
+      },
+      {
+        id: 'stop-generating',
+        when: 'Graphcache has to stay at a version before 8.1.0',
+        title: 'Or stop generating the options (the config)',
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ngraphcache: false,",
+      },
+    ],
+  },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
     rule: 'Rename one of the functions or files',
@@ -2663,12 +2865,7 @@ export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'rela
   : [extra?: Extra<C, Base>];
 
 /** Whether a code has one recipe, so its call sites need not choose. */
-type Single<C extends Code> = C extends Unchosen ? true : Entries[C]['recipes'] extends readonly [Recipe] ? true : false;
-/**
- * Codes whose call sites do not choose a recipe yet: what optimistic values, remove and
- * insert accept, and their help, are being rewritten (recipes.test.ts `rewrittenElsewhere`).
- */
-type Unchosen = 'NOGQL1070' | 'NOGQL1071' | 'NOGQL1072' | 'NOGQL1073' | 'NOGQL1074' | 'NOGQL1125' | 'NOGQL1126' | 'NOGQL1127' | 'NOGQL1128' | 'NOGQL1129';
+type Single<C extends Code> = Entries[C]['recipes'] extends readonly [Recipe] ? true : false;
 
 /** Lowercase code, so `nogql explain nogql1001` works too. */
 export function infoOf(code: string): CodeInfo | undefined {

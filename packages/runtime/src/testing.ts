@@ -18,6 +18,8 @@
 import type { Client, Operation } from '@urql/core';
 import { subscribe } from 'wonka';
 import { isProbe, liveMocks, mockReads } from './guard.ts';
+import { mockClient as $mockClient, networkError } from './mock-client.ts';
+import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 import type { Live } from './signals.ts';
@@ -159,6 +161,26 @@ export function restoreLive(): void {
   }
 }
 
+export { networkError };
+export type { Answer, Answered, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
+
+/** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
+export interface MockClient<F> {
+  (fixture: F, options?: MockClientOptions): import('@urql/core').Client;
+  /** An error that fails the request as a network error, when a field function of the fixture throws or rejects with it. */
+  networkError: typeof networkError;
+}
+
+/**
+ * Binds `mockClient` to a schema: what the generated `graphql.testing.ts` does,
+ * `export const mockClient = bindMockClient<$Fixture>(table)`. A test imports that one.
+ */
+export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
+  return Object.assign((fixture: F, options?: MockClientOptions) => $mockClient(table, fixture, options), { networkError });
+}
+
+/** The unbound form: `mockClient(table, fixture, options)`. */
+export { $mockClient as mockClientOf };
 // ---------------------------------------------------------------------------
 // Why did it fetch?
 // ---------------------------------------------------------------------------
@@ -179,8 +201,12 @@ export interface RequestEntry {
   readonly cause?: RequestCause | undefined;
   /** The `id` of the entry whose answer caused this one; none when that one came before the log started. */
   readonly after?: number | undefined;
-  /** `network`, `cache` (the cache answered) or `failed`, once its first answer arrived. */
-  outcome?: 'network' | 'cache' | 'failed';
+  /**
+   * `network`, `cache` (the cache answered, also a `cache-only` read that missed) or
+   * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
+   * answer (a render that suspended and started over, an unmount): a request it sent was aborted.
+   */
+  outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
   /** For people: free to change between versions. */
   readonly detail?: string | undefined;
 }
@@ -191,7 +217,10 @@ export interface RequestLog extends Array<RequestEntry> {
   clear(): void;
   /** Stops listening. */
   stop(): void;
-  /** The entries as lines (`lineOf`), for a test to compare as strings. */
+  /**
+   * The entries as lines (`lineOf`), for a test to compare as strings. An entry that was no
+   * request ends in its outcome: `[cache]`, `[cancelled]`.
+   */
   lines(): string[];
 }
 
@@ -219,18 +248,36 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const log = [] as unknown as RequestLog;
   /** Entries by `context.nogql.id`. */
   const byId = new Map<number, RequestEntry>();
+  /**
+   * Answers that came before their entry: a cache answers an operation as it passes the
+   * exchanges, before the log hears of the operation.
+   */
+  const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   let next = 0;
   const stopListening = listen(client, {
     result(result) {
       const tag = tagOf(result.operation);
-      const entry = tag && byId.get(tag.id);
-      if (!entry || entry.outcome || result.stale) return;
-      entry.outcome = result.error && result.data == null ? 'failed' : result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+      if (!tag || result.stale) return;
+      const outcome = result.error && result.data == null ? 'failed'
+        : result.operation.context.requestPolicy === 'cache-only' || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache'
+          : 'network';
+      const entry = byId.get(tag.id);
+      // An answer that still comes for an operation urql let go of (it carries that operation)
+      // makes it a request after all.
+      if (!entry) {
+        if (!early.has(tag.id)) early.set(tag.id, outcome);
+      } else if (!entry.outcome || entry.outcome === 'cancelled') entry.outcome = outcome;
     },
   });
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
-    if (operation.kind === 'teardown' || !tag || byId.has(tag.id)) return;
+    if (!tag) return;
+    if (operation.kind === 'teardown') {
+      const entry = byId.get(tag.id);
+      if (entry && !entry.outcome) entry.outcome = 'cancelled';
+      return;
+    }
+    if (byId.has(tag.id)) return;
     const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
     const entry: RequestEntry = {
       id: ++next,
@@ -242,6 +289,11 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       ...(after !== undefined ? { after } : {}),
       ...(tag.detail ? { detail: tag.detail } : {}),
     };
+    const answered = early.get(tag.id);
+    if (answered) {
+      entry.outcome = answered;
+      early.delete(tag.id);
+    }
     byId.set(tag.id, entry);
     if (print) print(lineOf(entry));
     else log.push(entry);
@@ -252,7 +304,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       subscription.unsubscribe();
       stopListening();
     } },
-    lines: { value: () => log.map(lineOf) },
+    lines: { value: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;
 }

@@ -9,7 +9,8 @@
     "codegen": "nogql codegen",
     "check": "nogql check",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "vitest run --config vitest.config.ts"
+    "test:e2e": "vitest run --config vitest.config.ts",
+    "test": "vitest run --config vitest.unit.config.ts"
   },
   "dependencies": {
     "@nogql/next": "workspace:*",
@@ -24,6 +25,7 @@
   "devDependencies": {
     "@nogql/cli": "workspace:*",
     "@nogql/compiler": "workspace:*",
+    "@nogql/vite-plugin": "workspace:*",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

@@ -1,0 +1,385 @@
+/**
+ * `mockClient()`: a urql `Client` whose only exchange answers each operation by reading
+ * its document over a fixture of the schema's roots, written with field names like any
+ * `mock()`. It stands in for the server, so the response holds exactly what the document
+ * selects: a field the fixture has and the operation does not select is not in the data,
+ * and the development guard throws at a read of it as it would against a real server. A
+ * test can never pass on data the real query would not fetch.
+ *
+ * Everything after the response is the real runtime: the cache (the document cache or
+ * Graphcache in front, `exchanges`), optimistic values, `loadMore()`, `refetch()`,
+ * `errorsOf()`, Suspense and error boundaries. A field function that throws is a GraphQL
+ * error at its path, with the data nulled as a server would; one that returns a promise is
+ * a request in flight; `mockClient.networkError()` thrown or rejected fails the request.
+ *
+ * Only tests import it (through the generated `graphql.testing.ts`, which binds it to the
+ * schema): nothing of it is in a production build.
+ */
+import { cacheExchange, Client, makeErrorResult, makeResult, type Exchange, type Operation, type OperationResult } from '@urql/core';
+import { filter, make, mergeMap, pipe, share, takeUntil } from 'wonka';
+
+/** What `graphql.testing.ts` knows of the schema, from codegen. */
+export interface SchemaTable {
+  /** The root types' names. */
+  readonly roots: { readonly query?: string; readonly mutation?: string; readonly subscription?: string };
+  /** Each object type's fields, with their GraphQL types (`'[Todo!]!'`). */
+  readonly types: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** Each interface and union with its object types (as in `graphql.cache.ts`). */
+  readonly possibleTypes: Readonly<Record<string, readonly string[]>>;
+}
+
+/**
+ * A field of a mock client's fixture: its value, or a function of its arguments (also for
+ * a field without arguments) that returns the value, a promise of it (a request in
+ * flight), or throws (a GraphQL error at its path). A plain value answers any arguments.
+ */
+export type Answer<T> = [T] extends [(args: infer A) => infer R]
+  ? Answered<R> | ((args: NonNullable<A>) => Answered<R> | PromiseLike<Answered<R>>)
+  : Answered<T> | ((args: Record<string, never>) => Answered<T> | PromiseLike<Answered<T>>);
+
+/** A value of a fixture: any part of a schema type, each field an `Answer`. */
+export type Answered<T> = T extends string | number | boolean | bigint | symbol | null | undefined
+  ? T
+  : T extends readonly (infer E)[]
+    ? readonly Answered<E>[]
+    : T extends object
+      ? { readonly [K in keyof T]?: K extends '__typename' ? T[K] : Answer<T[K]> }
+      : T;
+
+/** A subscription field: an async iterable of events (each one answered as a result), or a function of the arguments returning one. */
+export type SubscriptionAnswer<T> = [T] extends [(args: infer A) => infer R]
+  ? AsyncIterable<Answered<R>> | ((args: NonNullable<A>) => AsyncIterable<Answered<R>>)
+  : AsyncIterable<Answered<T>> | ((args: Record<string, never>) => AsyncIterable<Answered<T>>);
+
+/** The fixture of a mock client, by root. Typed by the generated `graphql.testing.ts`. */
+export interface MockFixture<Q = unknown, M = unknown, S = unknown> {
+  query?: Answered<Q>;
+  mutation?: Answered<M>;
+  subscription?: { readonly [K in keyof S]?: SubscriptionAnswer<S[K]> };
+}
+
+export interface MockClientOptions {
+  /**
+   * Exchanges in front of the fixture, in order: a cache (`cacheExchange` of
+   * `@urql/core`, the default, or Graphcache's with the generated options), or any other.
+   * `[]` for none.
+   */
+  exchanges?: readonly Exchange[];
+  /** The client's `requestPolicy`, `cache-first` unless given. */
+  requestPolicy?: Operation['context']['requestPolicy'];
+}
+
+const NETWORK = Symbol.for('nogql.mockNetworkError');
+
+/**
+ * An error that fails the whole request as a network error does (`error.networkError`),
+ * when a field function of the fixture throws it or rejects with it.
+ */
+export function networkError(message = 'Failed to fetch'): Error {
+  return Object.assign(new Error(message), { [NETWORK]: true });
+}
+
+const isNetworkError = (error: unknown) => typeof error === 'object' && error !== null && (error as Record<symbol, unknown>)[NETWORK] === true;
+
+/** A non-null position that came out null: its parent is null instead (GraphQL's null propagation). */
+class Bubble {}
+
+/** A mistake of the fixture or the test, not something a server would answer: the request fails with it. */
+class FixtureError extends Error {}
+
+// Minimal shapes of a GraphQL document: the runtime does not depend on `graphql`.
+interface Node { readonly kind: string }
+interface Name { readonly value: string }
+interface ValueNode extends Node { readonly value?: string; readonly name?: Name; readonly values?: readonly ValueNode[]; readonly fields?: readonly { readonly name: Name; readonly value: ValueNode }[] }
+interface Directive { readonly name: Name; readonly arguments?: readonly { readonly name: Name; readonly value: ValueNode }[] }
+interface Selection extends Node {
+  readonly name?: Name;
+  readonly alias?: Name;
+  readonly arguments?: readonly { readonly name: Name; readonly value: ValueNode }[];
+  readonly directives?: readonly Directive[];
+  readonly selectionSet?: { readonly selections: readonly Selection[] };
+  readonly typeCondition?: { readonly name: Name };
+}
+interface Definition extends Node {
+  readonly operation?: 'query' | 'mutation' | 'subscription';
+  readonly name?: Name;
+  readonly typeCondition?: { readonly name: Name };
+  readonly selectionSet: { readonly selections: readonly Selection[] };
+  readonly variableDefinitions?: readonly { readonly variable: { readonly name: Name }; readonly defaultValue?: ValueNode }[];
+}
+
+interface Run {
+  readonly name: string;
+  readonly variables: Record<string, unknown>;
+  readonly fragments: ReadonlyMap<string, Definition>;
+  readonly errors: { message: string; path: (string | number)[] }[];
+}
+
+function valueOf(node: ValueNode, variables: Record<string, unknown>): unknown {
+  switch (node.kind) {
+    case 'Variable': return variables[node.name!.value];
+    case 'IntValue': case 'FloatValue': return Number(node.value);
+    case 'BooleanValue': return (node as unknown as { value: boolean }).value;
+    case 'NullValue': return null;
+    case 'ListValue': return node.values!.map((value) => valueOf(value, variables));
+    case 'ObjectValue': return Object.fromEntries(node.fields!.map((field) => [field.name.value, valueOf(field.value, variables)]));
+    default: return node.value; // strings and enums
+  }
+}
+
+function included(node: Selection, variables: Record<string, unknown>): boolean {
+  for (const directive of node.directives ?? []) {
+    const condition = directive.arguments?.find((argument) => argument.name.value === 'if');
+    if (!condition) continue;
+    const value = valueOf(condition.value, variables);
+    if (directive.name.value === 'include' && !value) return false;
+    if (directive.name.value === 'skip' && value) return false;
+  }
+  return true;
+}
+
+const named = (type: string) => type.replace(/[[\]!]/g, '');
+
+/** Executes documents over a fixture, as a server would execute them over its data. */
+class Executor {
+  private readonly table: SchemaTable;
+  constructor(table: SchemaTable) {
+    this.table = table;
+  }
+
+  private matches(condition: string | undefined, typename: string): boolean {
+    return !condition || condition === typename || !!this.table.possibleTypes[condition]?.includes(typename);
+  }
+
+  /** The fields of a selection set for an object of a type, merged by response key (GraphQL's field collection). */
+  private collect(run: Run, selections: readonly Selection[], typename: string, out: Map<string, Selection[]>, seen: Set<string>): void {
+    for (const node of selections) {
+      if (!included(node, run.variables)) continue;
+      if (node.kind === 'Field') {
+        const key = node.alias?.value ?? node.name!.value;
+        const list = out.get(key);
+        if (list) list.push(node);
+        else out.set(key, [node]);
+      } else if (node.kind === 'InlineFragment') {
+        if (this.matches(node.typeCondition?.name.value, typename)) this.collect(run, node.selectionSet!.selections, typename, out, seen);
+      } else if (node.kind === 'FragmentSpread') {
+        const name = node.name!.value;
+        const fragment = run.fragments.get(name);
+        if (!fragment || seen.has(name) || !this.matches(fragment.typeCondition?.name.value, typename)) continue;
+        seen.add(name);
+        this.collect(run, fragment.selectionSet.selections, typename, out, seen);
+      }
+    }
+  }
+
+  /** `path` is the response's (response keys and indexes, as errors carry it); `names` the fields', as messages say it. */
+  async object(run: Run, selections: readonly Selection[], source: object, typename: string, path: (string | number)[], names: readonly string[] = []): Promise<Record<string, unknown>> {
+    const fields = new Map<string, Selection[]>();
+    this.collect(run, selections, typename, fields, new Set());
+    const out: Record<string, unknown> = {};
+    // Fields run in turn, as a server runs a mutation's: a fixture's functions may count calls.
+    for (const [key, nodes] of fields) out[key] = await this.field(run, typename, source, nodes, [...path, key], [...names, nodes[0]!.name!.value]);
+    return out;
+  }
+
+  private async field(run: Run, typename: string, source: object, nodes: Selection[], path: (string | number)[], names: readonly string[]): Promise<unknown> {
+    const name = nodes[0]!.name!.value;
+    if (name === '__typename') return typename;
+    const type = this.table.types[typename]?.[name];
+    if (type === undefined) throw new FixtureError(`nogql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (nogql codegen).`);
+    const at = names.join('.');
+    if (!(name in source)) {
+      throw new FixtureError(
+        `nogql: ${run.name} selects ${at} (${typename}.${name}), and the mock client's fixture has no "${name}" there. ` +
+          `Add ${name} to the ${typename} at ${at.split('.').slice(0, -1).join('.') || 'the root'}: ` +
+          '`nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
+      );
+    }
+    const args = Object.fromEntries((nodes[0]!.arguments ?? []).map((argument) => [argument.name.value, valueOf(argument.value, run.variables)]));
+    let value: unknown = (source as Record<string, unknown>)[name];
+    try {
+      if (typeof value === 'function') value = (value as (args: unknown) => unknown).call(source, args);
+      value = await value;
+    } catch (error) {
+      if (isNetworkError(error) || error instanceof FixtureError) throw error;
+      run.errors.push({ message: error instanceof Error ? error.message : String(error), path });
+      value = null;
+    }
+    return this.complete(run, type, nodes, value, path, names);
+  }
+
+  async complete(run: Run, type: string, nodes: Selection[], value: unknown, path: (string | number)[], names: readonly string[]): Promise<unknown> {
+    const at = names.join('.');
+    if (type.endsWith('!')) {
+      const result = await this.complete(run, type.slice(0, -1), nodes, value, path, names);
+      if (result === null) throw new Bubble();
+      return result;
+    }
+    if (value === null || value === undefined) return null;
+    if (type.startsWith('[')) {
+      if (!Array.isArray(value)) {
+        throw new FixtureError(`nogql: ${run.name} reads a list at ${at}, and the fixture has ${describe(value)} there: give it a list.`);
+      }
+      const item = type.slice(1, -1);
+      try {
+        const out: unknown[] = [];
+        for (const [index, entry] of value.entries()) out.push(await this.complete(run, item, nodes, entry, [...path, index], names));
+        return out;
+      } catch (error) {
+        if (error instanceof Bubble) return null;
+        throw error;
+      }
+    }
+    const declared = named(type);
+    const composite = !!this.table.types[declared] || !!this.table.possibleTypes[declared];
+    if (!composite) return value; // a scalar or an enum, custom scalars included: a leaf as it is given
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      throw new FixtureError(`nogql: ${run.name} reads a ${declared} at ${at}, and the fixture has ${describe(value)} there: give it an object.`);
+    }
+    const typename = this.typenameOf(run, declared, value, at);
+    const selections = nodes.flatMap((node) => node.selectionSet?.selections ?? []);
+    try {
+      return await this.object(run, selections, value, typename, path, names);
+    } catch (error) {
+      if (error instanceof Bubble) return null;
+      throw error;
+    }
+  }
+
+  /** The object type of a fixture's object: its `__typename`, or the declared type when it can be only one. */
+  private typenameOf(run: Run, declared: string, value: object, at: string): string {
+    const given = (value as { __typename?: unknown }).__typename;
+    const candidates = this.table.possibleTypes[declared] ?? [declared];
+    if (typeof given === 'string') {
+      if (!candidates.includes(given)) {
+        throw new FixtureError(`nogql: the fixture's object at ${at} in ${run.name} says __typename: '${given}', but a ${declared} is one of ${candidates.join(', ')}.`);
+      }
+      return given;
+    }
+    if (candidates.length === 1) return candidates[0]!;
+    throw new FixtureError(
+      `nogql: the fixture's object at ${at} in ${run.name} is a ${declared}, which can be ${listed(candidates)}: ` +
+        `give it __typename ('${candidates[0]}', say).`,
+    );
+  }
+}
+
+const listed = (names: readonly string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`);
+
+function describe(value: unknown): string {
+  if (Array.isArray(value)) return 'a list';
+  if (value === null) return 'null';
+  return typeof value === 'object' ? 'an object' : `${typeof value} ${JSON.stringify(value)}`;
+}
+
+/** The operation definition, fragments and variables (with their defaults) of an operation. */
+function prepare(operation: Operation): { definition: Definition; run: Run } | Error {
+  const definitions = (operation.query as unknown as { definitions: readonly Definition[] }).definitions;
+  const definition = definitions.find((candidate) => candidate.kind === 'OperationDefinition');
+  if (!definition) {
+    return new Error(
+      'nogql: mockClient() answers an operation by reading its document, and this build stripped the documents ' +
+        '(persisted.stripDocuments): tests need a development build. Run them with NODE_ENV other than production, ' +
+        "or set stripDocuments: 'production' (the default keeps them).",
+    );
+  }
+  const variables: Record<string, unknown> = { ...(operation.variables as Record<string, unknown> | undefined) };
+  for (const variable of definition.variableDefinitions ?? []) {
+    const name = variable.variable.name.value;
+    if (variables[name] === undefined && variable.defaultValue) variables[name] = valueOf(variable.defaultValue, {});
+  }
+  const fragments = new Map(definitions.filter((candidate) => candidate.kind === 'FragmentDefinition').map((fragment) => [fragment.name!.value, fragment]));
+  return { definition, run: { name: definition.name?.value ?? 'the operation', variables, fragments, errors: [] } };
+}
+
+function asyncIterable(value: unknown): AsyncIterable<unknown> | undefined {
+  return typeof value === 'object' && value !== null && Symbol.asyncIterator in value ? (value as AsyncIterable<unknown>) : undefined;
+}
+
+/**
+ * A urql client that answers from a fixture: `mockClient(table, { query: { viewer: { … } } })`.
+ * Use the generated `mockClient` of `graphql.testing.ts`, which passes the schema's table.
+ */
+export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unknown, unknown>, options: MockClientOptions = {}): Client {
+  const executor = new Executor(table);
+
+  /** The result of an operation over a root of the fixture: once, or once per event of a subscription. */
+  const answer = async (operation: Operation, root: object, kind: 'query' | 'mutation' | 'subscription', rootType: string, emit: (result: OperationResult) => void, live: () => boolean) => {
+    const prepared = prepare(operation);
+    if (prepared instanceof Error) return emit(makeErrorResult(operation, prepared));
+    const { definition, run } = prepared;
+    const respond = async (source: object, fresh: Run) => {
+      try {
+        let data: Record<string, unknown> | null;
+        try {
+          data = await executor.object(fresh, definition.selectionSet.selections, source, rootType, []);
+        } catch (error) {
+          if (!(error instanceof Bubble)) throw error;
+          data = null;
+        }
+        if (live()) emit(makeResult(operation, fresh.errors.length ? { data, errors: fresh.errors } : { data }));
+      } catch (error) {
+        if (!live()) return;
+        if (isNetworkError(error)) emit(makeErrorResult(operation, error as Error));
+        else emit(makeResult(operation, { data: null, errors: [{ message: (error as Error).message }] }));
+      }
+    };
+    if (kind !== 'subscription') return respond(root, run);
+    // A subscription: its one root field gives events; each is answered as the field's value.
+    const field = definition.selectionSet.selections.find((selection) => selection.kind === 'Field' && selection.name!.value !== '__typename');
+    const name = field?.name?.value;
+    if (!field || !name || !(name in root)) {
+      return emit(makeResult(operation, { data: null, errors: [{ message: `nogql: ${run.name} subscribes to ${name}, and the mock client's fixture has no "${name}" under subscription.` }] }));
+    }
+    let events: unknown = (root as Record<string, unknown>)[name];
+    const args = Object.fromEntries((field.arguments ?? []).map((argument) => [argument.name.value, valueOf(argument.value, run.variables)]));
+    if (typeof events === 'function') events = (events as (args: unknown) => unknown)(args);
+    const iterable = asyncIterable(events);
+    if (!iterable) return respond({ ...root, [name]: events }, run);
+    for await (const event of iterable) {
+      if (!live()) return;
+      await respond({ ...root, [name]: event }, { ...run, errors: [] });
+    }
+  };
+
+  const exchange: Exchange = () => (operations$) => {
+    const shared = pipe(operations$, share);
+    return pipe(
+      shared,
+      filter((operation) => operation.kind !== 'teardown'),
+      mergeMap((operation) => pipe(
+        make<OperationResult>((observer) => {
+          let open = true;
+          const kind = operation.kind as 'query' | 'mutation' | 'subscription';
+          const root = fixture[kind] as object | undefined;
+          const rootType = table.roots[kind];
+          const live = () => open;
+          void (async () => {
+            // Never synchronously: `make` hands out results only once its sink has started.
+            await Promise.resolve();
+            if (!open) return;
+            if (!root || !rootType) {
+              observer.next(makeResult(operation, { data: null, errors: [{ message: `nogql: ${operation.kind} ${(prepare(operation) as { run?: Run }).run?.name ?? ''} reached the mock client, and its fixture has no ${operation.kind}: give mockClient({ ${operation.kind}: { … } }).` }] }));
+            } else {
+              await answer(operation, root, kind, rootType, (result) => observer.next(result), live);
+            }
+            if (open) observer.complete();
+          })().catch((error) => {
+            if (open) {
+              observer.next(makeErrorResult(operation, error as Error));
+              observer.complete();
+            }
+          });
+          return () => void (open = false);
+        }),
+        takeUntil(pipe(shared, filter((other) => other.kind === 'teardown' && other.key === operation.key))),
+      )),
+    );
+  };
+
+  return new Client({
+    url: 'http://nogql.mock/graphql',
+    exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
+    ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),
+  });
+}
