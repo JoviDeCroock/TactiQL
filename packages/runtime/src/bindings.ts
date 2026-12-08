@@ -568,15 +568,28 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }
     if (!entry) {
       const started: Awaited = { result: undefined, promise: undefined! };
+      const patches = optimism.patches(client);
       // The query's answer: not a cache's partial result (see `cachePartial`).
       started.promise = completeResult(client.query(query, variables, context), requestPolicyOf(client, createRequest(query, variables), context.requestPolicy))
-        .then((result: OperationResult | undefined) => {
+        .then(async (result: OperationResult | undefined) => {
           // Ended without a result: another reader of the request (urql's hook, unmounting or
           // suspending) tore it down, which ends every source of it. The next render asks again.
           if (result) {
             // As new as when it went to the network: the hook that shows it next gets it from
             // the cache, which says nothing of that (see `watch` in optimistic.ts).
             optimism.fetched(client, key, result);
+            // A mutation (or event) that changed one of its types settled while it was on its
+            // way: the answer may be older than that result, and the call site is no view yet
+            // (it registers as it commits), so no overlay waits for newer data. The network
+            // is asked once more before anything shows it, as `api.fetch` does.
+            if (!result.error && result.data != null && optimism.patches(client) !== patches && optimism.outdated(client, key, context.additionalTypenames)) {
+              const newer = await because({ reason: 'stale', cause: { name: 'patch' } }, () =>
+                completeResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only'));
+              if (newer) {
+                optimism.fetched(client, key, newer);
+                result = newer;
+              }
+            }
             started.result = carried(client, answerOf(result));
             if (!started.result.error) waitedFor(client, key);
           }
@@ -597,6 +610,60 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       listenForInput();
       entry.failed = failedNow();
     }
+    return entry.result;
+  };
+
+  /**
+   * First loads still on their way, by client and request: how many patches the client had
+   * seen when a render first waited for one (see `optimism.patches`).
+   */
+  const firstLoads = new WeakMap<Client, Map<number, number>>();
+  const firstLoad = (client: Client, key: number) => {
+    let byKey = firstLoads.get(client);
+    if (!byKey) firstLoads.set(client, (byKey = new Map()));
+    if (!byKey.has(key)) byKey.set(key, optimism.patches(client));
+  };
+  /** The requests `renew` sent, by client and request, with the data of the answer they replace. */
+  const renewed = new WeakMap<Client, Map<number, { from: unknown; promise: Promise<void>; result: OperationResult | undefined }>>();
+
+  /**
+   * Whether a first load's answer is to be asked for again (see `renew`): it came from the
+   * network, a patch of one of its types came after a render first waited for it, and it is
+   * older than that patch. Asked once: the renewed answer stands for it from then on.
+   */
+  const renewing = (client: Client, key: number, result: OperationResult, context: Partial<OperationContext>): boolean => {
+    const entry = renewed.get(client)?.get(key);
+    if (entry && entry.from === result.data) return true;
+    const asked = firstLoads.get(client)?.get(key);
+    firstLoads.get(client)?.delete(key);
+    return asked !== undefined && !result.error && fromNetwork(result) && optimism.patches(client) !== asked &&
+      optimism.outdated(client, key, context.additionalTypenames);
+  };
+
+  /**
+   * A first load's answer from before a mutation (or event) that settled while it was on its
+   * way: the call site is no view until it commits, so no overlay waits for newer data. The
+   * network is asked once more (as `awaitResult` and `api.fetch` do), and the call site
+   * suspends until that answer is in.
+   */
+  const renew = (client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, from: unknown): OperationResult => {
+    let byKey = renewed.get(client);
+    if (!byKey) renewed.set(client, (byKey = new Map()));
+    let entry = byKey.get(key);
+    if (!entry || entry.from !== from) {
+      const started = { from, promise: undefined! as Promise<void>, result: undefined as OperationResult | undefined };
+      const requests = byKey;
+      started.promise = because({ reason: 'stale', cause: { name: 'patch' } }, () =>
+        completeResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only'))
+        .then((result) => {
+          if (result) {
+            optimism.fetched(client, key, result);
+            started.result = carried(client, result);
+          } else if (requests.get(key) === started) requests.delete(key);
+        });
+      byKey.set(key, (entry = started));
+    }
+    if (!entry.result) throw entry.promise;
     return entry.result;
   };
 
@@ -950,7 +1017,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       [hooked] = because(why, () => hooks.useQuery({ query, variables, context, pause: skipped || held || holds }));
     } catch (thrown) {
       // urql's hook suspends on the request (React): the render that mounts once it is in reads it (see `waited`).
-      if (thrown instanceof Promise) void thrown.then((result?: OperationResult) => result?.operation?.key === key && !result.error && result.data != null && waitedFor(client, key), () => {});
+      if (thrown instanceof Promise) {
+        void thrown.then((result?: OperationResult) => result?.operation?.key === key && !result.error && result.data != null && waitedFor(client, key), () => {});
+        // A first load on its way: what it answers may be older than a mutation that settles meanwhile (see `renew`).
+        firstLoad(client, key);
+      }
       throw thrown;
     }
     if (holds) throw queryError(artifact, query, holding.error);
@@ -1070,6 +1141,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     } else if (!answered || (failing && (again || (last === undefined && result.stale)))) {
       // A failure handed back after a retry: urql replays it to every new reader while its
       // hook holds it, so the request is asked for on the network.
+      // A first load on its way: what it answers may be older than a mutation that settles meanwhile.
+      if (!answered && !had) firstLoad(client, key);
       const previous = site.good ?? site.shown;
       const cached = keep && previous && sameShape(artifact, previous.variables, variables) ? readCached(client, query, variables, context) : undefined;
       if (keep && previous && !cached && sameShape(artifact, previous.variables, variables)) {
@@ -1103,6 +1176,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // A first load that failed goes to the error boundary, also with partial data.
       thrown(client, key, result);
       throw queryError(artifact, query, result.error!);
+    } else if (!had && renewing(client, key, result as OperationResult, context)) {
+      // A first load answered with data from before a mutation that settled meanwhile.
+      const newer = renew(client, query, variables, key, context, result.data);
+      const data = dataOf(newer);
+      if (fails(newer) || !data) {
+        thrown(client, key, newer);
+        throw queryError(artifact, query, newer.error!);
+      }
+      good = snapshot(newer, data);
     } else {
       const data = dataOf(result)!;
       good = had && had.data === data ? had : snapshot(result, data);

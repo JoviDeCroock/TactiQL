@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { temporaryId, toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
-import { connect } from '../src/client.ts';
+import { connect, type CompiledDefinition } from '../src/client.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
@@ -437,6 +437,69 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       }
     });
   }
+
+  // A first load whose request went out before a mutation settled, answered after it
+  // (`refetch: false`, so nothing else asks): what shows is never older than the mutation's
+  // result. The hook is no view until it commits, so the load itself asks once more.
+  describe('a first load answered after a mutation settled', () => {
+    const toggled: CompiledDefinition = {
+      arity: 0,
+      artifact: todosQuery,
+      variables: () => [{ limit: 100 }, undefined],
+      read: (data) => (data as { todos: Todo[] }).todos,
+    };
+    function Defined() {
+      const todos = startQuery(toggled as unknown as OperationArtifact) as unknown as Todo[];
+      const text = show(todos);
+      seen.texts.push(text);
+      return h('p', null, text);
+    }
+    function Paged() {
+      const feed = startPages<{ todoPages: { edges: { node: Todo }[] } }>(
+        feedQuery,
+        (after = null) => [{ first: 5, after }, after],
+        (data) => data as { todoPages: { edges: { node: Todo }[] } },
+        () => null,
+      );
+      const text = show(feed.pages.flatMap((page) => page.todoPages.edges.map((edge) => edge.node)));
+      seen.texts.push(text);
+      return h('p', null, text);
+    }
+    const shapes = [
+      ['a query', () => h(Todos, { key: 'view' }), 'TodosQuery'],
+      ['a definition', () => h(Defined, { key: 'view' }), 'TodosQuery'],
+      ['a feed', () => h(Paged, { key: 'view' }), 'Feed_feedPagesQuery'],
+    ] as const;
+    for (const [cacheName, cache] of caches) {
+      for (const [shape, viewOf, operation] of shapes) {
+        it(`${cacheName}: ${shape} never shows data older than the mutation's result`, async () => {
+          const server = createServer();
+          const answer = gate();
+          server.hold = (request) => (request.operation === operation && server.requests.filter((sent) => sent.operation === operation).length === 1 ? answer.promise : undefined);
+          const client = server.client(cache());
+          // The mutation runs from a component that is on screen while the query loads.
+          seen.mutate = undefined as unknown as Mutate;
+          start(client, h(Mutator, { key: 'mutator' }));
+          await until(() => expect(seen.mutate).toBeDefined());
+          seen.texts = [];
+          view.render(app(client, [viewOf(), h(Mutator, { key: 'mutator' })]));
+          await until(() => expect(server.requests.some((request) => request.operation === operation)).toBe(true));
+          try {
+            await seen.mutate(toggleMutation, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true }, refetch: false });
+          } finally {
+            answer.release();
+          }
+          await until(() => expect(text()).toContain('t1:x'));
+          await until(() => expect(plain(client)).toBe(true));
+          await sleep(30);
+          expect(text()).toContain('t1:x');
+          expect(seen.texts.some((shown) => shown.includes('t1:o'))).toBe(false);
+          // Asked once more, once.
+          expect(server.requests.filter((request) => request.operation === operation).length).toBe(2);
+        });
+      }
+    }
+  });
 
   it('hands out the very data urql gave when no overlay is in use', async () => {
     const server = createServer();

@@ -1195,9 +1195,11 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   mutation, or data that agrees with it and no older request still on its way: a
   refetch that answers with data from before the mutation does not flash the old value
   back, and a query that has nothing newer coming is asked for once more. A first load
-  whose request went out before the mutation returned keeps to this too in `api.live()`,
-  `api.watch()` and `api.fetch()`: the data they show or resolve with is never older
-  than the mutation's result (`api.fetch()` asks once more when it would be).
+  whose request went out before the mutation returned keeps to this too, in components
+  (`startQuery()`, a definition, a feed's first page), `api.live()`, `api.watch()` and
+  `api.fetch()`: the data they show or resolve with is never older than the mutation's
+  result (a component's first load and `api.fetch()` ask once more when it would be,
+  reason `stale`, cause `patch`).
 - Data kept on screen while something else loads (`keepPrevious`, a live query's data
   while new variables load, the data a failed refresh kept) is the server's data with the
   values pending now, in components, `api.live()` and `api.watch()` alike: a value taken back leaves it
