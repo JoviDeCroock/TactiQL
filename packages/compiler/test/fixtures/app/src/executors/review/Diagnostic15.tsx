@@ -10,6 +10,6 @@ export function Diagnostic15(props: { id: string; size: number; abstractType: 'T
   const typename = props.abstractType;
   const keyless = { __typename: 'SaveTodoPayload' as const };
   return [todos.map(todo => todo.id),
-    () => mutation.addTodo({ text: 'a' }, { [props.insertName]: { into: q.todos({ limit: 10 }), value: { id } } }), // 15 computed insert
+    () => mutation.addTodo({ text: 'a' }, { [props.insertName]: { into: q.todos({ limit: 10 }), value: { id, text: 'a', done: false, author: null, comments: [] } } }), // 15 computed insert
   ];
 }

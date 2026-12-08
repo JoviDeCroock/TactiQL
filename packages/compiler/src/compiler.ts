@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { Kind, parse, print, type SelectionNode } from 'graphql';
+import { getNamedType, isObjectType, Kind, parse, print, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { printValue } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -23,15 +24,31 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
+import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
-import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
+import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
-import { identityFields, nullableShapes } from './optimistic.ts';
+import { pageLists } from './lists.ts';
+import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
-import { type AmbientWrite, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
+import {
+  walkSelectionSets,
+  type AmbientWrite,
+  type DataSource,
+  type FieldNode,
+  type FragmentIR,
+  type InsertCheck,
+  type OperationIR,
+  type OperationType,
+  type RootIR,
+  type SelectionSet,
+  type SpreadNode,
+  type VariableDef,
+  type WrittenObject,
+} from './ir.ts';
 import { asSent, Linker, type LinkResult } from './link.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
-import { ServerGraph } from './server.ts';
+import { ServerGraph, type ServerOrigin } from './server.ts';
 import { contributionOf, SharedFieldsIndex, type SharedRead } from './shared-fields.ts';
 import { verifyInfo } from './verify.ts';
 
@@ -103,6 +120,13 @@ export interface TransformResult {
   dependencies: readonly string[];
   /** Everything this output depends on besides its own text (see `Compiler.dependencyOf`). */
   depends: ModuleDependencies;
+  /**
+   * With `serverComponents`, a module with a hook outside a `'use client'` module: a module
+   * created anywhere in the project (a route rendering it, re-exporting it) can make the
+   * server run it, and that new module is no dependency yet. A build tool that is not told
+   * of created files compiles it again when the project's directories change.
+   */
+  watchesProject?: true;
   diagnostics: readonly Diagnostic[];
 }
 
@@ -277,14 +301,49 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
   });
 }
 
-/** Generates the schema module for a config; returns whether the file changed. */
+/**
+ * The files `nogql codegen` writes for a config: the schema module, and next to it
+ * `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache.
+ */
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): { path: string; code: string }[] {
+  const files = [{
+    path: config.output,
+    code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals }),
+  }];
+  if (config.graphcache ?? dependsOnGraphcache(config.root)) {
+    files.push({
+      path: companionPath(config.output, 'cache'),
+      code: generateGraphcacheModule(schema, { keyFields: config.keyFields, schema: config.graphcache === 'schema' }),
+    });
+  }
+  // `mockClient()` bound to the schema, for tests; it imports `@nogql/runtime/testing`.
+  if (config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`)) {
+    files.push({
+      path: companionPath(config.output, 'testing'),
+      // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
+      code: generateTestingModule(schema, basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js')),
+    });
+  }
+  return files;
+}
+
+/** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`). */
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): string[] {
+  return generatedFiles(config, schema)
+    .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
+    .map(({ path }) => path);
+}
+
+/** Generates the schema module (and its companions) for a config; returns whether a file changed. */
 export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): boolean {
-  const code = generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals });
-  const { output } = config;
-  if (existsSync(output) && readFileSync(output, 'utf8') === code) return false;
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, code);
-  return true;
+  let changed = false;
+  for (const { path, code } of generatedFiles(config, schema)) {
+    if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, code);
+    changed = true;
+  }
+  return changed;
 }
 
 /**
@@ -304,6 +363,26 @@ function connectRuntimeOf(config: ResolvedConfig): string | undefined {
   return config.signals ? SIGNALS_RUNTIME : coreRuntimeOf(config.runtime);
 }
 
+/** A field a query or fragment of the project selects: the set it is in, its root, and the response keys from the root to it. */
+interface ListRead {
+  readonly owner: SelectionSet;
+  readonly field: FieldNode;
+  readonly root: RootIR;
+  readonly path: readonly string[];
+}
+
+/** What query data selects, per type it can be: its fields by response key, and what each selects below. */
+interface DataView {
+  fields(type: string): ReadonlyMap<string, { readonly name: string; readonly nested: DataView }>;
+}
+
+/** Selections of a list's items, with the root they are in and the path to them, for naming who reads a field. */
+interface Source {
+  readonly set: SelectionSet;
+  readonly root: RootIR;
+  readonly path: readonly string[];
+}
+
 /** The objects of a result, with those the options of the call name (`remove`, `insert`, typed patches) added. */
 function mergeEntities(
   result: LinkedOperation['entities'],
@@ -313,6 +392,24 @@ function mergeEntities(
   const out: Record<string, { keys: readonly string[]; fields: readonly string[] }> = { ...result };
   for (const [name, entry] of Object.entries(options)) out[name] ??= entry;
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
+}
+
+/** Whether what starts the server running code is a React component (a page, a layout, a route of another framework). */
+function isComponentOrigin(origin: ServerOrigin): boolean {
+  if (origin.kind === 'module') return true;
+  if (origin.kind === 'route handler' || origin.kind === 'server action' || origin.kind === 'proxy' || origin.kind === 'instrumentation' || origin.kind === 'metadata') return false;
+  return origin.name === 'default' || origin.name === 'top-level code';
+}
+
+/** What starts the server running code, as the place to fetch data in instead of a hook. */
+function originNoun(origin: ServerOrigin): string {
+  switch (origin.kind) {
+    case 'route handler': return 'a route handler';
+    case 'server action': return 'a server action';
+    case 'proxy': return 'the proxy';
+    case 'instrumentation': return 'instrumentation';
+    default: return `a function ${origin.kind === 'entry' || origin.kind === 'unimported' ? 'the framework' : 'Next.js'} calls on the server`;
+  }
 }
 
 export class Compiler implements AnalysisHost {
@@ -356,6 +453,8 @@ export class Compiler implements AnalysisHost {
   private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
   private linking: string | undefined;
+  /** The `ServerGraph.signatures` of the last graph used before the last change. */
+  private serverSignatures: Map<string, string> | undefined;
   /** Per snapshot: the project files each file reaches through imports (see `dependencyOf`). */
   private closures = new Map<string, ReadonlySet<string>>();
   /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
@@ -383,6 +482,12 @@ export class Compiler implements AnalysisHost {
       throw new Error(`nogql: ${codes.refetchConfig} the config's refetch does not fit the schema. ${problems.join(' ')} Each entry names a ` +
         'Query field that returns the type and takes its key fields as arguments.');
     }
+  }
+
+  /** NOGQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
+  graphcacheDiagnostic(): Diagnostic | undefined {
+    if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
+    return graphcacheVersionDiagnostic(this.config.root);
   }
 
   /** The `Query` field the config's `refetch` names for a type. */
@@ -465,6 +570,7 @@ export class Compiler implements AnalysisHost {
     this.analyses.clear();
     this.links.clear();
     this.shared.rebind();
+    this.listReads = undefined;
     this.binders.clear();
     this.contextFunctions.clear();
     this.callSites.clear();
@@ -473,6 +579,8 @@ export class Compiler implements AnalysisHost {
     this.listWriters.clear();
     this.memberIndex.clear();
     this.exportTables.clear();
+    // What the server ran before this change, to tell which modules report something else now (see `affectedBy`).
+    if (this.serverGraph) this.serverSignatures = this.serverGraph.signatures();
     this.serverGraph = undefined;
     this.closures.clear();
     this.reverseImports = undefined;
@@ -524,13 +632,287 @@ export class Compiler implements AnalysisHost {
     return this.shared.wide;
   }
 
+  /** Every field the project's queries and fragments select, by field name, with where (see `insertDiagnostics`). */
+  private listReads: Map<string, readonly ListRead[]> | undefined;
+
+  private readsOf(name: string): readonly ListRead[] {
+    if (!this.listReads) {
+      const index = new Map<string, ListRead[]>();
+      const walk = (set: SelectionSet, root: RootIR, path: readonly string[]) => {
+        for (const field of set.fields.values()) {
+          const at = [...path, field.key];
+          let reads = index.get(field.name);
+          if (!reads) index.set(field.name, (reads = []));
+          reads.push({ owner: set, field, root, path: at });
+          if (field.set) walk(field.set, root, at);
+        }
+        for (const inline of set.inline.values()) walk(inline, root, path);
+      };
+      for (const file of this.sourceFiles()) {
+        const analysis = this.analyze(file);
+        if (!analysis) continue;
+        for (const fragment of analysis.fragments.values()) walk(fragment.set, fragment, []);
+        for (const operation of analysis.operations) if (operation.operation === 'query') walk(operation.set, operation, []);
+      }
+      this.listReads = index;
+    }
+    return this.listReads.get(name) ?? [];
+  }
+
+  /**
+   * An insert shows its value in the list `insert.into` names at once, so the value has to have
+   * every field that list's items read (in any query or fragment of the project that selects
+   * the list, under the same response key, or in the feed's pages operation): each field left
+   * out is NOGQL1129 at the object that lacks it, naming the reader. A list the compiler finds
+   * no read of is not checked (the runtime says in development that no list showed it).
+   * Returns the diagnostics and the modules of the readers, which the mutation's module now
+   * depends on.
+   */
+  private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[] } {
+    const diagnostics: Diagnostic[] = [];
+    const readers = new Set<string>();
+    const analysis = this.analysisOf(operation.file);
+    if (!analysis || !operation.inserts) return { diagnostics, readers: [] };
+    const applies = (condition: string, type: string) => condition === type || this.schema.possibleTypes(condition).includes(type);
+    /** What these selections select on objects of `type`, by response key: fragments spread in them and inline fragments for it included. */
+    const itemFields = (sources: readonly Source[], type: string) => {
+      const out = new Map<string, { name: string; args: number; nested: Source[]; readers: Source[] }>();
+      const visit = (set: SelectionSet, root: RootIR, path: readonly string[], seen: ReadonlySet<string>) => {
+        if (!applies(set.type, type)) return;
+        for (const field of set.fields.values()) {
+          let entry = out.get(field.key);
+          if (!entry) out.set(field.key, (entry = { name: field.name, args: field.args.length, nested: [], readers: [] }));
+          const at = [...path, field.key];
+          entry.readers.push({ set, root, path: at });
+          if (field.set) entry.nested.push({ set: field.set, root, path: at });
+        }
+        for (const inline of set.inline.values()) visit(inline, root, path, seen);
+        for (const spread of set.spreads.values()) {
+          const fragment = this.analyze(spread.file)?.fragments.get(spread.name);
+          if (!fragment || seen.has(fragment.name)) continue;
+          visit(fragment.set, fragment, [], new Set([...seen, fragment.name]));
+        }
+      };
+      for (const source of sources) visit(source.set, source.root, source.path, new Set(source.root.kind === 'fragment' ? [source.root.name] : []));
+      return out;
+    };
+    /** Through a connection to its nodes: `edges { node { ... } }`. */
+    const nodesOf = (sources: readonly Source[], type: string): Source[] => {
+      const edges = this.schema.field(type, 'edges');
+      if (!edges) return [];
+      const edge = getNamedType(edges.type).name;
+      const edgeSources = itemFields(sources, type).get('edges')?.nested ?? [];
+      return itemFields(edgeSources, edge).get('node')?.nested ?? [];
+    };
+    const describe = (source: Source) => {
+      const owner = this.analysisOf(source.root.file);
+      const read = owner?.readsLandingAt(source.root.name, source.path)[0];
+      const range = read ? { start: read.start, end: read.end } : { start: source.root.start, end: source.root.end };
+      const located = this.locate(source.root.file, range.start, range.end, '');
+      return { file: source.root.file, ...range, text: `${source.root.name} (${basename(source.root.file)}:${located.line})` };
+    };
+
+    for (const check of operation.inserts) {
+      let sources: Source[] = [];
+      let listType: string | undefined;
+      if (check.pages) {
+        const pages = this.analyze(check.pages.file)?.operations.find((candidate) => candidate.start === check.pages!.start);
+        const found = pages && this.feedList(pages, check.type);
+        if (found) {
+          sources = [found.source];
+          listType = found.type;
+        }
+      } else if (check.key !== undefined) {
+        for (const read of this.readsOf(check.field)) {
+          if (read.field.key !== check.key || !read.field.set || !check.parents.some((parent) => applies(read.owner.type, parent))) continue;
+          sources.push({ set: read.field.set, root: read.root, path: read.path });
+          listType = read.field.set.type;
+        }
+      }
+      if (!sources.length || listType === undefined) continue;
+      // A connection: its nodes are the items.
+      if (listType !== check.type) sources = nodesOf(sources, listType);
+      if (!sources.length) continue;
+      for (const source of sources) readers.add(source.root.file);
+      const reported = new Set<string>();
+      /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
+      /** The arguments a read gives the field at `key`, as code (`size: 24`; a variable by its name). */
+      const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
+        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? arg.value.name : printValue(arg.value)}`).join(', ');
+      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): { what: string; call: string; reader: Source } | undefined => {
+        const keys = this.identityOf(type);
+        const has = view.fields(type);
+        for (const [key, field] of itemFields(demand, type)) {
+          if (field.name.startsWith('__') || keys.includes(field.name)) continue;
+          const found = has.get(key);
+          // A field with arguments is read as a call, with the arguments of the read that needs it.
+          const call = field.args ? `${prefix}${field.name}({ ${argumentsOf(field.readers[0]!, key)} })` : `${prefix}${field.name}`;
+          if (!found) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]! };
+          const definition = this.schema.field(type, field.name);
+          const named = definition && getNamedType(definition.type);
+          if (!named || !field.nested.length || !isObjectType(named)) continue;
+          const deeper = lacking(found.nested, field.nested, named.name, `${prefix}${field.name}.`);
+          if (deeper) return deeper;
+        }
+        return undefined;
+      };
+      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string) => {
+        const keys = this.identityOf(value.type);
+        for (const field of itemFields(sources, value.type).values()) {
+          if (field.name.startsWith('__') || keys.includes(field.name)) continue;
+          const written = value.fields.get(field.name);
+          const definition = this.schema.field(value.type, field.name);
+          const named = definition && getNamedType(definition.type);
+          // Query data written for it, in each arm of a condition (`me ? viewer : null`).
+          for (const data of named && isObjectType(named) ? value.data?.get(field.name) ?? [] : []) {
+            for (const source of data.sources()) {
+              const view = this.dataView(source, itemFields);
+              const missing = view && lacking(view, field.nested, named!.name, '');
+              if (!missing) continue;
+              const id = `${value.start}:${field.name}:data:${data.text}`;
+              if (reported.has(id)) break;
+              reported.add(id);
+              const reader = describe(missing.reader);
+              const first = missing.what.split('.')[0]!;
+              const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
+                `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data without "${missing.what}", which ` +
+                `${reader.text} reads on the ${prefix}${field.name} of each item of that list: without it the list cannot show the new object until ` +
+                `the server answers. Read ${data.text}.${missing.call} where ${data.text} comes from (so its query fetches it), or write ${field.name} ` +
+                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }.`);
+              diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
+              diagnostic.help = helpFor(codes.insertValue, 'data');
+              diagnostics.push(diagnostic);
+              readers.add(source.root.file);
+              break;
+            }
+          }
+          if (written) {
+            for (const nested of written) fill(nested, field.nested, `${prefix}${field.name}.`);
+            continue;
+          }
+          const id = `${value.start}:${field.name}`;
+          if (reported.has(id)) continue;
+          reported.add(id);
+          const reader = describe(field.readers[0]!);
+          const type = definition ? String(definition.type) : '';
+          const list = type.startsWith('[');
+          const nullable = !type.endsWith('!');
+          const what = `${prefix}${field.name}`;
+          const message = `The value ${check.where} inserts into ${check.into} has no "${what}", which ${reader.text} reads on ${prefix ? `the ${prefix.slice(0, -1)} of each item` : `each ${value.type}`} ` +
+              `of that list: without it the list cannot show the new object until the server answers. Write ${field.name} in it` +
+              (field.args ? ' (once: a new object has the same value whatever arguments it is read with)' : '') +
+              (list ? `: ${field.name}: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... })))` : nullable ? `, or ${field.name}: null` : '') +
+              '. (Other lists of the same type show it only where it has every field their items read.)';
+          const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end, message);
+          diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
+          diagnostic.help = helpFor(codes.insertValue, 'fill');
+          diagnostics.push(diagnostic);
+        }
+      };
+      for (const value of check.values) fill(value, sources, '');
+    }
+    return { diagnostics, readers: [...readers] };
+  }
+
+  /**
+   * What query data selects, as the document of its query sends it (what the query's readers
+   * read merged in), or for data a fragment receives, as the fragment and those it spreads
+   * select it. Undefined where the compiler does not know (a mutation's result).
+   */
+  private dataView(source: DataSource, itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[] }>): DataView | undefined {
+    const { root, path } = source;
+    if (root.kind === 'fragment') {
+      // The sets at the path, inline fragments included.
+      let sets: SelectionSet[] = [root.set];
+      for (const key of path) {
+        const next: SelectionSet[] = [];
+        const visit = (set: SelectionSet) => {
+          const field = set.fields.get(key);
+          if (field?.set) next.push(field.set);
+          for (const inline of set.inline.values()) visit(inline);
+        };
+        sets.forEach(visit);
+        sets = next;
+      }
+      const view = (sources: readonly Source[]): DataView => ({
+        fields: (type) => new Map([...itemFields(sources, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.nested) }])),
+      });
+      return view(sets.map((set) => ({ set, root, path })));
+    }
+    if (root.operation !== 'query') return undefined;
+    const document = parse(this.link(root).document);
+    const fragments = new Map(document.definitions.flatMap((definition) => (definition.kind === Kind.FRAGMENT_DEFINITION ? [[definition.name.value, definition] as const] : [])));
+    const operation = document.definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
+    if (!operation || operation.kind !== Kind.OPERATION_DEFINITION) return undefined;
+    /** The fields of these selection sets by response key, through the fragments whose type condition holds for `type` (any, without one). */
+    const collect = (sets: readonly SelectionSetNode[], type: string | undefined) => {
+      const out = new Map<string, { name: string; sets: SelectionSetNode[] }>();
+      const applies = (condition: string | undefined) => !condition || type === undefined || condition === type || this.schema.possibleTypes(condition).includes(type);
+      const visit = (set: SelectionSetNode, seen: ReadonlySet<string>) => {
+        for (const selection of set.selections) {
+          if (selection.kind === Kind.FIELD) {
+            const key = selection.alias?.value ?? selection.name.value;
+            let at = out.get(key);
+            if (!at) out.set(key, (at = { name: selection.name.value, sets: [] }));
+            if (selection.selectionSet) at.sets.push(selection.selectionSet);
+          } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+            if (applies(selection.typeCondition?.name.value)) visit(selection.selectionSet, seen);
+          } else {
+            const fragment = fragments.get(selection.name.value);
+            if (fragment && !seen.has(fragment.name.value) && applies(fragment.typeCondition.name.value)) visit(fragment.selectionSet, new Set([...seen, fragment.name.value]));
+          }
+        }
+      };
+      for (const set of sets) visit(set, new Set());
+      return out;
+    };
+    let sets: SelectionSetNode[] = [operation.selectionSet];
+    for (const key of path) sets = collect(sets, undefined).get(key)?.sets ?? [];
+    const view = (at: readonly SelectionSetNode[]): DataView => ({
+      fields: (type) => new Map([...collect(at, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.sets) }])),
+    });
+    return view(sets);
+  }
+
+  /** The list of a feed's pages operation whose items are of `type` (a connection's nodes): the first one, depth first. */
+  private feedList(pages: OperationIR, type: string): { source: Source; type: string } | undefined {
+    const visit = (set: SelectionSet, path: readonly string[]): { source: Source; type: string } | undefined => {
+      for (const field of set.fields.values()) {
+        if (!field.set) continue;
+        const at = [...path, field.key];
+        const definition = this.schema.field(set.type, field.name);
+        if (definition) {
+          const printed = String(definition.type);
+          const named = getNamedType(definition.type).name;
+          if ((printed.startsWith('[') && named === type) || this.isConnectionOf(named, type)) return { source: { set: field.set, root: pages, path: at }, type: named };
+        }
+        const found = visit(field.set, at);
+        if (found) return found;
+      }
+      for (const inline of set.inline.values()) {
+        const found = visit(inline, path);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    return visit(pages.set, []);
+  }
+
+  private isConnectionOf(connection: string, node: string): boolean {
+    const edges = this.schema.field(connection, 'edges');
+    if (!edges || !String(edges.type).startsWith('[')) return false;
+    const edge = getNamedType(edges.type).name;
+    const nodeField = this.schema.field(edge, 'node');
+    return !!nodeField && getNamedType(nodeField.type).name === node;
+  }
+
   private keyFields = new Map<string, readonly string[]>();
 
   /** The configured key fields a type has, without arguments. */
   keyFieldsOf(type: string): readonly string[] {
     let keys = this.keyFields.get(type);
     if (!keys) {
-      keys = this.config.keyFields.filter((name) => this.schema.field(type, name)?.args.length === 0);
+      keys = keyFieldsOf(this.schema, this.config.keyFields, type);
       this.keyFields.set(type, keys);
     }
     return keys;
@@ -583,7 +965,8 @@ export class Compiler implements AnalysisHost {
   reloadSchema(): void {
     this.schema = SchemaModel.fromFiles(this.config.schema);
     this.writeSchemaModule();
-    this.update({ changed: [this.config.output] });
+    // The companions (graphql.cache.ts) change with the schema too.
+    this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
   }
 
   close(): void {
@@ -1321,6 +1704,15 @@ export class Compiler implements AnalysisHost {
    * calls a hook also depends on the modules importing it: whether one of them is a server
    * module decides whether the call is an error (NOGQL1185).
    *
+   * With `serverComponents`, a module that calls a hook also depends on the modules that
+   * reach it through imports: whether one of them is a server module with no `'use
+   * client'` module on the way decides whether the call is an error (NOGQL1185), and so
+   * do the modules such a server module imports, which it can hand the module's functions
+   * to (a component as a prop, a function to call). A module that starts importing it is
+   * not among them yet (`importersOf`), nor one the server starts running through a value:
+   * those whose part of what the server runs changed are found after a change (see
+   * `serverChanges`).
+   *
    * Files that appear or disappear can change what any import resolves to: a build session
    * compiles everything again then (see `BuildSession.affected`). Within these bounds, a
    * session compiles a module again and reports it only when its output did change.
@@ -1348,8 +1740,15 @@ export class Compiler implements AnalysisHost {
       for (const importer of uses.importers) importersOf.add(this.analysisOf(importer)?.file ?? importer);
       for (const used of uses.analyses) if (!reached.has(this.analysisOf(used)?.file ?? used)) queue.push(used);
     }
-    if (linked && this.dependsOnImporters(self)) importersOf.add(self);
     const files = new Set<string>();
+    if (linked && this.dependsOnImporters(self)) {
+      importersOf.add(self);
+      // A server module importing it can hand what it imports on as a value (a component as a
+      // prop, a function to call): the modules it imports decide whether the server runs it.
+      for (const importer of this.importersOf([self])) {
+        if (importer !== self && this.server().isServerModule(importer)) for (const imported of this.importClosure(importer)) files.add(imported);
+      }
+    }
     for (const module of reached) for (const imported of this.importClosure(module)) files.add(imported);
     for (const global of this.callerIndex().globalFiles()) files.add(global);
     for (const config of this.configFiles()) files.add(config);
@@ -1487,7 +1886,21 @@ export class Compiler implements AnalysisHost {
       const depends = this.dependencyOf(module);
       if (depends.anything || depends.shared.length || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file))) out.push(module);
     }
+    for (const file of this.serverChanges()) if (!changed.has(file) && !out.includes(file)) out.push(file);
     return out.sort();
+  }
+
+  /**
+   * With `serverComponents`: the modules whose part of what the server runs changed with the
+   * last update (see `ServerGraph.signatures`) and whose output depends on it. What the server
+   * runs can reach a module through values (a component handed on as a prop, a function
+   * returned), which no import records.
+   */
+  serverChanges(): string[] {
+    const before = this.serverSignatures;
+    if (!this.config.serverComponents || !before) return [];
+    const now = this.server().signatures();
+    return [...new Set([...before.keys(), ...now.keys()])].filter((file) => before.get(file) !== now.get(file) && this.dependsOnImporters(file)).sort();
   }
 
   /** With `serverComponents`: whether a module's output depends on the modules importing it (see `dependencyOf`). */
@@ -1656,6 +2069,17 @@ export class Compiler implements AnalysisHost {
       if (problem.help) diagnostic.help = problem.help;
       return diagnostic;
     });
+    // What the inserts of a mutation write, against what their lists' items read.
+    const inserted = operation.inserts ? this.insertDiagnostics(operation) : undefined;
+    if (inserted) diagnostics.push(...inserted.diagnostics);
+    // The lists' readers it compared with were found among every query of the project: any
+    // change can change them (see `dependencyOf`).
+    if (operation.inserts?.length) {
+      let uses = this.linkUses.get(owner.file);
+      if (!uses) this.linkUses.set(owner.file, (uses = newUses()));
+      uses.anything = true;
+      for (const reader of inserted?.readers ?? []) uses.analyses.add(reader);
+    }
 
     // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
     // a text against its id (automatic persisted queries) accepts what arrives.
@@ -1670,7 +2094,7 @@ export class Compiler implements AnalysisHost {
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
-      dependencies: [...new Set(result.fragments.map((fragment) => fragment.file))].filter((file) => file !== operation.file),
+      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? [])])].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
         result.merged.includes(fragment.name)
           ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
@@ -1722,9 +2146,10 @@ export class Compiler implements AnalysisHost {
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]);
     // Computed when the module is done: rewriting it can still ask about other modules.
+    const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     const done = <T extends object>(result: T) => {
       const depends = this.dependencyOf(file);
-      return { ...result, dependencies: depends.files, depends };
+      return { ...result, dependencies: depends.files, depends, ...watching };
     };
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
@@ -1769,6 +2194,9 @@ export class Compiler implements AnalysisHost {
         if (analysis.isPages(operation)) {
           const keys = Object.fromEntries(linked.typenames.map((type) => [type, this.identityOf(type)] as const).filter(([, names]) => names.length));
           if (Object.keys(keys).length) artifact.keys = keys;
+          // Where its lists are, for a page function whose value does not hold them as the data has them.
+          const lists = pageLists(this.schema, linked.document, (type) => this.identityOf(type));
+          if (lists.length) artifact.lists = lists;
         }
         if (linked.guards.length) artifact.guards = linked.guards;
       }
@@ -1831,6 +2259,30 @@ export class Compiler implements AnalysisHost {
     return `${relative(this.config.root, at.file)}:${line}:${column}`;
   }
 
+  /** What runs code on the server, for NOGQL1185: `the route handler GET of src/app/api/route.ts`. */
+  private describeOrigin(origin: ServerOrigin): string {
+    const file = relative(this.config.root, origin.file);
+    const name = origin.name;
+    switch (origin.kind) {
+      case 'route handler': return `the route handler ${name} of ${file}`;
+      case 'server action': return `the server action ${name} of ${file}`;
+      case 'proxy': return `the proxy (middleware) ${file}`;
+      case 'instrumentation': return `${name} of ${file}, which Next.js runs when the server starts`;
+      case 'metadata': return `the metadata file ${file}, which Next.js runs on the server`;
+      case 'module': return `the top-level code of ${file}, a server module`;
+      case 'entry':
+      case 'unimported': {
+        const what = origin.kind === 'entry' ? 'one of the files serverComponents.entries names' : 'a route of its own (nothing in the project imports it)';
+        return `${name === 'default' ? 'the default export of' : name === 'top-level code' ? 'the top-level code of' : `the export ${name} of`} ${file}, ${what}`;
+      }
+      default:
+        // A route file of the app router: its default export (or the module itself) is a server component; other exports Next.js calls.
+        return name === 'default' || name === 'top-level code'
+          ? `the ${origin.kind} ${file}, a server component`
+          : `${name} of the ${origin.kind} ${file}, which Next.js calls on the server`;
+    }
+  }
+
   private server(): ServerGraph {
     return (this.serverGraph ??= new ServerGraph(this));
   }
@@ -1847,22 +2299,32 @@ export class Compiler implements AnalysisHost {
           "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'."));
         continue;
       }
-      const reach = finding.reach;
-      const subject = finding.unit ? `${finding.unit} runs as a server component` : 'this module is a server component';
-      const via = !reach
-        ? finding.unit
-          ? 'nothing in the project imports its module, so it is a route of its own (a page or a layout) that exports it'
-          : 'nothing in the project imports it, so it is a route of its own (a page or a layout)'
-        : reach.how === 'imported'
-          ? `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`
-          : `it is ${reach.how} at ${this.where(reach)}, in a server component, with no 'use client' module on the way`;
+      const { reach } = finding;
+      const subject = finding.unit ? `${finding.unit} runs on the server` : 'this module runs on the server';
+      const origin = finding.origin ?? reach?.origin;
+      const component = !origin || isComponentOrigin(origin);
+      let via: string;
+      if (!reach) {
+        via = `it is ${this.describeOrigin(origin!)}`;
+      } else if (reach.how === 'imported') {
+        via = `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`;
+      } else {
+        // `by the route handler GET of route.ts` when it is in the export itself; else the function it is in, and what runs that.
+        via = `it is ${reach.how} at ${this.where(reach)}, ` + (reach.direct || !origin
+          ? `by ${origin ? this.describeOrigin(origin) : 'a server component'}`
+          : `${reach.by && reach.by !== 'a function' ? `in ${reach.by}, ` : ''}which runs for ${this.describeOrigin(origin)}`) +
+          (component ? ", with no 'use client' module on the way" : '');
+      }
+      const fix = component
+        ? 'Server components have no hooks. In a server component, await the data and pass it on as props: await api.fetch(definition, arg), ' +
+          "with an api of React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
+          `${finding.name}() and render it from the server component.`
+        : `Hooks run in client components only. In ${originNoun(origin!)}, await the data instead: await api.fetch(definition, arg), ` +
+          "with an api of React's cache(() => connect({ url })).";
       const diagnostic = analysis.diagnostic('error', codes.hookInServerComponent, finding.start, finding.end,
-        `${finding.name}() is a hook, and ${subject}: ${via}. Server components have no hooks. ` +
-        'In a server component, await the data and pass it on as props: await api.fetch(definition, arg), with an api of ' +
-        "React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
-        `${finding.name}() and render it from the server component.`);
+        `${finding.name}() is a hook, and ${subject}: ${via}. ${fix}`);
       if (reach) {
-        const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, in a server component`;
+        const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, ${component ? 'in a server component' : 'on the server'}`;
         diagnostic.related = [this.locate(reach.file, reach.start, reach.end, label)];
       }
       out.push(diagnostic);
@@ -2017,6 +2479,8 @@ export class Compiler implements AnalysisHost {
     }
 
     diagnostics.push(...this.duplicateDefinitions(operations));
+    const graphcache = this.graphcacheDiagnostic();
+    if (graphcache) diagnostics.push(enrich(graphcache));
 
     const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);

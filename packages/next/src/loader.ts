@@ -5,7 +5,7 @@
  * the same documents for the server graph and the client graph.
  */
 import { statSync } from 'node:fs';
-import { BuildSession, type NogqlConfig } from '@nogql/compiler';
+import { BuildSession, type NextOptions, type NogqlConfig } from '@nogql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
 /** What `withNogql` passes the loader: plain data, as Turbopack requires. */
@@ -15,6 +15,8 @@ export interface LoaderOptions {
   verify?: boolean;
   /** The manifest of the build that is running (see `BuildOptions.buildManifest`). */
   buildManifest?: string;
+  /** What of the Next.js config decides where its routes are (see `withNogql`). */
+  next?: NextOptions;
 }
 
 /** The part of webpack's loader context the loader uses; Turbopack implements it. */
@@ -55,6 +57,7 @@ async function runningFor(options: LoaderOptions, production: boolean): Promise<
         ...(options.config !== undefined ? { config: options.config } : {}),
         ...(options.verify !== undefined ? { verify: options.verify } : {}),
         ...(options.buildManifest !== undefined ? { buildManifest: options.buildManifest } : {}),
+        ...(options.next !== undefined ? { next: options.next } : {}),
       });
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
@@ -127,6 +130,9 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
       // changes, and when one is created in or deleted from the project's directories.
       if (result.operations.length) {
         for (const file of running.times.keys()) this.addDependency(file);
+        for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
+      } else if (result.watchesProject) {
+        // A module with a hook outside a 'use client' module: a route created now can render it on the server (NOGQL1185).
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       }
       for (const warning of result.warnings) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));

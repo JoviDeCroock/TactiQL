@@ -7,8 +7,8 @@
  * page before it, and no page comes from a request sent before the request of a
  * page ahead of it.
  */
-import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import { answerOf, cachePartial, carried, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
+import { createRequest, stringifyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
+import { answerOf, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
 import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
@@ -31,7 +31,7 @@ export interface PagesSource {
 
 /** What `startPages` needs from the bindings it is part of. */
 export interface PagesHost {
-  useClient(): Client;
+  useClient(entry: string): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** An effect that runs when React or Preact commits the render, before it paints (see `UrqlHooks.useLayoutEffect`). */
@@ -148,6 +148,14 @@ interface Refresh extends Deferred {
   error: CombinedError | undefined;
   /** Started by the feed itself, because its pages overlapped (see `checkOverlap`): `isStale` meanwhile. */
   overlap?: boolean;
+  /**
+   * A `refetch(feed)` waits on it (it started it, or joined one the feed started itself): a
+   * failure rejects that call. Nobody waits on one the feed started itself: its failure
+   * shows in `feed.error`, and `refetch(feed)` asks again.
+   */
+  asked?: boolean;
+  /** Started by `pollInterval`: its requests say so; nobody waits on it either. */
+  poll?: boolean;
 }
 
 /** The pages loaded since the first page, for one client, document and set of variables. Replaced when they change. */
@@ -183,6 +191,8 @@ interface Feed {
   nested: Nested | undefined;
   /** Its pages overlapped and were asked for again: until they stop overlapping, they are not asked again (see `checkOverlap`). */
   overlapped: boolean;
+  /** Development: the merged-pages warning was given (see `warnMergedPages`). */
+  warnedMerged?: boolean;
 }
 
 /** A feed whose first page is part of its parent's data; later pages are read through the pages operation. */
@@ -300,31 +310,84 @@ function keyOfObject(keys: Readonly<Record<string, readonly string[]>>, object: 
 }
 
 /**
- * Where the list a page's value is lies in the page's data: the response keys to the array
- * (a connection's `edges`). Found by identity, outside lists; undefined when the value is
- * not a list of the data.
+ * Where the lists a page's value holds lie in the page's data: the response keys to each
+ * array (a connection's `edges`), outside lists. Found by identity: the value is the list,
+ * or holds it (`{ list }`, `{ items, total }`, a tuple, two lists), or is made of its items
+ * (`list.filter(...)`, `edges.map((edge) => edge.node)`); an object of the data in it
+ * (`comments { rows next }`) stands for the lists it holds. When nothing is found so, the
+ * lists the compiler saw the pages operation select (`artifact.lists`: keyed items, outside
+ * lists) that the data has. Empty when the value has no list of the data.
  */
-const locations = new WeakMap<object, { raw: unknown; path: readonly string[] | undefined }>();
-function locate(data: unknown, value: unknown): readonly string[] | undefined {
-  if (typeof data !== 'object' || data === null) return undefined;
+type Paths = readonly (readonly string[])[];
+const locations = new WeakMap<object, { raw: unknown; compiled: Paths | undefined; paths: Paths }>();
+const NO_PATHS: Paths = Object.freeze([]);
+function locateAll(data: unknown, value: unknown, compiled?: Paths): Paths {
+  if (typeof data !== 'object' || data === null) return NO_PATHS;
   const raw = unguarded(value);
   const known = locations.get(data);
-  if (known && known.raw === raw) return known.path;
-  let path: string[] | undefined;
-  if (typeof raw === 'object' && raw !== null) {
-    const edges = Array.isArray(raw) ? undefined : unguarded((raw as Record<string, unknown>).edges);
-    const queue: [unknown, string[]][] = [[data, []]];
-    for (let next = queue.shift(); next && !path; next = queue.shift()) {
-      const [current, at] = next;
-      if (current === raw) path = Array.isArray(edges) ? [...at, 'edges'] : at;
-      else if (typeof current === 'object' && current !== null && !Array.isArray(current) && at.length < 8) {
-        for (const [key, child] of Object.entries(current)) if (typeof child === 'object' && child !== null) queue.push([child, [...at, key]]);
+  if (known && known.raw === raw && known.compiled === compiled) return known.paths;
+  // The data's objects and arrays outside lists, and the items of its lists (an edge's node too), by identity.
+  const nodes = new Map<unknown, string[]>();
+  const items = new Map<unknown, string[]>();
+  const queue: [unknown, string[]][] = [[data, []]];
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    const [current, at] = next;
+    if (nodes.has(current)) continue;
+    nodes.set(current, at);
+    if (Array.isArray(current)) {
+      for (const item of current) {
+        const object = unguarded(item);
+        if (typeof object !== 'object' || object === null) continue;
+        items.set(object, at);
+        const node = unguarded((object as Record<string, unknown>).node);
+        if (typeof node === 'object' && node !== null && !items.has(node)) items.set(node, at);
+      }
+    } else if (at.length < 8) {
+      for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
+        const object = unguarded(child);
+        if (typeof object === 'object' && object !== null) queue.push([object, [...at, key]]);
       }
     }
-    if (path && !Array.isArray(listAt(data, path))) path = undefined;
   }
-  locations.set(data, { raw, path });
-  return path;
+  const found: string[][] = [];
+  const add = (path: string[]) => {
+    if (Array.isArray(listAt(data, path)) && !found.some((other) => other.join('.') === path.join('.'))) found.push(path);
+  };
+  const seen = new Set<unknown>();
+  const visit = (current: unknown, depth: number) => {
+    const object = unguarded(current);
+    if (typeof object !== 'object' || object === null || seen.has(object) || depth > 4) return;
+    seen.add(object);
+    const at = nodes.get(object);
+    if (at) {
+      // The data's own list, a connection of it, or an object of it that holds lists
+      // (`comments { rows next }`): those, and nothing deeper.
+      if (Array.isArray(object)) add(at);
+      else if (Array.isArray(unguarded((object as Record<string, unknown>).edges))) add([...at, 'edges']);
+      else {
+        for (const [key, child] of Object.entries(object)) {
+          const inner = unguarded(child);
+          if (Array.isArray(inner)) add([...at, key]);
+          else if (typeof inner === 'object' && inner !== null && Array.isArray(unguarded((inner as Record<string, unknown>).edges))) add([...at, key, 'edges']);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(object)) {
+      // A list made of a list's items: that list.
+      const first = object.map(unguarded).find((item) => typeof item === 'object' && item !== null);
+      const source = first === undefined ? undefined : items.get(first);
+      if (source) return add(source);
+      for (const item of object) visit(item, depth + 1);
+      return;
+    }
+    for (const child of Object.values(object)) visit(child, depth + 1);
+  };
+  visit(raw, 0);
+  if (!found.length && compiled) for (const path of compiled) add([...path]);
+  const paths = found.length ? found : NO_PATHS;
+  locations.set(data, { raw, compiled, paths });
+  return paths;
 }
 
 function listAt(data: unknown, path: readonly string[]): readonly unknown[] | undefined {
@@ -419,8 +482,20 @@ export function createPages(host: PagesHost) {
     let entity: unknown = unguarded(first.good.data);
     for (const key of feed.nested!.path) entity = typeof entity === 'object' && entity !== null ? unguarded((entity as Record<string, unknown>)[key]) : undefined;
     if (typeof entity !== 'object' || entity === null) return undefined;
-    const list = unguarded(feed.callbacks.page(entity, first.page.param));
-    return Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === list);
+    return listField(feed, entity, first.page.param);
+  };
+
+  /**
+   * The field of a nested feed's entity that holds the list its page function returns, or
+   * holds (`{ list: issue.comments }`): the first response key of the lists it locates there.
+   */
+  const listField = (feed: Feed, entity: object, param: unknown): string | undefined => {
+    const value = feed.callbacks.page(entity, param);
+    const fields = new Set(locateAll(entity, value).map((path) => path[0]!));
+    if (fields.size === 1) return [...fields][0];
+    // A field that is not a list (one object, a scalar): the one the value is.
+    const raw = unguarded(value);
+    return Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === raw);
   };
   const handed = new WeakMap<object, Handed>();
 
@@ -514,8 +589,8 @@ export function createPages(host: PagesHost) {
     const keys = feed.artifact.keys;
     if (!keys || !sameParam(callbacks.next(chainA, a.param), callbacks.next(chainB, b.param))) return false;
     const itemsOf = (page: Page, chain: unknown) => {
-      const path = locate(page.good!.data, chain);
-      return path ? listAt(page.good!.data, path) : undefined;
+      const paths = locateAll(page.good!.data, chain, feed.artifact.lists);
+      return paths.length ? paths.flatMap((path) => listAt(page.good!.data, path) ?? []) : undefined;
     };
     const itemsA = itemsOf(a, chainA);
     const itemsB = itemsOf(b, chainB);
@@ -539,36 +614,42 @@ export function createPages(host: PagesHost) {
     const keys = feed.artifact.keys;
     const values = sources.map((source) => source.raw);
     if (!keys) return values;
-    const seen = new Set<string>();
+    // Each list of the pages (by its place in the data) shows an object once.
+    const seenIn = new Map<string, Set<string>>();
     sources.forEach(({ page, good, data, raw }, index) => {
-      const path = locate(data, raw);
-      const items = path && listAt(data, path);
-      if (!items) return;
-      const drop: number[] = [];
-      // The items the next page was asked for again (one more than shown) stay where both
-      // have them. Which those are is the server's list's to say: an item an overlay
-      // inserted or removed does not change how many the page was asked for.
-      const server = listAt(good.data, path) ?? items;
-      const count = lookahead(page.param, sources[index + 1]?.page.param, server.length);
-      const ahead = new Set(server.slice(server.length - count).map((item) => itemKey(keys, item)));
-      items.forEach((item, at) => {
-        const key = itemKey(keys, item);
-        if (key === undefined) return;
-        if (seen.has(key)) drop.push(at);
-        else if (!count || !ahead.has(key)) seen.add(key);
-      });
+      const drops: [readonly string[], number[]][] = [];
+      for (const path of locateAll(data, raw, feed.artifact.lists)) {
+        const items = listAt(data, path)!;
+        let seen = seenIn.get(path.join('.'));
+        if (!seen) seenIn.set(path.join('.'), (seen = new Set()));
+        const drop: number[] = [];
+        // The items the next page was asked for again (one more than shown) stay where both
+        // have them. Which those are is the server's list's to say: an item an overlay
+        // inserted or removed does not change how many the page was asked for.
+        const server = listAt(good.data, path) ?? items;
+        const count = lookahead(page.param, sources[index + 1]?.page.param, server.length);
+        const ahead = new Set(server.slice(server.length - count).map((item) => itemKey(keys, item)));
+        items.forEach((item, at) => {
+          const key = itemKey(keys, item);
+          if (key === undefined) return;
+          if (seen.has(key)) drop.push(at);
+          else if (!count || !ahead.has(key)) seen.add(key);
+        });
+        if (drop.length) drops.push([path, drop]);
+      }
       // Page one handed over by the parent is its parent's data: nothing before it.
-      if (drop.length && !page.given) values[index] = distinctValue(feed, page, callbacks, data, path!, drop);
+      if (drops.length && !page.given) values[index] = distinctValue(feed, page, callbacks, data, drops);
     });
     return values;
   };
 
   /** The page's value made of its data without the items at `drop` of its list; the same while they are the same. */
-  const distinctValue = (feed: Feed, page: Page, callbacks: Callbacks, data: unknown, path: readonly string[], drop: readonly number[]): unknown => {
-    const removed = drop.join(',');
+  const distinctValue = (feed: Feed, page: Page, callbacks: Callbacks, data: unknown, drops: readonly (readonly [readonly string[], readonly number[]])[]): unknown => {
+    const removed = drops.map(([path, drop]) => `${path.join('.')}:${drop.join(',')}`).join(';');
     const memo = page.distinct;
     if (memo && memo.data === data && memo.removed === removed && memo.page === callbacks.page) return memo.value;
-    const value = callbacks.page(input(feed, page, without(data, path, new Set(drop))), page.param);
+    const kept = drops.reduce<unknown>((current, [path, drop]) => without(current, path, new Set(drop)), data);
+    const value = callbacks.page(input(feed, page, kept), page.param);
     page.distinct = { data, removed, page: callbacks.page, value };
     return value;
   };
@@ -580,24 +661,57 @@ export function createPages(host: PagesHost) {
   const overlapping = (feed: Feed): boolean => {
     const keys = feed.artifact.keys;
     if (!keys) return false;
-    const seen = new Set<string>();
+    const seenIn = new Map<string, Set<string>>();
     for (const [index, page] of feed.pages.entries()) {
       if (!page.good) return false;
       const data = page.good.data;
-      const path = locate(data, chainOf(feed, page, feed.callbacks));
-      const items = path ? listAt(data, path) ?? [] : [];
-      const own = new Set<string>();
-      // The items the next page was asked for again (one more than shown) are not an overlap.
-      const ahead = items.length - lookahead(page.param, feed.pages[index + 1]?.param, items.length);
-      for (const [at, item] of items.entries()) {
-        const key = itemKey(keys, item);
-        if (key === undefined) continue;
-        if (seen.has(key)) return true;
-        if (at < ahead) own.add(key);
+      for (const path of locateAll(data, chainOf(feed, page, feed.callbacks), feed.artifact.lists)) {
+        const items = listAt(data, path)!;
+        let seen = seenIn.get(path.join('.'));
+        if (!seen) seenIn.set(path.join('.'), (seen = new Set()));
+        const own = new Set<string>();
+        // The items the next page was asked for again (one more than shown) are not an overlap.
+        const ahead = items.length - lookahead(page.param, feed.pages[index + 1]?.param, items.length);
+        for (const [at, item] of items.entries()) {
+          const key = itemKey(keys, item);
+          if (key === undefined) continue;
+          if (seen.has(key)) return true;
+          if (at < ahead) own.add(key);
+        }
+        for (const key of own) seen.add(key);
       }
-      for (const key of own) seen.add(key);
     }
     return false;
+  };
+
+  /**
+   * In development: a later page that came back holding every item of the first one, in
+   * order, at its start, is a page answered with more items than its own request could
+   * return: a cache resolver that merges pages (Graphcache's `relayPagination()`) answers
+   * each page's query with every page so far. Said once per feed.
+   */
+  const warnMergedPages = (feed: Feed) => {
+    if (feed.warnedMerged) return;
+    const keys = feed.artifact.keys!;
+    const itemsOf = (page: Page) => {
+      const data = page.good!.data;
+      // The first list of the page: pages merged by a resolver are merged in each of its lists alike.
+      const path = locateAll(data, chainOf(feed, page, feed.callbacks), feed.artifact.lists)[0];
+      return (path ? listAt(data, path) ?? [] : []).map((item) => itemKey(keys, item));
+    };
+    const first = itemsOf(feed.pages[0]!);
+    if (!first.length || first.includes(undefined)) return;
+    const merged = feed.pages.slice(1).findIndex((page) => {
+      const items = itemsOf(page);
+      return items.length > first.length && first.every((key, index) => items[index] === key);
+    });
+    if (merged < 0) return;
+    feed.warnedMerged = true;
+    console.warn(
+      `nogql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its start: more items than its own ` +
+        'request could return. A cache resolver that merges pages (Graphcache\'s relayPagination()) answers each page with every ' +
+        'page so far, and startPages() chains pages by their own cursors: remove that resolver from the field the feed reads.',
+    );
   };
 
   /**
@@ -615,6 +729,7 @@ export function createPages(host: PagesHost) {
     }
     if (feed.overlapped) return;
     feed.overlapped = true;
+    if (process.env.NODE_ENV !== 'production') warnMergedPages(feed);
     // The list is consistent as it is, each object once: it shows while the pages are asked for again.
     show(feed, now);
     const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, overlap: true };
@@ -693,6 +808,7 @@ export function createPages(host: PagesHost) {
     const before = feed.pages[index - 1];
     const after = before?.given ? givenBy(feed) : tagOf(before?.good?.operation)?.id;
     const refresh = feed.refresh;
+    if (refresh?.poll) return { reason: 'refetch', cause: { name: 'poll' }, after };
     if (refresh && !refresh.overlap) return { reason: 'refetch', cause: { name: 'refetch' }, after };
     return { reason: 'consistency', cause: { name: feed.artifact.name, rule: refresh?.overlap ? 'overlap' : rule }, after };
   };
@@ -763,12 +879,19 @@ export function createPages(host: PagesHost) {
       page.failed = error;
     }
     if (feed.refresh) feed.refresh.error ??= error;
-    if (!feed.refresh || page.more) feed.error = error;
+    if (!feed.refresh?.asked || page.more) feed.error = error;
   };
 
   const receive = (feed: Feed, page: Page, received: OperationResult) => {
     // Under `cache-only`, what a cache has of the page in part is not in the cache.
-    const result = feed.partial ? received : answerOf(received);
+    // A response with neither data nor errors failed: asked again only when someone asks.
+    // An empty answer the overlays ask again (a normalized cache lost a response that came
+    // after a mutation's): the page waits for that request, as for a stale result.
+    if (optimism.reasking(received)) {
+      page.running ??= clock;
+      return;
+    }
+    const result = emptyFailure(feed.partial ? received : answerOf(received));
     // What a cache has of the page in part is not its answer, unless the feed shows partial
     // data (see `cachePartial`): the request for the rest is on its way, as for a stale result.
     if (result.stale || (!feed.partial && cachePartial(result) && result.operation.context.requestPolicy !== 'cache-only')) {
@@ -1038,8 +1161,7 @@ export function createPages(host: PagesHost) {
   /** The errors of the parent's result inside the list page one is, of the object page one comes with. */
   const givenFailure = (feed: Feed, entity: unknown) => {
     if (typeof entity !== 'object' || entity === null) return undefined;
-    const value = unguarded(feed.callbacks.page(entity, feed.callbacks.variables(undefined)[1]));
-    const list = Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === value);
+    const list = listField(feed, entity, feed.callbacks.variables(undefined)[1]);
     return list === undefined ? undefined : host.parentErrors(feed.client, entity, list);
   };
 
@@ -1273,15 +1395,79 @@ export function createPages(host: PagesHost) {
     const feed = site.feed;
     // A skipped feed sent nothing, and has nothing to refresh.
     if (!feed || feed.skipped) return Promise.resolve();
-    if (feed.refresh) return feed.refresh.promise;
+    if (feed.refresh) {
+      // One the feed started itself (overlapping pages) is this call's from now on.
+      feed.refresh.asked = true;
+      return feed.refresh.promise;
+    }
     // A tick of its own: data already in, even when no result advanced the clock since (a
     // feed whose subscriptions have not opened yet), is from before it.
-    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined };
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined, asked: true };
     feed.refresh = refresh;
     feed.error = NO_ERROR;
     for (const page of feed.pages) page.failed = undefined;
     settleOutside(feed);
     return refresh.promise;
+  };
+
+  /**
+   * `pollInterval`: refreshes the feed every `interval` milliseconds while it is shown and
+   * the page is visible, as a mutation's refresh does: every loaded page, each object once,
+   * the list on screen kept until they are in. A tick while `loadMore()`, a refresh or a
+   * page's request runs is skipped. A failure shows in `feed.error` and the next tick asks
+   * again; a poll that succeeds clears it. When the page becomes visible again after an
+   * interval passed, it refreshes at once.
+   */
+  const poll = (site: Site, feed: Feed, interval: number | undefined): (() => void) => {
+    if (!interval || interval <= 0 || !Number.isFinite(interval)) return () => {};
+    const doc = typeof document === 'undefined' ? undefined : (document as { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function });
+    const visible = () => doc?.visibilityState !== 'hidden';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    let stopped = false;
+    let last = Date.now();
+    const schedule = (delay: number) => {
+      if (stopped || busy || timer !== undefined) return;
+      timer = setTimeout(tick, Math.max(0, delay));
+    };
+    const tick = () => {
+      timer = undefined;
+      // A hidden page waits; becoming visible resumes it.
+      if (stopped || !visible()) return;
+      last = Date.now();
+      const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
+      if (site.feed !== feed || !feed.active || feed.skipped || feed.thrown || running) return schedule(interval);
+      const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, poll: true };
+      feed.refresh = refresh;
+      for (const page of feed.pages) page.failed = undefined;
+      busy = true;
+      refresh.promise
+        .then(() => {
+          // In again: what failed before does not any more.
+          if (feed.error !== NO_ERROR && !feed.pages.some((page) => page.failed)) {
+            feed.error = NO_ERROR;
+            site.update();
+          }
+        }, () => {})
+        .finally(() => {
+          busy = false;
+          schedule(interval - (Date.now() - last));
+        });
+      settleOutside(feed);
+    };
+    const onVisibility = () => {
+      if (!visible() || busy) return;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      schedule(interval - (Date.now() - last));
+    };
+    doc?.addEventListener?.('visibilitychange', onVisibility);
+    schedule(interval);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+      doc?.removeEventListener?.('visibilitychange', onVisibility);
+    };
   };
 
   const startPages = (
@@ -1292,7 +1478,7 @@ export function createPages(host: PagesHost) {
     options?: PagesOptions,
     source?: PagesSource,
   ): Pages<unknown> => {
-    const client = host.useClient();
+    const client = host.useClient('startPages');
     const [, setVersion] = host.useState(() => 0);
     const [site] = host.useState<Site>(() => {
       const created: Site = {
@@ -1329,8 +1515,12 @@ export function createPages(host: PagesHost) {
     // pages' subscriptions go by, nor the list they keep on screen.
     const rendered: { callbacks: Callbacks; shown: Shown | undefined } = { callbacks, shown: undefined };
     host.useLayoutEffect(() => {
+      const before = site.feed;
       site.feed = current;
       if (site.draft === current) site.draft = undefined;
+      // The feed it replaces starts nothing from now on (Preact cleans up its passive effect
+      // after paint: a refresh of it could ask for a page of arguments no longer shown).
+      if (before && before !== current && before.active) deactivate(before);
       return () => {};
     }, [site, current]);
 
@@ -1357,6 +1547,9 @@ export function createPages(host: PagesHost) {
       };
     }, [site, current]);
     host.useLayoutEffect(() => watch(current), [current]);
+    // Stopped when the commit no longer shows the feed: Preact runs passive cleanups after paint, also on unmount.
+    const interval = options?.pollInterval;
+    host.useLayoutEffect(() => poll(site, current, interval), [site, current, interval]);
     // The second callback runs with this render's closure: when what it says about the
     // loaded pages changed (a lower cap), the chain is reloaded or cut where it differs.
     host.useEffect(() => {
@@ -1378,7 +1571,7 @@ export function createPages(host: PagesHost) {
         // The call site showed a list of other arguments: its new first page is for them.
         const earlier = site.feed && site.feed !== feed ? site.feed.pages[0]?.variables : undefined;
         const why: Why | undefined = earlier
-          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => JSON.stringify(earlier[name]) !== JSON.stringify(first.variables[name])) } }
+          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => stringifyVariables(earlier[name]) !== stringifyVariables(first.variables[name])) } }
           : undefined;
         result = asking(feed, why, () => host.awaitResult(client, query, first.variables, first.key, feed.context));
       } catch (thrown) {

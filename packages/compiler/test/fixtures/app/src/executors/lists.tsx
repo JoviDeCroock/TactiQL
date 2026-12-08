@@ -33,7 +33,7 @@ export function Insert() {
   const add = (text: string) =>
     mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10, status: 'OPEN' }), value: { id: temporaryId(), text, done: false, author: viewer } } });
   const own = (text: string) =>
-    viewer && mutation.addTodo({ text }, { insert: { into: viewer.todos, value: { id: temporaryId(), text }, at: 'end' } });
+    viewer && mutation.addTodo({ text }, { insert: { into: viewer.todos, value: { id: temporaryId(), text, author: null, comments: [] }, at: 'end' } });
   const paged = (text: string) => mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text, done: false } } });
   return [viewer?.name, add, own, paged];
 }
@@ -43,7 +43,7 @@ export function InsertShown({ limit }: { limit: number }) {
   const query = startQuery();
   const mutation = startMutation();
   const todos = query.todos({ limit });
-  const add = (text: string) => mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false } } });
+  const add = (text: string) => mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false, author: null, comments: [], note: null } } });
   return [todos.length, add];
 }
 
@@ -67,7 +67,7 @@ export function InsertNested() {
   const query = startQuery();
   const mutation = startMutation();
   return () =>
-    mutation.addTodo({ text: 'a' }, { insert: { into: query.todos(), value: { id: temporaryId(), text: 'a', author: { id: 'u2', name: 'Bea' } } } });
+    mutation.addTodo({ text: 'a' }, { insert: { into: query.todos(), value: { id: temporaryId(), text: 'a', done: false, author: { id: 'u2', name: 'Bea', avatar: null }, comments: [], note: null } } });
 }
 
 // useAction tracks a mutation with every option: the call inside it compiles as any other.
@@ -76,7 +76,7 @@ export function InsertAction({ limit }: { limit: number }) {
   const mutation = startMutation();
   const todos = query.todos({ limit });
   const [add, adding] = useAction(async (text: string) =>
-    (await mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false } }, refetch: false })).id);
+    (await mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false, author: null, comments: [], note: null } }, refetch: false })).id);
   const [drop] = useAction((id: string) => mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id }, refetch: ['User'] }));
   return [todos.length, add, adding, drop];
 }

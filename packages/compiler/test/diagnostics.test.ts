@@ -202,6 +202,21 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     expect(compiler.check([path]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
   });
 
+  it('reports a mutation call whose arguments and options are not where they go, one diagnostic each, with help for its cause', () => {
+    expect(compiler.check([file('calls/Calls.tsx')]).diagnostics).toEqual([]);
+    const { diagnostics } = compiler.check([file('calls/CallErrors.tsx')]);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.title}: ${diagnostic.help!.split('\n')[0]}`)).toEqual([
+      '7:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
+      '8:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
+      '9:63 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the arguments object, then one options object:',
+      '10:31 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the options second, after the arguments:',
+      '11:43 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+      '12:48 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+    ]);
+    expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
+    expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
+  });
+
   it('names every option that options of type any may hide', () => {
     const [diagnostic] = compiler.transform(file('executors/review/Diagnostic19.tsx'))!.diagnostics;
     for (const option of ['optimistic', 'remove', 'insert']) expect(diagnostic!.message).toContain(`{ ${option}: `);
@@ -213,7 +228,7 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     expect(removed.operations.find((operation) => operation.name === 'Diagnostic12_deleteTodoMutation')!.entities).toEqual({ Todo: { keys: ['id'], fields: [] } });
     const inserted = compiler.transform(file('executors/review/Diagnostic15.tsx'))!;
     expect(inserted.diagnostics).toEqual([]);
-    expect(inserted.code).toContain('{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo" }, value: { id } } }');
+    expect(inserted.code).toContain(`{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo" }, value: { id, text: 'a', done: false, author: null, comments: [] } } }`);
   });
 });
 

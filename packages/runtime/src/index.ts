@@ -78,6 +78,13 @@ export interface OperationArtifact {
    * each object type its pages can contain. A feed shows an object once, at its first place.
    */
   keys?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Set on the pages operation of `startPages()`: the response keys to each list it selects
+   * outside lists whose items have key fields (a connection's `edges`). Where a page's value
+   * does not hold its list as the data has it (`list.map((todo) => ({ ...todo }))`), these
+   * are the lists the feed shows each object of once.
+   */
+  lists?: readonly (readonly string[])[];
 }
 
 export type { NullableShape, OptimisticShape };
@@ -236,6 +243,8 @@ export interface PagesOptions {
   partial?: boolean;
   /** Keep the pages of the previous arguments on screen until the new first page is in; see `QueryOptions.keepPrevious`. */
   keepPrevious?: boolean;
+  /** Refresh every loaded page every so many milliseconds while the feed is shown; see `QueryOptions.pollInterval`. */
+  pollInterval?: number;
 }
 
 /** One GraphQL error of a result: where it happened, by field names (not response keys). */
@@ -263,6 +272,19 @@ export interface Pages<T> {
   readonly error: CombinedError | undefined;
   /** Loads the next page. Never rejects; does nothing while loading or when there is no next page. */
   loadMore(): Promise<void>;
+}
+
+/**
+ * A query, feed, mutation or subscription started in a component with no urql Provider
+ * above it: what to render it in, in the app and in a test.
+ */
+export function noClient(entry: string, framework: 'react' | 'preact'): Error {
+  return new Error(
+    `nogql: ${entry}() needs a urql client, and no Provider above this component gives one. ` +
+      `Render it inside <Provider value={client}> (Provider from @nogql/runtime/${framework}). ` +
+      'In a test: <Provider value={mockClient({ query: { ... } })}>, mockClient from the generated graphql.testing.ts; ' +
+      '"nogql print --fixture <Component>" prints the fixture for a component and everything it renders.',
+  );
 }
 
 export function notCompiled(entry = 'startQuery'): never {
