@@ -47,7 +47,8 @@ function graphcacheDefault(model: SchemaModel, type: string, keys: readonly stri
  * - `keys`: what nogql identifies an object by, for Graphcache. `() => null` for a type
  *   with no key field (Graphcache keeps it inside its parent instead of warning that it
  *   has no key); a function for a type whose key is not what Graphcache finds by itself.
- *   A key of one field is the value as a string (as Graphcache writes ids); several fields
+ *   A key of one field is the value as a string (as Graphcache writes ids), as JSON when it
+ *   is empty or starts with a quote (a falsy key is "no key" to Graphcache); several fields
  *   are their values as a JSON array, in the config's order, the runtime's own encoding.
  *   Null while one of them is missing.
  */
@@ -80,11 +81,17 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
   out += '// `updates`, `optimistic` and `resolvers` are the app\'s. Never a `relayPagination()` resolver on\n';
   out += '// a field that `startPages()` reads: it answers each page with every page merged.\n\n';
   if (composite) {
-    out += '/** The key nogql identifies an object by: one field as a string, several as a JSON array; null while one is missing. */\n';
+    out += '/**\n';
+    out += ' * The key nogql identifies an object by: one field as a string, several as a JSON array; null while\n';
+    out += ' * one is missing. Never empty, which Graphcache takes for an object without a key: an empty string,\n';
+    out += ' * or one that starts with a quote, is written as JSON (`""`), so distinct values stay distinct keys.\n';
+    out += ' */\n';
     out += 'const keyOf = (data: Record<string, unknown>, fields: readonly string[]): string | null => {\n';
     out += '  const values = fields.map((field) => data[field]);\n';
     out += '  if (values.some((value) => value === undefined || value === null)) return null;\n';
-    out += '  return values.length === 1 ? String(values[0]) : JSON.stringify(values);\n';
+    out += '  if (values.length > 1) return JSON.stringify(values);\n';
+    out += "  const key = String(values[0]);\n";
+    out += "  return key === '' || key.startsWith('\"') ? JSON.stringify(key) : key;\n";
     out += '};\n\n';
   }
   out += '/** Graphcache options that follow from the schema: spread them into `cacheExchange()`, before your own. */\n';

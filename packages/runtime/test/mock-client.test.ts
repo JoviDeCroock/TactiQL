@@ -322,6 +322,37 @@ describe('mockClient', () => {
     expect(viewer).toEqual({ __typename: 'User', id: 'u1', name: 'Viewer' });
   });
 
+  it('updates an object behind Graphcache whose key is an empty string, 0 or false, and only that one', async () => {
+    const model = SchemaModel.fromSDL(`
+      type Widget { slug: String! text: String! }
+      type Counter { number: Int! text: String! }
+      type Flag { on: Boolean! text: String! }
+      type Query { widgets: [Widget!]! counters: [Counter!]! flags: [Flag!]! }
+      type Mutation { renameWidget(slug: String!): Widget! renameCounter(number: Int!): Counter! renameFlag(on: Boolean!): Flag! }
+    `);
+    const code = generateGraphcacheModule(model, { keyFields: ['slug', 'number', 'on'], schema: false });
+    const { stripTypeScriptTypes } = await import('node:module');
+    const options = (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)).graphcache;
+    const client = mockClientOf(schemaTable(model) as SchemaTable, {
+      query: {
+        widgets: [{ slug: '', text: 'old' }, { slug: 'other', text: 'old' }],
+        counters: [{ number: 0, text: 'old' }, { number: 1, text: 'old' }],
+        flags: [{ on: false, text: 'old' }, { on: true, text: 'old' }],
+      },
+      mutation: {
+        renameWidget: ({ slug }: { slug: string }) => ({ slug, text: 'new' }),
+        renameCounter: ({ number }: { number: number }) => ({ number, text: 'new' }),
+        renameFlag: ({ on }: { on: boolean }) => ({ on, text: 'new' }),
+      },
+    }, { exchanges: [graphcacheExchange(options)] });
+    const all = gql`query All { widgets { __typename slug text } counters { __typename number text } flags { __typename on text } }`;
+    const texts = (data: Record<string, { text: string }[]>) => Object.values(data).map((list) => list.map((item) => item.text).join(' '));
+    expect(texts((await run(client, all, {})).data)).toEqual(['old old', 'old old', 'old old']);
+    await client.mutation(gql`mutation { renameWidget(slug: "") { __typename slug text } renameCounter(number: 0) { __typename number text } renameFlag(on: false) { __typename on text } }`, {}).toPromise();
+    const cached = await client.query<any>(all, {}, { requestPolicy: 'cache-only' }).toPromise();
+    expect(texts(cached.data)).toEqual(['new old', 'new old', 'new old']);
+  });
+
   it('answers a definition run live (api.live) and a mutation of connect(client), the fixture written by field names', async () => {
     const { connect: connectLive } = await import('../src/signals.ts');
     const { effect } = await import('@preact/signals-core');

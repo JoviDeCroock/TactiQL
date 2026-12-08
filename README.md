@@ -1391,7 +1391,8 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
 - `keys`: what nogql identifies objects by, from `keyFields`. `() => null` for each object
   type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
   parent rather than warning "Invalid key"), and a function for a type keyed by anything
-  else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value, of
+  else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value (as
+  JSON when it is empty or starts with a quote: Graphcache takes an empty key for none), of
   several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
   Graphcache and nogql's own matching of results, optimistic values and feed items take the
   same objects for the same one. With `keyFields: false` there are no `keys`: Graphcache's
