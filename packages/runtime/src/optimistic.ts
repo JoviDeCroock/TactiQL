@@ -55,10 +55,11 @@
  * A patch also makes the cached results of its types older than it: a query or feed that
  * mounts later with such a result asks the network once (see `watch`).
  */
-import { makeOperation, stringifyVariables, type Client, type Operation } from '@urql/core';
+import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 
-import { because, currentReason, tagRequests, type RequestTag } from './reasons.ts';
+import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
+import { decidable, decide, hasPlaces, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -77,6 +78,11 @@ export interface OptimisticShape {
   readonly fields?: Readonly<Record<string, OptimisticShape>>;
   /** On a mutation that returns a scalar: the shape of each object the literal names, by its `__typename`. */
   readonly typed?: Readonly<Record<string, OptimisticShape>>;
+  /**
+   * Lists of objects written from the list itself (`todo.labels.filter(...)`), with their items' key
+   * fields by typename: references to objects on screen, which each query shows from its own items.
+   */
+  readonly lists?: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
 }
 
 /** What the compiler lists per typename for patching results: key fields, and the fields a result's object patches. */
@@ -95,6 +101,20 @@ class Ref {
   readonly entity: string;
   constructor(entity: string) {
     this.entity = entity;
+  }
+}
+
+/**
+ * A list field written from the list itself: the entity keys of its objects, in order. Each
+ * query shows it from its own objects of the list, where it has every one of them.
+ */
+class Refs {
+  readonly entities: readonly string[];
+  /** The key fields of the items' typenames. */
+  readonly typenames: Readonly<Record<string, readonly string[]>>;
+  constructor(entities: readonly string[], typenames: Readonly<Record<string, readonly string[]>>) {
+    this.entities = entities;
+    this.typenames = typenames;
   }
 }
 
@@ -197,6 +217,8 @@ interface Overlay {
   readonly lists: Set<number>;
   /** Whether a key the overlay holds once it settled may be asked again (rule 4): what `refetch` allows. */
   readonly asks: (key: number) => boolean;
+  /** Keys the result patched in full (see refetch-rule.ts): rule 4 does not ask them either. */
+  skips?: ReadonlySet<number> | undefined;
   /** A typed patch: data from before that agrees does not let it go where it shows its objects; the server's values are not in the result. */
   readonly strict: boolean;
   confirmed: boolean;
@@ -257,6 +279,8 @@ interface Stamp {
 export interface View {
   /** The object types the view's query can contain (`artifact.typenames`): what `refetch: ['Todo']` reaches. */
   readonly typenames?: readonly string[] | undefined;
+  /** Where the view's query can hold each keyed type (its artifact's `open` and `reads`): whether a result patched it in full. */
+  readonly places?: Places | undefined;
   /** The query keys this view shows, with the response data it last received for each. */
   shown(): Iterable<readonly [key: number, data: unknown]>;
   /** Whether the view last received a result for the key that is being refreshed, or none yet. */
@@ -334,6 +358,19 @@ interface Store {
   wrapped: Wrapped | undefined;
   /** Temporary keys of inserted objects the server returned an object for, while the insert's overlay lives (see `follow`). */
   readonly aliases: Map<string, Alias>;
+  /** Mutations started and not settled, and what waits until none is (see `emptyAnswer`). */
+  mutations: number;
+  idle: (() => void)[];
+  /** Query keys a request went to the network for while a mutation ran, until an answer with data (see `emptyAnswer`). */
+  readonly during: Set<number>;
+  /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
+  readonly reasked: Map<number, 'waiting' | 'sent'>;
+  /**
+   * Query keys whose refetch after a mutation was left out because the result patched them
+   * (see refetch-rule.ts): urql's document cache let go of their cached result as it asked,
+   * so it does not ask them after the next mutation. That one's rule asks them itself.
+   */
+  readonly dropped: Set<number>;
 }
 
 type DocumentNode = Operation['query'];
@@ -389,6 +426,47 @@ interface Sent {
 interface Claim {
   readonly types: ReadonlySet<string>;
   readonly allow: boolean;
+  /** What the rule decided for the mounted queries (see refetch-rule.ts): for the refetches the cache asked for while this result passed. */
+  readonly rule?: Rule | undefined;
+}
+
+/** A result's verdicts per query key, for the refetches the cache asked for as it passed (`ops`), and the mutation they are for. */
+interface Rule {
+  readonly verdicts: ReadonlyMap<number, Verdict>;
+  readonly ops: ReadonlySet<Operation>;
+  readonly why: Omit<RequestTag, 'id'> | undefined;
+}
+
+/**
+ * A result's rule, a microtask after it passed (after the refetches the cache asked for went
+ * through `flush`): the request log hears of each query left alone, and a query to ask that
+ * the cache did not (its cached result was let go by an earlier skip) is asked here.
+ */
+function ruled(store: Store, rule: Rule): void {
+  const buffered = new Set([...rule.ops].map((operation) => operation.key));
+  for (const [key, verdict] of rule.verdicts) {
+    // Only what urql's document cache asked, or would have asked but for an earlier skip: Graphcache asks none of them.
+    if (!verdict.ask && (buffered.has(key) || store.dropped.has(key))) {
+      const asked = store.variables.get(key);
+      const name = asked?.document ? nameOfDocument(asked.document) : undefined;
+      if (name) skippedBy(store.client, rule.why?.after, name, asked!.variables ?? {}, verdict.rule);
+      continue;
+    }
+    if (!verdict.ask || buffered.has(key) || !store.dropped.has(key)) continue;
+    store.dropped.delete(key);
+    const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: verdict.rule } } : rule.why;
+    for (const view of store.views) {
+      if (![...view.shown()].some(([shown]) => shown === key)) continue;
+      if (why ? because(why, () => view.reexecute(key)) : view.reexecute(key)) break;
+    }
+  }
+}
+
+/** The name of a query's operation, as the request log names it. */
+function nameOfDocument(document: DocumentNode): string | undefined {
+  const definition = (document as unknown as { definitions: readonly { kind: string; name?: { value: string } }[] }).definitions
+    .find((node) => node.kind === 'OperationDefinition');
+  return definition?.name?.value;
 }
 
 const stores = new WeakMap<Client, Store>();
@@ -428,6 +506,11 @@ function storeOf(client: Client): Store {
       tracking: false,
       wrapped: undefined,
       aliases: new Map(),
+      mutations: 0,
+      idle: [],
+      during: new Set(),
+      reasked: new Map(),
+      dropped: new Set(),
     };
     stores.set(client, store);
   }
@@ -489,21 +572,51 @@ function mark(store: Store, operation: Operation): Operation {
     const key = operation.key;
     context.fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
       sent.at = store.tick;
+      if (store.mutations) store.during.add(key);
       let wire = store.wire.get(key);
       if (!wire) store.wire.set(key, (wire = new Set()));
       wire.add(sent);
       const response = sent.fetch ? sent.fetch(...args) : globalThis.fetch(...args);
-      // Off the wire once its answer was delivered (see `fresh`), or soon after it settled:
-      // an answer urql drops (a teardown) never is.
+      // Off the wire once its answer was delivered (see `fresh`), or soon after its body was
+      // read to the end: an answer urql drops (a teardown) never is.
       const off = () => {
         sent.settled = true;
         setTimeout(() => unwire(store, key, sent), 0);
       };
-      response.then(off, off);
-      return response;
+      return readThrough(response, args[1]?.signal, off);
     }) as typeof globalThis.fetch;
   }
   return makeOperation(operation.kind, operation, context);
+}
+
+/**
+ * The response, with `done` called once its body was read to the end, or the request failed
+ * or was let go of. urql delivers an answer once the whole body is in: over a real network
+ * that is a macrotask or more after the headers, and a request settled at the headers would
+ * leave the wire before its answer is delivered (`fresh` then counts that answer for no
+ * request, and the key looks older than a mutation that settled before it was sent).
+ */
+function readThrough(response: Promise<Response>, signal: AbortSignal | null | undefined, done: () => void): Promise<Response> {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    done();
+  };
+  signal?.addEventListener('abort', finish, { once: true });
+  return response.then((received) => {
+    if (!received.body || typeof TransformStream !== 'function' || received.status < 200 || received.status > 599) {
+      finish();
+      return received;
+    }
+    const { readable, writable } = new TransformStream({ flush: finish });
+    // A body that fails, or that its reader cancels (a teardown), settles it too.
+    received.body.pipeTo(writable).catch(finish);
+    return new Response(readable, { status: received.status, statusText: received.statusText, headers: received.headers });
+  }, (error: unknown) => {
+    finish();
+    throw error;
+  });
 }
 
 function flush(store: Store): void {
@@ -514,15 +627,31 @@ function flush(store: Store): void {
     const types: readonly string[] = operation.context.additionalTypenames ?? [];
     const relevant = claims.filter((claim) => types.some((type) => claim.types.has(type)));
     if (relevant.length && relevant.every((claim) => !claim.allow)) continue;
-    original.call(store.client, operation);
+    // A result that patched the query in full does not ask it again (see refetch-rule.ts).
+    const verdictOf = (claim: Claim) => (claim.rule?.ops.has(operation) ? claim.rule.verdicts.get(operation.key) : undefined);
+    const asking = relevant.filter((claim) => claim.allow && verdictOf(claim)?.ask !== false);
+    if (relevant.length && !asking.length) {
+      // The cache let go of its result as it asked: it will not ask after the next mutation (see `ruled`).
+      if (relevant.some((claim) => verdictOf(claim))) store.dropped.add(operation.key);
+      continue;
+    }
+    store.dropped.delete(operation.key);
+    const only = asking.length === 1 ? asking[0]! : undefined;
+    const rule = only && verdictOf(only)?.rule;
+    const why = only?.rule?.why;
+    if (rule && why?.cause) {
+      const cause = { ...why.cause, types: types.filter((type) => only.types.has(type)), rule };
+      because({ ...why, cause }, () => original.call(store.client, operation));
+    } else original.call(store.client, operation);
   }
   release(store);
 }
 
 /** A mutation settled: whether the refetches the cache asks for because of the types in its result go out. */
-function claim(store: Store, types: ReadonlySet<string>, allow: boolean): void {
+function claim(store: Store, types: ReadonlySet<string>, allow: boolean, rule?: Rule): void {
   if (!store.filtering) return;
-  store.claims.push({ types, allow });
+  store.claims.push({ types, allow, rule });
+  if (rule) queueMicrotask(() => ruled(store, rule));
   // Claims count for the refetches asked for while the result passed, which wait a microtask.
   queueMicrotask(() => {
     if (!store.buffer.length) store.claims.splice(0);
@@ -545,6 +674,9 @@ function typenamesIn(data: unknown, out = new Set<string>()): Set<string> {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** A response key the compiler gave a field read with arguments: the field's name and a hash of the arguments. */
+const ALIAS = /^(.+)_[0-9a-f]{8}$/;
 
 const entityKey = (typename: string, values: readonly unknown[]) => `${typename}:${JSON.stringify(values)}`;
 
@@ -577,12 +709,30 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
     if (name === '__typename' || keyNames.includes(name) || literal[name] === undefined || !(name in source)) continue;
     const nested = shape.fields?.[name];
     const value = source[name];
+    const items = shape.lists?.[name];
+    if (items) {
+      // References: each object's key; an object without them (or not an object) and the list is not written.
+      const types = Object.keys(items);
+      const entities = Array.isArray(value) ? value.map((item) => {
+        if (!isObject(item)) return undefined;
+        const typename = typeof item.__typename === 'string' ? item.__typename : types.length === 1 ? types[0]! : undefined;
+        const keys = typename === undefined ? undefined : items[typename];
+        const values = keys?.map((key) => item[key]);
+        return values && !values.some((each) => each === undefined || each === null) ? entityKey(typename!, values) : undefined;
+      }) : [undefined];
+      if (!entities.includes(undefined)) entity.fields.set(name, new Refs(entities as string[], items));
+      continue;
+    }
     if (nested && isObject(literal[name]) && isObject(value)) {
       const child = collect(literal[name], value, nested, out);
       if (child) entity.fields.set(name, new Ref(child));
     } else if (isObject(value) && '__typename' in value && !isObject(literal[name])) {
       // Written as `null`, the field selects only `__typename`: the object the server
       // returned instead is not one the screen can show, so the query's data stays.
+      continue;
+    } else if (nested && value !== null && !isObject(value)) {
+      // An object field written as a condition whose arm is not an object (`c && { ... }`
+      // with c false): only null or an object can stand there.
       continue;
     } else {
       entity.fields.set(name, value);
@@ -640,7 +790,14 @@ function keyOf(object: unknown, fields: EntityFields | undefined, fallback?: str
 function rebuildTypenames(store: Store): void {
   store.typenames = new Map();
   for (const overlay of store.overlays) {
-    for (const entity of overlay.entities.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
+    for (const entity of overlay.entities.values()) {
+      store.typenames.set(entity.typename, Object.keys(entity.keys));
+      // The items of a list written as references: found by their keys in each query's list.
+      for (const field of entity.fields.values()) {
+        if (!(field instanceof Refs)) continue;
+        for (const [typename, keys] of Object.entries(field.typenames)) if (!store.typenames.has(typename)) store.typenames.set(typename, keys);
+      }
+    }
     for (const entity of overlay.removed.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
     for (const scoped of overlay.scoped) {
       store.typenames.set(scoped.typename, Object.keys(scoped.keys));
@@ -780,6 +937,7 @@ function apply(
       let next: unknown;
       if (!fields?.has(name)) next = visit(current, at(path, name), trail && [...trail, name]);
       else if (field instanceof Ref) next = point(field, current, at(path, name));
+      else if (field instanceof Refs) next = arrange(field, current, at(path, name), trail && [...trail, name]) ?? visit(current, at(path, name), trail && [...trail, name]);
       else {
         used.push(own, name, field);
         next = equal(field, current) ? current : field;
@@ -804,7 +962,7 @@ function apply(
       // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
       const lists = target.list !== undefined ? [target.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
         const value = object[field];
-        return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
+        return Array.isArray(value) || (isObject(value) && (Array.isArray(value.edges) || Array.isArray(value.nodes)));
       });
       return lists.length === 1 ? lists[0] : undefined;
     }
@@ -840,9 +998,16 @@ function apply(
         if (Array.isArray(list)) {
           const kept = list.filter(other);
           next = kept.length === list.length ? list : kept;
-        } else if (isObject(list) && Array.isArray(list.edges)) {
-          const kept = list.edges.filter(other);
-          next = kept.length === list.edges.length ? list : { ...list, edges: kept };
+        } else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
+          // A connection: its edges and its nodes, whichever the query reads.
+          let connection = list;
+          for (const field of ['edges', 'nodes'] as const) {
+            const items = connection[field];
+            if (!Array.isArray(items)) continue;
+            const kept = items.filter(other);
+            if (kept.length !== items.length) connection = { ...connection, [field]: kept };
+          }
+          next = connection;
         } else continue;
         if (next === list) continue;
         used.push('removed', at(path, name), scoped.entity);
@@ -871,9 +1036,18 @@ function apply(
       const where = at(path, name);
       let next: unknown;
       if (Array.isArray(list)) next = add(list, where, inserted, false);
-      else if (isObject(list) && Array.isArray(list.edges)) {
-        const edges = add(list.edges, at(where, 'edges'), inserted, true);
-        next = edges === list.edges ? list : { ...list, edges };
+      else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
+        // A connection: its edges and its nodes, whichever the query reads, each gain the object.
+        let connection = list;
+        if (Array.isArray(list.edges)) {
+          const edges = add(list.edges, at(where, 'edges'), inserted, true);
+          if (edges !== list.edges) connection = { ...connection, edges };
+        }
+        if (Array.isArray(list.nodes)) {
+          const nodes = add(list.nodes, at(where, 'nodes'), inserted, false);
+          if (nodes !== list.nodes) connection = { ...connection, nodes };
+        }
+        next = connection;
       } else continue;
       if (next === list) continue;
       if (out === object) out = { ...object };
@@ -889,14 +1063,22 @@ function apply(
     // Removed by a call made after the one that inserts it.
     if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return list;
     if (list.some((item) => isObject(itemOf(item)) && entityOf(itemOf(item) as Record<string, unknown>, typenames) === inserted.entity)) return list;
-    const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename) ??
-      list.find((item) => isObject(item));
-    const form = isObject(sample) ? sample : shapes?.[path];
-    if (!form) {
+    const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
+    // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
+    const typed = `${path}|${typename}`;
+    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[path] ?? list.find((item) => isObject(item));
+    if (!isObject(form)) {
       inserted.missing ??= '(the query selects nothing the runtime knows of on its items)';
       return list;
     }
     let missing: string | undefined;
+    /** What a value gives for a response key: the field, or for a field read with arguments (`avatar_1a2b3c4d`), the value written once for all of them. */
+    const valueAt = (value: Record<string, unknown>, name: string): unknown => {
+      // `in` first: a value may be query data, whose development guard throws on fields it does not select.
+      if (name in value) return value[name];
+      const alias = ALIAS.exec(name);
+      return alias && alias[1]! in value ? value[alias[1]!] : undefined;
+    };
     const build = (value: Record<string, unknown>, template: Readonly<Record<string, unknown>>, where: string, type: string): Record<string, unknown> | undefined => {
       const out: Record<string, unknown> = {};
       for (const name of Object.keys(template)) {
@@ -904,8 +1086,7 @@ function apply(
           out[name] = typeof value.__typename === 'string' ? value.__typename : type;
           continue;
         }
-        // `in` first: a value may be query data, whose development guard throws on fields it does not select.
-        const given = name in value ? value[name] : undefined;
+        const given = valueAt(value, name);
         if (given === undefined) {
           missing ??= name;
           return undefined;
@@ -922,9 +1103,21 @@ function apply(
           if (!built && (built = found(given, form))) missing = before;
           if (!built) return undefined;
           out[name] = built;
-        } else if (Array.isArray(nested) && nested.some((item) => isObject(item)) && !(Array.isArray(given) && !given.length)) {
-          missing ??= name;
-          return undefined;
+        } else if (Array.isArray(given) && given.some((item) => isObject(item))) {
+          // A list of objects: each item built to what the list's items select, like the value itself.
+          const items: Record<string, unknown>[] = [];
+          for (const item of given) {
+            const itemType = isObject(item) && typeof item.__typename === 'string' ? item.__typename : '';
+            const sample = Array.isArray(nested) ? nested.find((each) => isObject(each) && each.__typename === itemType) : undefined;
+            const itemForm = shapes?.[`${child}|${itemType}`] ?? shapes?.[child] ?? (isObject(sample) ? sample : undefined);
+            const built = isObject(item) && isObject(itemForm) ? build(item, itemForm, shapes?.[`${child}|${itemType}`] ? `${child}|${itemType}` : child, itemType) : undefined;
+            if (!built) {
+              missing ??= name;
+              return undefined;
+            }
+            items.push(built);
+          }
+          out[name] = items;
         } else out[name] = given;
       }
       return out;
@@ -945,9 +1138,17 @@ function apply(
       search(data);
       return match;
     };
-    const itemForm = edges ? (isObject(form.node) ? form.node : shapes?.[at(path, 'node')]) : form;
+    // An edge's node: the sample's, what the query selects on a node of this type (a connection of an
+    // interface or union has one per type), or the node of another edge only when it is of this type.
+    const node = at(path, 'node');
+    const nodeTyped = `${node}|${typename}`;
+    const edgeNode = isObject(sample) ? sample.node : undefined;
+    const itemForm = edges
+      ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (form.node.__typename === undefined || form.node.__typename === typename) ? form.node : shapes?.[node])
+      : form;
+    const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : path;
     let item: Record<string, unknown> | undefined;
-    if (itemForm) item = build(inserted.value, itemForm, edges ? at(path, 'node') : path, typename);
+    if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename);
     if (item && edges) {
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {
@@ -977,6 +1178,23 @@ function apply(
   const keyOfTypename = (object: Record<string, unknown>): string | undefined =>
     typeof object.__typename === 'string' && object.id != null ? entityKey(object.__typename, [object.id]) : undefined;
 
+  /**
+   * A list written as references, from this query's own objects of the list: undefined where it
+   * does not have each of them (it shows what it has until the mutation returns).
+   */
+  const arrange = (field: Refs, current: unknown, path: string, trail: readonly (string | number)[] | undefined): unknown[] | undefined => {
+    if (!Array.isArray(current)) return undefined;
+    const byKey = new Map<string, unknown>();
+    for (const item of current) {
+      const key = isObject(item) ? entityOf(item, typenames) : undefined;
+      if (key !== undefined) byKey.set(key, item);
+    }
+    if (!field.entities.every((key) => byKey.has(key))) return undefined;
+    used.push(field);
+    const out = field.entities.map((key, index) => visit(byKey.get(key), path, trail && [...trail, index]));
+    return out.length === current.length && out.every((item, index) => item === current[index]) ? current : out;
+  };
+
   const point = (field: Ref, current: unknown, path: string): unknown => {
     const target = field.entity;
     const form: Readonly<Record<string, unknown>> | undefined = isObject(current) ? current : current === null ? shapes?.[path] : undefined;
@@ -1004,7 +1222,12 @@ function apply(
         if (!fields?.has(name)) return undefined;
         const field = fields.get(name);
         used.push(target, name, field);
-        if (!(field instanceof Ref)) out[name] = field;
+        if (field instanceof Refs) {
+          // From the list the data shows of the object; a shape has none.
+          const arranged = arrange(field, template[name], at(path, name), undefined);
+          if (arranged === undefined) return undefined;
+          out[name] = arranged;
+        } else if (!(field instanceof Ref)) out[name] = field;
         else {
           const where = at(path, name);
           const nested = template[name];
@@ -1331,7 +1554,10 @@ export function outdated(client: Client, key: number, typenames: readonly string
   return !!store && stale(store, key, typenames);
 }
 
-/** How many patches the client's queries saw so far: a caller compares it before and after a request. */
+/**
+ * How many patches the client's queries saw so far: a first load compares it before and
+ * after its request (see `awaitResult` and the hooks' first load in bindings.ts).
+ */
 export function patches(client: Client): number {
   return stores.get(client)?.tick ?? 0;
 }
@@ -1377,6 +1603,64 @@ function track(store: Store): void {
   if (store.tracking) return;
   store.tracking = true;
   instrument(store);
+  listen(store.client, { result: (result) => emptyAnswer(store, result) });
+}
+
+/**
+ * Graphcache (9.0.3) answers a query whose request went to the network while a mutation
+ * that returns an object ran, and whose response came after that mutation's, with
+ * `data: null`, no error and `cacheOutcome: 'miss'`, when it had another query of the same
+ * field (another page size) already: the response's data is not in its cache, and it does
+ * not ask again. Such an answer is not one: the query is asked again once, from the
+ * network, when no mutation runs any more (tagged `stale`, cause `empty`). Bindings that
+ * see it meanwhile treat it as no answer (see `reasking`).
+ */
+function emptyAnswer(store: Store, result: OperationResult): void {
+  const operation = result.operation;
+  // A `cache-only` read of the same request (see `readCached`) answers nothing of its request.
+  if (operation.kind !== 'query' || result.stale || operation.context.requestPolicy === 'cache-only') return;
+  const key = operation.key;
+  if (result.data != null || result.error) {
+    store.during.delete(key);
+    store.reasked.delete(key);
+    return;
+  }
+  // The answer to the request asked again is empty too: that is the answer.
+  if (store.reasked.get(key) === 'sent') {
+    store.reasked.delete(key);
+    unanswered.delete(operation);
+    return;
+  }
+  // Each reader of the request sees the answer pass (another source of the same request).
+  if (store.reasked.get(key) === 'waiting') return void unanswered.add(operation);
+  if (!store.during.delete(key)) return;
+  unanswered.add(operation);
+  store.reasked.set(key, 'waiting');
+  const ask = () => {
+    // An answer with data came meanwhile (the cache asked again by itself).
+    if (store.reasked.get(key) !== 'waiting') return;
+    store.reasked.set(key, 'sent');
+    const tag = tagOf(operation);
+    because({ reason: 'stale', cause: { name: 'empty' }, after: tag?.id, page: tag?.page }, () =>
+      store.client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' })));
+  };
+  if (store.mutations) store.idle.push(ask);
+  else setTimeout(ask, 0);
+}
+
+/**
+ * The operations of empty answers asked again (see `emptyAnswer`): urql's hook hands out a
+ * copy of each result, with the same operation.
+ */
+const unanswered = new WeakSet<Operation>();
+
+/**
+ * Whether an answer without data or an error is asked again (see `emptyAnswer`): it is not
+ * the query's answer, and a reader waits for the next one as for a stale result. It is known
+ * before any reader sees it (the client's listeners see a result first, see reasons.ts).
+ */
+export function reasking(result: Received): boolean {
+  return !!result.operation && result.data == null && !result.error && unanswered.has(result.operation);
 }
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
@@ -1513,6 +1797,14 @@ export function received(client: Client, key: number, result: Received): void {
     at = sent && sent.at >= 0 && !sent.settled ? oldestBut(state, stamp.at) : requestOf(state, stamp.at);
     state.pending.delete(at);
     seen(state, at);
+    // Older answers that reached the cache without the view (see `answered`) are not on
+    // their way any more: the view shows a newer one, which replaced them in the cache.
+    for (const answer of [...state.inCache]) {
+      if (answer >= at) continue;
+      seen(state, answer);
+      if (answer < 0) state.unknown = false;
+      else state.pending.delete(answer);
+    }
     if (!result.error && result.data != null) state.cached = Math.max(state.cached, at);
   } else {
     // From before this run of overlays, or sent past the client's methods: from before.
@@ -1643,8 +1935,10 @@ function review(store: Store, key: number, data: unknown): void {
     // render as another) holds an overlay only until a second answer from after.
     if (before(state, overlay) && (overlay.later.get(key) ?? 0) < 2) continue;
     // A request on its way to the network (a normalized cache refetching a query of the
-    // result's types sends one with its own policy) answers before anything is asked.
-    const coming = [...state.pending].some((at) => at > overlay.settled) || store.wire.has(key);
+    // result's types sends one with its own policy) answers before anything is asked. One
+    // whose answer reached the cache (see `answered`) is not on its way: a later answer
+    // from before can have overwritten it there.
+    const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || store.wire.has(key);
     if (state.answer > overlay.settled || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
       overlay.held.delete(key);
       overlay.later.delete(key);
@@ -1669,7 +1963,16 @@ function review(store: Store, key: number, data: unknown): void {
  * contested overlay needs data from after it wherever the data shows its objects.
  */
 const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): boolean =>
-  agrees(store, overlay, key, data) && !((overlay.contested || overlay.strict) && contains(data, overlay.entities, store.typenames));
+  agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && contains(data, overlay.entities, store.typenames));
+
+/**
+ * Whether the overlay's contest still keeps data that agrees from letting it go: while a
+ * mutation it was with runs, and after, where the key is asked again (a request from after
+ * them all tells the order the server ran them in). Where nothing asks, the last result
+ * is the last word (rule 5).
+ */
+const contested = (store: Store, overlay: Overlay, key: number): boolean =>
+  overlay.contested && (overlay.asks(key) || running(store, overlay));
 
 /** Whether a request sent before the overlay settled may still answer for the key. */
 const before = (state: KeyState, overlay: Overlay): boolean =>
@@ -1969,6 +2272,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
     asks: (key) => {
+      if (overlay.skips?.has(key) && !inserts.length) return false;
       if (refetch === undefined || inserts.length) return true;
       if (!refetch) return false;
       for (const view of store.views) {
@@ -1987,6 +2291,44 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   return overlay;
 }
 
+/**
+ * What a mutation's result decides for each query key a mounted view with the lists shows
+ * (see refetch-rule.ts): a key some view shows without them gets no verdict, and is asked
+ * as before. None at all for a result without a keyed object.
+ */
+function decideViews(store: Store, artifact: OperationArtifact, data: unknown): Rule | undefined {
+  const fields = artifact.entities;
+  if (!fields) return undefined;
+  const objects = new Map<string, Entity>();
+  collectResult(data, fields, objects);
+  const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
+  const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
+  const result: Result = {
+    objects,
+    unkeyed,
+    refOf: (value) => (value instanceof Ref ? value.entity : undefined),
+    keyOf: (object) => entityOf(object, keyNames),
+  };
+  if (!decidable(result)) return undefined;
+  const verdicts = new Map<number, Verdict>();
+  const unruled = new Set<number>();
+  // The queries the cache would ask again: those that can contain a type of the result.
+  const types = typenamesIn(data);
+  for (const view of store.views) {
+    if (!view.typenames?.some((typename) => types.has(typename))) continue;
+    for (const [key, shown] of view.shown()) {
+      if (unruled.has(key) || verdicts.get(key)?.ask) continue;
+      if (!hasPlaces(view.places)) {
+        unruled.add(key);
+        verdicts.delete(key);
+        continue;
+      }
+      verdicts.set(key, decide(result, view.places!, view.typenames, shown));
+    }
+  }
+  return { verdicts, ops: new Set(store.buffer), why: currentReason() };
+}
+
 const changes = (overlay: Overlay) => overlay.entities.size > 0 || overlay.removed.size > 0 || overlay.scoped.length > 0 || overlay.inserts.length > 0;
 
 /**
@@ -1999,7 +2341,11 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   // The requests a mutation's result causes are sent while it passes the exchanges: from now on they are tracked.
   track(store);
   const overlay = overlayFor(store, artifact, request);
-  const filtering = request.refetch !== undefined;
+  store.mutations++;
+  // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
+  const ruled = request.refetch === undefined && request.insert === undefined && request.remove === undefined &&
+    !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
+  const filtering = request.refetch !== undefined || ruled;
   if (filtering) {
     store.filtering++;
     instrument(store);
@@ -2019,6 +2365,11 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   let done = false;
   const settle = () => {
     done = true;
+    if (!--store.mutations && store.idle.length) {
+      // After the result passed the exchanges: what waited for it asks now.
+      const waiting = store.idle.splice(0);
+      setTimeout(() => waiting.forEach((ask) => ask()), 0);
+    }
     if (!filtering) return;
     store.filtering--;
     // The cache's refetches this result asked for wait in the buffer, until the next microtask.
@@ -2028,7 +2379,9 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
     confirm(value, data) {
       if (done) return;
       // Whether the refetches the cache asks for because of this result go out.
-      claim(store, typenamesIn(data), request.refetch === undefined);
+      const rule = ruled ? decideViews(store, artifact, data) : undefined;
+      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask ? [] : [key])));
+      claim(store, typenamesIn(data), request.refetch === undefined, rule);
       settle();
       confirm(store, overlay, artifact, value, data, pending);
       if (Array.isArray(request.refetch)) refetchTypes(store, request.refetch);
@@ -2080,6 +2433,8 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   overlay.entities = entities;
   overlay.confirmed = true;
   overlay.why ??= currentReason();
+  // Rule 5: the results that answered before this one lose the fields it writes to it.
+  if (pending) outdate(store, overlay);
   if (pending && overlay.inserts.length) {
     overlay.inserts = overlay.inserts.map((inserted) => {
       const next = reconciled(inserted, value, artifact.entities);
@@ -2226,6 +2581,45 @@ function shadow(store: Store, overlay: Overlay): void {
   }
 }
 
+/**
+ * Rule 5: a mutation's result is the server's state when it answered. Of the results of
+ * mutations that ran at the same time and write the same field of an object (contested),
+ * the one that arrived last is the latest the client knows of, whatever order the calls
+ * were made in: the overlays of those that arrived before it lose that field to it (one
+ * left with nothing to show goes). A subscription's event is not one of them: it came
+ * after the server changed, and stays over a reply that comes later (by call order). The
+ * server may have run the calls in another order than they answered in, and only a
+ * request from after them all can tell: where the key is asked again (rule 4), data that
+ * agrees does not let the overlay go, newer data does. Where nothing asks
+ * (`refetch: false`), once no mutation that writes those fields is running any more, the
+ * last result is the last word: its overlay is let go like one that ran alone, by data
+ * that agrees with it (a normalized cache shows the result that answered last) or by
+ * data from after it.
+ */
+function outdate(store: Store, overlay: Overlay): void {
+  if (!overlay.contested) return;
+  let dropped = false;
+  for (const older of store.overlays) {
+    if (older === overlay || !older.confirmed || !older.contested) continue;
+    for (const [key, entity] of overlay.entities) {
+      const outdated = older.entities.get(key);
+      if (!outdated) continue;
+      const fields = new Map([...outdated.fields].filter(([name]) => !entity.fields.has(name)));
+      if (fields.size === outdated.fields.size) continue;
+      if (fields.size) older.entities.set(key, { ...outdated, fields });
+      else older.entities.delete(key);
+    }
+    if (!changes(older)) dropped = true;
+  }
+  if (dropped) {
+    store.overlays = store.overlays.filter((candidate) => candidate === overlay || !candidate.confirmed || changes(candidate));
+    forget(store);
+  }
+}
+
+/** Whether a mutation that writes a field the overlay writes is still running. */
+const running = (store: Store, overlay: Overlay): boolean => store.overlays.some((other) => !other.confirmed && other !== overlay && overlaps(other, overlay));
+
 /** The confirmed later overlays that kept covering this one's fields while it ran. */
 const coveredBy = (store: Store, overlay: Overlay): Overlay[] =>
   store.overlays.filter((other) => other.seq > overlay.seq && other.confirmed && overlaps(overlay, other));
@@ -2259,7 +2653,8 @@ function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unkn
 }
 
 function warnUnmatched(store: Store, overlay: Overlay): void {
-  if (overlay.literal !== undefined && !overlay.entities.size) {
+  // A condition's arm that is nothing (`c ? { ... } : null`) and an empty list name no object on purpose.
+  if (asArray(overlay.literal).some(isObject) && !overlay.entities.size) {
     console.warn(
       `nogql: the optimistic value of ${overlay.name} names no object: each object in it needs its key fields ` +
         '(and __typename when the field returns an interface or union, or the mutation returns a scalar), with values that are not null.',

@@ -20,6 +20,21 @@ export interface OperationArtifact {
    */
   typenames?: readonly string[];
   /**
+   * Set on a query: the keyed types it has an open place for, which a mutation's result
+   * cannot say it filled (`[Ticket]`: a list of them; `Ticket`: a link from an object its
+   * arguments do not name). After a mutation that returns one, urql's document cache asks the
+   * query again (see refetch-rule.ts).
+   */
+  open?: readonly string[];
+  /**
+   * Set on a query: per keyed type it holds by its own arguments (`ticket(id:)` and what that
+   * links to), what it reads there. A mutation's result that holds such an object and carries
+   * every one of them patched the query in full: it is not asked again. Marked: a field with
+   * arguments (`timeline(first:)`), a list of objects (`watchers[]`), an object without key
+   * fields (`address{}`), which a patch never writes.
+   */
+  reads?: Readonly<Record<string, readonly string[]>>;
+  /**
    * Development builds only (the compiler's `verify` option): what the guard needs to
    * explain a read that does not match how the operation was started.
    */
@@ -28,9 +43,16 @@ export interface OperationArtifact {
     fragments?: Readonly<Record<string, Readonly<Record<string, { variable: string } | { value: unknown }>>>>;
     /**
      * Fragments spread with different values: each spread's response path (response
-     * keys, list indexes left out) and how it binds the fragment's arguments there.
+     * keys, list indexes left out) and how it binds the fragment's arguments there. A site
+     * that reads under response keys of its own (passed to the component in a hidden prop)
+     * maps each shared key to its own, and says where it is.
      */
-    spreads?: Readonly<Record<string, readonly { path: readonly string[]; args: Readonly<Record<string, { variable: string } | { value: unknown }>> }[]>>;
+    spreads?: Readonly<Record<string, readonly {
+      path: readonly string[];
+      args: Readonly<Record<string, { variable: string } | { value: unknown }>>;
+      keys?: Readonly<Record<string, string>>;
+      site?: string;
+    }[]>>;
     /** Defaults of the operation's variable definitions (`$n: Int = 2`): the value of a variable left out. */
     defaults?: Readonly<Record<string, unknown>>;
     /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */
@@ -78,6 +100,13 @@ export interface OperationArtifact {
    * each object type its pages can contain. A feed shows an object once, at its first place.
    */
   keys?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Set on the pages operation of `startPages()`: the response keys to each list it selects
+   * outside lists whose items have key fields (a connection's `edges`). Where a page's value
+   * does not hold its list as the data has it (`list.map((todo) => ({ ...todo }))`), these
+   * are the lists the feed shows each object of once.
+   */
+  lists?: readonly (readonly string[])[];
 }
 
 export type { NullableShape, OptimisticShape };
@@ -236,6 +265,8 @@ export interface PagesOptions {
   partial?: boolean;
   /** Keep the pages of the previous arguments on screen until the new first page is in; see `QueryOptions.keepPrevious`. */
   keepPrevious?: boolean;
+  /** Refresh every loaded page every so many milliseconds while the feed is shown; see `QueryOptions.pollInterval`. */
+  pollInterval?: number;
 }
 
 /** One GraphQL error of a result: where it happened, by field names (not response keys). */
@@ -263,6 +294,19 @@ export interface Pages<T> {
   readonly error: CombinedError | undefined;
   /** Loads the next page. Never rejects; does nothing while loading or when there is no next page. */
   loadMore(): Promise<void>;
+}
+
+/**
+ * A query, feed, mutation or subscription started in a component with no urql Provider
+ * above it: what to render it in, in the app and in a test.
+ */
+export function noClient(entry: string, framework: 'react' | 'preact'): Error {
+  return new Error(
+    `nogql: ${entry}() needs a urql client, and no Provider above this component gives one. ` +
+      `Render it inside <Provider value={client}> (Provider from @nogql/runtime/${framework}). ` +
+      'In a test: <Provider value={mockClient({ query: { ... } })}>, mockClient from the generated graphql.testing.ts; ' +
+      '"nogql print --fixture <Component>" prints the fixture for a component and everything it renders.',
+  );
 }
 
 export function notCompiled(entry = 'startQuery'): never {

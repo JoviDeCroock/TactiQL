@@ -11,7 +11,7 @@
  *   runs loaders in worker processes, each with a compiler that sees the whole project.
  */
 import { fileURLToPath } from 'node:url';
-import { BuildSession, type BuildOptions } from '@nogql/compiler';
+import { BuildSession, nextOptionsOf, type BuildOptions } from '@nogql/compiler';
 import nogqlWebpack from '@nogql/unplugin/webpack';
 import type { LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
@@ -83,31 +83,40 @@ interface WebpackContextLike {
  */
 const INSERT_HTML = '@nogql/runtime/insert-html';
 
+/**
+ * Which render `<Hydrate>` is in and when its response ended (see `@nogql/runtime/request`):
+ * Next's request store and `after()`, for the visitor's options of the HTML pass.
+ */
+const REQUEST = '@nogql/runtime/request';
+
 /** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
 export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, options: NogqlNextOptions = {}): C {
   const root = options.root ?? process.cwd();
+  // With serverComponents, the route files are where the server starts running the project's
+  // code; `nogql check` reads the same options of next.config.* with the same function.
+  const next = nextOptionsOf(nextConfig);
   // One session for every webpack compiler of this process: the same documents on both sides.
   let session: BuildSession | undefined;
   const shared = (dev: boolean) => {
     if (!session) {
       // The session compiles, so it decides about the development checks: on in `next dev`
       // (webpack's compilers start it as a build, which would leave them out).
-      session = new BuildSession({ ...options, verify: options.verify ?? dev });
+      session = new BuildSession({ ...options, next, verify: options.verify ?? dev });
       const opened = session;
       process.once('exit', () => opened.close());
     }
     return session;
   };
-  const loader: LoaderOptions = { root };
+  const loader: LoaderOptions = { root, next };
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
   return {
     ...nextConfig,
     turbopack: {
       ...nextConfig.turbopack,
-      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html' },
+      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html', [REQUEST]: '@nogql/next/request' },
       rules: {
         ...nextConfig.turbopack?.rules,
         [SOURCES]: {
@@ -119,9 +128,14 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     webpack(config: WebpackConfigLike, context: WebpackContextLike) {
       config.plugins ??= [];
       config.resolve ??= {};
-      const insertHtml = fileURLToPath(new URL('./insert-html.js', import.meta.url));
-      if (Array.isArray(config.resolve.alias)) config.resolve.alias.push({ name: INSERT_HTML, alias: insertHtml, onlyModule: true });
-      else config.resolve.alias = { ...config.resolve.alias, [`${INSERT_HTML}$`]: insertHtml };
+      const aliases: [string, string][] = [
+        [INSERT_HTML, fileURLToPath(new URL('./insert-html.js', import.meta.url))],
+        [REQUEST, fileURLToPath(new URL('./request.js', import.meta.url))],
+      ];
+      for (const [name, alias] of aliases) {
+        if (Array.isArray(config.resolve.alias)) config.resolve.alias.push({ name, alias, onlyModule: true });
+        else config.resolve.alias = { ...config.resolve.alias, [`${name}$`]: alias };
+      }
       const current = shared(context.dev);
       config.plugins.push(nogqlWebpack({ ...options, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;

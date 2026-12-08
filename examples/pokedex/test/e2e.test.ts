@@ -17,7 +17,7 @@ afterAll(() => rmSync(outDir, { recursive: true, force: true }));
  * a field that is not in a response throws) and runs it in happy-dom, in a fresh process,
  * against the recorded responses.
  */
-async function interact(): Promise<Record<string, any>> {
+async function interact(cache: 'document' | 'graphcache'): Promise<Record<string, any>> {
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
   await build({
@@ -37,7 +37,7 @@ async function interact(): Promise<Record<string, any>> {
       Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
     }
     const app = await import(${JSON.stringify(pathToFileURL(join(outDir, 'interact.js')).href)});
-    console.log(JSON.stringify(await app.interact()));
+    console.log(JSON.stringify(await app.interact(${JSON.stringify(cache)})));
     process.exit(0);
   `;
   const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
@@ -48,8 +48,9 @@ async function interact(): Promise<Record<string, any>> {
   return JSON.parse(stdout);
 }
 
-it('scrolls, searches, filters by type, opens a Pokémon and builds a team, against recorded responses', async () => {
-  const result = await interact();
+// The same requests on either cache: the setup in src/client.ts, and its Graphcache option.
+it.each(['document', 'graphcache'] as const)('scrolls, searches, filters by type, opens a Pokémon and builds a team, against recorded responses (%s cache)', async (cache) => {
+  const result = await interact(cache);
 
   expect(result.offline).toContain('Could not load');
   expect(result.cards).toBe(24);

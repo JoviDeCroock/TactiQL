@@ -356,17 +356,18 @@ const UNKNOWN = Symbol('unknown');
  * cannot be told, and the check skips it rather than guess. Data under no spread of it
  * binds nothing.
  */
-function spreadBinding(artifact: OperationArtifact, root: string, places: readonly string[], name: string, path: readonly string[]) {
+function spreadBinding(artifact: OperationArtifact, root: string, places: readonly string[], name: string, path: readonly string[], key: string) {
   const spreads = artifact.verify?.spreads?.[root];
   if (!spreads) return undefined;
   if (!places.length || places.includes('?')) return UNKNOWN;
   // Response keys are GraphQL names, which never start with a digit; list indexes do.
-  const keys = path.filter((step) => !/^\d/.test(step)).join('.');
+  const keys = responseKeys(path);
+  // A key of a site's own names that site; any other key, the spreads without keys of their own.
+  const own = spreads.some((spread) => ownsKey(spread, key));
   let found: Bound | undefined;
   let fits = false;
   for (const spread of spreads) {
-    const at = spread.path.join('.');
-    if (!places.some((place) => [at, place].filter(Boolean).join('.') === keys)) continue;
+    if (own ? !ownsKey(spread, key) || !through(spread, places, keys, true) : spread.keys || !through(spread, places, keys, false)) continue;
     const bound = spread.args[name];
     if (fits && JSON.stringify(bound) !== JSON.stringify(found)) return UNKNOWN;
     fits = true;
@@ -376,10 +377,85 @@ function spreadBinding(artifact: OperationArtifact, root: string, places: readon
 }
 
 type Bound = { variable: string } | { value: unknown };
+type Spread = NonNullable<NonNullable<OperationArtifact['verify']>['spreads']>[string][number];
+
+const responseKeys = (path: readonly string[]) => path.filter((step) => !/^\d/.test(step)).join('.');
+const ownsKey = (spread: Spread, key: string) => !!spread.keys && Object.values(spread.keys).includes(key);
+
+/**
+ * Whether data at the response path `keys` is at one of a read's places inside a spread:
+ * with `own`, a site with keys of its own has the objects on the way under those keys.
+ */
+function through(spread: Spread, places: readonly string[], keys: string, own: boolean): boolean {
+  const at = spread.path.join('.');
+  return places.some((place) => {
+    const steps = own && spread.keys && place ? place.split('.').map((step) => spread.keys![step] ?? step).join('.') : place;
+    return [at, steps].filter(Boolean).join('.') === keys;
+  });
+}
+
+/**
+ * For a read under a shared key that does not match what it was sent with: a site at the
+ * same place with a key of its own for it, bound to the value the read computes. The
+ * component was rendered there and read the shared key: the hidden prop that names its
+ * keys did not reach it.
+ */
+function droppedKeys(
+  artifact: OperationArtifact,
+  check: Check,
+  path: readonly string[],
+  named: Named,
+  actual: unknown,
+  sent: (bound: Bound) => unknown,
+): { site: string; key: string } | undefined {
+  const keys = responseKeys(path);
+  for (const [at, entry] of check.roots.entries()) {
+    const [root, ...places] = typeof entry === 'string' ? [entry] : entry;
+    const name = typeof named === 'string' ? named : named[at];
+    if (!name) continue;
+    for (const spread of artifact.verify?.spreads?.[root!] ?? []) {
+      const key = spread.keys?.[check.key];
+      if (!key || !spread.site || !through(spread, places, keys, false)) continue;
+      const bound = spread.args[name];
+      if (bound && sameValue(sent(bound), actual)) return { site: spread.site, key };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A read under a shared key where every spread of its fragment at its place is a site with
+ * a key of its own for it: the data came from such a site, and the component read the
+ * shared key, which holds another site's value. The hidden prop did not reach it.
+ */
+function keyedOnly(artifact: OperationArtifact, check: Check, path: readonly string[]): { site: string; key: string } | undefined {
+  const keys = responseKeys(path);
+  for (const entry of check.roots) {
+    if (typeof entry === 'string') continue;
+    const [root, ...places] = entry;
+    if (!places.length || places.includes('?')) continue;
+    const here = (artifact.verify?.spreads?.[root!] ?? []).filter((spread) => through(spread, places, keys, false));
+    if (!here.length || here.some((spread) => !spread.keys?.[check.key])) continue;
+    const site = here.find((spread) => spread.site);
+    if (site) return { site: site.site!, key: site.keys![check.key]! };
+  }
+  return undefined;
+}
 
 function verify(check: Check, origin: Origin): void {
   if (origin.run.stale) return;
   const { artifact, variables } = origin.run;
+  const keyed = keyedOnly(artifact, check, origin.path);
+  if (keyed) {
+    const field = check.key.replace(/_[0-9a-f]{8}$/, '');
+    const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';
+    throw new Error(
+      `nogql: "${field}" is read from the data of ${artifact.name}${where} under "${check.key}", which another site's value is under: ` +
+        `the site at ${keyed.site} renders this component and passes it the key "${keyed.key}" for it in the prop $nogql, which did not reach ` +
+        'the component. Render the component by name in JSX there, and pass its props on without rebuilding them (cloneElement, ' +
+        'createElement or a wrapper that builds new props drop it).',
+    );
+  }
   const defaults = artifact.verify?.defaults;
   // A variable left out (or undefined) is the default of its definition in the document.
   const sentValue = (name: string) => (variables?.[name] === undefined ? defaults?.[name] : variables[name]);
@@ -396,7 +472,7 @@ function verify(check: Check, origin: Origin): void {
         if ((variables && Object.hasOwn(variables, name)) || (defaults && Object.hasOwn(defaults, name))) expected = { value: sentValue(name), variable: name };
       } else {
         // A fragment argument: the value or variable the operation binds it to, when it binds one.
-        const bound = artifact.verify?.fragments?.[root!]?.[name] ?? spreadBinding(artifact, root!, places, name, origin.path);
+        const bound = artifact.verify?.fragments?.[root!]?.[name] ?? spreadBinding(artifact, root!, places, name, origin.path, check.key);
         if (bound === UNKNOWN) unknown = true;
         else if (bound) expected = 'variable' in bound ? { value: sentValue(bound.variable), variable: bound.variable } : { value: bound.value, variable: undefined };
       }
@@ -419,6 +495,15 @@ function verify(check: Check, origin: Origin): void {
         `nogql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
           `with ${sent} for it, read from ${names} where the query starts: a provider of ${names} between that component and this one ` +
           `gives this read another value. Provide ${names} above the component that starts the query, or pass the value as a prop.`,
+      );
+    }
+    const dropped = droppedKeys(artifact, check, origin.path, named, actual, (bound) => ('variable' in bound ? sentValue(bound.variable) : bound.value));
+    if (dropped) {
+      throw new Error(
+        `nogql: "${field}" is read from the data of ${artifact.name}${where} under "${check.key}", which holds it for ${path} = ${show(expected.value)}, ` +
+          `with ${path} = ${show(actual)}: the site at ${dropped.site} renders this component with ${path} = ${show(actual)} and passes it the key ` +
+          `"${dropped.key}" for it in the prop $nogql, which did not reach the component. Render the component by name in JSX there, and pass ` +
+          'its props on without rebuilding them (cloneElement, createElement or a wrapper that builds new props drop it).',
       );
     }
     throw new Error(

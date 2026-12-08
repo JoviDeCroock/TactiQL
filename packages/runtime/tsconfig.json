@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist", "lib": ["es2023", "dom"], "types": [],
-    // `hydrate-client.ts` imports its own package by name, which `@nogql/next` aliases: the source here.
-    "paths": { "@nogql/runtime/insert-html": ["./src/insert-html.ts"] } },
+    // `hydrate-client.ts` and `hydrate.ts` import their own package by name, which `@nogql/next` aliases: the source here.
+    "paths": { "@nogql/runtime/insert-html": ["./src/insert-html.ts"], "@nogql/runtime/request": ["./src/request.ts"] } },
   "include": ["src"]
 }

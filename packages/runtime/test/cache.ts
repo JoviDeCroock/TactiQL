@@ -508,6 +508,46 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
 
   const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
 
+  // A stream's options are those of the render that opened it (and of the commits that show
+  // it): an event of the previous variables' stream, arriving before its cleanup, does not
+  // use the `refetch` option the new variables' render gave.
+  for (const [label, exchange] of caches) {
+    it(`an event of the previous variables' stream does not refetch with the new variables' option (${label})`, async () => {
+      const server = createServer();
+      const rooms = new Map<string, { next(value: unknown): void }>();
+      const transport = subscriptionExchange({
+        forwardSubscription: ({ variables }) => ({
+          subscribe(sink: { next(value: unknown): void }) {
+            rooms.set(String((variables as { room?: string })?.room), sink);
+            return { unsubscribe: () => void rooms.delete(String((variables as { room?: string })?.room)) };
+          },
+        }),
+      });
+      const roomChanged: OperationArtifact = { ...changed, name: 'RoomChanged', id: 'RoomChanged', document: 'subscription RoomChanged($room: String!) { todoChanged(room: $room) { __typename id done } }' };
+      function Room({ room }: { room: string }) {
+        const event = startSubscription()(roomChanged, 'todoChanged', { room }, undefined, room === 'second' ? { refetch: ['Todo'] } : {}) as Todo | undefined;
+        return h('p', null, `event ${event ? show([event]) : '-'}`);
+      }
+      const client = server.client(exchange(), transport);
+      const todos = () => server.requests.filter((request) => request.operation === 'TodosQuery').length;
+      start(client, h(Todos, { key: 'todos' }), h(Room, { key: 'room', room: 'first' }));
+      await until(() => expect(text()).toBe(`${ALL}event -`));
+      await until(() => expect(rooms.has('first')).toBe(true));
+      const first = rooms.get('first')!;
+      expect(todos()).toBe(1);
+      view.render(app(client, [h(Todos, { key: 'todos' }), h(Room, { key: 'room', room: 'second' })]));
+      // Before the first room's stream is cleaned up (Preact: after paint).
+      first.next({ data: { todoChanged: { __typename: 'Todo', id: 't9', done: true } } });
+      await until(() => expect(rooms.has('second')).toBe(true));
+      await sleep(30);
+      expect(todos()).toBe(1);
+      expect(text()).toBe(`${ALL}event -`);
+      // The second room's event uses its option.
+      rooms.get('second')!.next({ data: { todoChanged: { __typename: 'Todo', id: 't9', done: true } } });
+      await until(() => expect(todos()).toBe(2));
+    });
+  }
+
   for (const [label, exchange] of caches) {
     it(`a refreshed second page keeps the confirmed edit while page one is held (${label})`, async () => {
       const server = createServer();

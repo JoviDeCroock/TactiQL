@@ -1,6 +1,6 @@
 import type { Country } from './graphql';
 
-/** A fragment component: it reads two fields, and every list that renders it fetches them. */
+/** A fragment component: it reads three fields, and every list that renders it fetches them. */
 export function CountryRow({ country, onSelect }: { country: Country; onSelect: (code: string) => void }) {
   return (
     <li>

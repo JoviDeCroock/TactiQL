@@ -9,9 +9,10 @@
  * the type names. `why` finds those call sites through the property's declaration.
  */
 import type { ArgumentSite, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
-import type { CheckResult, Compiler, LinkedOperation } from './compiler.ts';
+import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
-import { ambientKey, type FragmentIR, type RootIR, type SelectionSet } from './ir.ts';
+import { ambientKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet } from './ir.ts';
+import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
 import { Kind, parse, print, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
@@ -77,6 +78,13 @@ export interface WhyInclusion {
    * when the field has none.
    */
   sent?: string[];
+  /**
+   * When a JSX site on the way reads under response keys of its own (see `KeyPlan` in
+   * link.ts): the key the field is under there (the last of `path`), where the site is,
+   * and why it has keys of its own. The compiler passes the component the key in the
+   * hidden prop `$nogql`.
+   */
+  key?: { key: string; site: string; why: string };
 }
 
 /** An `@include` (or `@skip`) variable on the way to a field, and the code it is computed from. */
@@ -280,23 +288,30 @@ function includeAt(set: SelectionSet, keys: readonly string[], spread: string | 
 }
 
 /** Every way an operation reaches a fragment through spreads, with the response path to each spread. */
+/** A site with keys of its own on the way to a fragment (see `WhyInclusion.key`). */
+type SiteKeys = NonNullable<ReturnType<Compiler['siteKeys']>>;
+
 function inclusions(
   compiler: Compiler,
   set: SelectionSet,
   target: FragmentIR,
   path: string[],
   via: string[],
-  out: { via: string[]; path: string[] }[],
+  out: { via: string[]; path: string[]; keys?: SiteKeys }[],
+  root: RootIR,
+  keys?: SiteKeys,
 ): void {
   for (const spread of set.spreads.values()) {
     if (via.includes(spread.name)) continue;
     const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
     if (!fragment) continue;
-    if (fragment === target) out.push({ via: [...via, fragment.name], path });
-    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out);
+    // A spread passing a keyed site's values on reads under its keys; another may have its own.
+    const own = keys && compiler.passesOn(spread, fragment, root) ? keys : compiler.siteKeys(root, spread);
+    if (fragment === target) out.push({ via: [...via, fragment.name], path, ...(own ? { keys: own } : {}) });
+    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own);
   }
-  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, key], via, out);
-  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out);
+  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys);
+  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys);
 }
 
 const describeRoot = (root: RootIR): WhyLanding['root'] => ({ kind: root.kind, name: root.name, file: root.file });
@@ -311,22 +326,35 @@ const describeOperation = (operation: LinkedOperation): WhyInclusion['operation'
 /** A read of a structurally typed value: no selection here, the declarations of its property lead to the callers. */
 type PlainRead = ReturnType<ModuleAnalysis['plainReadsIn']>[number];
 
+/** Options of `why`, `whyFile` and `structuralSites`. */
+export interface WhyOptions {
+  /**
+   * The operations to say a read is part of (in this order): the others are left out.
+   * Without it, every operation of the project that includes the read (see scope.ts).
+   */
+  operations?: readonly LinkedOperation[];
+}
+
+/** Per compiler: the field names of the schema, and which module a declaration's path is. */
+const schemaFieldNames = new WeakMap<Compiler, ReadonlySet<string>>();
+const modulesByPath = new WeakMap<Compiler, { exact: Map<string, string>; folded: Map<string, string> }>();
+
 class Why {
   private readonly compiler: Compiler;
   private readonly analysis: ModuleAnalysis;
   private readonly text: string;
-  private readonly checked: CheckResult;
+  private readonly options: WhyOptions;
   private readonly diagnostics: Diagnostic[];
-  private structural: StructuralSelection[] | undefined;
+  private structural = new Map<string, StructuralSelection[]>();
   private files = new Map<StructuralSelection, ModuleAnalysis>();
   /** Printed documents, parsed (see `conditionsAlong`). */
   private documents = new Map<string, DocumentNode | null>();
 
-  constructor(compiler: Compiler, analysis: ModuleAnalysis) {
+  constructor(compiler: Compiler, analysis: ModuleAnalysis, options: WhyOptions = {}) {
     this.compiler = compiler;
     this.analysis = analysis;
     this.text = analysis.sourceText;
-    this.checked = compiler.check();
+    this.options = options;
     const linked = analysis.operations.map((operation) => compiler.link(operation));
     this.diagnostics = [...analysis.diagnostics, ...linked.flatMap((operation) => operation.diagnostics)];
   }
@@ -348,26 +376,85 @@ class Why {
     return { line: diagnostic.line, column: diagnostic.column };
   }
 
-  /** Structural selections of every module, which only callers of a structural type have. */
-  private selections(): StructuralSelection[] {
-    if (!this.structural) {
-      this.structural = [];
+  /**
+   * Structural selections of the modules that can hand schema data to a type declaring a
+   * property, in the order of the program's files: only callers of a structural type have
+   * them. A selection names the declarations of a property of the type the data is passed
+   * to, and a module names that type through what it imports: the selections of a property
+   * declared in a module of the project are in the modules importing that one, directly or
+   * not (and in it). One declared elsewhere (a declaration file, the generated module, a
+   * package) may be named by any module.
+   */
+  private selections(read: PlainRead): StructuralSelection[] {
+    const compiler = this.compiler;
+    // A structural type selects only what the schema has: a property no type has a field of is never selected.
+    let fields = schemaFieldNames.get(compiler);
+    if (!fields) {
+      const names = new Set<string>(['__typename']);
+      for (const type of Object.values(compiler.schema.schema.getTypeMap())) {
+        if ('getFields' in type && !type.name.startsWith('__')) for (const name of Object.keys((type as { getFields(): Record<string, unknown> }).getFields())) names.add(name);
+      }
+      schemaFieldNames.set(compiler, (fields = names));
+    }
+    if (!fields.has(read.field)) return [];
+    const modules = this.declaringModules(read.declarations);
+    const key = modules ? modules.join('\n') : '';
+    let selections = this.structural.get(key);
+    if (!selections) {
+      selections = [];
+      const sources = compiler.sourceFiles();
+      let files = sources;
+      const reach = modules && !answersFromProject(compiler) ? new Set(compiler.importersOf(modules)) : undefined;
+      // A module declaring globals passes the type on to modules that do not import it.
+      const global = reach && compiler.callerIndexOfProgram().globalFiles().find((file) => reach.has(file));
+      if (reach && !global) files = sources.filter((file) => reach.has(file));
+      else if (!answersFromProject(compiler)) {
+        noteProjectScope(compiler, global
+          ? `${global} declares globals and names the type declaring "${read.field}"`
+          : `"${read.field}" is declared outside the project's modules, where any module may hand schema data to it`);
+      }
       const seen = new Set<ModuleAnalysis>();
-      for (const file of this.compiler.sourceFiles()) {
-        const analysis = this.compiler.analyze(file);
+      for (const file of files) {
+        const analysis = compiler.analyze(file);
         if (!analysis || seen.has(analysis)) continue;
         seen.add(analysis);
         for (const selection of analysis.structural) {
-          this.structural.push(selection);
+          selections.push(selection);
           this.files.set(selection, analysis);
         }
       }
+      this.structural.set(key, selections);
     }
-    return this.structural;
+    return selections;
+  }
+
+  /** The project modules (not declaration files, not the generated module) declaring a property; undefined when one is elsewhere or declares globals. */
+  private declaringModules(declarations: readonly string[]): string[] | undefined {
+    const compiler = this.compiler;
+    let paths = modulesByPath.get(compiler);
+    if (!paths) {
+      paths = { exact: new Map(), folded: new Map() };
+      for (const file of compiler.sourceFiles()) {
+        paths.exact.set(file, file);
+        paths.folded.set(file.toLowerCase(), file);
+        const path = compiler.sourceFileOf(file)?.path;
+        if (path) paths.exact.set(path, file);
+      }
+      modulesByPath.set(compiler, paths);
+    }
+    const globals = new Set(compiler.callerIndexOfProgram().globalFiles());
+    const out = new Set<string>();
+    for (const key of declarations) {
+      const path = key.slice(0, key.lastIndexOf(':'));
+      const file = paths.exact.get(path) ?? paths.folded.get(path.toLowerCase());
+      if (!file || globals.has(file)) return undefined;
+      out.add(file);
+    }
+    return [...out].sort();
   }
 
   private selectionsOf(read: PlainRead): StructuralSelection[] {
-    return this.selections().filter((selection) => selection.declarations.some((key) => read.declarations.includes(key)));
+    return this.selections(read).filter((selection) => selection.declarations.some((key) => read.declarations.includes(key)));
   }
 
   /** Plain reads of a line that some caller selects for. */
@@ -386,6 +473,11 @@ class Why {
   /** Reads that start on a line, schema data or structural, by the offset of their name. */
   readsOnLine(line: number): number[] {
     const { start, end } = this.lineRange(line);
+    return this.readsIn(start, end);
+  }
+
+  /** Reads that start in a range, schema data or structural, by the offset of their name. */
+  readsIn(start: number, end: number): number[] {
     const offsets = [...this.analysis.readsIn(start, end).map((read) => read.at), ...this.structuralReads(start, end).map((read) => read.at)];
     return [...new Set(offsets)].sort((a, b) => a - b);
   }
@@ -591,24 +683,35 @@ class Why {
   }
 
   /** The operations whose document contains a field of a root at a path. */
-  private includedIn(root: RootIR, path: string[]): WhyInclusion[] {
-    const { operations } = this.checked;
+  includedIn(root: RootIR, path: string[]): WhyInclusion[] {
+    const only = this.options.operations;
     if (root.kind === 'operation') {
-      const operation = operations.find((candidate) => candidate.name === root.name && candidate.file === root.file);
+      const operation = only
+        ? only.find((candidate) => candidate.name === root.name && candidate.file === root.file)
+        : this.linkedOperation(root);
       return operation ? [{ operation: describeOperation(operation), via: [], path, conditions: this.conditions(operation, path), ...this.sent(operation, path) }] : [];
     }
+    const operations = only ?? operationsIncluding(this.compiler, [root]);
     const out: WhyInclusion[] = [];
     for (const operation of operations) {
       const ir = this.compiler.analyze(operation.file)?.operations.find((candidate) => candidate.name === operation.name);
       if (!ir) continue;
-      const found: { via: string[]; path: string[] }[] = [];
-      inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found);
+      const found: { via: string[]; path: string[]; keys?: SiteKeys }[] = [];
+      inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found, ir);
       for (const inclusion of found) {
-        const full = [...inclusion.path, ...path];
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full) });
+        const renames = inclusion.keys?.renames;
+        const full = [...inclusion.path, ...path.map((key) => renames?.get(key) ?? key)];
+        const key = renames?.has(path.at(-1)!) && inclusion.keys ? { key: { key: full.at(-1)!, site: inclusion.keys.site, why: inclusion.keys.why } } : {};
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full), ...key });
       }
     }
     return out;
+  }
+
+  /** An operation of the project as `Compiler.check()` lists it: linked, when its module is one of the project's. */
+  private linkedOperation(root: RootIR): LinkedOperation | undefined {
+    const ir = this.compiler.analyze(root.file)?.operations.find((candidate) => candidate.name === root.name);
+    return ir ? this.compiler.link(ir as OperationIR) : undefined;
   }
 }
 
@@ -624,10 +727,10 @@ function innermost<T extends { start: number; end: number; callEnd: number | und
 }
 
 /** `why` at a 1-based line and column. */
-export function why(compiler: Compiler, file: string, line: number, column: number): WhyResult | undefined {
+export function why(compiler: Compiler, file: string, line: number, column: number, options: WhyOptions = {}): WhyResult | undefined {
   const analysis = compiler.analyze(file);
   if (!analysis) return undefined;
-  const context = new Why(compiler, analysis);
+  const context = new Why(compiler, analysis, options);
   const { start, end } = context.lineRange(line);
   // A column past the end of the line stays on that line.
   const offset = start + Math.min(Math.max(0, column - 1), end - start);
@@ -663,11 +766,61 @@ export function callsOnLine(compiler: Compiler, file: string, line: number): Why
   });
 }
 
-/** `why` for every read on a 1-based line, in source order; each one's column points at its name. */
-export function whyLine(compiler: Compiler, file: string, line: number): WhyResult[] | undefined {
+/** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */
+export function whyFile(compiler: Compiler, file: string, options: WhyOptions = {}): WhyResult[] | undefined {
   const analysis = compiler.analyze(file);
   if (!analysis) return undefined;
-  const context = new Why(compiler, analysis);
+  const context = new Why(compiler, analysis, options);
+  return context.readsIn(0, analysis.sourceText.length).map((offset) => context.at(context.position(offset).line, offset, true));
+}
+
+/**
+ * Every place of a module that hands schema data to a structural type (a parameter, an
+ * annotation, a cast typed `{ name: string }`), with each field the type names: where it
+ * lands in each operation. A field it names is selected there whether or not code reads it.
+ */
+export function structuralSites(
+  compiler: Compiler,
+  file: string,
+  options: WhyOptions = {},
+): { file: string; line: number; column: number; text: string; field: string; operations: WhyInclusion[] }[] {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return [];
+  const context = new Why(compiler, analysis, options);
+  return analysis.structural.flatMap((selection) => {
+    const inRoot = pathTo(selection.root.set, selection.set);
+    if (!inRoot) return [];
+    return [{
+      file: analysis.file,
+      ...context.position(selection.start),
+      text: analysis.sourceText.slice(selection.start, selection.end),
+      field: selection.field,
+      operations: context.includedIn(selection.root, [...inRoot, selection.key]),
+    }];
+  });
+}
+
+/**
+ * When an operation fetches a field, as `why --brief` and `print --fields` say it:
+ * `$a and not $b`, alternatives in parentheses joined by `or`; empty when always.
+ */
+export function formatConditions(alternatives: readonly (readonly WhyCondition[])[]): string {
+  const all = (conditions: readonly WhyCondition[]) => conditions.map((condition) => `${condition.include ? '' : 'not '}$${condition.variable}`).join(' and ');
+  if (alternatives.length === 1) return all(alternatives[0]!);
+  return alternatives.map((conditions) => `(${all(conditions)})`).join(' or ');
+}
+
+/** The conditions on each way to a field of a printed document, by its response path (see `WhyInclusion.conditions`), without their sources. */
+export function conditionsAt(document: string, path: readonly string[], cache = new Map<string, DocumentNode | null>()): WhyCondition[][] {
+  return (conditionsAlong(document, path, cache) ?? []).map((conditions) =>
+    conditions.map((condition) => ({ variable: condition.variable, include: condition.include, expr: '', sources: [] })));
+}
+
+/** `why` for every read on a 1-based line, in source order; each one's column points at its name. */
+export function whyLine(compiler: Compiler, file: string, line: number, options: WhyOptions = {}): WhyResult[] | undefined {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return undefined;
+  const context = new Why(compiler, analysis, options);
   const reads = context.readsOnLine(line);
   if (reads.length) return reads.map((offset) => context.at(line, offset, true));
   // A line of a call written over several: the argument expressions on it.

@@ -9,6 +9,7 @@ import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { holdFailures } from '../src/bindings.ts';
+import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 
 export interface Bindings {
@@ -65,6 +66,8 @@ export function createServer(count = 7) {
     fail: 0,
     /** Queries with these variables fail. */
     failIf: (_variables: Record<string, unknown>) => false,
+    /** Queries with these variables are answered `{ "data": null }`: neither data nor errors. */
+    emptyIf: (_variables: Record<string, unknown>) => false,
     /** Failing queries fail with a network error, not a GraphQL error. */
     network: false,
     /** The resolver of `text` throws for the first and third todo: a result with data and errors. */
@@ -73,6 +76,11 @@ export function createServer(count = 7) {
     mutationTextFailure: false,
     /** Milliseconds each response takes, by request number. */
     delay: (_request: number, _variables: Record<string, unknown>) => 5,
+    /**
+     * A promise the response waits for after its delay, by request number: a test that is
+     * about a request in flight releases it when it is ready, however busy the machine is.
+     */
+    hold: (_request: number, _variables: Record<string, unknown>): Promise<void> | undefined => undefined,
     /** Changes every todo's text: a refetch shows it. */
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
@@ -113,12 +121,17 @@ export function createServer(count = 7) {
     const variables = body.variables ?? {};
     const number = server.requests.push({ operation: body.operationName, variables });
     await new Promise((resolve) => setTimeout(resolve, server.delay(number, variables)));
+    await server.hold(number, variables);
     const mutation = body.query.trimStart().startsWith('mutation');
     if (!mutation && (server.fail > 0 || server.failIf(variables))) {
       if (server.fail > 0) server.fail--;
       server.failedResponses++;
       if (server.network) throw new TypeError('The server is down');
       return Response.json({ errors: [{ message: 'The server is down' }] });
+    }
+    if (!mutation && server.emptyIf(variables)) {
+      server.failedResponses++;
+      return Response.json({ data: null });
     }
     const result = await execute({
       schema,
@@ -746,6 +759,45 @@ export function scenarios(view: View, bindings: Bindings): void {
     });
   }
 
+  // Only page one's new members make the pages after it older (see `moved` in pages.ts):
+  // a later page whose members a cache update changed, with the same next parameter, leads
+  // to the same pages, and nothing is asked for again.
+  it('a root feed whose page two Graphcache updates with an item removed by the cache asks for no page', async () => {
+    const server = createServer();
+    const client = server.client(graphcache({
+      keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
+      updates: {
+        Mutation: {
+          // The app's own update: the removed todo leaves every loaded page (its pageInfo stays).
+          removeTodo(_result, args, cache) {
+            for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+              const connection = cache.resolve('Query', field.fieldKey) as string;
+              const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
+              cache.link(connection, 'edges', edges);
+            }
+          },
+        },
+      },
+    }));
+    let mutate!: () => Promise<unknown>;
+    function Mutator() {
+      const mutation = startMutation();
+      mutate = () => mutation(removeMutation, 'removeTodo', { id: 't3' });
+      return null;
+    }
+    view.render(app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })]));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4,t5,t6 +'));
+    const requests = server.requests.length;
+    await mutate();
+    await until(() => expect(view.text()).toBe('t1,t2,t4,t5,t6 +'));
+    await sleep(40);
+    expect(view.text()).toBe('t1,t2,t4,t5,t6 +');
+    expect(server.requests.slice(requests).map(({ operation }) => operation)).toEqual(['RemoveMutation']);
+  });
+
   it('keeps offset pages consistent through a removal', async () => {
     const server = createServer();
     let remove!: (id: string) => Promise<unknown>;
@@ -1169,6 +1221,240 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(view.text()).toMatch(/^t1,t2,t3,t4 \+/);
   });
 
+  // A page answered with neither data nor errors failed like any other: one request, the
+  // list as it was, `feed.error`, and the next `loadMore()` or `refetch(feed)` asks again.
+  for (const cacheName of ['document cache', 'Graphcache'] as const) {
+    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : true);
+    const pageRequests = (server: ReturnType<typeof createServer>) => server.requests.filter(({ operation }) => operation === 'Feed_feedPagesQuery').map(({ variables }) => variables.after ?? null);
+
+    it(`${cacheName}: a later page answered with neither data nor errors is asked once, shows feed.error, and loadMore() asks again`, async () => {
+      const server = createServer();
+      let empty = true;
+      server.emptyIf = (variables) => empty && variables.after === 't2';
+      seen.renders = [];
+      view.render(app(clientOf(server), h(Feed, null)));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2 + !'));
+      await sleep(30);
+      expect(view.text()).toBe('t1,t2 + !');
+      expect(pageRequests(server)).toEqual([null, 't2']);
+      empty = false;
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      expect(pageRequests(server)).toEqual([null, 't2', 't2']);
+    });
+
+    for (const which of ['page one', 'page two'] as const) {
+      it(`${cacheName}: a refetch whose ${which} is answered with neither data nor errors keeps the list and rejects`, async () => {
+        const server = createServer();
+        seen.renders = [];
+        view.render(app(clientOf(server), h(Feed, null)));
+        await until(() => expect(view.text()).toBe('t1,t2 +'));
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+        const before = pageRequests(server).length;
+        let empty = true;
+        server.emptyIf = (variables) => empty && (which === 'page one' ? variables.after == null : variables.after === 't2');
+        const refreshed = refetch(seen.feed).then(() => 'resolved', (error: Error) => error.message);
+        // During refetch(feed) its promise rejects instead of setting feed.error.
+        expect(await refreshed).toContain('neither data nor errors');
+        expect(view.text()).toBe('t1,t2,t3,t4 +');
+        await sleep(30);
+        // Asked once: the failure stops the chain until someone asks again.
+        expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']);
+        empty = false;
+        await refetch(seen.feed);
+        await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      });
+    }
+  }
+
+  // A refresh the feed starts by itself (its pages overlapped) that fails shows in
+  // `feed.error`, and `refetch(feed)` asks again. A `refetch(feed)` that joins it while it
+  // runs makes it its own: the failure rejects that call instead, as for its own refetch.
+  for (const cacheName of ['document cache', 'Graphcache'] as const) {
+    for (const joined of [false, true]) {
+      it(`${cacheName}: the refresh of overlapping pages that fails ${joined ? 'rejects the refetch(feed) that joined it' : 'shows in feed.error, and refetch(feed) asks again'}`, async () => {
+        const server = createServer();
+        let failing = false;
+        server.failIf = (variables) => failing && variables.offset === 0;
+        server.delay = (_number, variables) => (failing && variables.offset === 0 ? 60 : 5);
+        function Errored() {
+          const feed = startPages<Todo[]>(
+            listQuery,
+            (offset = 0) => [{ offset, limit: 2 }, offset],
+            (query) => (query as { todoList: Todo[] }).todoList,
+            (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+          );
+          seen.feed = feed as Pages<unknown>;
+          return h('p', null, `${feed.pages.flat().map((todo) => todo.text).join(',')}${feed.error ? ` ! ${feed.error.message}` : ''}`);
+        }
+        view.render(app(server.client(cacheName === 'Graphcache' ? graphcache() : true), h(Errored, null)));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        // A todo ahead of the list: page two ([t2, t3]) overlaps page one.
+        server.todos.unshift({ id: 't0', text: 't0' });
+        failing = true;
+        await seen.feed!.loadMore();
+        await until(() => expect(isStale(seen.feed)).toBe(true));
+        const refreshed = joined ? refetch(seen.feed).then(() => 'resolved', (error: Error) => `rejected: ${error.message}`) : undefined;
+        await until(() => expect(isStale(seen.feed)).toBe(false), 1000);
+        await sleep(20);
+        if (joined) {
+          expect(await refreshed).toMatch(/^rejected: .*The server is down/);
+          expect(view.text()).toBe('t1,t2,t3');
+        } else {
+          // The list stays, each object once, and says that the refresh failed.
+          expect(view.text()).toMatch(/^t1,t2,t3 ! .*The server is down/);
+        }
+        failing = false;
+        await refetch(seen.feed);
+        await until(() => expect(view.text()).toBe('t0,t1,t2,t3'));
+      });
+    }
+  }
+
+  // A page function that returns an object holding its list (or lists), or a list made of
+  // its items: each object shows once, and pages that overlap are asked for again. The list
+  // is found in the value by identity, and where it is not there as the data has it (a
+  // `.map` to new objects), at the places the compiler says the pages operation selects lists.
+  {
+    const twoLists = artifact(
+      'Two_twoPagesQuery',
+      'query Two_twoPagesQuery($offset: Int!, $limit: Int!) { a: todoList(offset: $offset, limit: $limit) { __typename id text } ' +
+        'b: todoList(offset: $offset, limit: $limit) { __typename id text } }',
+    );
+    type Lists = { todoList: Todo[]; a: Todo[]; b: Todo[] };
+    const shapes: [name: string, query: OperationArtifact, page: (data: Lists, offset: number) => unknown, rows: (value: unknown) => Todo[][]][] = [
+      ['{ list }', listQuery, (data) => ({ list: data.todoList }), (value) => [(value as { list: Todo[] }).list]],
+      ['{ items, total }', listQuery, (data) => ({ items: data.todoList, total: data.todoList.length }), (value) => [(value as { items: Todo[] }).items]],
+      ['a tuple', listQuery, (data, offset) => [data.todoList, offset], (value) => [(value as [Todo[], number])[0]]],
+      ['a list made of its items (filter)', listQuery, (data) => data.todoList.filter(() => true), (value) => [value as Todo[]]],
+      ['two lists', twoLists, (data) => ({ a: data.a, b: data.b }), (value) => [(value as { a: Todo[] }).a, (value as { b: Todo[] }).b]],
+      ['new objects (map), at the lists the compiler names', { ...listQuery, lists: [['todoList']] }, (data) => data.todoList.map((todo) => ({ ...todo })), (value) => [value as Todo[]]],
+    ];
+    for (const cacheName of ['document cache', 'Graphcache'] as const) {
+      for (const [shape, query, page, rows] of shapes) {
+        it(`${cacheName}: a page function that returns ${shape} shows each object once and asks overlapping pages again`, async () => {
+          const server = createServer();
+          function Wrapped() {
+            const feed = startPages<unknown>(
+              { ...query, keys: { Todo: ['id'] } },
+              (offset = 0) => [{ offset, limit: 2 }, offset],
+              (data, offset) => page(data as Lists, offset as number),
+              (value, offset) => (rows(value)[0]!.length === 2 ? (offset as number) + 2 : undefined),
+            );
+            seen.feed = feed as Pages<unknown>;
+            const lists = feed.pages.map(rows);
+            const text = lists[0]?.map((_, index) => lists.flatMap((pageLists) => pageLists[index]!).map((todo) => todo.text).join(',')).join('|');
+            return h('p', null, `${text ?? ''}${feed.hasMore ? ' +' : ''}`);
+          }
+          view.render(app(server.client(cacheName === 'Graphcache' ? graphcache() : true), h(Wrapped, null)));
+          const both = (text: string) => (query === twoLists ? `${text}|${text.replace(' +', '')}` : text);
+          await until(() => expect(view.text()).toBe(query === twoLists ? 't1,t2|t1,t2 +' : 't1,t2 +'));
+          // A todo ahead of the list: page two ([t2, t3]) overlaps page one.
+          server.todos.unshift({ id: 't0', text: 't0' });
+          const before = server.requests.length;
+          await seen.feed!.loadMore();
+          await until(() => expect(view.text()).toBe(query === twoLists ? 't0,t1,t2,t3|t0,t1,t2,t3 +' : 't0,t1,t2,t3 +'));
+          expect(view.text()).not.toBe(both('t1,t2,t2,t3 +'));
+          // Page two, then both pages again: the refresh of pages that overlap.
+          expect(server.requests.slice(before).map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
+        });
+      }
+    }
+  }
+
+  // `pollInterval` on a feed: every loaded page is asked for again on each tick, as after a
+  // mutation, the list kept on screen meanwhile, each object once; never while `loadMore()`
+  // or a refresh runs; a failure in `feed.error`, the next tick asking again; only while shown.
+  for (const cacheName of ['document cache', 'Graphcache'] as const) {
+    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : true);
+    function Polled({ interval }: { interval: number }) {
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset, limit: 2 }, offset],
+        (query) => (query as { todoList: Todo[] }).todoList,
+        (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+        { pollInterval: interval },
+      );
+      seen.feed = feed as Pages<unknown>;
+      const text = feed.pages.flat().map((todo) => todo.text).join(',');
+      seen.renders.push(text.split(','));
+      return h('p', null, `${text}${feed.error ? ' !' : ''}`);
+    }
+    const offsets = (server: ReturnType<typeof createServer>, from: number) => server.requests.slice(from).map(({ variables }) => variables.offset);
+
+    it(`${cacheName}: pollInterval refreshes every loaded page, each object once, and stops when the feed is not shown`, async () => {
+      const server = createServer();
+      const client = clientOf(server);
+      const log = requestLog(client);
+      seen.renders = [];
+      view.render(app(client, h(Polled, { interval: 40 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+      log.clear();
+      server.revise('!');
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+      // Every page a tick asks for, the first one too, is a refetch by the poll (not a mount).
+      expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toContainEqual(['refetch', 'poll']);
+      expect(log.filter((entry) => entry.outcome === 'network' && (entry.reason !== 'refetch' || entry.cause?.name !== 'poll'))).toEqual([]);
+      // A row ahead of the list: the pages the poll brings are one list, each object once.
+      server.todos.unshift({ id: 't0', text: 't0!' });
+      await until(() => expect(view.text()).toBe('t0!,t1!,t2!,t3!'));
+      expect(seen.renders.filter((items) => new Set(items).size !== items.length)).toEqual([]);
+      expect(log.filter((entry) => entry.reason === 'refetch').every((entry) => (entry.cause as { name: string }).name === 'poll')).toBe(true);
+      expect(log.some((entry) => entry.reason === 'refetch')).toBe(true);
+      log.stop();
+      view.unmount();
+      await sleep(20);
+      const after = server.requests.length;
+      await sleep(100);
+      expect(server.requests.length).toBe(after);
+    });
+
+    it(`${cacheName}: pollInterval skips a tick while loadMore() runs, and a failed poll shows in feed.error until the next tick is in`, async () => {
+      const server = createServer();
+      seen.renders = [];
+      view.render(app(clientOf(server), h(Polled, { interval: 30 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      // A slow second page: no poll is sent while it loads.
+      server.delay = (_number, variables) => (variables.offset === 2 ? 150 : 5);
+      const before = server.requests.length;
+      const more = seen.feed!.loadMore();
+      await sleep(120);
+      expect(offsets(server, before)).toEqual([2]);
+      await more;
+      server.delay = () => 5;
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+      // A failing poll: the list stays, with the error; the next one clears it.
+      let failing = true;
+      server.failIf = (variables) => failing && variables.offset === 0;
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 !'));
+      server.revise('!');
+      failing = false;
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+    });
+
+    it(`${cacheName}: pollInterval waits while the page is hidden, and refreshes at once on becoming visible after an interval`, async () => {
+      const server = createServer();
+      view.render(app(clientOf(server), h(Polled, { interval: 80 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      try {
+        const before = server.requests.length;
+        await sleep(200);
+        expect(server.requests.length).toBe(before);
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new (globalThis as unknown as { Event: typeof Event }).Event('visibilitychange'));
+        await until(() => expect(server.requests.length).toBe(before + 1), 40);
+      } finally {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      }
+    });
+  }
+
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();
     start(server, h(Feed, null));
@@ -1374,6 +1660,33 @@ export function scenarios(view: View, bindings: Bindings): void {
     ['Graphcache', (server: ReturnType<typeof createServer>) => server.client(graphcache())],
     ['without a cache', (server: ReturnType<typeof createServer>) => server.client(false)],
   ] as const;
+
+  // A component that suspends on its first load starts its operation more than once (a
+  // render that suspends starts over; nogql reads the cache first): the log shows one
+  // request, and marks each other entry for what it was. (Without a cache, React's
+  // StrictMode mounts twice and asks twice, as a client without a cache does.)
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) {
+    for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
+      it(`${cacheName}, ${name}: the request log of a first load under Suspense shows one request`, async () => {
+        const server = createServer();
+        const client = makeClient(server);
+        const log = requestLog(client);
+        try {
+          view.render(view.StrictMode ? h(view.StrictMode, null, app(client, h(Component, { limit: 2 }))) : app(client, h(Component, { limit: 2 })));
+          await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
+          await sleep(30);
+          expect(server.requests.length).toBe(1);
+          const kind = name === 'query' ? 'query' : 'page';
+          expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`))]);
+          // Every other entry says what it was: no entry is left without an outcome.
+          expect(log.filter((entry) => entry.outcome === undefined || entry.outcome === 'failed')).toEqual([]);
+          expect(log.lines().filter((line) => !line.endsWith('[cache]') && !line.endsWith('[cancelled]'))).toHaveLength(1);
+        } finally {
+          log.stop();
+        }
+      });
+    }
+  }
 
   // An error boundary that is reset, or a remount, is how an app recovers from a failed
   // first load: it must ask again, not show the old error.

@@ -21,11 +21,13 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
     const text = String(new FormData(form).get('text')).trim();
     form.reset();
     // Arguments are evaluated right here, when the mutation runs. The new todo shows on
-    // top of the list at once (the server puts it there too); the list is refetched with
-    // the server's todo when the mutation returns.
+    // top of the list at once (the server puts it there too), with every field the list's
+    // rows read: no comments yet, and the viewer as its author (this query reads the
+    // viewer's name and avatar, which the rows show of an author). The list is refetched
+    // with the server's todo when the mutation returns.
     const todo = await mutation.addTodo(
       { text },
-      { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } },
+      { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer, comments: [] } } },
     );
     // What is read from the result is what the mutation selects.
     setStatus(`Added “${todo.text}” for ${todo.author.name}`);
@@ -37,7 +39,8 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
     <section>
       <p>
         Signed in as {query.viewer.name}, {todos.length} todos{' '}
-        <button onClick={() => refetch(query)}>Refresh</button>
+        <button onClick={() => refetch(query)}>Refresh</button>{' '}
+        <img src={query.viewer.avatar({ size: 24 })} alt="" width={24} height={24} />
       </p>
       <ul>
         {todos.map((todo) => (
@@ -59,6 +62,18 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
           </li>
         ))}
       </ul>
+      {/* markDone returns a Boolean: the typed patch names every todo it changes. The callback's
+          literal is the shape of each; the list is the open ones the screen shows now. */}
+      <button
+        onClick={() =>
+          void mutation.markDone(
+            { ids: todos.filter((todo) => todo.status === 'OPEN').map((todo) => todo.id) },
+            { optimistic: todos.filter((todo) => todo.status === 'OPEN').map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' as const })) },
+          )
+        }
+      >
+        Mark all done
+      </button>
       <form onSubmit={onSubmit}>
         <input name="text" placeholder="What needs doing?" required /> <button>Add</button> <output>{status}</output>
       </form>

@@ -6,6 +6,8 @@ import { Compiler, resolveConfig } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
+/** The optimistic values' own fixtures, in a project of their own: each is read by one test, and the whole app by every CLI run. */
+const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimistic');
 
 /**
  * A compiler's cold start: the backend's process, the project, and the analysis of every
@@ -20,8 +22,10 @@ const COLD_START = 240_000;
 describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backend) => {
   let compiler: Compiler;
   let own: Compiler;
+  let values: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
     own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
     compiler.transform(file('executors/lists.tsx'));
     own.transform(file('executors/lists.tsx'));
@@ -29,9 +33,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   afterAll(() => {
     compiler.close();
     own.close();
+    values.close();
   });
 
-  const transform = (name: string, by = compiler) => by.transform(file(name))!;
+  const transform = (name: string, by = compiler) => by.transform(by === values ? join(small, 'src', name) : file(name))!;
   const operation = (name: string, operationName: string, by = compiler) =>
     transform(name, by).operations.find((candidate) => candidate.name === operationName)!;
   const artifact = (code: string, name: string) => {
@@ -47,14 +52,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       "mutation lists_Wrapper_saveTodoMutation($id: ID!) {
         saveTodo(input: {id: $id}) {
           __typename
-          todo {
+          todo {  # in an optimistic value
             __typename
             author {  # for other queries
               __typename
               id
             }
-            done
-            id
+            done  # in an optimistic value
+            id  # in an optimistic value
             tags  # for other queries
             text  # for other queries
           }
@@ -208,7 +213,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     // arguments in the document of each query on screen.
     expect(operation('executors/lists.tsx', 'lists_InsertFragmentHostQuery').document).toMatch(/todoPages_115ad97c: todoPages\(first: \$\w+\)/);
     // A nested object of an insert gets the field's type written in.
-    expect(code).toContain(`author: { __typename: "User", id: 'u2', name: 'Bea' }`);
+    expect(code).toContain(`author: { __typename: "User", id: 'u2', name: 'Bea', avatar: null }`);
     // A list read with runtime arguments is read like the list on screen: one field, one response key.
     expect(operation('executors/lists.tsx', 'lists_InsertShownQuery').document).toMatchInlineSnapshot(`
       "query lists_InsertShownQuery($limit: Int) {
@@ -232,6 +237,90 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('takes lists in an inserted value: [], literals and map, each item checked and typed like the value', () => {
+    const { code, diagnostics } = transform('inserts/Thread.tsx', values);
+    expect(diagnostics).toEqual([]);
+    // Items of a list get their type written in, in a map's callback too.
+    expect(code).toContain('comments: bodies.map((body) => ({ __typename: "Comment", id: temporaryId(), body, author: viewer }))');
+    expect(code).toContain(`comments: [{ __typename: "Comment", id: temporaryId(), body: 'first', author: { __typename: "User", id: 'u5', name: 'Eve' } }]`);
+    // A list of a union has the shape of its items per type, for a list that is still empty.
+    const found = artifact(code!, 'Thread_FoundQuery').nullable as Record<string, unknown>;
+    expect(Object.keys(found).filter((path) => path.includes('|'))).toEqual(['search_7a447010|Todo', 'search_7a447010|User']);
+    expect(found['search_7a447010|User']).toEqual({ __typename: 0, id: 0, name: 0 });
+  });
+
+  it('reports an inserted value that lacks a field the items of its list read, naming the reader', () => {
+    const diagnostics = transform('executors/insertListErrors.tsx', values).diagnostics;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "23:138 NOGQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
+        "24:160 NOGQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
+        "21:96 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments", which insertListErrors_InsertListErrorsQuery (insertListErrors.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write comments in it (once: a new object has the same value whatever arguments it is read with): comments: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... }))). (Other lists of the same type show it only where it has every field their items read.)",
+        "22:139 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments.author", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments of each item of that list: without it the list cannot show the new object until the server answers. Write author in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "25:103 NOGQL1129: The value addTodo() inserts into query.search({ text: 'missing' }) has no "name", which insertListErrors_MissingHit_hit (insertListErrors.tsx:8) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "26:149 NOGQL1129: author: viewer in the value addTodo() inserts into query.todos({ limit: 14 }) is query data without "name", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments.author of each item of that list: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write author as an object literal: { id: viewer.id, name: viewer.name }.",
+      ]
+    `);
+    const [first] = diagnostics.filter((diagnostic) => diagnostic.message.includes('has no "comments"'));
+    expect(first!.related).toEqual([expect.objectContaining({ line: 19, message: 'comments is read here' })]);
+    expect(first!.help).toContain('labels: []');
+  });
+
+  it('takes a typed patch made with map, filter(...).map or flatMap, and reports one it cannot see the objects of', () => {
+    const { code, diagnostics } = transform('patches/Bulk.tsx', values);
+    expect(diagnostics).toEqual([]);
+    // Each callback's literal is the shape of every object its list has; an empty list patches nothing.
+    const typed = ['', '2', '3', '4', '5'].map((at) => artifact(code!, `Bulk_clearCompletedMutation${at}`).optimistic);
+    expect(typed.map((shape) => JSON.stringify(shape))).toEqual([
+      ...Array<string>(3).fill('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}'),
+      '{"keys":{},"typed":{}}',
+      '{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}',
+    ]);
+    const errors = transform('patches/BulkErrors.tsx', values).diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "8:49 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "todos.map(done)", so the compiler sees which type each is and which fields it writes.",
+        "9:69 NOGQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+      ]
+    `);
+    expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
+      [
+        "Write each object as a literal, or map a list to one:",
+        "Name the object with __typename and its key fields:",
+      ]
+    `);
+  });
+
+  it('takes optimistic and inserted values written as conditions, each arm checked alone', () => {
+    const { code, diagnostics } = transform('choices/Choices.tsx', values);
+    expect(diagnostics).toEqual([]);
+    // Both arms are selected: done from one, text from the other; a nested arm's object has its keys.
+    expect(operation('choices/Choices.tsx', 'Choices_updateTodoMutation', values).document).toContain('text');
+    expect(artifact(code!, 'Choices_updateTodoMutation4').optimistic).toEqual({ keys: { Todo: ['id'] }, fields: { author: { keys: { User: ['id'] } } } });
+    expect(artifact(code!, 'Choices_clearCompletedMutation2').optimistic).toEqual({ keys: {}, typed: { Todo: { keys: { Todo: ['id'] } } } });
+    // A nested object in an arm of an inserted value gets its type written in.
+    expect(code).toContain(`author: quick ? { __typename: "User", id: 'u9', name: 'Ann' } : viewer`);
+    const errors = transform('choices/ChoiceErrors.tsx', values).diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "14:94 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
+        "15:56 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "patch": the compiler selects every field written in it, so it has to see them.",
+        "16:110 NOGQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+        "21:93 NOGQL1129: An item of a list in the value addTodo() inserts cannot be nothing ("(body ? { id: temporaryId(), body, author: { id: 'u1', name: 'Al' } } : null)" may be null, undefined or false): the list would hold it. Write the items it has, like xs.filter((x) => x.ready).map((x) => ({ ... })).",
+        "17:153 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 16 }) has no "author", which ChoiceErrors_Row_todo (ChoiceErrors.tsx:4) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write author in it, or author: null. (Other lists of the same type show it only where it has every field their items read.)",
+      ]
+    `);
+    expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
+      [
+        "Write the id of the object that changes:",
+        "Write the value as a literal, or a condition between literals:",
+        "Name the object with __typename and its key fields:",
+        "Leave out the items that are not there, before the map:",
+        "Write every field the list's items read: null or [] for what the new object has none of yet:",
+      ]
+    `);
+  });
+
   it('reports payload wrappers, typed patches, remove and insert it cannot read', () => {
     expect(transform('executors/listErrors.tsx').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
@@ -248,8 +337,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
           "19:39 NOGQL1070: "props.options" may hold an insert, which would be hidden when the options of addTodo() are spread: the compiler reads it in the call (it resolves the list insert.into names). Spread only options without one (a type without an "insert" property, like { context }), and write it in the call: { ...rest, insert: { into: query.todos(), value: { id: temporaryId(), text } } }.",
           "20:90 NOGQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
           "21:111 NOGQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
-          "22:111 NOGQL1129: "comments" takes arguments, and the queries read it by theirs: the value addTodo() inserts cannot give it. Leave it out; lists whose items read it show the object once they are refetched.",
           "23:91 NOGQL1129: The value addTodo() inserts is a SearchResult, which can be Todo or User: write which one it is, { __typename: 'Todo', ... }.",
+          "22:90 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "text", which ArgItem_todo (ArgItem.tsx:18) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write text in it. (Other lists of the same type show it only where it has every field their items read.)",
+          "22:90 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "author", which ArgItem_todo (ArgItem.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write author in it, or author: null. (Other lists of the same type show it only where it has every field their items read.)",
+          "22:90 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "done", which ArgItem_todo (ArgItem.tsx:20) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write done in it. (Other lists of the same type show it only where it has every field their items read.)",
         ]
       `);
   });

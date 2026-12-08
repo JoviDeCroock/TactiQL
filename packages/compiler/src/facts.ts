@@ -1,5 +1,5 @@
 import type { Backend, Sync } from './backend.ts';
-import { API, MUTATION_EXECUTOR, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
+import { API, MUTATION_EXECUTOR, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
@@ -131,7 +131,7 @@ export class TypeFacts {
   }
 
   /** Whether a type is one of the generated module's own interfaces by name (`$QueryDefinition`, `$Api`), possibly nullable. */
-  private generated(type: Sync.Type, name: string): boolean {
+  private generated(type: Sync.Type, name: string | readonly string[]): boolean {
     const { TypeFlags } = this.backend.sync;
     if (type.flags & TypeFlags.Union) {
       const members = (type as Sync.UnionOrIntersectionType).getTypes().filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
@@ -139,7 +139,7 @@ export class TypeFacts {
     }
     if (!(type.flags & TypeFlags.Object)) return false;
     const symbol = type.getSymbol();
-    return symbol?.name === name && symbol.declarations.some((declaration) => declaration.path === this.generatedPath);
+    return !!symbol && (typeof name === 'string' ? symbol.name === name : name.includes(symbol.name)) && symbol.declarations.some((declaration) => declaration.path === this.generatedPath);
   }
 
   /** What `createContext()` of React or Preact returns: a library `Context<T>` with a `Provider` and a `Consumer`. */
@@ -170,7 +170,8 @@ export class TypeFacts {
   isApi(type: Sync.Type): boolean {
     let known = this.apis.get(type.id);
     if (known === undefined) {
-      known = this.generated(type, API);
+      // `connect(signal)`'s api is one too: its calls are the same.
+      known = this.generated(type, [API, SESSION_API]);
       this.apis.set(type.id, known);
     }
     return known;

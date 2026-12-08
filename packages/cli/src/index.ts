@@ -2,10 +2,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  afterMutation,
+  afterMutationLines,
+  compactPlaces,
   Compiler,
   formatDiagnostic,
   formatExplanation,
   fixturesOf,
+  screenFixtureOf,
   loadConfig,
   printFragment,
   registry,
@@ -20,8 +24,24 @@ import {
   whyLine,
   ambientText,
   type WhyCall,
-  type WhyCondition,
   writeSchemaModule,
+  generatedFiles,
+  staleGeneratedFiles,
+  dependsOnGraphcache,
+  companionPath,
+  BECAUSE_KINDS,
+  fieldModules,
+  formatConditions,
+  operationFields,
+  readIndex,
+  type FieldRow,
+  graphcacheVersionDiagnostic,
+  inProjectOrder,
+  noteProjectScope,
+  operationsIncluding,
+  operationsNamed,
+  questionScope,
+  resetQuestionScope,
   type Diagnostic,
   type LinkedOperation,
   type ResolvedConfig,
@@ -52,9 +72,14 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql init --agents',
   },
   codegen: {
-    usage: 'nogql codegen',
+    usage: 'nogql codegen [--check]',
     summary: 'Generate the TypeScript schema module from the GraphQL schema',
-    example: 'nogql codegen',
+    details:
+      'Writes the schema module (output), and next to it graphql.cache.ts (Graphcache\'s possibleTypes and keys) when the\n' +
+      'package depends on @urql/exchange-graphcache or the config says graphcache: true. --check writes nothing and\n' +
+      'exits 1 when a generated file is not what codegen would write (for CI). Warns (NOGQL1250) when the installed\n' +
+      'Graphcache is older than 8.1, which ignores possibleTypes.',
+    example: 'nogql codegen --check',
   },
   check: {
     usage: 'nogql check [files...]',
@@ -67,7 +92,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'nogql print [files-or-names...] | nogql print --fixture <Component> [--type <Name>]',
+    usage: 'nogql print [files-or-names...] [--json --fields] | nogql print [files...] --fixture <Component> [--type <Name>]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -78,6 +103,11 @@ const COMMANDS: Record<string, Command> = {
       'source expression each is computed from), rootFields (the response key of each root field), typenames and the\n' +
       'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
+      'A field no read selected is commented with why it is there (key, the call, for the cache, ...). --json --fields\n' +
+      'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
+      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
+      'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
+      'count), 1 when none matches or a module they are built from has an error.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
       '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
       'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
@@ -85,7 +115,13 @@ const COMMANDS: Record<string, Command> = {
       'that type\'s fields; a comment names the others, and --type <Name> prints that one instead. A list prop is\n' +
       'printed as a list ([mock<Todo>(...)]); a custom scalar as a value of its configured type, listed in\n' +
       '{ scalars } so mock() hands it out as it is. --json adds parameter ({ index, property }), list (how many\n' +
-      'lists) and needs (fields given `undefined as never`: a type the compiler cannot make a value of).',
+      'lists) and needs (fields given `undefined as never`: a type the compiler cannot make a value of).\n' +
+      'A function that starts a query (there or in the components it renders, the hooks it calls) prints the\n' +
+      'mockClient({ query, subscription }) call of the generated graphql.testing.ts that answers every query below\n' +
+      'it: what the documents select, each field once (a plain value answers every alias and argument), lists of\n' +
+      'one, the same placeholders, as a const: const fixture = { ... } satisfies ClientFixture (satisfies keeps\n' +
+      'literal types a const alone widens); render <Provider value={mockClient(fixture)}><Screen /></Provider>. Files\n' +
+      'given narrow where the function is looked for. --json adds screen ({ code, const, operations, import }).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -342,11 +378,13 @@ export async function main(argv: string[]): Promise<void> {
         json: { type: 'boolean' },
         agents: { type: 'boolean' },
         brief: { type: 'boolean' },
+        fields: { type: 'boolean' },
         'out-dir': { type: 'string' },
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
         fixture: { type: 'string' },
         type: { type: 'string' },
+        check: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -441,18 +479,37 @@ function configsBelow(root: string, depth = 4): string[] {
   return found.slice(0, 10);
 }
 
+/**
+ * Where commands get their compiler: one made for the command and closed after it, or,
+ * for a process that runs many commands (the CLI's tests), one kept between them.
+ */
+export interface CompilerPool {
+  take(config: ResolvedConfig): Promise<Compiler>;
+  give(compiler: Compiler): void;
+}
+
+let compilerPool: CompilerPool | undefined;
+
+/** Runs the commands that follow on compilers from a pool (undefined: a new one per command). */
+export function useCompilerPool(pool: CompilerPool | undefined): void {
+  compilerPool = pool;
+}
+
 async function withCompiler<T>(context: Context, file: string | undefined, use: (compiler: Compiler) => T): Promise<T> {
   const config = await load(context, file);
   let compiler: Compiler;
   try {
-    compiler = await Compiler.create(config);
+    compiler = compilerPool ? await compilerPool.take(config) : await Compiler.create(config);
   } catch (error) {
     throw new UsageError((error as Error).message, 'config');
   }
+  // Whether this command's questions needed the whole project (`scope` in --json).
+  resetQuestionScope(compiler);
   try {
     return use(compiler);
   } finally {
-    compiler.close();
+    if (compilerPool) compilerPool.give(compiler);
+    else compiler.close();
   }
 }
 
@@ -473,11 +530,13 @@ async function run(
     config?: string | undefined;
     agents?: boolean | undefined;
     brief?: boolean | undefined;
+    fields?: boolean | undefined;
     outDir?: string | undefined;
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
     fixture?: string | undefined;
     type?: string | undefined;
+    check?: boolean | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -490,22 +549,43 @@ async function run(
       return initProject(context, { agents: options.agents ?? false });
     case 'codegen': {
       const config = await load(context, options.config);
-      let changed: boolean;
+      let files: string[];
+      let stale: string[];
       let unconfigured: string[];
       try {
         const schema = SchemaModel.fromFiles(config.schema);
-        changed = writeSchemaModule(config, schema);
+        files = generatedFiles(config, schema).map((file) => file.path);
+        stale = staleGeneratedFiles(config, schema);
+        if (!options.check) writeSchemaModule(config, schema);
         unconfigured = unconfiguredScalars(schema, config.scalars);
       } catch (error) {
         throw new UsageError((error as Error).message, 'config');
       }
-      if (context.json) context.emit({ ok: true, diagnostics: [], output: context.display(config.output), changed, unconfiguredScalars: unconfigured });
-      else {
-        console.log(`${changed ? 'Wrote' : 'Up to date:'} ${context.display(config.output)}`);
+      const warning = (config.graphcache ?? dependsOnGraphcache(config.root)) ? graphcacheVersionDiagnostic(config.root) : undefined;
+      const diagnostics = warning ? [warning] : [];
+      // --check: a generated file that differs is an error, for CI.
+      const ok = !options.check || !stale.length;
+      if (context.json) {
+        context.emit({
+          ok,
+          diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+          output: context.display(config.output),
+          files: files.map((file) => context.display(file)),
+          changed: options.check ? false : stale.length > 0,
+          ...(options.check ? { stale: stale.map((file) => context.display(file)) } : {}),
+          unconfiguredScalars: unconfigured,
+        });
+      } else {
+        context.report(diagnostics);
+        for (const file of files) {
+          const changed = stale.includes(file);
+          console.log(`${options.check ? (changed ? 'Out of date:' : 'Up to date:') : changed ? 'Wrote' : 'Up to date:'} ${context.display(file)}`);
+        }
+        if (!ok) console.log('Run "nogql codegen" and commit what it writes.');
         const hint = scalarsHint(unconfigured);
         if (hint) console.log(hint);
       }
-      return 0;
+      return ok ? 0 : 1;
     }
     case 'check':
       return withCompiler(context, options.config, (compiler) => {
@@ -543,8 +623,8 @@ async function run(
         return ok ? 0 : 1;
       });
     case 'print':
-      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type));
-      return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
+      if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
+      return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false));
     case 'transform':
       return withCompiler(context, options.config, (compiler) =>
         transform(context, compiler, args, { outDir: options.outDir, stdout: options.stdout ?? false, verify: options.verify ?? false }));
@@ -593,12 +673,25 @@ function explain(context: Context, code: string | undefined): number {
   return 0;
 }
 
-/** `print --fixture <Component>`: a `mock()` call per parameter of the component that receives schema data, a `mockLive()` call per live query it reads. */
-function printFixture(context: Context, compiler: Compiler, component: string, type: string | undefined): number {
-  const fixtures = fixturesOf(compiler, component, { type });
-  if (!fixtures.length) throw new UsageError(`No function named "${component}" receives schema data: name a component whose parameter has a schema type, or that reads a live query.`);
-  if (type !== undefined && !fixtures.some((fixture) => fixture.types?.includes(type))) {
-    const types = [...new Set(fixtures.flatMap((fixture) => fixture.types ?? []))];
+/**
+ * `print --fixture <Component>`: a `mock()` call per parameter of the component that
+ * receives schema data, a `mockLive()` call per live query it reads; for a function that
+ * starts a query (there or in what it renders), the `mockClient({ ... })` call that answers
+ * them all. Files given narrow where the function is looked for.
+ */
+function printFixture(context: Context, compiler: Compiler, component: string, type: string | undefined, files: readonly string[]): number {
+  const paths = files.length ? new Set(modules(context, compiler, files)) : undefined;
+  const fixtures = fixturesOf(compiler, component, { type }).filter((fixture) => !paths || paths.has(fixture.file));
+  // A component that receives data is printed as it is in its module: its screen is that module's.
+  const screen = screenFixtureOf(compiler, component, { type, files: paths ? [...paths] : fixtures.length ? [...new Set(fixtures.map((fixture) => fixture.file))] : undefined });
+  if (!fixtures.length && !screen) {
+    throw new UsageError(
+      `No function named "${component}"${paths ? ` in ${files.join(', ')}` : ''} receives schema data or starts a query: name a component whose parameter has a schema type, ` +
+        'that reads a live query, or that starts a query (there or in a component it renders).',
+    );
+  }
+  const types = [...new Set([...fixtures.flatMap((fixture) => fixture.types ?? []), ...(screen?.types ?? [])])];
+  if (type !== undefined && !types.includes(type)) {
     throw new UsageError(
       types.length
         ? `--type ${type}: no interface or union value ${component} reads can be a ${type}. It can be: ${types.join(', ')}.`
@@ -606,21 +699,55 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     );
   }
   if (context.json) {
-    context.emit({ ok: true, diagnostics: [], fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })) });
+    context.emit({
+      ok: true,
+      diagnostics: [],
+      fixtures: fixtures.map((fixture) => ({ ...fixture, file: context.display(fixture.file) })),
+      ...(screen ? {
+        screen: {
+          ...screen,
+          file: context.display(screen.file),
+          import: importOfTesting(context, compiler, screen.file),
+          // Kept in a const, `satisfies` keeps its literal types (`status: 'OPEN'`), which a const alone widens.
+          const: constFixture(screen.code),
+          ...(screen.others ? { others: screen.others.map((file) => context.display(file)) } : {}),
+        },
+      } : {}),
+      scope: questionScope(compiler),
+    });
     return 0;
   }
-  console.log(
-    fixtures
-      .map((fixture) => {
-        const prop = fixture.parameter?.property ?? `parameter ${(fixture.parameter?.index ?? 0) + 1}`;
-        // A list prop takes a list: the code is one, and the header says so.
-        const list = fixture.list ? `, ${prop} is a list${fixture.list > 1 ? ` of ${fixture.list} levels` : ''}` : '';
-        const needs = (fixture.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
-        return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}\n${fixture.code}${needs}`;
-      })
-      .join('\n\n'),
-  );
+  const parts = fixtures.map((fixture) => {
+    const prop = fixture.parameter?.property ?? `parameter ${(fixture.parameter?.index ?? 0) + 1}`;
+    // A list prop takes a list: the code is one, and the header says so.
+    const list = fixture.list ? `, ${prop} is a list${fixture.list > 1 ? ` of ${fixture.list} levels` : ''}` : '';
+    const needs = (fixture.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
+    return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}\n${fixture.code}${needs}`;
+  });
+  if (screen) {
+    const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
+    parts.push(
+      `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
+        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
+        `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
+    );
+  }
+  console.log(parts.join('\n\n'));
   return 0;
+}
+
+/** The import of the generated `graphql.testing.ts`'s `mockClient` (and `ClientFixture`), from a module next to `file`. */
+function importOfTesting(context: Context, compiler: Compiler, file: string, type = false): string {
+  const testing = companionPath(compiler.config.output, 'testing');
+  let path = relative(dirname(file), testing).replaceAll('\\', '/').replace(/\.[cm]?tsx?$/, '');
+  if (!path.startsWith('.')) path = `./${path}`;
+  return `import { mockClient${type ? ', type ClientFixture' : ''} } from '${path}';`;
+}
+
+/** `mockClient({ ... })` as a const to hand to it: `const fixture = { ... } satisfies ClientFixture;`. */
+function constFixture(code: string): string {
+  return `const fixture = ${code.slice('mockClient('.length, -1)} satisfies ClientFixture;`;
 }
 
 /**
@@ -628,6 +755,7 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
  * read the entity again: `page one comes with IssueQuery; Issue through node(id:)`.
  */
 function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => readonly LinkedOperation[]): string {
+  // The operations that can be or include the parent, in the order of the project's (see `feedOperations`).
   const all = operations();
   const parents = all.some((operation) => operation.name === feed.parent)
     ? [feed.parent]
@@ -638,25 +766,48 @@ function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => 
   return `${comes}; ${feed.type} through ${how}`;
 }
 
-function print(context: Context, compiler: Compiler, args: readonly string[]): number {
+/**
+ * Where a nested feed's first page can be sent: an operation of the parent's name, and the
+ * operations that may include the fragments of the module the feed is read in (where the
+ * parent is), in project order.
+ */
+function feedOperations(compiler: Compiler, operation: LinkedOperation): readonly LinkedOperation[] {
+  const parent = operation.feed!.parent;
+  const named = operationsNamed(compiler, [parent], true) ?? [];
+  const fragments = [...(compiler.analyze(operation.file)?.fragments.values() ?? [])];
+  return inProjectOrder(compiler, [...named, ...operationsIncluding(compiler, fragments)]);
+}
+
+function print(context: Context, compiler: Compiler, args: readonly string[], withFields: boolean): number {
   const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)));
   const names = args.filter((arg) => !files.includes(arg));
   const paths = modules(context, compiler, files);
-  // Only modules were asked for: their analysis and what they spread is enough.
-  const result = compiler.check(names.length || !paths.length ? undefined : paths);
+  // Operations asked for by name are found in the modules whose text can make the name (see
+  // scope.ts); only when none can is the whole project analysed for them.
+  const named = names.length ? operationsNamed(compiler, names) : undefined;
+  if (names.length && !named) {
+    const looked = `No module's text makes an operation name containing ${names.map((name) => `"${name}"`).join(', ')}: analysed the whole project to find one.`;
+    noteProjectScope(compiler, looked);
+    if (!context.json) context.log(looked);
+  }
+  // Only modules were asked for, or operations found by name: their analysis and what they spread is enough.
+  const result = compiler.check(!args.length || (names.length && !named) ? undefined : [...paths, ...new Set((named ?? []).map((operation) => operation.file))]);
   const ok = context.report(result.diagnostics);
   const canonical = new Set(paths.map((path) => compiler.analyze(path)!.file));
-  const selected = result.operations.filter(
+  const matching = result.operations.filter(
     (operation) =>
       !args.length || canonical.has(operation.file) || names.some((name) => operation.name.includes(name)),
   );
+  // In the order the whole project lists them, as when names were looked for in all of it.
+  const selected = names.length ? inProjectOrder(compiler, matching) : matching;
   // What a module fetches without starting a query is its fragments.
   // Not those no operation can include: a callback's whose reads the compiler follows where
   // it is passed (`pages.flatMap((page) => page.list)`) are in the selection it is called with.
   const written = [...canonical].flatMap((file) => [...compiler.analyze(file)!.fragments.values()]).filter((fragment) => compiler.spreadable(fragment));
   // The operations that include them, for what is sent: a fragment that spreads others
   // is sent with those merged into it, and one with arguments as its specializations.
-  const including = written.length ? compiler.check().operations : [];
+  // Found by walking up from their modules (see scope.ts), in project order.
+  const including = written.length ? operationsIncluding(compiler, written) : [];
   const fragments = written.map((fragment) => {
     const owner = ownerOf(compiler, fragment);
     const uses = including.flatMap((operation) =>
@@ -699,17 +850,48 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     };
   });
 
+  // Why each field is there: from the reads of the modules the operations are built from,
+  // where they land in operations of these names (the index is by name).
+  const built = fieldModules(selected);
+  const sameNames = () => inProjectOrder(compiler, [...selected, ...(operationsNamed(compiler, [...new Set(selected.map((operation) => operation.name))], true) ?? [])]);
+  const reads = !context.json || withFields ? readIndex(compiler, built, { operations: sameNames() }) : undefined;
+  const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
+  // After a mutation: what each query of the project that can hold its types does (see refetch-rule.ts).
+  let queries: readonly LinkedOperation[] | undefined;
+  const afterOf = (operation: LinkedOperation) => {
+    if (operation.kind !== 'mutation') return undefined;
+    queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
+    const rows = afterMutation(operation.entities, operation.typenames, queries);
+    return rows.length ? { rows, others: queries.length - rows.length } : undefined;
+  };
+  // With --fields, the answer is about the operations asked for: it holds when they compiled,
+  // whatever errors other modules have (counted in `errors`). It fails when none matched, or
+  // when a module they are built from (theirs, their fragments') has an error.
+  const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+  const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
   if (context.json) {
     context.emit({
-      ok,
+      ok: answered,
+      ...(withFields ? { errors: errors.length } : {}),
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
-      operations: selected.map((operation) => context.operation(operation, compiler)),
+      operations: selected.map((operation) => {
+        const after = afterOf(operation);
+        return {
+          ...context.operation(operation, compiler),
+          // A query: the keyed types it can hold, open to other objects or anchored by its arguments.
+          ...(operation.places ? compactPlaces(operation.places) : {}),
+          // A mutation: what urql's document cache asks again after it, per query that can hold its types.
+          ...(after ? { afterMutation: { cache: 'document', queries: after.rows, others: after.others } } : {}),
+          ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
+        };
+      }),
       fragments,
+      // 'project' when a question needed the whole project analysed (see scope.ts).
+      scope: questionScope(compiler),
     });
-    return ok ? 0 : 1;
+    return answered ? 0 : 1;
   }
-  // Every operation, for where a nested feed's first page is sent; checked when one is printed.
-  let all: readonly LinkedOperation[] | undefined;
+
   for (const operation of selected) {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
     for (const variable of operation.variables) {
@@ -722,7 +904,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     }
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
-    if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => (all ??= compiler.check().operations))}`);
+    if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => feedOperations(compiler, operation))}`);
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
@@ -736,8 +918,14 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
       lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
     }
-    // What is selected for the cache, or for other queries, is commented (never sent).
-    console.log(`${lines.join('\n')}\n${operation.annotated ?? operation.document}`);
+    // Why a field no read selected is there is commented (never sent).
+    const fields = fieldsOf(operation);
+    const ignored = fields.ignoredGuards
+      ? `# ${fields.ignoredGuards} field${fields.ignoredGuards === 1 ? ' is' : 's are'} fetched whatever their guard says\n`
+      : '';
+    const after = afterOf(operation);
+    const asked = after ? `${afterMutationLines(rootFieldsOf(operation.document)[0]?.field ?? operation.name, after.rows, after.others).join('\n')}\n` : '';
+    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
@@ -764,7 +952,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     }
   }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
-  return ok ? 0 : 1;
+  if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: nogql check`);
+  return answered ? 0 : 1;
 }
 
 /**
@@ -796,6 +985,7 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         file: context.display(path!),
         reads: rows,
         ...(calls.length ? { calls } : {}),
+        scope: questionScope(compiler),
       });
     } else {
       const where = `${context.display(path!)}:${line}`;
@@ -820,9 +1010,10 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
         ...(calls.length ? { calls } : {}),
+        scope: questionScope(compiler),
       });
     } else {
-      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!) });
+      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), scope: questionScope(compiler) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;
@@ -935,11 +1126,14 @@ function whyJson(context: Context, result: WhyResult) {
   };
 }
 
-/** `$detailed and not $compact`, `($a) or ($b)`: when an operation fetches a field (see `WhyInclusion.conditions`); empty when always. */
-function formatConditions(alternatives: readonly (readonly WhyCondition[])[]): string {
-  const all = (conditions: readonly WhyCondition[]) => conditions.map((condition) => `${condition.include ? '' : 'not '}$${condition.variable}`).join(' and ');
-  if (alternatives.length === 1) return all(alternatives[0]!);
-  return alternatives.map((conditions) => `(${all(conditions)})`).join(' or ');
+/** A row of `print --json --fields`, its files as the CLI shows them. */
+function fieldJson(context: Context, row: FieldRow) {
+  const display = <T extends { file: string }>(value: T): T => ({ ...value, file: context.display(value.file) });
+  return {
+    ...row,
+    because: row.because.map((entry) =>
+      'file' in entry ? { ...display(entry), ...(entry.ignoredGuard ? { ignoredGuard: display(entry.ignoredGuard) } : {}) } : entry),
+  };
 }
 
 /** What each argument expression becomes: `limit: p.n` is `$n` of the query, computed as `p.n` where it starts. */
@@ -970,6 +1164,9 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
       if (inclusion.sent) lines.push(`    sent with ${inclusion.sent.join(', ')}`);
+      if (inclusion.key) {
+        lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);
+      }
       if (!inclusion.conditions.length) continue;
       lines.push(`    fetched only when ${formatConditions(inclusion.conditions)}`);
       for (const condition of new Map(inclusion.conditions.flat().map((condition) => [condition.variable, condition])).values()) {

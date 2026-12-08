@@ -68,7 +68,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('rewrites the module to pass the operation in and read aliased fields', () => {
     const { code } = compiler.transform(file('basic.ts'))!;
     const [declaration, ...rest] = code!.split('\n');
-    expect(declaration).toMatch(/^const \$nogql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/);
+    expect(declaration).toMatch(/^const \$nogql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"open":\["\[Todo\]"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/);
     expect(rest.join('\n')).toMatchInlineSnapshot(`
       "
       export const Component = () => {
@@ -794,7 +794,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       '7:54 NOGQL1011',
       '12:66 NOGQL1012',
-      '18:72 NOGQL2005',
+      '18:67 NOGQL2005',
       '24:39 NOGQL1012',
     ]);
     const [missing, row, conflict, spread] = diagnostics.map((diagnostic) => diagnostic.message);
@@ -1092,7 +1092,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "Read comments with the same arguments on both paths:
         comments(first: 1) through argBindingErrors_One_todo, at argBindingErrors.tsx:50:30
         comments(first: 2) through argBindingErrors_Two_todo, at argBindingErrors.tsx:50:51
-      Or move one of them to a component that starts its own query."
+      Or give one of them its own query: render it from a component that starts one."
     `);
     // Guards: the native document widens them wherever they meet, so it stays valid.
     const wrappers = operation('argBindings.tsx', 'argBindings_GuardWrappersQuery', 'native');
@@ -1469,7 +1469,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('executors/optimisticErrors.tsx'))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true }, not "value": the compiler selects every field written in it, so it has to see them.",
+          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "value": the compiler selects every field written in it, so it has to see them.",
           "8:46 NOGQL1070: Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, not as a variable: the compiler selects every field written in it, so it has to see them.",
           "9:60 NOGQL1070: Write the fields of updateTodo() one by one instead of spreading "todo", like { id: todo.id, done: !todo.done }: every field in an optimistic value is selected by the mutation, and a spread hides which ones (and would copy everything else the object has).",
           "10:58 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
@@ -1477,8 +1477,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "12:54 NOGQL1072: "TodoEdge" is not a type pin() can be; it can be Comment, Todo, User.",
           "13:64 NOGQL1073: "comments" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
           "14:52 NOGQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns (insert: and remove: next to optimistic change lists while it runs).",
-          "15:78 NOGQL1074: "todos" is a list of Todo: adding to it, removing from it or reordering it cannot be shown optimistically. Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)",
-          "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, not "1", so the compiler sees which type it is and which fields it writes.",
+          "15:78 NOGQL1074: "todos" is a list of Todo, written here with objects that are not the list's own. To remove or reorder objects already in it, write it from the list itself, like user.todos.filter((todo) => ...) or [...user.todos].sort(...): each query then shows the list from its own objects. To add an object, insert it next to optimistic: insert: { into: user.todos, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. (A list of scalars can be written: it is replaced whole.)",
+          "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "1", so the compiler sees which type each is and which fields it writes.",
           "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
           "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that: it selects every field an optimistic value writes.",
           "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
@@ -3089,28 +3089,60 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports a computed field argument whose values differ, change after the query starts, or that is not computed from props alone', () => {
     const { diagnostics } = compiler.transform(file('computed/computedErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '8:34 NOGQL1005', '11:34 NOGQL1005', '17:71 NOGQL2005', '25:46 NOGQL1012',
+      '8:34 NOGQL1005', '11:34 NOGQL1005', '18:73 NOGQL2005', '26:46 NOGQL1012',
     ]);
     const [call, defaulted, twice, stale] = diagnostics.map((diagnostic) => diagnostic.message);
     expect(call).toContain('"Math.max(n, 2)" computes a value from the prop "n" of Called with the call Math.max()');
     expect(defaulted).toContain('with "n", a prop holding an object or with a default that is not a literal');
     expect(twice).toContain('with n * 2: $size, and here with n * 2: $size_2');
+    expect(twice).toContain('this site cannot read under keys of its own: computedErrors_Doubled_user is not rendered by name in JSX here');
     expect(stale).toContain('but "count" is assigned to after it is declared');
   });
 
-  it('reports one child spread twice on one object with different arguments, computed or not, and compiles the same values or other objects', () => {
-    // The child reads its field under one key (`user.avatar_8958ccf1`), which holds one value per object.
-    const { diagnostics, operations } = compiler.transform(file('computed/twice.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '15:64 NOGQL2005', '19:64 NOGQL2005', '23:68 NOGQL2005', '27:68 NOGQL2005',
-    ]);
-    expect(diagnostics.map((diagnostic) => diagnostic.message.match(/with (.*?), and here with (.*?)\./)!.slice(1).join(' / '))).toEqual([
-      'n: 2 / n: 3', 'n: $a / n: $b', 'n * 2: 4 / n * 2: 6', 'n * 2: $size / n * 2: 6',
-    ]);
-    const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document.replace(/\s+/g, ' ');
-    expect(document('DifferentObjects')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
+  it('compiles one child spread twice on one object with different arguments, computed or not, under keys of its own for the later site', () => {
+    // The child reads its field under one key (`user.avatar_8958ccf1`); the later site's value goes under a key of its own.
+    const { diagnostics, operations, code } = compiler.transform(file('computed/twice.tsx'))!;
+    // A site rendered by a call cannot be passed keys: that stays NOGQL2005 (see computedErrors.tsx).
+    expect(diagnostics).toEqual([]);
+    const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document;
+    expect(document('ComputedMixed')).toMatchInlineSnapshot(`
+      "query twice_ComputedMixedQuery($size: Int!) {
+        viewer {
+          __typename
+          ...twice_Doubled_user_44ad1e68
+          ...twice_Doubled_user_58828ee7
+        }
+      }
+
+      fragment twice_Doubled_user_44ad1e68 on User {
+        __typename
+        avatar_da1e09ff: avatar(size: 6)
+      }
+
+      fragment twice_Doubled_user_58828ee7 on User {
+        __typename
+        avatar_8958ccf1: avatar(size: $size)
+      }
+      "
+    `);
+    // Each of the others: two sites, two keys.
+    for (const name of ['PlainLiterals', 'PlainProps', 'ComputedLiterals']) {
+      expect(new Set([...document(name).matchAll(/(avatar_[0-9a-f]{8}): avatar\(/g)].map((match) => match[1])).size, name).toBe(2);
+    }
+    // The child reads its key through the prop; the site passes it a constant.
+    const lines = code!.split('\n');
+    expect(lines.filter((line) => /function Doubled|\$nogqlKeys\?\.|<Doubled user=\{viewer\} n=\{3\}/.test(line)).join('\n')).toMatchInlineSnapshot(`
+      "function Doubled({ user, n, $nogql: $nogqlKeys }: { user: User; n: number }) {
+        return <i>{user[$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]}</i>;
+        return <i>{user[$nogqlKeys?.avatar_7b378602 ?? "avatar_7b378602"]}</i>;
+        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_4dd9794d"}} /></>;
+        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_da1e09ff"}} /></>;"
+    `);
+    expect(document('DifferentObjects').replace(/\s+/g, ' ')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
     expect(document('DifferentObjects')).toContain('avatar(size: 4)');
     expect(document('DifferentObjects')).toContain('avatar(size: 6)');
+    // Equal values share the key: Same passes no keys.
+    expect(lines.find((line) => line.includes('<Doubled user={viewer} n={a} /><Doubled user={viewer} n={a} />'))).toBeDefined();
   });
 
   it('names the prop and the module-level value an operator in a fragment\'s argument mixes, and takes a module const indexed by one', () => {
@@ -3894,6 +3926,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('tells the runtime where the lists of keyed objects are in the pages, outside lists', () => {
+      const lists = (path: string) => {
+        const { code } = compiler.transform(file(path))!;
+        return [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"lists":(\[\[.*?\]\])/g)].map(([, name, found]) => `${name} ${found}`);
+      };
+      expect([...lists('pages/nested.tsx'), ...lists('pages/Feed.tsx')]).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery [["node_ddac779b","todoPages_6ff4bf27","edges"]]",
+          "nested_useUserTodosPagesQuery [["node_ddac779b","todoPages_de729563","edges"]]",
+          "nested_RootTodos_feedPagesQuery [["todoPages_2e050dfb","edges"]]",
+          "nested_BoardTodos_feedPagesQuery [["board_023fdf6d","todoPages_2e050dfb","edges"]]",
+          "Feed_feedPagesQuery [["todoPages_4c2f651e","edges"]]",
+          "Feed_Offsets_feedPagesQuery [["todos_dcffc55c"]]",
+          "Feed_Board_openPagesQuery [["todoPages_09cf8841","edges"]]",
+          "Feed_Board_donePagesQuery [["todoPages_87023aef","edges"]]",
+          "Feed_Discussed_feedPagesQuery [["todos_92e396f8"]]",
+        ]
+      `);
+    });
+
     it('tells the runtime the key fields of the objects in the pages, which a feed shows once each', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
       const keys = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);
@@ -3913,8 +3965,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
       expect(notes).toMatchInlineSnapshot(`
         [
+          "nested_UserTodos_feedPagesQuery: node_ddac779b: node(id: $id) {  # how nested_UserTodos_feedPagesQuery finds its entity",
+          "nested_UserTodos_feedPagesQuery: id  # how nested_UserTodos_feedPagesQuery finds its entity",
           "nested_ProfileQuery: todoPages_6ff4bf27: todoPages(after: null, first: 5) {  # first page of nested_UserTodos_feedPagesQuery",
           "nested_AuthorsQuery: todoPages_6ff4bf27: todoPages(after: null, first: 20) {  # first page of nested_UserTodos_feedPagesQuery",
+          "nested_useUserTodosPagesQuery: node_ddac779b: node(id: $id) {  # how nested_useUserTodosPagesQuery finds its entity",
+          "nested_useUserTodosPagesQuery: id  # how nested_useUserTodosPagesQuery finds its entity",
           "nested_RootTodosQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_RootTodos_feedPagesQuery",
           "nested_BoardsQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_BoardTodos_feedPagesQuery",
           "nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of nested_useUserTodosPagesQuery",
@@ -4534,8 +4590,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/ and src/computed/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/ and src/fields/ (fields.test.ts) are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|fields)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

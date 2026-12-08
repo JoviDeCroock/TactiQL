@@ -1,0 +1,340 @@
+/**
+ * What is asked again after a mutation with urql's document cache: a mounted query the
+ * result patched in full is left alone, the others are asked as before, and the request log
+ * says which and why (`cause.rule`, the mutation entry's `skipped`). The same scenarios run in
+ * React and Preact (`react-refetch-rule.test.ts`, `preact-refetch-rule.test.ts`).
+ */
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import type { Client } from '@urql/core';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { OperationArtifact } from '../src/index.ts';
+import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
+import {
+  assign,
+  assignedQuery,
+  assignNamed,
+  closeAll,
+  helpdeskServer,
+  markRead,
+  noteQuery,
+  setStatus,
+  setStatusOptimistic,
+  setStatusPayload,
+  ticketQuery,
+  ticketQueryUnlisted,
+  ticketsQuery,
+  timelineQuery,
+  touch,
+} from './helpdesk.ts';
+import { gate, watchdog } from './optimistic.ts';
+import type { Bindings, View } from './scenarios.ts';
+import { until } from './scenarios.ts';
+
+type Mutate = (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+interface Shown {
+  id: string;
+  subject?: string;
+  status?: string;
+  internalNote?: string | null;
+  assignee?: { name: string } | null;
+  customer?: { name: string };
+  timeline_1a2b3c4d?: { text: string }[];
+}
+
+/** These scenarios never reset an error boundary: a view without `reset` runs them. */
+export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindings): void {
+  const { h, Suspense, Boundary } = view;
+  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => Record<string, unknown>;
+  const startMutation = bindings.startMutation as () => Mutate;
+
+  const app = (client: Client, children: unknown[]) =>
+    h(bindings.Provider, { value: client }, h(Boundary, null, h(Suspense, { fallback: h('p', null, 'Loading') }, ...children)));
+
+  const seen = { mutate: undefined as unknown as Mutate, queries: new Map<string, unknown>() };
+  // @urql/preact keeps suspended queries by request key across clients: every test has its own run.
+  let run = 5000;
+
+  /** What a ticket shows of the fields its query selects (the development guard throws on any other). */
+  const describeTicket = (ticket: Shown | null | undefined) => {
+    if (!ticket) return '-';
+    const parts = [ticket.id];
+    if ('subject' in ticket) parts.push(ticket.subject!);
+    if ('status' in ticket) parts.push(ticket.status!);
+    if ('assignee' in ticket) parts.push(ticket.assignee?.name ?? 'nobody');
+    if ('internalNote' in ticket) parts.push(`note ${ticket.internalNote}`);
+    if ('timeline_1a2b3c4d' in ticket) parts.push(ticket.timeline_1a2b3c4d!.map((event) => event.text).join('/'));
+    return parts.join(' ');
+  };
+  /** One ticket by id, with the query given. */
+  function Ticket({ artifact, id, label }: { artifact: OperationArtifact; id: string; label: string }) {
+    const query = startQuery(artifact, { id, run });
+    seen.queries.set(label, query);
+    return h('p', null, `${label}: ${describeTicket(query.ticket as Shown)};`);
+  }
+  function Tickets() {
+    const tickets = startQuery(ticketsQuery, { run }).tickets as Shown[];
+    return h('p', null, `list: ${tickets.map(describeTicket).join(', ')};`);
+  }
+  function Assigned() {
+    const viewer = startQuery(assignedQuery, { run }).viewer as { name: string; assignedTicket: Shown | null };
+    return h('p', null, `assigned: ${viewer.name} ${describeTicket(viewer.assignedTicket)};`);
+  }
+  function Mutator() {
+    seen.mutate = startMutation();
+    return null;
+  }
+
+  let dog: ReturnType<typeof watchdog> | undefined;
+  beforeEach(() => {
+    dog = watchdog();
+  });
+  afterEach(() => {
+    view.unmount();
+    dog?.restore();
+    vi.restoreAllMocks();
+    expect(dog?.tripped, 'the event loop was starved by microtasks queued without end').toBe(false);
+  });
+
+  const start = (client: Client, ...children: unknown[]) => {
+    run++;
+    seen.queries.clear();
+    view.render(app(client, [...children, h(Mutator, { key: 'mutator' })]));
+    return requestLog(client);
+  };
+  const text = () => view.text();
+  /** The requests that went to the network, as log lines. */
+  const sent = (log: RequestLog) => log.filter((entry) => entry.outcome === 'network').map(lineOf);
+  /** Settles what a mutation's result causes: the cache's refetches go out a microtask after it, their answers a few ms later. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+  /**
+   * The screen shows this, and the hooks' effects ran: Preact runs a mount's effects (urql's
+   * subscription among them) after the next frame, or at the next render, as a user's click
+   * comes after them.
+   */
+  const shown = async (expected: string) => {
+    await until(() => expect(text()).toBe(expected));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  };
+  const mutationOf = (log: RequestLog) => log.find((entry) => entry.kind === 'mutation')!;
+  /** The query the mutation asked again. */
+  const queried = (log: RequestLog) => log.find((entry) => entry.kind === 'query' && entry.reason === 'mutation');
+
+  it('leaves a query the result patched in full alone: it shows the new values at once', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;'), 150);
+    await settle();
+    expect(server.after('TicketQuery')).toEqual([]);
+    expect(sent(log)).toEqual(['mutation setStatus']);
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' }]);
+    expect(text()).toBe('ticket: t1 Printer CLOSED Ada;');
+  });
+
+  it('leaves a query on another object of the type alone, and unchanged', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't2', label: 'other' }));
+    await shown('other: t2 Login OPEN Grace;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await settle();
+    expect(server.after('TicketQuery')).toEqual([]);
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' }]);
+    expect(text()).toBe('other: t2 Login OPEN Grace;');
+  });
+
+  it('asks again a query that reads a field of the object the result does not carry, and says which', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: noteQuery, id: 't1', label: 'note' }));
+    await shown('note: t1 OPEN note vip;');
+    log.clear();
+    server.tickets[0]!.internalNote = 'closed by Ada';
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('note: t1 CLOSED note closed by Ada;'));
+    expect(sent(log)).toEqual(['mutation setStatus', `query NoteQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(queried(log)!.cause).toEqual({ name: 'setStatus', types: ['Ticket'], rule: 'reads Ticket.internalNote' });
+    expect(mutationOf(log).skipped).toBeUndefined();
+  });
+
+  it('asks again a query that reads a field with arguments of the object', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: timelineQuery, id: 't1', label: 'timeline' }));
+    await shown('timeline: t1 opened;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('timeline: t1 opened/status CLOSED;'));
+    expect(sent(log)).toEqual(['mutation setStatus', `query TimelineQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline');
+  });
+
+  it('asks again a list of the type, and a link to it from an object nothing anchors', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Tickets, { key: 'list' }), h(Assigned, { key: 'assigned' }));
+    await shown('list: t1 Printer OPEN, t2 Login OPEN;assigned: Ada t1 Printer OPEN;');
+    log.clear();
+    // The server moves the viewer's ticket: the result cannot say so.
+    server.assigned = 't2';
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('list: t1 Printer CLOSED, t2 Login OPEN;assigned: Ada t2 Login OPEN;'));
+    const rules = Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [entry.operation, entry.cause?.rule]));
+    expect(rules).toEqual({ TicketsQuery: 'list of Ticket', AssignedQuery: 'link to Ticket' });
+  });
+
+  it('asks again where the result moves a link to an object it carries only the key of, and patches it when it carries what is read', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    log.clear();
+    // `assignee { id }`: the query shows the assignee's name, the result has only Grace's id.
+    await seen.mutate(assign, 'assign', { id: 't1', member: 'm2' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer OPEN Grace;'));
+    expect(sent(log).slice(1)).toEqual([`query TicketQuery (mutation: assign) after ${mutationOf(log).id}`]);
+    expect(queried(log)!.cause?.rule).toBe('Ticket.assignee changed');
+    // `assignee { id name }`: the patch shows Ada at once, nothing is asked.
+    log.clear();
+    await seen.mutate(assignNamed, 'assign', { id: 't1', member: 'm1' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer OPEN Ada;'), 150);
+    await settle();
+    expect(sent(log)).toEqual(['mutation assign']);
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' }]);
+    // A result that sets the link to null: asked again.
+    log.clear();
+    await seen.mutate(assignNamed, 'assign', { id: 't1', member: null });
+    await until(() => expect(text()).toBe('ticket: t1 Printer OPEN nobody;'));
+    expect(log.find((entry) => entry.kind === 'query')?.cause?.rule).toBe('Ticket.assignee changed');
+  });
+
+  it('asks a query it left alone once when a later result needs it: the cache let go of its result', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await settle();
+    expect(server.after('TicketQuery')).toEqual([]);
+    log.clear();
+    // urql's document cache dropped TicketQuery's result when it asked after setStatus: it does not ask now.
+    await seen.mutate(assign, 'assign', { id: 't1', member: 'm2' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Grace;'));
+    expect(sent(log)).toEqual(['mutation assign', `query TicketQuery (mutation: assign) after ${mutationOf(log).id}`]);
+    expect(queried(log)!.cause).toEqual({ name: 'assign', rule: 'Ticket.assignee changed' });
+  });
+
+  it('decides through a payload wrapper, a list of objects and a union member', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    log.clear();
+    await seen.mutate(setStatusPayload, 'setStatusPayload', { id: 't1', status: 'PENDING' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer PENDING Ada;'), 150);
+    await seen.mutate(closeAll, 'closeAll', {});
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;'), 150);
+    await seen.mutate(touch, 'touch', { id: 't1' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer! CLOSED Ada;'), 150);
+    await settle();
+    expect(server.after('TicketQuery')).toEqual([]);
+    expect(log.filter((entry) => entry.kind === 'mutation').map((entry) => entry.skipped?.map((skip) => skip.rule))).toEqual([['patched'], ['patched'], ['patched']]);
+  });
+
+  it('decides each query on its own: one anchored on the object, one a list of its type', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Tickets, { key: 'list' }));
+    await shown('ticket: t1 Printer OPEN Ada;list: t1 Printer OPEN, t2 Login OPEN;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;'), 150);
+    await settle();
+    expect(sent(log)).toEqual(['mutation setStatus', `query TicketsQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(mutationOf(log).skipped?.map((skip) => skip.operation)).toEqual(['TicketQuery']);
+  });
+
+  it('asks as before a query compiled without the lists, mounted next to one with them', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Ticket, { key: 'b', artifact: ticketQueryUnlisted, id: 't1', label: 'old' }));
+    await shown('ticket: t1 Printer OPEN Ada;old: t1 Printer OPEN Ada;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await settle();
+    expect(sent(log)).toEqual(['mutation setStatus', `query UnlistedQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(queried(log)!.cause?.rule).toBeUndefined();
+  });
+
+  it('changes nothing for a mutation whose result has no keyed object: nothing asked, and the note says so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    log.clear();
+    await seen.mutate(markRead, 'markRead', { id: 't1' });
+    await settle();
+    expect(sent(log)).toEqual(['mutation markRead']);
+    expect(mutationOf(log).skipped).toBeUndefined();
+    expect(warn.mock.calls.map(([message]) => String(message))).toEqual([expect.stringMatching(/^nogql: markRead\(\) returns no object \(MarkRead\)/)]);
+  });
+
+  it("shows the server's values where an optimistic value said otherwise", async () => {
+    const server = helpdeskServer();
+    server.locked.add('t1');
+    const held = gate();
+    server.hold = (request) => (request.operation === 'SetStatusOptimistic' ? held.promise : undefined);
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    log.clear();
+    const done = seen.mutate(setStatusOptimistic, 'setStatus', { id: 't1', status: 'CLOSED' }, { optimistic: { id: 't1', status: 'CLOSED' } });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;'));
+    held.release();
+    await done;
+    await until(() => expect(text()).toBe('ticket: t1 Printer OPEN Ada;'));
+    await settle();
+    expect(server.after('TicketQuery')).toEqual([]);
+    expect(text()).toBe('ticket: t1 Printer OPEN Ada;');
+  });
+
+  it('never shows an answer older than the result: a refetch sent before it settled answers after it', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    const held = gate();
+    server.hold = (request) => (request.operation === 'TicketQuery' ? held.promise : undefined);
+    // Sent before the mutation, answered (with OPEN) after its result.
+    const refreshed = bindings.refetch(seen.queries.get('ticket'));
+    await until(() => expect(server.requests.filter((request) => request.operation === 'TicketQuery')).toHaveLength(2));
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;'), 150);
+    held.release();
+    await refreshed;
+    await settle();
+    expect(text()).toBe('ticket: t1 Printer CLOSED Ada;');
+    // Nothing more was asked: the patch stays over the late answer, which agrees once the server has it.
+    expect(sent(log)).toEqual(['mutation setStatus']);
+  });
+
+  it('refetch names the types to ask as before, and false asks nothing', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }));
+    await shown('ticket: t1 Printer OPEN Ada;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' }, { refetch: ['Customer'] });
+    await until(() => expect(server.after('TicketQuery', 1)).toHaveLength(1));
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'OPEN' }, { refetch: false });
+    await until(() => expect(text()).toBe('ticket: t1 Printer OPEN Ada;'), 150);
+    await settle();
+    expect(server.after('TicketQuery', 2)).toEqual([]);
+    expect(mutationOf(log).skipped).toBeUndefined();
+  });
+
+  it('changes nothing with Graphcache: it asks nothing again by type, a list neither', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(graphcache()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Tickets, { key: 'list' }));
+    await shown('ticket: t1 Printer OPEN Ada;list: t1 Printer OPEN, t2 Login OPEN;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;'));
+    await settle();
+    expect(sent(log)).toEqual(['mutation setStatus']);
+    expect(mutationOf(log).skipped).toBeUndefined();
+  });
+}

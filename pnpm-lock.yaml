@@ -265,6 +265,9 @@ importers:
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
 
   examples/next:
     dependencies:
@@ -299,6 +302,9 @@ importers:
       '@nogql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
+      '@nogql/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7
@@ -326,6 +332,9 @@ importers:
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)
+      '@urql/exchange-graphcache':
+        specifier: ^9.0.3
+        version: 9.0.3(@urql/core@6.0.4(graphql@17.1.0))(graphql@17.1.0)
       graphql:
         specifier: ^17.1.0
         version: 17.1.0
@@ -369,6 +378,9 @@ importers:
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
 
   examples/preact:
     dependencies:
@@ -452,6 +464,9 @@ importers:
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
 
   examples/todos:
     dependencies:
@@ -501,6 +516,9 @@ importers:
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
 
   examples/worker:
     dependencies:
@@ -535,6 +553,9 @@ importers:
 
   packages/compiler:
     dependencies:
+      '@urql/introspection':
+        specifier: ^1.2.1
+        version: 1.2.1(graphql@17.1.0)
       graphql:
         specifier: ^17.1.0
         version: 17.1.0
@@ -1746,6 +1767,11 @@ packages:
     resolution: {integrity: sha512-tV8gR2ZdYBocZH6FMGp9vFjXA6lz3yVQfYuBSzmPwaKU38yMNJd+HOxa8u4GFg1cCS6mfhdhkR51HuSaDZFblQ==}
     peerDependencies:
       '@urql/core': ^6.0.0
+
+  '@urql/introspection@1.2.1':
+    resolution: {integrity: sha512-U9FTSISz69EEK3bHWDsqux9JqOeiLzr3eDFBQ5DmHuTLaBsd5mjPdtLRzzzmb9nW1Ygd6IR8YcuM7zeNqQ5lCQ==}
+    peerDependencies:
+      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
 
   '@urql/preact@5.0.0':
     resolution: {integrity: sha512-mGQQB9vfRHRGZb+U5le6ZwlblIMNOZSQCOwnABCMEY0LNM79N6pvoih/KOs/kwwAd7jrHMDk74q9TsgdrmyWEw==}
@@ -3361,6 +3387,10 @@ snapshots:
     dependencies:
       '@urql/core': 6.0.4(graphql@17.1.0)
       wonka: 6.3.6
+
+  '@urql/introspection@1.2.1(graphql@17.1.0)':
+    dependencies:
+      graphql: 17.1.0
 
   '@urql/preact@5.0.0(@urql/core@6.0.4(graphql@17.1.0))(preact@11.3.0)':
     dependencies:

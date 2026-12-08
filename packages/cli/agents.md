@@ -32,7 +32,10 @@ child that takes the id), and bindings reassigned later. Arguments and the condi
 where the query starts: keep them stable and free of effects, and do not change what they read before the read
 (change a copy); in development and tests nogql checks every argument at the read and throws if it changed (Vitest
 with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
-literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8). When an argument changes,
+literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8).
+Two JSX sites passing different values onto one object (`<Chip size={24} />`, `<Card size={96} />`) compile: the later one
+reads under keys of its own, passed in a hidden prop `$nogql`, so destructure props or read them by property and do not hand
+them on whole; a call, `createElement` or helper function reading the field stays NOGQL2005. When an argument changes,
 the query starts again: the component suspends and a `startPages()` list starts over; the option `keepPrevious:
 true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 
@@ -128,14 +131,16 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those). It selects what other queries read of them (`text`). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
-for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
-`{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } }`
-(`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field its
-items select). Mistakes: `{ ...todo, status }`, options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding
-to a list through `optimistic` (NOGQL1074); a scalar result with none of `optimistic`, `remove`, `refetch`
-(nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
+for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
+A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
+lists (`[]`, literals, `xs.map((x) => ({ ... }))`). Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
+`{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer, comments: [] } } }`
+(`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field the list's
+items read, `null`/`[]` for none yet, or NOGQL1129 names the reader). Mistakes: `{ ...todo, status }`, a value in a variable
+(NOGQL1070); no `id` (NOGQL1071); a list in `optimistic` (NOGQL1074); `markAllRead({}, { optimistic })` for a field without
+arguments (NOGQL1032); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
 `CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
 
 **5. A Refresh button.**
@@ -311,9 +316,15 @@ repeating one; `defineQuery()` in a function (NOGQL1090); state read in the call
 `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` (NOGQL1096); `const { fetch } = api` (NOGQL1120).
 **Signals** (`signals: true`): module-level `const todo = api.live(def, selected)`, read anywhere (`todo.data.value?.text`); not in a
 function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). A signal in a reader's argument reruns it (its own
-data: NOGQL1149); tests: `mockLive(todo, fixture)`. **Server components** (`serverComponents: true`; `withNogql()`): `await
+data: NOGQL1149); tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
 getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks in what
 the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
+**Signed-in apps**: the visitor's api per request, where the session is read: `cache(async () => connect({ url, fetchOptions: { headers:
+{ authorization: token from (await cookies()) } }, clientComponentsAsVisitor: true }))`; the flag lets the HTML pass send client components'
+queries as the visitor (else anonymously, with a development note; or `void api.preload(def, arg)`). Never on an api with the server's own
+token, at module level, or without `cookies()`/`headers()`/a request (NOGQL1270; `<Hydrate>` refuses it in a prerender or a second request).
+Prerendered pages: a service api, no flag. Public data made once: `shared: true`. The GraphQL route checks the session (cookie or bearer),
+persisted ids too; sign out: a server action deletes the cookie, then `window.location.assign()`.
 
 ## Costs to know
 
@@ -335,15 +346,16 @@ the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydr
    app, not its root). Exit code 0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or
    config is wrong (`--config`, `--cwd`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
-3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
-   (`# merges X ... into Y`), the `# typenames` that refetch it, and `# for other queries` on mutations.
+3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
+   ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled).
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
    `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
-6. Tests: `mock<Todo>({ ... })` from `@nogql/runtime/testing` is a component's data (`nogql print --fixture <Component>` prints one,
-   in the list, Map or record the prop is; NOGQL1110: fields with arguments need it). Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`.
+6. Tests: a screen on `<Provider value={mockClient({ ... })}>` (generated `graphql.testing.ts`; server code: `connect(mockClient(...))`),
+   a component given data on `mock<Todo>({ ... })` (NOGQL1110: fields with arguments need it); `nogql print --fixture <Name>` prints
+   either, a list, Map or record prop as what it is. Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`.
 
 ## Commands
 
@@ -354,7 +366,7 @@ is listed below) and nothing on stderr unless it failed (exit code 2).
 check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in)
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
-                           fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Component> [--type <Name>]
+                           fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen
 why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path, conditions }],
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
 explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init

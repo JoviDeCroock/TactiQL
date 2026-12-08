@@ -3,7 +3,9 @@ import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from '
 import { dirname, isAbsolute, relative } from 'node:path';
 import { Compiler, type LinkedOperation, type TransformResult } from './compiler.ts';
 import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
+import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
+import { companionPath } from './companions.ts';
 
 /**
  * What bundler plugins share: `@nogql/vite-plugin` and `@nogql/unplugin` (esbuild,
@@ -19,6 +21,12 @@ export interface BuildOptions {
    * ids are the same either way.
    */
   verify?: boolean;
+  /**
+   * What of the Next.js config decides where its routes are, from `withNogql()`: with
+   * `serverComponents`, route files are where the server starts running the project's code.
+   * Without it, `next.config.*` is read for them.
+   */
+  next?: NextOptions;
 }
 
 export interface BuildMode {
@@ -100,7 +108,7 @@ export class BuildSession {
     const { config } = this.options;
     // Bundlers name modules by their real path; the project's files must have the same names.
     const real = realpath(root);
-    this.config = typeof config === 'object' ? resolveConfig(config, real) : await loadConfig(real, config);
+    this.config = typeof config === 'object' ? resolveConfig(config, real, this.options.next) : await loadConfig(real, config, this.options.next);
     this.compiler?.close();
     this.compiler = await Compiler.create(this.config);
     this.handed.clear();
@@ -143,7 +151,8 @@ export class BuildSession {
 
   /** Whether a module is one the compiler may rewrite. */
   accepts(id: string): boolean {
-    return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output;
+    return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output &&
+      id !== companionPath(this.config.output, 'cache') && id !== companionPath(this.config.output, 'testing');
   }
 
   /**

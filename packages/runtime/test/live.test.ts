@@ -693,6 +693,55 @@ describe('api.live(): what refetch() learns with nothing subscribed', () => {
   });
 });
 
+describe('api.live(): one key is one result, whoever reads it', () => {
+  const caches = [['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const;
+
+  it.each(caches)('a failed refetch of one live query shows its error on another of the same key, watched or not, keeping the data (%s)', async (_name, cache) => {
+    const server = createServer();
+    const api = connect(server.client(cache()));
+    const one = api.live(todos, 1);
+    const watched = api.live(todos, 1);
+    const unwatched = api.live(todos, 1);
+    const stops = [effect(() => void one.data.value), effect(() => void watched.data.value)];
+    await until(() => expect(texts(watched.data.peek())).toBe('t1'));
+    // Nobody observes it: what it shows is read when it is read.
+    const shown = computed(() => `${texts(unwatched.data.value) ?? '-'}|${unwatched.loading.value}|${unwatched.error.value?.message ?? ''}`);
+    expect(shown.value).toBe('t1|false|');
+    server.fail = 1;
+    await expect(refetch(one)).rejects.toThrow('The server is down');
+    await tick();
+    const state = (live: typeof one) => `${texts(live.data.peek()) ?? '-'}|${live.loading.peek()}|${live.error.peek()?.message ?? ''}`;
+    expect(state(one)).toMatch(/^t1\|false\|.*The server is down/);
+    expect(state(watched)).toBe(state(one));
+    expect(shown.value).toBe(state(one));
+    // An answer without errors is that key's result again, for every reader.
+    server.revise('!');
+    await refetch(watched);
+    await tick();
+    expect(state(one)).toBe('t1!|false|');
+    expect(state(watched)).toBe('t1!|false|');
+    expect(shown.value).toBe('t1!|false|');
+    for (const stop of stops) stop();
+  });
+
+  it.each(caches)('a first load that failed elsewhere (api.fetch) shows its error on a live query nobody observes: no data, not loading (%s)', async (_name, cache) => {
+    const server = createServer();
+    const api = connect(server.client(cache()));
+    const unwatched = api.live(todos, 2);
+    expect([unwatched.data.peek(), unwatched.loading.peek()]).toEqual([undefined, true]);
+    server.fail = 1;
+    await expect(api.fetch(todos, 2)).rejects.toThrow('The server is down');
+    expect(unwatched.data.value).toBeUndefined();
+    expect(unwatched.loading.value).toBe(false);
+    expect(unwatched.error.value?.message).toContain('The server is down');
+    // A subscriber asks again, as it would after any failure: and the answer replaces the error.
+    const stop = effect(() => void unwatched.data.value);
+    await until(() => expect(texts(unwatched.data.peek())).toBe('t1 t2'));
+    expect(unwatched.error.peek()).toBeUndefined();
+    stop();
+  });
+});
+
 describe('api.live(): the request of refetch() is let go of with the live query', () => {
   /** A client whose second and later requests wait for `release`, and record their abort signal. */
   function held(cache: () => Exchange) {
@@ -1205,8 +1254,22 @@ describe('a response requested before a mutation settled', () => {
     optimistic: { keys: { Todo: ['id'] } },
   };
   const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+  /**
+   * A response whose body arrives a while after its headers, as over a real network (the
+   * Next.js server's requests to its own route): urql delivers the answer once it is all in.
+   */
+  const bodyLater = (response: Response) =>
+    new Response(new ReadableStream({
+      async start(controller) {
+        const text = await response.text();
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    }), { headers: response.headers });
   /** The first query is held until `release()`; the server answers it with the state it had when it arrived. */
-  const setup = (cache: () => Exchange) => {
+  const setup = (cache: () => Exchange, slowBodies = false) => {
+    const answer = (response: Response) => (slowBodies ? bodyLater(response) : response);
     const server = { queries: 0, archived: false, release: () => {} };
     const first = new Promise<void>((resolve) => (server.release = resolve));
     const todo = (done: boolean) => ({ __typename: 'Todo', id: 't1', done });
@@ -1217,19 +1280,20 @@ describe('a response requested before a mutation settled', () => {
       fetch: async (_url, init) => {
         if (JSON.parse(String(init?.body)).operationName === toggle.name) {
           server.archived = true;
-          return Response.json({ data: { toggleTodo: todo(server.archived) } });
+          return answer(Response.json({ data: { toggleTodo: todo(server.archived) } }));
         }
         const snapshot = todo(server.archived);
         if (++server.queries === 1) await first;
-        return Response.json({ data: { todo: snapshot } });
+        return answer(Response.json({ data: { todo: snapshot } }));
       },
     });
     const mutate = () => api.mutation(toggle, 'toggleTodo', {}, { optimistic: { id: 't1', done: true }, refetch: false });
     return { server, api, mutate };
   };
 
-  it.each(caches)('api.fetch after a mutation settled asks once: its request went out after it (%s)', async (_name, cache) => {
-    const { server, api } = setup(cache);
+  it.each([...caches.map(([name, cache]) => [name, cache, false] as const), ...caches.map(([name, cache]) => [`${name}, bodies after their headers`, cache, true] as const)])(
+    'api.fetch after a mutation settled asks once: its request went out after it (%s)', async (_name, cache, slowBodies) => {
+    const { server, api } = setup(cache, slowBodies);
     server.release();
     expect(((await api.fetch(pending)) as Todo).done).toBe(false);
     await api.mutation(toggle, 'toggleTodo', {}, { refetch: false });
@@ -1285,5 +1349,97 @@ describe('a response requested before a mutation settled', () => {
     await mutate();
     server.release();
     expect(await fetching).toEqual({ __typename: 'Todo', id: 't1', done: true });
+  });
+});
+
+/**
+ * Two edits of one object, the second answered first: once both have answered, the
+ * live query shows the server's last word and no overlay is left. With a refetch that is
+ * what the server holds; with `refetch: false`, the answer that arrived last (the client
+ * cannot see the order the server ran them in). urql's document cache never has a
+ * result: there, with nothing refetched, the last word's overlay stays while it is shown.
+ */
+describe('api.live(): two overlapping edits answered in reverse', () => {
+  const definition: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'OverlappingEditsQuery', id: 'overlapping-edits', document: 'query OverlappingEditsQuery { todo { __typename id done } }', typenames: ['Todo'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { todo: { done: boolean } }).todo,
+  };
+  const edit: OperationArtifact = {
+    kind: 'mutation',
+    name: 'SetDoneMutation',
+    id: 'set-done',
+    document: 'mutation SetDoneMutation($done: Boolean!) { setDone(done: $done) { __typename id done } }',
+    typenames: ['Todo'],
+    entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    optimistic: { keys: { Todo: ['id'] } },
+  };
+  const gate = () => {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    return { wait, release };
+  };
+  describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (cacheName, cache) => {
+    it.each([
+      ['run as called, the default refetch', undefined, false],
+      ['run as called, refetch: false', false, false],
+      ["run as called, refetch: ['Todo']", ['Todo'], false],
+      ['run as answered, the default refetch', undefined, true],
+      ['run as answered, refetch: false', false, true],
+      ["run as answered, refetch: ['Todo']", ['Todo'], true],
+    ] as const)('settles on the last word (%s)', async (_mode, refetchOption, runOnReply) => {
+      const replies = [gate(), gate()];
+      const orders: boolean[] = [];
+      let serverValue = false;
+      const todo = (done: boolean) => ({ __typename: 'Todo', id: 't1', done });
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cache(), fetchExchange],
+        preferGetMethod: false,
+        fetch: async (_url, init) => {
+          const input = JSON.parse(String(init?.body)) as { operationName: string; variables: { done: boolean } };
+          if (input.operationName === edit.name) {
+            const index = orders.push(input.variables.done) - 1;
+            if (!runOnReply) serverValue = input.variables.done;
+            await replies[index]!.wait;
+            if (runOnReply) serverValue = input.variables.done;
+            return Response.json({ data: { setDone: todo(input.variables.done) } });
+          }
+          return Response.json({ data: { todo: todo(serverValue) } });
+        },
+      });
+      const api = connect(client);
+      const live = api.live(definition);
+      const shown = () => (live.data.value as { done: boolean } | undefined)?.done;
+      const stop = effect(() => void shown());
+      const pending: Promise<unknown>[] = [];
+      const start = (done: boolean) =>
+        api.mutation(edit, 'setDone', { done }, { optimistic: { id: 't1', done }, ...(refetchOption === undefined ? {} : { refetch: refetchOption }) } as never);
+      try {
+        await until(() => expect(shown()).toBe(false));
+        pending.push(start(true));
+        await until(() => expect(orders).toEqual([true]));
+        expect(shown()).toBe(true);
+        pending.push(start(false));
+        await until(() => expect(orders).toEqual([true, false]));
+        expect(shown()).toBe(false);
+        replies[1]!.release();
+        await pending[1];
+        expect(shown()).toBe(false);
+        replies[0]!.release();
+        await pending[0];
+        expect(serverValue).toBe(runOnReply);
+        // Without a refetch, the answer that arrived last: the first edit's.
+        const last = refetchOption === false ? true : serverValue;
+        const overlays = refetchOption === false && cacheName === 'document cache' ? 1 : 0;
+        await until(() => expect({ shown: shown(), overlays: overlayCount(client) }).toEqual({ shown: last, overlays }));
+      } finally {
+        for (const reply of replies) reply.release();
+        stop();
+        live.dispose();
+        await Promise.allSettled(pending);
+      }
+    });
   });
 });

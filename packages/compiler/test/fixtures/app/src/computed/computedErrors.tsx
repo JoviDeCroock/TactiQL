@@ -11,10 +11,11 @@ function Defaulted({ user, n = Date.now() }: { user: User; n?: number }) {
   return <i>{user.avatar({ size: n * 2 })}</i>;
 }
 
-// One fragment spread twice on one object with different values (NOGQL2005).
+// One fragment spread twice on one object with different values, the second by a call,
+// which cannot be passed keys of its own (NOGQL2005).
 export function Twice({ a, b }: { a: number; b: number }) {
   const viewer = startQuery().viewer;
-  return viewer && <div><Doubled user={viewer} n={a} /><Doubled user={viewer} n={b} /></div>;
+  return viewer && <div><Doubled user={viewer} n={a} />{Doubled({ user: viewer, n: b })}</div>;
 }
 
 // Changed after the query starts: the value read is not the one sent.
