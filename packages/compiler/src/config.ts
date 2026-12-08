@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BackendName } from './backend.ts';
+import type { Fix, TextEdit } from './diagnostics.ts';
 
 export interface PersistedConfig {
   /** Where to write the `{ id: document }` manifest. Defaults to `persisted-operations.json`. */
@@ -101,6 +102,8 @@ export interface ResolvedConfig {
   refetch: Readonly<Record<string, string>>;
   /** Undefined: when the project's package depends on Graphcache. */
   graphcache: boolean | 'schema' | undefined;
+  /** The file loadConfig read the config from. */
+  configFile?: string | undefined;
 }
 
 /**
@@ -177,5 +180,73 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string): Pr
     const module = await import(pathToFileURL(path).href);
     config = module.default ?? module;
   }
-  return resolveConfig(config, dirname(path));
+  return { ...resolveConfig(config, dirname(path)), configFile: path };
+}
+
+/** The config file of a project: the one it was loaded from, else the first of the names loadConfig looks for in its root. */
+export function configFileOf(config: ResolvedConfig): string | undefined {
+  return config.configFile ?? CONFIG_FILES.map((name) => resolve(config.root, name)).find((candidate) => existsSync(candidate));
+}
+
+/**
+ * `signals: true` written into a config file (NOGQL1147). In JSON, the edit is checked by
+ * parsing the result: the same object, with signals true. In a module, only the object
+ * literal `export default` or `export default defineConfig(...)` is given, with no spread
+ * (one could set signals after it) and no other mention of signals than `signals: false`;
+ * otherwise the fix has no edits and names the line to change.
+ */
+export function signalsFix(file: string, text: string): Fix {
+  const name = basename(file);
+  const lineOf = (offset: number) => text.slice(0, offset).split('\n').length;
+  const by = (edits: TextEdit[], where?: number): Fix => edits.length
+    ? { description: `Set signals: true in ${name}`, edits }
+    : { description: `Set signals: true in the config ${where === undefined ? name : `${name}:${lineOf(where)}`} exports`, edits };
+  // An insertion of `key: true,` before the first property, indented as it is.
+  const insert = (open: number, key: string): TextEdit => {
+    let at = open + 1;
+    while (/\s/.test(text[at] ?? '')) at++;
+    if (text[at] === '}') return { file, start: open + 1, end: at, text: ` ${key}: true ` };
+    const space = text.slice(open + 1, at);
+    const indent = space.includes('\n') ? '\n' + space.slice(space.lastIndexOf('\n') + 1) : ' ';
+    return { file, start: at, end: at, text: `${key}: true,${indent}` };
+  };
+  if (file.endsWith('.json')) {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return by([]);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return by([]);
+    const falses = [...text.matchAll(/"signals"\s*:\s*(false)/g)];
+    let edit: TextEdit | undefined;
+    if (!('signals' in parsed)) edit = insert(text.indexOf('{'), '"signals"');
+    else if (falses.length === 1) {
+      const at = falses[0]!.index! + falses[0]![0].length - 'false'.length;
+      edit = { file, start: at, end: at + 'false'.length, text: 'true' };
+    }
+    if (!edit) return by([], text.indexOf('{'));
+    const fixed = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+    try {
+      const sorted = (value: object) => JSON.stringify(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+      if (sorted(JSON.parse(fixed)) === sorted({ ...parsed, signals: true })) return by([edit]);
+    } catch {
+      // Not JSON after the edit: give the line instead.
+    }
+    return by([], text.indexOf('{'));
+  }
+  const exports = [...text.matchAll(/export\s+default\b/g)];
+  if (exports.length !== 1) return by([]);
+  const object = /export\s+default\s+(?:defineConfig\s*\(\s*)?\{/y;
+  object.lastIndex = exports[0]!.index!;
+  const match = object.exec(text);
+  if (!match || text.includes('...')) return by([], exports[0]!.index);
+  const mentions = [...text.matchAll(/\bsignals\b/g)];
+  if (!mentions.length) return by([insert(match.index + match[0].length - 1, 'signals')]);
+  const off = [...text.matchAll(/\bsignals\s*:\s*(false)\b/g)];
+  if (mentions.length === 1 && off.length === 1) {
+    const at = off[0]!.index! + off[0]![0].length - 'false'.length;
+    return by([{ file, start: at, end: at + 'false'.length, text: 'true' }]);
+  }
+  return by([], exports[0]!.index);
 }

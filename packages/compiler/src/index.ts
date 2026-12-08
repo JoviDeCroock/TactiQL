@@ -4,7 +4,7 @@ export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
-export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
+export { configFileOf, defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codegen.ts';
 export { skipCondition } from './skip.ts';

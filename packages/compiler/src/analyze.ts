@@ -17,7 +17,7 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
-import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
+import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
@@ -195,6 +195,8 @@ export interface AnalysisHost {
   contextFunctionsOf(declaration: Ast.VariableDeclaration, path: readonly string[]): Passed;
   /** The `signals` config: `api.live()` is available. */
   readonly signals: boolean;
+  /** The edit of the config file that turns `signals` on (NOGQL1147), when there is a config file. */
+  signalsFix?(): Fix | undefined;
   /** The live query a module-level `const` of any module holds (see `ModuleAnalysis.liveOf`). */
   liveOf(declaration: Ast.VariableDeclaration): LiveQuery | undefined;
   /** The function of a module-level `computed()` of any module that returns schema data (see `ModuleAnalysis.computedOf`). */
@@ -10932,9 +10934,10 @@ export class ModuleAnalysis {
   private checkLive(call: Ast.CallExpression, use: DefinitionUse): void {
     const k = this.kind;
     if (!this.host.signals) {
+      const fix = this.host.signalsFix?.();
       this.report('error', codes.liveOption, call.expression,
         'api.live() needs signals: true in nogql.config.ts: the generated module then takes connect from @nogql/runtime/signals, whose ' +
-        'api has live(). It builds on @preact/signals-core, which @preact/signals and @preact/signals-react install.');
+        'api has live(). It builds on @preact/signals-core, which @preact/signals and @preact/signals-react install.', fix ? { fix } : undefined);
       return;
     }
     let node: Ast.Node = call;

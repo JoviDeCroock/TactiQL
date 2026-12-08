@@ -1,7 +1,7 @@
 /**
  * Machine fixes (`fix.edits`) whose program is not a recipe's: a fix in another module than the
- * diagnostic (NOGQL1135, NOGQL1186), and a fix only offered when a module-level api is held
- * (NOGQL1120). Each is applied as `nogql check --fix` applies it (applyFixes), and the project is
+ * diagnostic (NOGQL1135, NOGQL1186), a fix only offered when a module-level api is held
+ * (NOGQL1120), and one in the config file (NOGQL1147). Each is applied as `nogql check --fix` applies it (applyFixes), and the project is
  * checked again: the code is gone, no error is left where it was, and the same fields are selected.
  * The fixes of the recipes are applied in recipes.test.ts.
  */
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { applyFixes, Compiler, resolveConfig, type BackendName, type Diagnostic, type NogqlConfig } from '../src/index.ts';
+import { applyFixes, Compiler, loadConfig, resolveConfig, signalsFix, type BackendName, type Diagnostic, type NogqlConfig } from '../src/index.ts';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const show = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
@@ -130,5 +130,71 @@ export async function load(url: string) {
     const mine = before.diagnostics.filter((diagnostic) => diagnostic.file === file(root) && diagnostic.code === 'NOGQL1120');
     expect(show(mine).sort()).toEqual(['held.tsx:4:9 NOGQL1120', 'held.tsx:7:11 NOGQL1120']);
     expect(mine.map((diagnostic) => diagnostic.fix)).toEqual([undefined, undefined]);
+  });
+});
+
+const apply = (text: string, fix: ReturnType<typeof signalsFix>) =>
+  [...fix.edits].sort((a, b) => b.start - a.start).reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), text);
+
+describe('NOGQL1147: signals: true written into the config', () => {
+  it.each([
+    ['nogql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n', '{\n  "signals": true,\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n'],
+    ['nogql.config.json', '{}', '{ "signals": true }'],
+    ['nogql.config.json', '{ "schema": "schema.graphql", "signals": false }', '{ "schema": "schema.graphql", "signals": true }'],
+    ['nogql.config.ts', "import { defineConfig } from '@nogql/compiler';\n\nexport default defineConfig({\n  schema: './schema.graphql',\n});\n",
+      "import { defineConfig } from '@nogql/compiler';\n\nexport default defineConfig({\n  signals: true,\n  schema: './schema.graphql',\n});\n"],
+    ['nogql.config.ts', "export default defineConfig({ schema: './schema.graphql' });", "export default defineConfig({ signals: true, schema: './schema.graphql' });"],
+    ['nogql.config.mjs', "export default { schema: './schema.graphql', signals: false };", "export default { schema: './schema.graphql', signals: true };"],
+  ])('%s: %j', (name, text, fixed) => {
+    const fix = signalsFix(`/project/${name}`, text);
+    expect(fix.description).toBe(`Set signals: true in ${name}`);
+    expect(apply(text, fix)).toBe(fixed);
+  });
+
+  it.each([
+    // A spread may set signals after the edit, a variable is defined elsewhere, a computed value is the author's.
+    ['nogql.config.ts', "import base from './base';\n\nexport default defineConfig({ ...base, schema: './schema.graphql' });\n", 'nogql.config.ts:3'],
+    ['nogql.config.ts', "const config = { schema: './schema.graphql' };\nexport default config;\n", 'nogql.config.ts:2'],
+    ['nogql.config.ts', "export default defineConfig({ schema: './schema.graphql', signals: process.env.LIVE === '1' });", 'nogql.config.ts:1'],
+    ['nogql.config.json', '{ "schema": "schema.graphql", "signals": "no" }', 'nogql.config.json:1'],
+  ])('%s: names the line when it cannot edit %j', (name, text, where) => {
+    const fix = signalsFix(`/project/${name}`, text);
+    expect(fix).toEqual({ description: `Set signals: true in the config ${where} exports`, edits: [] });
+  });
+
+  it.each<BackendName>(['typescript', 'tsrs'])('applied to a project, api.live() compiles (%s)', async (backend) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-fixes-signals-')));
+    try {
+      cpSync(join(fixtures, 'rsc'), root, { recursive: true });
+      const config = join(root, 'nogql.config.json');
+      writeFileSync(config, '{\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n');
+      const live = join(root, 'src', 'live.ts');
+      writeFileSync(live, "import { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
+        "// @ts-expect-error: live() is on the api only with signals: true\nexport const current = connect({ url: 'http://localhost/graphql' }).live(todoById, '1');\n" +
+        'export function Text() {\n  return current.data.value?.text;\n}\n');
+      const before = await Compiler.create({ ...(await loadConfig(root)), backend });
+      let fixable: Diagnostic[];
+      try {
+        fixable = before.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1147');
+      } finally {
+        before.close();
+      }
+      expect(show(fixable)).toEqual(['live.ts:5:24 NOGQL1147']);
+      const files = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
+      expect(files.map(({ file }) => file)).toEqual([config]);
+      for (const { file, text } of files) writeFileSync(file, text);
+      writeFileSync(live, readFileSync(live, 'utf8').replace(/\/\/ @ts-expect-error.*\n/, ''));
+      const after = await Compiler.create({ ...(await loadConfig(root)), backend });
+      try {
+        after.writeSchemaModule();
+        after.update({ changed: [after.config.output] });
+        const diagnostics = after.check().diagnostics.filter((diagnostic) => diagnostic.file === live);
+        expect(show(diagnostics)).toEqual([]);
+      } finally {
+        after.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

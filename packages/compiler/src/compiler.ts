@@ -24,8 +24,8 @@ import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
-import { runtimeHelp, type ResolvedConfig } from './config.ts';
-import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type RelatedLocation } from './diagnostics.ts';
+import { configFileOf, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
+import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
@@ -1031,6 +1031,11 @@ export class Compiler implements AnalysisHost {
 
   get signals(): boolean {
     return this.config.signals;
+  }
+
+  signalsFix(): Fix | undefined {
+    const file = configFileOf(this.config);
+    return file ? signalsFix(file, readFileSync(file, 'utf8')) : undefined;
   }
 
   liveOf(declaration: Ast.VariableDeclaration): LiveQuery | undefined {
