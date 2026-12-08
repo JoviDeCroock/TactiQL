@@ -32,7 +32,10 @@ child that takes the id), and bindings reassigned later. Arguments and the condi
 where the query starts: keep them stable and free of effects, and do not change what they read before the read
 (change a copy); in development and tests nogql checks every argument at the read and throws if it changed (Vitest
 with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
-literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8). When an argument changes,
+literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8).
+Two JSX sites passing different values onto one object (`<Chip size={24} />`, `<Card size={96} />`) compile: the later one
+reads under keys of its own, passed in a hidden prop `$nogql`, so destructure props or read them by property and do not hand
+them on whole; a call, `createElement` or helper function reading the field stays NOGQL2005. When an argument changes,
 the query starts again: the component suspends and a `startPages()` list starts over; the option `keepPrevious:
 true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 

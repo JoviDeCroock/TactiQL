@@ -2323,6 +2323,29 @@ spreads of different fragments (`<Child first={n} />` next to a `<Wrapper first=
 that renders `<Child first={first} />`), GraphQL cannot tell the fragments' variables
 are equal, so the native document uses the inline specializations there.
 
+**Two sites, two values, one object.** Where two JSX sites would put different arguments
+under one response key on one object (`<Chip user={viewer} size={24} />` next to
+`<Card user={viewer} size={96} />`, one component rendered twice with two sizes, or a
+grandchild the size is passed straight on to), the later site's fields are aliased under keys
+of its own (`avatar_5f0e11aa: avatar(size: 96)`) and the compiler passes that element a hidden
+prop, `$nogql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`, which the component reads its keys
+through and passes on wherever it passes the value on; equal values share a key. A component
+rendered without the prop (alone in a test with `mock()`, or where nothing collides) reads the
+shared key, and only components some site passes keys to read through the prop. The compiler
+does this only where it can prove the prop arrives (every component on the way is a function of
+the project rendered by name in JSX, `memo()` of one included, whose props are destructured or
+read by property, and whose read is in its own body); in development, with `verify`, a read
+whose keys did not arrive throws, naming the site. These stay NOGQL2005, whose help reads the
+field where both are rendered and passes the value, or gives one of them its own query:
+
+- a site rendered by a call (`Chip({ user, size })`) or through `createElement`, a component
+  from a prop, or a wrapper the compiler cannot see through;
+- a component that hands its props object on whole (`Object.keys(props)`, `<Inner {...props} />`);
+- a read in a helper function the value is passed to (`avatarOf(user, size)`);
+- a field named in `insert: { into }`, or a feed's page (`startPages(user, …)`);
+- values set inside two different children (`<One />` and `<Two />` each rendering
+  `<Page n={…} />`), which no site passes.
+
 ## Testing
 
 A component that receives data can be rendered with a fixture: `mock<T>()` from
