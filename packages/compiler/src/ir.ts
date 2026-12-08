@@ -432,7 +432,7 @@ export interface WrittenObject {
    * comes from once the module is resolved (the root and the response keys to it), which
    * has to select what the list's items read under the field.
    */
-  readonly data?: ReadonlyMap<string, { readonly text: string; readonly sources: () => readonly DataSource[] }>;
+  readonly data?: ReadonlyMap<string, readonly { readonly text: string; readonly sources: () => readonly DataSource[] }[]>;
 }
 
 /** Where query data comes from: a query or fragment, and the response keys from its root to it. */

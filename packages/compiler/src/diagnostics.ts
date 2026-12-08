@@ -729,8 +729,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'the objects remove takes, and resolves the list insert names): options in a variable, a spread or a computed name ' +
       'whose type allows one of them could hide it, or replace the one written in the call after the compiler read it. One ' +
       'diagnostic names every option such a place may hold. A computed name the checker types as exactly one name ' +
-      "(`const key = 'remove'`) is read as that name. Options whose type has none of them, like { context }, can be spread.",
+      "(`const key = 'remove'`) is read as that name. Options whose type has none of them, like { context }, can be spread. " +
+      'A value that depends on a condition is written as one: `c ? { ... } : { ... }`, `c ? { ... } : null` or `c && { ... }`, ' +
+      'for the whole value, a nested object or an item of a list, each arm a literal the compiler checks alone.',
     recipes: [
+      {
+        cause: 'literal',
+        title: 'Write the value as a literal, or a condition between literals',
+        before: "const patch = todo.done ? { id: todo.id, done: false } : { id: todo.id, done: true };\nmutation.toggleTodo({ id: todo.id }, { optimistic: patch })",
+        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: todo.done ? { id: todo.id, done: false } : { id: todo.id, done: true } })",
+      },
+      {
+        cause: 'literal',
+        title: 'Write a nested object as a literal, or null',
+        before: "mutation.assignTodo({ id: todo.id, userId: user?.id }, { optimistic: { id: todo.id, author: user } })",
+        after: "mutation.assignTodo({ id: todo.id, userId: user?.id }, { optimistic: { id: todo.id, author: user ? { id: user.id, name: user.name } : null } })",
+      },
       {
         title: 'Write the fields that change, and the id',
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { ...todo, done: !todo.done } })",

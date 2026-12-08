@@ -587,6 +587,10 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
       // Written as `null`, the field selects only `__typename`: the object the server
       // returned instead is not one the screen can show, so the query's data stays.
       continue;
+    } else if (nested && value !== null && !isObject(value)) {
+      // An object field written as a condition whose arm is not an object (`c && { ... }`
+      // with c false): only null or an object can stand there.
+      continue;
     } else {
       entity.fields.set(name, value);
     }
@@ -2267,7 +2271,8 @@ function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unkn
 }
 
 function warnUnmatched(store: Store, overlay: Overlay): void {
-  if (overlay.literal !== undefined && !overlay.entities.size) {
+  // A condition's arm that is nothing (`c ? { ... } : null`) and an empty list name no object on purpose.
+  if (asArray(overlay.literal).some(isObject) && !overlay.entities.size) {
     console.warn(
       `nogql: the optimistic value of ${overlay.name} names no object: each object in it needs its key fields ` +
         '(and __typename when the field returns an interface or union, or the mutation returns a scalar), with values that are not null.',

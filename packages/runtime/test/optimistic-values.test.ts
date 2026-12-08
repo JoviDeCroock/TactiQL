@@ -228,6 +228,27 @@ export function Bell() {
   );
 }
 `,
+  'Assign.tsx': `import { startMutation, startQuery } from './graphql';
+
+export function Assign({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  // The assignee as a condition: a literal, or null to clear it; the whole value may be nothing.
+  const assign = (member: { id: string; name: string } | null, quiet = false) =>
+    mutation.assignTicket({ id, assigneeId: member?.id ?? null }, {
+      optimistic: quiet ? null : { id, assignee: member ? { id: member.id, name: member.name } : null },
+    }).catch(() => undefined);
+  return ticket ? (
+    <section>
+      <p id="assignee">{ticket.assignee?.name ?? 'nobody'}</p>
+      <button id="mia" onClick={() => assign({ id: 'm1', name: 'Mia' })}>Mia</button>
+      <button id="clear" onClick={() => assign(null)}>clear</button>
+      <button id="quiet" onClick={() => assign(null, true)}>quiet</button>
+    </section>
+  ) : null;
+}
+`,
 };
 
 const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
@@ -303,6 +324,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await view.api.answer();
     await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
     await until(() => expect(view.text('unread')).toBe('0 unread'));
+    await view.unmount();
+  });
+
+  it('shows the arm of a conditional value the call has: a nested object, null, or nothing at all', async () => {
+    const view = await mount('Assign.js', 'Assign', { id: 't1' });
+    await until(() => expect(view.text('assignee')).toBe('Max'));
+    await view.click('mia');
+    // Before the server answers: the literal arm.
+    await until(() => expect(view.text('assignee')).toBe('Mia'));
+    await view.api.answer();
+    await until(() => expect(view.state.ticket.assignee?.name).toBe('Mia'));
+    // The null arm clears it at once; taken back when the mutation fails.
+    await view.click('clear');
+    await until(() => expect(view.text('assignee')).toBe('nobody'));
+    await view.api.answer(true);
+    await until(() => expect(view.text('assignee')).toBe('Mia'));
+    // The whole value null: nothing shows until the server answers.
+    const warnings: unknown[] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => void warnings.push(args);
+    try {
+      await view.click('quiet');
+      expect(view.text('assignee')).toBe('Mia');
+      await view.api.answer();
+      await until(() => expect(view.state.ticket.assignee).toBe(null));
+      await until(() => expect(view.text('assignee')).toBe('nobody'));
+    } finally {
+      console.warn = warn;
+    }
+    expect(warnings).toEqual([]);
     await view.unmount();
   });
 });

@@ -1205,7 +1205,15 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   with the changes pending now: a `remove` or `insert` that fails leaves it there too, and
   a confirmed `insert` shows the server's object in place of the temporary one.
 - Write it as an object literal in the call, with the fields one by one: the compiler
-  has to see them. The options around it are read the same way: options in a variable,
+  has to see them. A value that depends on a condition is written as one, between
+  literals: `done ? { id, done: false } : { id, done: true }`, `c ? { ... } : null`,
+  `c && { ... }` or `a ?? b`, for the whole value, a nested object
+  (`assignee: member ? { id: member.id, name: member.name } : null`), an item of a typed
+  patch's list, an inserted value or a part of one. Each arm is checked alone, as if it
+  were the only one, and the mutation selects the fields of all of them; while it runs,
+  the arm the call has shows. An arm that is nothing (`null`, or the falsy left of `&&`)
+  shows nothing for the whole value, clears a nested object, and is an error for an item
+  of an inserted list (filter the list first). The options around it are read the same way: options in a variable,
   spread or under a computed name are an error when their type allows `optimistic`,
   `remove` or `insert`, one NOGQL1070 naming each (spreading `{ context }` is fine; a
   computed name typed as exactly one name, `const key = 'remove'`, is that name). The

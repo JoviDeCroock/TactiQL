@@ -1469,7 +1469,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('executors/optimisticErrors.tsx'))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true }, not "value": the compiler selects every field written in it, so it has to see them.",
+          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "value": the compiler selects every field written in it, so it has to see them.",
           "8:46 NOGQL1070: Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, not as a variable: the compiler selects every field written in it, so it has to see them.",
           "9:60 NOGQL1070: Write the fields of updateTodo() one by one instead of spreading "todo", like { id: todo.id, done: !todo.done }: every field in an optimistic value is selected by the mutation, and a spread hides which ones (and would copy everything else the object has).",
           "10:58 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
@@ -4530,8 +4530,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/inserts/ and src/patches/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|inserts|patches)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/inserts/, src/patches/ and src/choices/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|inserts|patches|choices)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

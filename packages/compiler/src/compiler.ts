@@ -589,16 +589,15 @@ export class Compiler implements AnalysisHost {
         for (const field of itemFields(sources, value.type).values()) {
           if (field.name.startsWith('__') || keys.includes(field.name)) continue;
           const written = value.fields.get(field.name);
-          const data = value.data?.get(field.name);
-          if (data) {
-            const definition = this.schema.field(value.type, field.name);
-            const named = definition && getNamedType(definition.type);
-            if (!named || !isObjectType(named)) continue;
+          const definition = this.schema.field(value.type, field.name);
+          const named = definition && getNamedType(definition.type);
+          // Query data written for it, in each arm of a condition (`me ? viewer : null`).
+          for (const data of named && isObjectType(named) ? value.data?.get(field.name) ?? [] : []) {
             for (const source of data.sources()) {
               const view = this.dataView(source, itemFields);
-              const missing = view && lacking(view, field.nested, named.name, '');
+              const missing = view && lacking(view, field.nested, named!.name, '');
               if (!missing) continue;
-              const id = `${value.start}:${field.name}:data`;
+              const id = `${value.start}:${field.name}:data:${data.text}`;
               if (reported.has(id)) break;
               reported.add(id);
               const reader = describe(missing.reader);
@@ -614,7 +613,6 @@ export class Compiler implements AnalysisHost {
               readers.add(source.root.file);
               break;
             }
-            continue;
           }
           if (written) {
             for (const nested of written) fill(nested, field.nested, `${prefix}${field.name}.`);
@@ -624,7 +622,6 @@ export class Compiler implements AnalysisHost {
           if (reported.has(id)) continue;
           reported.add(id);
           const reader = describe(field.readers[0]!);
-          const definition = this.schema.field(value.type, field.name);
           const type = definition ? String(definition.type) : '';
           const list = type.startsWith('[');
           const nullable = !type.endsWith('!');

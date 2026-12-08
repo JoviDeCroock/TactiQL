@@ -286,6 +286,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('takes optimistic and inserted values written as conditions, each arm checked alone', () => {
+    const { code, diagnostics } = transform('choices/Choices.tsx');
+    expect(diagnostics).toEqual([]);
+    // Both arms are selected: done from one, text from the other; a nested arm's object has its keys.
+    expect(operation('choices/Choices.tsx', 'Choices_updateTodoMutation').document).toContain('text');
+    expect(artifact(code!, 'Choices_updateTodoMutation4').optimistic).toEqual({ keys: { Todo: ['id'] }, fields: { author: { keys: { User: ['id'] } } } });
+    expect(artifact(code!, 'Choices_clearCompletedMutation2').optimistic).toEqual({ keys: {}, typed: { Todo: { keys: { Todo: ['id'] } } } });
+    // A nested object in an arm of an inserted value gets its type written in.
+    expect(code).toContain(`author: quick ? { __typename: "User", id: 'u9', name: 'Ann' } : viewer`);
+    const errors = transform('choices/ChoiceErrors.tsx').diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "14:94 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
+        "15:56 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "patch": the compiler selects every field written in it, so it has to see them.",
+        "16:110 NOGQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+        "21:93 NOGQL1129: An item of a list in the value addTodo() inserts cannot be nothing ("(body ? { id: temporaryId(), body, author: { id: 'u1', name: 'Al' } } : null)" may be null, undefined or false): the list would hold it. Write the items it has, like xs.filter((x) => x.ready).map((x) => ({ ... })).",
+        "17:153 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 16 }) has no "author", which ChoiceErrors_Row_todo (ChoiceErrors.tsx:4) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write author in it, or author: null. (Other lists of the same type show it only where it has every field their items read.)",
+      ]
+    `);
+    expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
+      [
+        "Write the id of the object that changes:",
+        "Write the value as a literal, or a condition between literals:",
+        "Name the object with __typename and its key fields:",
+        "Write a list of objects as [], a list of literals, or a map that returns one:",
+        "Write every field the list's items read: null or [] for what the new object has none of yet:",
+      ]
+    `);
+  });
+
   it('reports payload wrappers, typed patches, remove and insert it cannot read', () => {
     expect(transform('executors/listErrors.tsx').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
