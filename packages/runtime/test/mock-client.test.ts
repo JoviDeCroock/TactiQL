@@ -175,6 +175,21 @@ describe('mockClient', () => {
     expect(nested.error!.graphQLErrors[0]!.path).toEqual(['viewer', 'project_a1', 'events', 0, 'reason']);
   });
 
+  it('turns a null the fixture gives a non-null field into an error at its path, as a server does', async () => {
+    // Before, the null propagated without an error: the request failed with "neither data nor errors".
+    const named = mockClientOf(table, { query: { viewer: { id: 'u1', project: { ...project('p1'), name: null } } } });
+    const nonNull = await run(named, screen, { id: 'p1', details: false });
+    expect(nonNull.data.viewer).toEqual({ __typename: 'User', id: 'u1', project_a1: null });
+    expect(nonNull.error!.graphQLErrors.map((error) => [error.path, error.message])).toEqual([
+      [['viewer', 'project_a1', 'name'], 'Cannot return null for non-null field viewer.project.name (String!): the fixture has null there.'],
+    ]);
+    // A null item of `[Event!]!`, at the item's index; one error, though it nulls the list and the project.
+    const item = mockClientOf(table, { query: { viewer: { id: 'u1', project: { ...project('p1'), events: [null] } } } });
+    const nested = await run(item, screen, { id: 'p1', details: false });
+    expect(nested.data.viewer.project_a1).toBeNull();
+    expect(nested.error!.graphQLErrors.map((error) => error.path)).toEqual([['viewer', 'project_a1', 'events', 0]]);
+  });
+
   it('holds a request whose field function returns a promise until it settles', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));

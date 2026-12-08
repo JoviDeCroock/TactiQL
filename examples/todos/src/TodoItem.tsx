@@ -18,8 +18,9 @@ export const TodoItem = memo(function TodoItem({ todo, onToggle }: { todo: Todo;
         type="checkbox"
         checked={done}
         onChange={() => {
-          // Shown checked at once; the server's answer replaces it when it arrives.
-          mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, status: done ? 'OPEN' : 'DONE' } });
+          // Shown checked at once; the server's answer replaces it when it arrives. A value
+          // between two literals: each arm is checked alone, and the one the call has shows.
+          mutation.toggleTodo({ id: todo.id }, { optimistic: done ? { id: todo.id, status: 'OPEN' } : { id: todo.id, status: 'DONE' } });
           onToggle?.(todo);
         }}
       />{' '}

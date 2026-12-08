@@ -15,6 +15,7 @@ import {
   valueToLiteral,
   type GraphQLArgument,
   type GraphQLField,
+  type GraphQLInputObjectType,
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
@@ -9753,13 +9754,18 @@ export class ModuleAnalysis {
   private moduleConstMember(node: Ast.Node): boolean {
     const k = this.kind;
     let current = this.skipOuter(node);
+    let inner: Ast.Node | undefined;
     while (current.kind === k.PropertyAccessExpression || current.kind === k.ElementAccessExpression) {
       if (current.kind === k.PropertyAccessExpression) {
         if (this.isSignalMember((current as Ast.PropertyAccessExpression).name)) return false;
       } else if (this.literalKey((current as Ast.ElementAccessExpression).argumentExpression) === undefined) return false;
+      inner = current;
       current = this.skipOuter((current as Ast.PropertyAccessExpression).expression);
     }
     if (current.kind !== k.Identifier) return false;
+    // A const read through a namespace import, a static of a module-level class, a member of a default export
+    // (`settings.AVATAR.size`, `Config.size`, `defaults.size`): read in the definition's module, as a component reads it.
+    if (inner?.kind === k.PropertyAccessExpression && this.ambientModuleMember(inner as Ast.PropertyAccessExpression, () => 0)) return true;
     const declaration = this.declarationOf(current);
     if (declaration?.kind !== k.VariableDeclaration || isExternalPath(declaration.getSourceFile().fileName)) return false;
     const variable = declaration as Ast.VariableDeclaration;
@@ -10336,7 +10342,7 @@ export class ModuleAnalysis {
       const modifiers = (member as Ast.PropertyDeclaration).modifiers ?? [];
       if (!modifiers.some((modifier) => modifier.kind === k.StaticKeyword) || modifiers.some((modifier) => modifier.kind === k.DeclareKeyword)) return undefined;
       const local = declared.name.text;
-      return [bind({ file: owner.getSourceFile().fileName, export: this.exportedAs(declared), local }), '.', name];
+      return [bind({ file: owner.getSourceFile().fileName, export: this.exportedAs(declared), local, declares: 'class' }), '.', name];
     }
     if (owner.kind === k.ExportAssignment) {
       const exported = owner as Ast.ExportAssignment;
@@ -13001,7 +13007,13 @@ export class ModuleAnalysis {
         const declaration = this.declarationOf(node);
         if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
         const variable = declaration as Ast.VariableDeclaration;
-        return !!variable.initializer && this.isConstName(variable.name) && this.madeHere(variable.initializer, depth + 1);
+        if (!variable.initializer || !this.isConstName(variable.name)) return false;
+        // A collection made empty that nothing is put into or handed on from (`new Map<string, Todo[]>()`, copied by `new Map(empty)`).
+        const initializer = this.skipOuter(variable.initializer);
+        if (initializer.kind === k.NewExpression && this.isEmptyContainer(initializer) && variable.name.kind === k.Identifier) {
+          return this.fillsOf(variable.name as Ast.Identifier, (variable.name as Ast.Identifier).text, undefined, true) === undefined;
+        }
+        return this.madeHere(variable.initializer, depth + 1);
       }
       case k.ArrayLiteralExpression:
         return (node as Ast.ArrayLiteralExpression).elements.every((element) =>
@@ -13217,6 +13229,13 @@ export class ModuleAnalysis {
         const symbol = this.symbolAt(this.nameNodeOf(construct.expression) ?? construct.expression);
         const declarations = symbol?.declarations ?? [];
         if (!declarations.length || !declarations.every((declaration) => isExternalPath(declaration.path))) return EMPTY;
+        // A copy of a collection made empty here that nothing is put into or handed on from (`new Map(empty)`): empty too.
+        // (What is put into the copy itself is the copy's: see `fillsOf`.)
+        const copied = this.isContainer(construct) && construct.arguments?.length === 1 ? this.skipOuter(construct.arguments[0]!) : undefined;
+        const held = copied?.kind === k.Identifier ? this.declarationOf(copied) : undefined;
+        if (held?.kind === k.VariableDeclaration && held.getSourceFile().fileName === this.file && (held as Ast.VariableDeclaration).name.kind === k.Identifier &&
+            (held as Ast.VariableDeclaration).initializer && this.isEmptyContainer(this.skipOuter((held as Ast.VariableDeclaration).initializer!)) &&
+            this.fillsOf((held as Ast.VariableDeclaration).name as Ast.Identifier, this.text(copied!), undefined, true) === undefined) return EMPTY;
         return this.libraryResult(construct, undefined);
       }
       case k.AsExpression:
@@ -13481,7 +13500,11 @@ export class ModuleAnalysis {
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
-    if (this.diagnostics.length > count) this.untracedOrigins.set(this.diagnostics[count]!, this.originOf(node));
+    if (this.diagnostics.length > count) {
+      // Both functions a `?:` chooses between: one cause, whose advice names both.
+      const chosen = this.chosenFunctionOf(node)?.conditional;
+      this.untracedOrigins.set(this.diagnostics[count]!, chosen ? `chosen:${chosen.getStart(this.sourceFile)}:${chosen.end}` : this.originOf(node));
+    }
   }
 
   /**
@@ -13600,16 +13623,11 @@ export class ModuleAnalysis {
       `Declare it in the class instead: class ${this.text(owner)} { ${method} }`;
   }
 
-  /**
-   * Why data read from a parameter of a function a `const` holds as one branch of `?:`
-   * (`const run = flag ? a.remove : (t) => rename(t)`) is lost: a call of the `const` is
-   * not followed into the functions it chooses between. Named, each is called where it is
-   * chosen.
-   */
-  private chosenFunctionWhy(node: Ast.Node): string | undefined {
+  /** The `?:` a `const` holds whose branch is the function `node`'s data is a parameter of (see `chosenFunctionWhy`). */
+  private chosenFunctionOf(node: Ast.Node): { parameter: Ast.ParameterDeclaration; conditional: Ast.ConditionalExpression; declaration: Ast.VariableDeclaration } | undefined {
     const k = this.kind;
-    const parameter = this.originNodeOf(node);
-    if (parameter.kind !== k.Parameter || (parameter as Ast.ParameterDeclaration).name.kind !== k.Identifier) return undefined;
+    const parameter = this.originNodeOf(node) as Ast.ParameterDeclaration;
+    if (parameter.kind !== k.Parameter || parameter.name.kind !== k.Identifier) return undefined;
     const fn = parameter.parent;
     if (!fn || !this.isFunctionLiteral(fn)) return undefined;
     let branch: Ast.Node = fn;
@@ -13620,6 +13638,20 @@ export class ModuleAnalysis {
     while (held.parent && this.isWrapper(held.parent)) held = held.parent;
     const declaration = held.parent as Ast.VariableDeclaration | undefined;
     if (declaration?.kind !== k.VariableDeclaration || !same(declaration.initializer, held) || declaration.name.kind !== k.Identifier) return undefined;
+    return { parameter, conditional, declaration };
+  }
+
+  /**
+   * Why data read from a parameter of a function a `const` holds as one branch of `?:`
+   * (`const run = flag ? a.remove : (t) => rename(t)`) is lost: a call of the `const` is
+   * not followed into the functions it chooses between. Named, each is called where it is
+   * chosen.
+   */
+  private chosenFunctionWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const found = this.chosenFunctionOf(node);
+    if (!found) return undefined;
+    const { parameter, conditional, declaration } = found;
     const holder = (declaration.name as Ast.Identifier).text;
     const calls = this.usesOf(declaration.name as Ast.Identifier).filter((use) =>
       use.parent?.kind === k.CallExpression && same((use.parent as Ast.CallExpression).expression, use));
@@ -13640,6 +13672,48 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Why data read from a rest parameter (`(...list: Todo[]) => list.map((t) => t.text)`) is
+   * lost: the items are not followed back to the arguments a call passes. Taken as one
+   * parameter, the list a call passes is.
+   */
+  private restParameterWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const parameter = this.originNodeOf(node) as Ast.ParameterDeclaration;
+    if (parameter.kind !== k.Parameter || !parameter.dotDotDotToken || parameter.name.kind !== k.Identifier) return undefined;
+    const fn = parameter.parent;
+    if (!fn || !this.isFnNode(fn) || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    const name = this.text(parameter.name);
+    const one = this.text(parameter).replace(/^\.\.\.\s*/, '');
+    const index = (fn as FnNode).parameters.indexOf(parameter);
+    // Where it is called, written with the list: `remove(...todos)` → `remove(todos)`, `f(a, b)` → `f([a, b])`.
+    let call: Ast.CallExpression | undefined;
+    const visit = (child: Ast.Node): void => {
+      if (call) return;
+      if (child.kind === k.CallExpression) {
+        const candidate = child as Ast.CallExpression;
+        const callee = this.skipOuter(candidate.expression);
+        const declared = callee.kind === k.Identifier ? this.declarationOf(callee) : undefined;
+        const held = declared?.kind === k.VariableDeclaration && (declared as Ast.VariableDeclaration).initializer &&
+          same(this.skipOuter((declared as Ast.VariableDeclaration).initializer!), fn);
+        if ((same(declared, fn) || held || this.actionsOf(callee)?.some((run) => same(run, fn))) && candidate.arguments.length > index) call = candidate;
+      }
+      child.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    let where = `f(list) in place of f(...list), f([a, b]) in place of f(a, b)`;
+    if (call) {
+      const items = call.arguments.slice(index);
+      const spread = items.length === 1 && items[0]!.kind === k.SpreadElement;
+      const list = spread ? this.text((items[0] as Ast.SpreadElement).expression)
+        : `[${items.map((item) => this.text(item)).join(', ')}]`;
+      const head = call.arguments.slice(0, index).map((argument) => this.text(argument));
+      where = `${this.text(call.expression)}(${[...head, list].join(', ')}) in place of ${this.text(call)}`;
+    }
+    return `"${name}" is a rest parameter, whose items the compiler does not follow back to the arguments a call passes. ` +
+      `Take the list as one parameter, (${one}) in place of (${this.text(parameter)}), and pass a list where it is called: ${where}`;
+  }
+
+  /**
    * NOGQL1001 once per origin (see `originOf`): the first read in the module says why, and
    * the others are listed with it, so one lost value is one diagnostic however often it
    * is read.
@@ -13648,15 +13722,20 @@ export class ModuleAnalysis {
     const groups = new Map<string, Diagnostic[]>();
     for (const [diagnostic, origin] of this.untracedOrigins) groups.set(origin, [...(groups.get(origin) ?? []), diagnostic]);
     const dropped = new Set<Diagnostic>();
-    for (const group of groups.values()) {
+    for (const [origin, group] of groups) {
       if (group.length < 2) continue;
       const [first, ...rest] = [...group].sort((a, b) => a.start - b.start || a.end - b.end);
+      const chosen = origin.startsWith('chosen:');
       const also = rest.map((other) => ({
         file: this.file, start: other.start, end: other.end, line: other.line, column: other.column,
-        message: `also read here, from the same data: "${this.sourceFile.text.slice(other.start, other.end)}"`,
+        message: chosen
+          ? `also read here, in the other function chosen: "${this.sourceFile.text.slice(other.start, other.end)}"`
+          : `also read here, from the same data: "${this.sourceFile.text.slice(other.start, other.end)}"`,
       }));
       first!.related = [...(first!.related ?? []), ...also];
-      first!.message += ` The same data is read in ${rest.length} other place${rest.length > 1 ? 's' : ''} (listed as related), which this fixes too.`;
+      first!.message += chosen
+        ? ' The other function chosen reads it too (listed as related): this fixes both.'
+        : ` The same data is read in ${rest.length} other place${rest.length > 1 ? 's' : ''} (listed as related), which this fixes too.`;
       for (const other of rest) dropped.add(other);
     }
     if (!dropped.size) return;
@@ -13665,7 +13744,7 @@ export class ModuleAnalysis {
   }
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
-    why ??= this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node);
+    why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node);
     const reason = why ? `: ${why}.` : '.';
     const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.';
@@ -15649,7 +15728,9 @@ export class ModuleAnalysis {
       // A Map's keys and values both: `[...map]` hands out pairs of them.
       else if (method === 'set') filled.push(...args.slice(0, 2));
     };
-    const scan = (binding: Ast.Node, owner: Sync.Symbol, depth: number) => {
+    // `shared`: a copy of it (`new Map(groups)`), which shares the lists in it but not itself: what is put into those
+    // lists counts, and what is put into the copy itself (`copy.set(key, other)`) is the copy's alone.
+    const scan = (binding: Ast.Node, owner: Sync.Symbol, depth: number, shared = false) => {
       for (const handle of this.checker.getReferencesToSymbolInFile(this.file, owner)) {
         const reference = handle.resolve();
         if (!reference || same(reference, binding)) continue;
@@ -15670,7 +15751,7 @@ export class ModuleAnalysis {
             continue;
           }
         }
-        use(node, depth);
+        use(node, depth, shared);
       }
     };
     // A list in it, or taken out of it, is the container's own: what is put into it is put into the container.
@@ -15686,7 +15767,7 @@ export class ModuleAnalysis {
         }
       } else use(node, depth + 1);
     };
-    const use = (start: Ast.Node, depth: number): void => {
+    const use = (start: Ast.Node, depth: number, shared = false): void => {
       let node = start;
       if (!member) {
         // A list in it (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`, `const list = rec[key] ?? (rec[key] = [])`):
@@ -15714,6 +15795,7 @@ export class ModuleAnalysis {
       const parent = node.parent;
       if (!parent) return;
       if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
+        if (shared) return;
         // `rec.own = todo` on a record puts it in, as `rec[key] = todo` does.
         const outer = parent.parent;
         if (!member && outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken && this.isRecordType(this.typeAt(node))) {
@@ -15731,7 +15813,7 @@ export class ModuleAnalysis {
       if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
         // `list[i] = todo` puts it in; `list[0]` reads.
         const outer = parent.parent;
-        if (outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken) filled.push(outer.right);
+        if (!shared && outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken) filled.push(outer.right);
         return;
       }
       // Assigned (`list = list.concat(todo)`): what it is assigned is followed with the binding's writes.
@@ -15766,19 +15848,19 @@ export class ModuleAnalysis {
         // Another name for it (`const out = list`): what goes through that name counts too.
         const alias = !member && declared.kind === k.Identifier && this.isConstName(declared) ? this.checker.getSymbolAtLocation(declared) : undefined;
         if (alias && depth < 8) {
-          scan(declared, alias, depth + 1);
+          scan(declared, alias, depth + 1, shared);
           return;
         }
       }
       // A copy (`const copy = new Map(groups)`, `new Map(groups).get(key)!.push(todo)`) holds the same lists: what is put
-      // into them through it is put into these. It is followed as this is (what is put into the copy itself counts too, which only adds).
+      // into them through it is put into these. What is put into the copy itself (`copy.set(key, other)`) is not (see `shared`).
       if (!member && parent.kind === k.NewExpression && this.isContainer(parent) && same((parent as Ast.NewExpression).arguments?.[0], node) && depth < 8) {
         // Held in a `let` too: what it holds later only adds.
         const copy = unwrap(parent);
         const declared = copy.parent?.kind === k.VariableDeclaration && same((copy.parent as Ast.VariableDeclaration).initializer, copy) ? (copy.parent as Ast.VariableDeclaration).name : undefined;
         const alias = declared?.kind === k.Identifier ? this.checker.getSymbolAtLocation(declared) : undefined;
-        if (alias) scan(declared!, alias, depth + 1);
-        else use(copy, depth + 1);
+        if (alias) scan(declared!, alias, depth + 1, true);
+        else use(copy, depth + 1, true);
         return;
       }
       if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
@@ -16512,6 +16594,10 @@ export class ModuleAnalysis {
         const fn = action.kind === k.Identifier || action.kind === k.PropertyAccessExpression ? this.functionFromExpression(action) : undefined;
         return fn ? [fn] : undefined;
       }
+      // `remove.bind(null)`: the same function, run with another `this` (which `run` does not read). With
+      // arguments bound too, what a call passes lands on other parameters: not followed.
+      const bound = this.calleeMember(call.expression);
+      if (bound?.name === 'bind' && call.arguments.length <= 1 && !path.length) return this.actionsOf(bound.receiver, path, depth + 1, calls);
       if (this.isExternalCall(call)) return undefined;
       // A hook of the project: what each of its `return`s hands back, its parameters being what this call passes.
       const signature = this.signatureOf(call);
@@ -17362,6 +17448,7 @@ export class ModuleAnalysis {
       const consumed = this.contextReadAt(node)?.context;
       if (consumed) return this.spreadConsumerChild(node, consumed);
     }
+    if (node.kind === this.kind.CallExpression && this.bindsData(node as Ast.CallExpression)) return;
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
     // A function held in the items of a list written out in the project (`columns.map((column) => column.cell(todo))`): what each reads.
@@ -17434,6 +17521,30 @@ export class ModuleAnalysis {
         this.sinkInput(input, reaches ? context : { node, fn: undefined, entry: undefined });
       }
     }
+  }
+
+  /**
+   * NOGQL1055 for `fn.bind(thisArg, todo)`: schema data bound to a function's parameters,
+   * which a call of what `bind` returns passes on where the compiler does not follow it.
+   * Written in a function that calls `fn`, the call is followed.
+   */
+  private bindsData(call: Ast.CallExpression): boolean {
+    const member = this.calleeMember(call.expression);
+    if (member?.name !== 'bind' || call.arguments.length < 2) return false;
+    const declaration = this.symbolAt(member.nameNode)?.declarations[0];
+    if (!declaration || !isExternalPath(declaration.path)) return false;
+    const bound = call.arguments.slice(1);
+    const data = bound.find((argument) => argument.kind !== this.kind.SpreadElement && this.carriedAt(argument).length > 0);
+    if (!data) return false;
+    const fn = this.text(member.receiver);
+    const held = this.skipOuterUp(call.parent);
+    const name = held.kind === this.kind.VariableDeclaration && (held as Ast.VariableDeclaration).name.kind === this.kind.Identifier
+      ? this.text((held as Ast.VariableDeclaration).name) : 'run';
+    const args = bound.map((argument) => this.text(argument)).join(', ');
+    this.report('error', codes.callbackUnbound, call,
+      `"${this.text(data)}" is schema data bound to "${fn}" with .bind(), which the compiler does not follow into the function a call of what it returns runs, ` +
+      `so what "${fn}" reads of it cannot be added to the query. Call "${fn}" with it in a function written here: const ${name} = () => ${fn}(${args}).`);
+    return true;
   }
 
   /**
@@ -18681,14 +18792,20 @@ export class ModuleAnalysis {
   private bindHeldCallbacks(call: CallLike, target: FnNode, holders: readonly { expression: Ast.Node; index: number; name: string | undefined }[]): void {
     const { TypeFlags } = this.host.backend.sync;
     const callee = this.calleeText(call);
-    holders.forEach(({ expression: arg, index, name }) => {
-      const declared = this.expectedAt({ node: call, fn: target, entry: undefined }, index, name, arg);
-      const type = declared && this.withoutNullish(this.constraintOf(declared));
+    const check = (arg: Ast.Node, type: Sync.Type | undefined, depth: number): void => {
       // (A list's items are `bindListedCallbacks`'s; its methods are no callbacks it holds: `todos={[]}`.)
       if (!type || !(type.flags & TypeFlags.Object) || this.callSignaturesOf(type).length || this.carriedAt(arg).length || this.facts.isList(type)) return;
       for (const property of this.checker.getPropertiesOfType(type)) {
-        const held = this.checker.getTypeOfPropertyOfType(type, property.name);
-        if (!held || !this.fixedDataParameters(this.withoutNullish(held)).length) continue;
+        const declared = this.checker.getTypeOfPropertyOfType(type, property.name);
+        const held = declared && this.withoutNullish(declared);
+        if (!held) continue;
+        if (!this.fixedDataParameters(held).length) {
+          // An object of functions held in it (`menu({ todo, actions: removal })`, `deep({ more: { actions } })`): checked the same way.
+          if (depth < 4 && held.flags & TypeFlags.Object && !this.callSignaturesOf(held).length && !this.facts.isList(held) && !this.facts.carried(held).length) {
+            for (const value of this.propertyValues(arg, property.name).values) check(value, held, depth + 1);
+          }
+          continue;
+        }
         const found = this.propertyValues(arg, property.name);
         if (found.values.length || found.params.length) this.feedCallbacks(target);
         const unknown = found.unknown ?? found.values.map((value) => this.callbacksIn(value).unknown).find((node) => !!node);
@@ -18698,7 +18815,11 @@ export class ModuleAnalysis {
           `that function reads has to be added to the query. Pass "${property.name}" in an object literal written here, as a function ` +
           'written here or declared in this project, or a prop of this component.');
       }
-    });
+    };
+    for (const { expression: arg, index, name } of holders) {
+      const declared = this.expectedAt({ node: call, fn: target, entry: undefined }, index, name, arg);
+      check(arg, declared && this.withoutNullish(this.constraintOf(declared)), 0);
+    }
   }
 
   /**
@@ -19338,6 +19459,10 @@ export class ModuleAnalysis {
 
   /** Something passed where the callee has no fragment slot: the place it lands decides what to select. */
   private sinkInput(input: Input, context: SinkContext): void {
+    // Landing in a rest parameter of the project's: what the function reads of its items is one
+    // NOGQL1001 there, saying how to pass the list (see `restParameterWhy`).
+    const rest = context.fn?.parameters.findIndex((parameter) => !!parameter.dotDotDotToken) ?? -1;
+    if (rest >= 0 && input.index >= rest && !isExternalPath(context.fn!.getSourceFile().fileName)) return;
     // A property the callee's type only has through an index signature (`Record<string, X>`)
     // has no declared type of its own; the checker's contextual type is the signature's.
     const expected = this.expectedAt(context, input.index, input.name, input.expression) ??
@@ -21138,18 +21263,47 @@ export class ModuleAnalysis {
   private inputCopy(expression: string, type: GraphQLInputType | undefined, seen: readonly string[] = []): string {
     if (!type) return expression;
     const nullable = getNullableType(type) as GraphQLInputType;
+    const depth = seen.length;
     if (isListType(nullable)) {
-      const item = `$nogql_item${seen.length}`;
+      const item = `$nogql_item${depth}`;
       const inner = this.inputCopy(item, nullable.ofType as GraphQLInputType, seen);
       const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
       return inner === item ? `(Array.isArray(${atomic}) ? [...${atomic}] : ${atomic})`
         : `(Array.isArray(${atomic}) ? ${atomic}.map((${item}) => ${inner}) : ${this.inputCopy(atomic, nullable.ofType as GraphQLInputType, seen)})`;
     }
-    if (!isInputObjectType(nullable) || seen.includes(nullable.name) || seen.length >= 8) return expression;
+    if (!isInputObjectType(nullable)) return expression;
+    // A type that holds itself (`input Filter { and: [Filter!] }`): copied by a function that calls itself, as deep as
+    // the value goes. An object met again inside itself (which JSON cannot send) is kept as it is.
+    const copier = (name: string) => `$nogql_copy_${name}`;
+    if (seen.includes(nullable.name)) return `${copier(nullable.name)}(${expression}, $nogql_in_${nullable.name})`;
     const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+    if (!this.inputRecurs(nullable)) {
+      const fields = Object.values(nullable.getFields()).map((field) =>
+        `${field.name}: ${this.inputCopy(`${atomic}.${field.name}`, field.type, [...seen, nullable.name])}`);
+      return `(${atomic} == null ? ${atomic} : { ${fields.join(', ')} })`;
+    }
+    const value = `$nogql_value${depth}`;
+    const within = `$nogql_in_${nullable.name}`;
     const fields = Object.values(nullable.getFields()).map((field) =>
-      `${field.name}: ${this.inputCopy(`${atomic}.${field.name}`, field.type, [...seen, nullable.name])}`);
-    return `(${atomic} == null ? ${atomic} : { ${fields.join(', ')} })`;
+      `${field.name}: ${this.inputCopy(`${value}.${field.name}`, field.type, [...seen, nullable.name])}`);
+    // `within`: the objects the copy is inside of, the outermost first; each call of the function names its own.
+    return `(function ${copier(nullable.name)}(${value}, $nogql_outer) { if (${value} == null || $nogql_outer.includes(${value})) return ${value}; ` +
+      `const ${within} = [...$nogql_outer, ${value}]; return { ${fields.join(', ')} }; })(${expression}, [])`;
+  }
+
+  /** Whether an input object type holds itself, through its fields and lists (`input Filter { and: [Filter!] }`). */
+  private inputRecurs(type: GraphQLInputObjectType): boolean {
+    const visited = new Set<string>();
+    const reaches = (current: GraphQLInputType): boolean => {
+      let named = getNullableType(current) as GraphQLInputType;
+      while (isListType(named)) named = getNullableType(named.ofType) as GraphQLInputType;
+      if (!isInputObjectType(named)) return false;
+      if (named.name === type.name) return true;
+      if (visited.has(named.name)) return false;
+      visited.add(named.name);
+      return Object.values(named.getFields()).some((field) => reaches(field.type));
+    };
+    return Object.values(type.getFields()).some((field) => reaches(field.type));
   }
 
   /**

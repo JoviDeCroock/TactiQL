@@ -238,6 +238,13 @@ export interface RequestEntry {
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
   /** For people: free to change between versions. */
   readonly detail?: string | undefined;
+  /**
+   * A mutation's entry: the mounted queries urql's document cache would have asked again
+   * because of its result, left alone because the result patched them (`rule`: `patched`,
+   * or `holds none of its objects` for a query on another object). See `cause.rule` for
+   * those it asked again.
+   */
+  skipped?: { readonly operation: string; readonly variables: Readonly<Record<string, unknown>>; readonly rule: string }[];
 }
 
 /** What `requestLog()` returns: the entries so far, in the order the operations were sent to the exchanges. */
@@ -299,6 +306,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   let next = 0;
   const stopListening = listen(client, {
+    skipped(mutation, operation, variables, rule) {
+      const entry = mutation === undefined ? undefined : byId.get(mutation);
+      if (entry) (entry.skipped ??= []).push({ operation, variables, rule });
+    },
     result(result) {
       const tag = tagOf(result.operation);
       if (!tag || result.stale || cleared.has(tag.id)) return;

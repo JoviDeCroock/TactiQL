@@ -114,6 +114,7 @@ export const codes = {
   liveOwnResult: 'NOGQL1149',
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
+  visitorWithoutVisitor: 'NOGQL1270',
   helperOnScalar: 'NOGQL1161',
   typedAny: 'NOGQL1160',
   nestedNoRefetchPath: 'NOGQL1165',
@@ -1611,6 +1612,32 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: "Wrap it in React's cache()",
         before: 'export const api = connect({ url: process.env.API_URL! });',
         after: "import { cache } from 'react';\nexport const getApi = cache(() => connect({ url: process.env.API_URL! }));",
+      },
+    ],
+  },
+  NOGQL1270: {
+    title: "A client flagged as the visitor's made where no visitor is known",
+    explanation:
+      "connect({ ..., clientComponentsAsVisitor: true }) says the client's options (fetchOptions, fetch, exchanges) are the " +
+      "signed-in visitor's of this request: <Hydrate> lends them to the server's HTML pass, which sends client components' " +
+      'queries with them. A client made at a module\'s top level serves every request, and one made in a function that ' +
+      'neither reads cookies() or headers() nor takes a request rarely holds a visitor\'s credentials: often the server\'s ' +
+      'own token, which must never be lent to what a browser asked for. At run time <Hydrate> refuses such a client when it ' +
+      'sees it in two requests or in a prerender; this finds it before. Read the visitor where the client is made, or drop ' +
+      'the flag (an api with the server\'s own token never has it).',
+    recipes: [
+      {
+        title: 'Make it per request, from the request\'s cookies',
+        before: "export const api = connect({\n  url,\n  fetchOptions: { headers: { authorization: `Bearer ${token}` } },\n  clientComponentsAsVisitor: true,\n});",
+        after:
+          "import { cache } from 'react';\nimport { cookies } from 'next/headers';\n\nexport const getApi = cache(async () => {\n" +
+          "  const token = (await cookies()).get('session')?.value;\n  return connect({\n    url,\n" +
+          "    fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },\n    clientComponentsAsVisitor: true,\n  });\n});",
+      },
+      {
+        title: "An api with the server's own token: no flag",
+        before: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } }, clientComponentsAsVisitor: true }),\n);",
+        after: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),\n);",
       },
     ],
   },

@@ -13,6 +13,12 @@ const users = [
 
 const texts = ['Write the compiler', 'Wire up urql', 'Ship persisted operations', 'Delete the .graphql files', 'Take a nap'];
 
+/** The user a caller says they are (`Bearer user:<name>`). */
+function memberOf(authorization: string | null) {
+  const name = /^Bearer user:(\w+)$/.exec(authorization ?? '')?.[1];
+  return name ? { __typename: 'User', id: `user-${name}`, name, avatar: () => '' } : undefined;
+}
+
 function createTodo(text: string, index: number, author = users[index % users.length]!) {
   return {
     __typename: 'Todo',
@@ -49,12 +55,13 @@ const rootValue = {
     return todos.find((todo) => todo.id === id) ?? null;
   },
   // A caller who says who they are (`Bearer user:<name>`) is that user: what one request may never show another.
+  // A request without credentials is refused, as a signed-in app's API refuses an anonymous visitor.
   viewer: (_: unknown, context: { authorization: string | null }) => {
-    const name = /^Bearer user:(\w+)$/.exec(context.authorization ?? '')?.[1];
-    return name ? { __typename: 'User', id: `user-${name}`, name, avatar: () => '' } : users[0];
+    if (!context.authorization) throw new Error('Not signed in');
+    return memberOf(context.authorization) ?? users[0];
   },
-  addTodo: ({ text }: { text: string }) => {
-    const todo = createTodo(text, created++, users[0]);
+  addTodo: ({ text }: { text: string }, context: { authorization: string | null }) => {
+    const todo = createTodo(text, created++, memberOf(context.authorization) ?? users[0]);
     todo.status = 'OPEN';
     todos.unshift(todo);
     return todo;

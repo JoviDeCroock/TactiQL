@@ -37,3 +37,16 @@ export function FillLet() {
   other = new Map();
   return [lists.get('all')!.map((todo) => todo.text), other.size];
 }
+// A list set on the copy (`copy.set(key, list)`) is the copy's alone: what the original's lists are read for is not
+// selected on it. (What the copy is read for is selected on the original's lists: the compiler does not tell a Map's
+// keys apart, as for one Map read by two keys.)
+export function SetOnCopyOnly() {
+  const query = startQuery();
+  const todos = query.todos({ limit: 3 });
+  const viewerTodos = query.viewer!.todos;
+  const base = new Map<string, Todo[]>([['all', []]]);
+  const widened = new Map(base);
+  widened.set('mine', [...viewerTodos]);
+  for (const todo of todos) base.get('all')!.push(todo);
+  return [base.get('all')!.map((todo) => todo.text), widened.get('mine')!.map((todo) => todo.id)];
+}

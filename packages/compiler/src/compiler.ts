@@ -31,6 +31,7 @@ import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation } from '.
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
+import { compactPlaces, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   walkSelectionSets,
@@ -81,6 +82,8 @@ export interface LinkedOperation {
   dependencies: readonly string[];
   /** Every object type the response can contain: urql's `additionalTypenames`. */
   typenames: readonly string[];
+  /** A query: where it can hold each keyed type, for what is asked again after a mutation (see refetch-rule.ts). */
+  places?: QueryPlaces | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -590,8 +593,14 @@ export class Compiler implements AnalysisHost {
         this.linkUsesOf()?.analyses.add(spread.file);
         return this.analyze(spread.file)?.fragments.get(spread.name);
       },
-      inProject: (file) => !!this.analyze(file),
-      failed: (file) => !!this.analyze(file)?.diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
+      inProject: (file) => {
+        this.linkUsesOf()?.analyses.add(file);
+        return !!this.analyze(file);
+      },
+      failed: (file) => {
+        this.linkUsesOf()?.analyses.add(file);
+        return !!this.analyze(file)?.diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+      },
       position: (file, offset) => {
         const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
@@ -2311,6 +2320,8 @@ export class Compiler implements AnalysisHost {
       result = this.linker.link(operation, this.config.fragmentArguments);
       // What the document holds of other modules: their fragments, as their analyses say.
       for (const fragment of result.fragments) this.linkUsesOf()!.analyses.add(fragment.file);
+      // And those whose fragment was left out for an error: fixing it puts the fragment back.
+      for (const file of result.failedModules) this.linkUsesOf()!.analyses.add(file);
     } finally {
       this.linking = linking;
     }
@@ -2360,12 +2371,16 @@ export class Compiler implements AnalysisHost {
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
-      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? [])])].filter((file) => file !== operation.file),
+      // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
+      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
         result.merged.includes(fragment.name)
           ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
           : { name: fragment.name, file: fragment.file }),
       typenames: result.typenames,
+      places: operation.operation === 'query' && !result.problems.length
+        ? queryPlaces(this.schema, result.document, (type) => this.identityOf(type), this.config.refetch)
+        : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
       entities: mergeEntities(result.entities, operation.entities),
@@ -2443,6 +2458,8 @@ export class Compiler implements AnalysisHost {
       const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.sent;
       if (linked.typenames.length) artifact.typenames = linked.typenames;
+      // What is asked again after a mutation: the places it can hold each keyed type.
+      if (linked.places) Object.assign(artifact, compactPlaces(linked.places));
       if (verify) {
         const bound = this.linkBindings.get(linked);
         const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>
@@ -2560,6 +2577,16 @@ export class Compiler implements AnalysisHost {
     if (!this.config.serverComponents) return [];
     const out: Diagnostic[] = [];
     for (const finding of this.server().findings(this.sourceFileOf(analysis.file)!)) {
+      if (finding.code === 'visitor') {
+        out.push(analysis.diagnostic('warning', codes.visitorWithoutVisitor, finding.start, finding.end,
+          (finding.top
+            ? "This client says its options are the signed-in visitor's (clientComponentsAsVisitor: true), but it is made once, when the server loads this module, for every request: "
+            : "This client says its options are the signed-in visitor's (clientComponentsAsVisitor: true), but the function that makes it neither reads cookies() or headers() nor takes a request: ") +
+          "<Hydrate> would lend its options to the HTML pass of client components' queries. Make it per request where the visitor is read: " +
+          "export const getApi = cache(async () => connect({ url, fetchOptions: { headers: { authorization: token from (await cookies()) } }, clientComponentsAsVisitor: true })). " +
+          "An api with the server's own token never has the flag."));
+        continue;
+      }
       if (finding.code === 'connect' && finding.signal) {
         out.push(analysis.diagnostic('warning', codes.connectPerProcess, finding.start, finding.end,
           'connect(signal) is for a browser session (sign-in, sign-out, another account), and the server runs this module: its ' +

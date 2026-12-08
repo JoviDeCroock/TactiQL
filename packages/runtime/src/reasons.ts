@@ -52,7 +52,10 @@ export interface RequestCause {
   readonly types?: readonly string[];
   /** `page`: the page parameter. */
   readonly param?: unknown;
-  /** `consistency`: which rule. */
+  /**
+   * `consistency`: which rule. `mutation`: why the result could not have patched the query
+   * (`list of Ticket`, `link to Ticket`, `reads Ticket.timeline`, `Ticket.assignee changed`).
+   */
   readonly rule?: string;
 }
 
@@ -134,6 +137,8 @@ export interface Listener {
   result?(result: OperationResult): void;
   /** A refetch the cache asked for was found to be a mutation's, after it was tagged (and maybe dispatched): see `attribute`. */
   attributed?(tag: RequestTag): void;
+  /** A query the cache would have asked again after a mutation, left alone (see refetch-rule.ts): `mutation` is the mutation's tag id. */
+  skipped?(mutation: number | undefined, operation: string, variables: Readonly<Record<string, unknown>>, rule: string): void;
 }
 
 const tagging = new WeakMap<Client, Tagging>();
@@ -265,6 +270,11 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
   out.then = (resolve?: (value: OperationResult) => unknown, reject?: (reason: unknown) => unknown) => (out.toPromise as () => Promise<OperationResult>)().then(resolve, reject);
   out.subscribe = (onResult: (result: OperationResult) => void) => subscribe(onResult)(out as unknown as Source<OperationResult>);
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
+}
+
+/** A query the cache asked again after a mutation was not sent: the result patched it (`rule`). Told to `requestLog`. */
+export function skippedBy(client: Client, mutation: number | undefined, operation: string, variables: Readonly<Record<string, unknown>>, rule: string): void {
+  for (const listener of tagging.get(client)?.listeners ?? []) listener.skipped?.(mutation, operation, variables, rule);
 }
 
 /** Listens to what the client's operations are started for, and their results. */

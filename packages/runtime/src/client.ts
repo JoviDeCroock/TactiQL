@@ -21,6 +21,7 @@ import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
+import { now } from './clock.ts';
 import * as optimism from './optimistic.ts';
 import { because, becauseUnless, tagOf, tagRequests } from './reasons.ts';
 
@@ -312,7 +313,7 @@ const preloads = new WeakMap<Client, Map<number, number | 'failed'>>();
 export function preloaded(client: Client, key: number): 'ready' | 'failed' | undefined {
   const at = preloads.get(client)?.get(key);
   if (at === 'failed') return at;
-  return at !== undefined && Date.now() - at < PRELOAD_WINDOW ? 'ready' : undefined;
+  return at !== undefined && now() - at < PRELOAD_WINDOW ? 'ready' : undefined;
 }
 
 /** A render that used a preload committed: the next one requests as its policy says. */
@@ -337,7 +338,7 @@ function rememberPreload(client: Client, artifact: OperationArtifact, key: numbe
   if (process.env.NODE_ENV === 'production') return;
   let byName = unusedPreloads.get(client);
   if (!byName) unusedPreloads.set(client, (byName = new Map()));
-  byName.set(artifact.name, { key, variables: sentVariables(variables), at: Date.now() });
+  byName.set(artifact.name, { key, variables: sentVariables(variables), at: now() });
 }
 
 /**
@@ -350,12 +351,12 @@ function rememberPreload(client: Client, artifact: OperationArtifact, key: numbe
 export function warnPreloadMismatch(client: Client, artifact: OperationArtifact, key: number, variables: Record<string, unknown>): void {
   if (process.env.NODE_ENV === 'production') return;
   const preload = unusedPreloads.get(client)?.get(artifact.name);
-  if (!preload || preload.key === key || Date.now() - preload.at > MISMATCH_WINDOW) return;
+  if (!preload || preload.key === key || now() - preload.at > MISMATCH_WINDOW) return;
   const pair = `${artifact.name}:${preload.key}:${key}`;
   if (warnedMismatches.has(pair)) return;
   warnedMismatches.add(pair);
   console.warn(
-    `nogql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${Date.now() - preload.at} ms after a preload ` +
+    `nogql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${now() - preload.at} ms after a preload ` +
       `of it with ${JSON.stringify(preload.variables)} that nothing has used: this render sends a second request. Give api.preload() and ` +
       'startQuery() the same argument (in a router, compute it once, from the route, for both).',
   );
@@ -920,7 +921,7 @@ export function connect(client: Client | ConnectOptions): Api {
       // What a cache has of the query in part is not in the cache (see `cachePartial`).
       if (cached && cached.data != null && !cached.error && !cachePartial(cached)) {
         // Found: the next render reads it, even one whose policy asks the network.
-        recordPreload(client, key, Date.now());
+        recordPreload(client, key, now());
         trackDefinition(client, key);
         return Promise.resolve();
       }
@@ -937,7 +938,7 @@ export function connect(client: Client | ConnectOptions): Api {
             optimism.fetched(client, key, result);
             // Not read again now: a render subscribed to this request would get the read's answer (see `readCache`).
             const kept = result.data != null || cached?.data != null || failedBefore;
-            if (!result.error) recordPreload(client, key, Date.now());
+            if (!result.error) recordPreload(client, key, now());
             else if (kept) recordPreload(client, key, 'failed');
             else consumePreload(client, key);
           },

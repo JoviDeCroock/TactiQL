@@ -34,3 +34,16 @@ export function nested(client: Client) {
   args.filter.authorIds.push('u2');
   return promise;
 }
+
+// A recursive input type (TodoFilter's `and`), nested deeper than the copy was once bounded at (8), changed in flight at
+// its deepest: copied whole, so the request and the read both have the value as of the call.
+type Filter = { done?: boolean; and?: Filter[] };
+export function recursive(client: Client) {
+  const deepest: Filter = { done: true };
+  let filter: Filter = deepest;
+  for (let depth = 0; depth < 10; depth++) filter = { and: [filter] };
+  const args = { limit: 3, filter };
+  const promise = connect(client).query((query) => query.todos(args).map((todo) => todo.id));
+  deepest.done = false;
+  return promise;
+}

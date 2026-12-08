@@ -2,10 +2,14 @@
  * `<Hydrate api={api}>`: sends what a server's client fetched to the browser. Renders the
  * client component `HydrateClient` with the results, which restores them into the tab's client.
  */
-import { createElement, type ReactNode } from 'react';
+import { cache, createElement, type ReactNode } from 'react';
 import type { Client } from '@urql/core';
+// `@nogql/next` puts Next.js's request store and `after()` here (see `request.ts`).
+import { afterResponse, currentRender, type RenderScope } from '@nogql/runtime/request';
 import { HydrateClient } from './hydrate-client.ts';
-import { settled, takeHydration } from './hydration.ts';
+import { fileVisitor, isSharedClient, isVisitorClient, serverOnlyOptions, settled, takeHydration } from './hydration.ts';
+
+declare const process: { env: { NODE_ENV?: string } };
 
 export interface HydrateProps {
   /** The request's api, made by `connect(options)`. */
@@ -19,14 +23,83 @@ export interface HydrateProps {
 }
 
 /**
+ * The render a server component is in: one object per React render (React's `cache()`
+ * scope, which is what keeps one api per request). Not the framework's store: `next dev`
+ * with Cache Components renders one request again with new stores, and the same scope.
+ */
+const thisRender = cache((): object => ({}));
+/** The render each api's client was first given to a `<Hydrate>` in. */
+const firstRender = new WeakMap<Client, object>();
+/** Clients seen in more than one render: made once for every request. */
+const everyRequest = new WeakSet<Client>();
+const told = new WeakSet<Client>();
+
+/** Says something about a client once. */
+function tell(client: Client, say: (message: string) => void, message: string): void {
+  if (told.has(client)) return;
+  told.add(client);
+  say(message);
+}
+
+/**
+ * What the boundary gives the HTML pass besides the payload: the handle of the visitor's
+ * options (`clientComponentsAsVisitor`), or in development the names of the options the
+ * HTML pass goes without. Refuses to file an api that cannot be the visitor's. Outside a
+ * framework that says which render it is (`scope`), two requests are not told apart.
+ */
+function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?: string; withheld?: boolean } {
+  if (scope) {
+    const render = thisRender();
+    const first = firstRender.get(client);
+    if (first === undefined) firstRender.set(client, render);
+    else if (first !== render) everyRequest.add(client);
+  }
+  const visitor = isVisitorClient(client);
+  if (everyRequest.has(client) && !isSharedClient(client)) {
+    if (visitor) {
+      tell(client, console.error,
+        'nogql: <Hydrate> was given an api with clientComponentsAsVisitor: true in two requests: it is made once for every request, so ' +
+          'it cannot hold one visitor\'s credentials. Client components render without them (as an anonymous visitor). Make it per ' +
+          'request: export const getApi = cache(async () => connect({ url, fetchOptions, clientComponentsAsVisitor: true })) from React, ' +
+          'reading cookies() or headers() inside.');
+      return {};
+    }
+    if (process.env.NODE_ENV !== 'production') {
+      tell(client, console.warn,
+        'nogql: <Hydrate> was given the same api in two requests: it is made once for every request (at module level, or kept ' +
+          'outside a request), so its cache hands one request\'s data to the next and the second page gets nothing sent. Make it per ' +
+          'request: export const getApi = cache(() => connect({ url })) from React, and call getApi() where you need it. An api of ' +
+          'public data made once on purpose says so: connect({ url, shared: true }).');
+    }
+  }
+  if (visitor) {
+    if (scope?.kind === 'prerender') {
+      tell(client, console.error,
+        'nogql: <Hydrate> was given an api with clientComponentsAsVisitor: true while Next.js prerenders (at build time, for ' +
+          'revalidation, a static shell, or a \'use cache\' scope): there is no visitor, so it was not used, and client components ' +
+          'render as an anonymous visitor. An api for prerendered pages holds the server\'s own credentials and must not have the flag; ' +
+          'a visitor\'s api reads cookies() or headers(), which makes the route dynamic.');
+      return {};
+    }
+    const handle = fileVisitor(client, afterResponse);
+    return handle === undefined ? {} : { visitor: handle };
+  }
+  if (process.env.NODE_ENV === 'production') return {};
+  return serverOnlyOptions(client).length ? { withheld: true } : {};
+}
+
+/**
  * Sends the results of the definitions the request's api fetched and preloaded, since the
  * `<Hydrate>` before it, to the browser: client components below that run them with
  * `startQuery(definition, arg)` render them without a request. In a server component it
- * waits for the preloads started before it.
+ * waits for the preloads started before it. With an api whose options are the visitor's
+ * (`clientComponentsAsVisitor`), what client components below fetch while the server
+ * renders them to HTML goes out with those options too.
  */
 export async function Hydrate({ api, url, children }: HydrateProps): Promise<ReactNode> {
+  const extra = forHtmlPass(api.client, currentRender());
   await settled(api.client);
-  return createElement(HydrateClient, { ...takeHydration(api.client, url), children });
+  return createElement(HydrateClient, { ...takeHydration(api.client, url), ...extra, children });
 }
 
 /**
@@ -34,5 +107,5 @@ export async function Hydrate({ api, url, children }: HydrateProps): Promise<Rea
  * is in when it renders; preloads still on their way are left out.
  */
 export function HydrateNow({ api, url, children }: HydrateProps): ReactNode {
-  return createElement(HydrateClient, { ...takeHydration(api.client, url), children });
+  return createElement(HydrateClient, { ...takeHydration(api.client, url), ...forHtmlPass(api.client, currentRender()), children });
 }

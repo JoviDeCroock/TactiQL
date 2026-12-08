@@ -131,7 +131,7 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those). It selects what other queries read of them (`text`). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
@@ -319,6 +319,12 @@ function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148
 data: NOGQL1149); tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
 getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks in what
 the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
+**Signed-in apps**: the visitor's api per request, where the session is read: `cache(async () => connect({ url, fetchOptions: { headers:
+{ authorization: token from (await cookies()) } }, clientComponentsAsVisitor: true }))`; the flag lets the HTML pass send client components'
+queries as the visitor (else anonymously, with a development note; or `void api.preload(def, arg)`). Never on an api with the server's own
+token, at module level, or without `cookies()`/`headers()`/a request (NOGQL1270; `<Hydrate>` refuses it in a prerender or a second request).
+Prerendered pages: a service api, no flag. Public data made once: `shared: true`. The GraphQL route checks the session (cookie or bearer),
+persisted ids too; sign out: a server action deletes the cookie, then `window.location.assign()`.
 
 ## Costs to know
 
