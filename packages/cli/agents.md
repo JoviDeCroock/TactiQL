@@ -130,12 +130,14 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
 `refetch: ['User']`: those). It selects what other queries read of them (`text`). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
-for a scalar result, typed objects `{ __typename: 'Todo', id, status }`. Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
-`{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } }`
-(`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field its
-items select). Mistakes: `{ ...todo, status }`, options in a variable or spread (NOGQL1070); no `id` (NOGQL1071); adding
-to a list through `optimistic` (NOGQL1074); a scalar result with none of `optimistic`, `remove`, `refetch`
-(nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
+for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
+A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
+lists (`[]`, literals, `xs.map((x) => ({ ... }))`). Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
+`{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer, comments: [] } } }`
+(`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field the list's
+items read, `null`/`[]` for none yet, or NOGQL1129 names the reader). Mistakes: `{ ...todo, status }`, a value in a variable
+(NOGQL1070); no `id` (NOGQL1071); a list in `optimistic` (NOGQL1074); `markAllRead({}, { optimistic })` for a field without
+arguments (NOGQL1032); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
 `CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
 
 **5. A Refresh button.**
