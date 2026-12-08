@@ -12,7 +12,7 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -508,13 +508,26 @@ interface Server {
 }
 
 const running = new Set<Server>();
+/** The `next dev` servers among them: one per test. */
+const runningDev = new Set<Server>();
 
-/** Starts `next start` or `next dev` on a free port; stops only that process. */
+let devRuns = 0;
+
+/**
+ * Starts `next start` or `next dev` on a free port; stops only that process. Each `next dev`
+ * gets a build directory of its own, removed when it stops: webpack's `next dev` started on a
+ * build directory an earlier one used can miss a route directory created while it runs (404
+ * until a restart, with or without nogql; see the README's Next.js section).
+ */
 async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
-  if (command === 'dev') includeTypesOf(distDir);
+  if (command === 'dev') {
+    distDir = `${distDir}-${process.pid}-${++devRuns}`;
+    rmSync(join(root, distDir), { recursive: true, force: true });
+    includeTypesOf(distDir);
+  }
   const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir) });
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
@@ -525,12 +538,15 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
     output: () => output,
     async stop() {
       running.delete(server);
+      runningDev.delete(server);
       if (child.exitCode === null) child.kill('SIGTERM');
       await exited;
       restoreTsconfig();
+      if (command === 'dev') rmSync(join(root, distDir), { recursive: true, force: true });
     },
   };
   running.add(server);
+  if (command === 'dev') runningDev.add(server);
   await until(async () => (await fetch(`${server.url}/graphql`)).ok, 60_000, () => output);
   timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
   return server;
@@ -826,6 +842,12 @@ async function visit(server: Server, path: string): Promise<{ status: number; ht
   const manifest: Record<string, string> = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8'));
   return { status: response.status, html, document: entry && (entry.query ?? manifest[entry.documentId!]) };
 }
+
+// A test that timed out leaves its server running, and `next dev` refuses a second server in
+// the same directory: stop it before the next test starts.
+afterEach(async () => {
+  for (const server of [...runningDev]) await server.stop();
+});
 
 afterAll(async () => {
   for (const server of [...running]) await server.stop();
@@ -1185,26 +1207,27 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
 
   it('reports NOGQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
     const shelled = addShelled();
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    const status = async (path: string) => (await fetch(server.url + path)).status;
+    let server: Server | undefined;
     try {
+      server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+      const status = async (path: string) => (await fetch(server!.url + path)).status;
       let html = '';
-      await until(async () => (html = await (await fetch(`${server.url}/shelled`)).text()).includes('<div id="shell">'), 30_000, () => server.output());
+      await until(async () => (html = await (await fetch(`${server!.url}/shelled`)).text()).includes('<div id="shell">'), 30_000, () => server!.output());
       expect(html).toContain('<div id="shell">empty</div>');
-      expect(server.output()).not.toContain('NOGQL1185');
+      expect(server!.output()).not.toContain('NOGQL1185');
       // The shell does not import the module with the hook: what it renders changes what the server runs there.
       shelled.render(true);
-      await until(async () => (await status('/shelled')) === 500 && server.output().includes('NOGQL1185'), 30_000, () => server.output());
-      expect(server.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
+      await until(async () => (await status('/shelled')) === 500 && server!.output().includes('NOGQL1185'), 30_000, () => server!.output());
+      expect(server!.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
       shelled.render(false);
-      await until(async () => (await status('/shelled')) === 200, 30_000, () => server.output());
-      const before = server.output().length;
+      await until(async () => (await status('/shelled')) === 200, 30_000, () => server!.output());
+      const before = server!.output().length;
       shelled.reexport();
-      await until(async () => (await status('/shelled/again')) === 500 && server.output().slice(before).includes('NOGQL1185'), 30_000, () => server.output().slice(before));
-      expect(server.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
+      await until(async () => (await status('/shelled/again')) === 500 && server!.output().slice(before).includes('NOGQL1185'), 30_000, () => server!.output().slice(before));
+      expect(server!.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
     } finally {
       shelled.remove();
-      await server.stop();
+      await server?.stop();
     }
   });
 
