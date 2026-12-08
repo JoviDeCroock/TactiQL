@@ -3,54 +3,37 @@
 A Preact app with [signals](https://preactjs.com/guide/v10/signals/) against the public
 [Rick and Morty API](https://rickandmortyapi.com/graphql) (no key): every character, page by
 page, filtered by name, status and species; a page per character, episode and location, linked
-to each other.
+to each other. Read it after [pokedex](../pokedex/README.md): the feed is the same idea, and
+the character page is a query held in signals instead of a hook.
 
-```sh
-pnpm install
-pnpm --filter nogql-example-rick-and-morty dev      # http://localhost:5173
-pnpm --filter nogql-example-rick-and-morty check    # nogql check
-```
+## Read these first
 
-## What it shows
+1. [`src/CharacterList.tsx`](src/CharacterList.tsx#L8-L13): a feed by page number. The API's
+   `info.next` is the next page's number, `null` on the last page, which ends the feed;
+   `keepPrevious` keeps the list while a new filter loads.
+2. [`src/Characters.tsx`](src/Characters.tsx#L8-L24): the filters are signals
+   ([`state.ts`](src/state.ts#L16-L20)); the inputs set them, and their values go down as one
+   `FilterCharacter` prop, the `$filter` variable. A new filter starts the list over.
+3. **Queries as signals:** [`src/queries.ts`](src/queries.ts#L9-L27). `defineQuery()` names one
+   character by id; [`api.live(characterDetails, characterId)`](src/queries.ts#L22) holds it as
+   signals (`signals: true` in [the config](nogql.config.ts#L9)), its argument a signal that
+   follows the route, and it runs only while a component reads it.
+   [`CharacterPage`](src/CharacterPage.tsx#L7-L16) reads `.loading`, `.error` and hands
+   `.data` to [`CharacterDetails`](src/CharacterDetails.tsx#L10-L27), which takes the signal of
+   the data: what it reads is in the definition's operation. Hovering a card
+   [preloads](src/CharacterCard.tsx#L8) the character ([`preloadCharacter`](src/queries.ts#L25-L27)),
+   so its page opens from the cache.
 
-- **`startPages()` with page numbers.** [`CharacterList`](src/CharacterList.tsx#L5-L9) reads
-  `characters({ page, filter })`; the API's `info.next` is the next page's number, or `null`
-  on the last page.
-- **Filters in signals, passed down as an input object.** [`Characters`](src/Characters.tsx#L8-L28)
-  binds the inputs to the signals in [`state.ts`](src/state.ts#L15-L20) and passes their values
-  to the list as one `FilterCharacter` prop, which becomes the `$filter` variable. When a filter
-  changes, the list starts over from its first page.
-- **Small components that each own a fragment.** [`CharacterCard`](src/CharacterCard.tsx) is
-  rendered by the list, an episode's cast and a location's residents; each of their queries
-  spreads its fragment. [`EpisodeRow`](src/EpisodeRow.tsx) and
-  [`LocationLink`](src/LocationLink.tsx) (which takes `Location | null`: a character's origin may
-  be unknown) do the same on the character page.
-- **A query as signals.** [`queries.ts`](src/queries.ts) holds the character on screen as a
-  live query, `api.live(characterDetails, characterId)` (`signals: true` in the config): its
-  argument is a signal that follows the route, and it runs only while a component reads it.
-  [`CharacterPage`](src/CharacterPage.tsx) reads `character.loading`, `character.error` and
-  hands `character.data` to [`CharacterDetails`](src/CharacterDetails.tsx), which takes the
-  signal of its data: what it reads is in the definition's operation. Hovering a
-  [`CharacterCard`](src/CharacterCard.tsx) preloads the character, so the page opens from
-  the cache. The test renders `CharacterDetails` with `signal(mock<Character>(...))`.
-- **A query per page, from an id in the URL.** [`EpisodePage`](src/EpisodePage.tsx) and
-  [`LocationPage`](src/LocationPage.tsx) each start their own query with `startQuery()`; the
-  route is a signal read from `location.hash`.
+The list's query, from the list and the card:
 
-The API limits requests per IP by their cost (a location with its hundred residents costs 8 of a
-budget of 30, refilled over time). Over the limit it answers 429 without CORS headers, which the
-browser reports as "Failed to fetch": the `QueryBoundary` shows it, and Retry works once the
-budget has refilled.
-
-The schema makes almost everything nullable (`results: [Character]`, `id: ID`), so lists are
-filtered with `character && <CharacterCard … />`. The next page is `info.next`, `null` on the
-last page, which ends the feed; with `keepPrevious` the list stays while a new filter loads.
-
-## The generated query
-
-`pnpm exec nogql print src/CharacterList.tsx`, for the list (one request per page):
-
+<!-- $ nogql print src/CharacterList.tsx -->
 ```graphql
+# CharacterList_feedPagesQuery (query) in src/CharacterList.tsx
+# id: 9a5abee6dba4dda5671dff0c84d21e485c63c91446c5c119e7fef40894fdd85d
+# $page: Int = $nogql_param
+# $filter: FilterCharacter = filter
+# typenames: Character, Characters, Info
+# includes CharacterCard_character from src/CharacterCard.tsx (CharacterCard)
 query CharacterList_feedPagesQuery($page: Int, $filter: FilterCharacter) {
   characters_3a58ea56: characters(filter: $filter, page: $page) {
     __typename
@@ -75,13 +58,45 @@ fragment CharacterCard_character on Character {
   species
   status
 }
+# why each field: nogql print CharacterList_feedPagesQuery --json --fields
 ```
 
-## Files
+`CharacterDetails` reads a signal it was given as a prop, two modules from the definition;
+`nogql why` follows it to the live query's operation:
 
-- `schema.graphql`: fetched by introspection, `pnpm fetch-schema` refreshes it, then `pnpm codegen`.
-- `src/client.ts`: the app's urql client (`fetchExchange` to the public endpoint), which the live
-  query runs on; `src/Root.tsx` provides it, with a `QueryBoundary` and Retry for when the API
-  cannot be reached.
-- `test/`: renders the app in happy-dom against responses recorded from the live API
-  (`pnpm record` records them again), so tests never touch the network.
+<!-- $ nogql why src/CharacterDetails.tsx:15 -->
+```text
+src/CharacterDetails.tsx:15:20: current.name
+  selects Character.name in fragment CharacterDetails_character (src/CharacterDetails.tsx) at name
+  in query queries_characterDetailsQuery via CharacterPage_character → CharacterDetails_character: data.character_ddac779b.name
+```
+
+Then [`EpisodePage`](src/EpisodePage.tsx) and [`LocationPage`](src/LocationPage.tsx), a query
+each from the id in the URL, and the fragment components they share with the list
+([`CharacterCard`](src/CharacterCard.tsx), [`LocationLink`](src/LocationLink.tsx), which takes
+`Location | null`). The schema makes almost everything nullable (`results: [Character]`), so
+lists are filtered with `character && <CharacterCard … />`.
+
+## Run it, and its tests
+
+```sh
+pnpm install
+pnpm --filter nogql-example-rick-and-morty dev      # http://localhost:5173
+pnpm --filter nogql-example-rick-and-morty check    # nogql check
+pnpm --filter nogql-example-rick-and-morty test     # the app on the fixture client
+```
+
+- [`test/App.test.tsx`](test/App.test.tsx): the app on `mockClient()`, no network. queries.ts
+  makes its api from the app's one client, so the test puts the fixture client in place of
+  [`src/client.ts`](src/client.ts) (`vi.mock`), and the list, the live query and the preload
+  all run on it. The fixture ([`test/fixture.ts`](test/fixture.ts)) began as
+  `nogql print --fixture App`; `requestLog(client)` says that More asks for page 2, the status
+  signal starts the list over, and a hover preloads the character whose page then asks for
+  nothing. `mockLive(character, mock<Character>(…))` puts data in the live query directly.
+- [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, in happy-dom,
+  against responses recorded from the live API (`pnpm record` records them again).
+
+The API limits requests per IP by their cost (a location with its hundred residents costs 8 of
+a budget of 30, refilled over time). Over the limit it answers 429 without CORS headers, which
+the browser reports as "Failed to fetch": [`Root`](src/Root.tsx)'s `QueryBoundary` shows it,
+and Retry works once the budget has refilled.
