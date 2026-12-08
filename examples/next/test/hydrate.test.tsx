@@ -41,6 +41,8 @@ it('renders a page with <Hydrate> on one mockClient: connect(client) as the api,
   expect(page).toContain('<h1 id="title">Write tests</h1>');
   expect(page).toContain('<span id="status">OPEN</span>');
   expect(page).toContain('<li><img class="avatar" src="/server/grace-16.png" alt="Grace" width="16" height="16"/>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
+  // A server component renders the client component Avatar twice on the author: the second site's key crosses as a prop.
+  expect(page).toContain('<p id="author-sizes"><img class="avatar" src="/ada-64.png" alt="Ada" width="64" height="64"/><img class="avatar" src="/ada-24.png" alt="Ada" width="24" height="24"/></p>');
   // Two sites of Avatar on one user, two sizes: the header's reads the shared key, the row's its own.
   expect(page).toContain('<p id="first-commenter"><img class="avatar" src="/server/grace-48.png" alt="Grace" width="48" height="48"/></p>');
   expect(page).toContain('<ul id="open"><li>Ship</li></ul>');
