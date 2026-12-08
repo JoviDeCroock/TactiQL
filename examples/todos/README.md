@@ -1,0 +1,136 @@
+# Todos
+
+Every feature of nogql on a schema of its own, served by graphql-js inside the page
+([`src/server.ts`](src/server.ts)), so it runs with no backend: a list with comments you can
+show or hide, add, toggle, delete and "Mark all done"; a subscription to new todos; a search; a
+feed of every todo that polls; a todo's details with the author's other todos. Read it after the
+public-API examples: this is where mutations are.
+
+## Read these first
+
+1. [`src/TodoList.tsx`](src/TodoList.tsx#L9-L89): the main screen. One query
+   (`query.todos({ limit })` and `query.viewer`), and its mutations: an
+   [insert](src/TodoList.tsx#L28-L31) shown at once with every field the list's rows read (no
+   comments yet, `[]`, and the viewer as author), a [delete](src/TodoList.tsx#L52) that hides
+   the row while it runs (`remove: todo`), and ["Mark all done"](src/TodoList.tsx#L65-L76):
+   `markDone(ids)` returns a Boolean, so the optimistic value is a typed patch of every open todo,
+   `todos.filter(…).map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' }))`.
+   It also provides the viewer to the rows through [a context](src/TodoList.tsx#L38) and preloads
+   a todo's details [on hover](src/TodoList.tsx#L48).
+2. [`src/TodoItem.tsx`](src/TodoItem.tsx#L11-L31): the row, a fragment component rendered by
+   three lists (the list, the feed, the subscription's latest todo). Its toggle is a
+   [value between two literals](src/TodoItem.tsx#L23): each arm is checked alone, the one the
+   call has shows. It reads the viewer from the context, so the viewer's `id` is in the query of
+   the component that provides it.
+3. [`src/AllTodos.tsx`](src/AllTodos.tsx#L10-L36): a feed by cursor that
+   [polls](src/AllTodos.tsx#L14) every 30 seconds, asking for each loaded page again, and shows
+   [`feed.error`](src/AllTodos.tsx#L27) with "Load more" and "Refresh all" to ask again.
+
+The main screen's query, from the list, the row, the avatar and both context readers:
+
+<!-- $ nogql print TodoListQuery -->
+```graphql
+# TodoListQuery (query) in src/TodoList.tsx
+# id: 6b5e6908aeb0f90bb8d60cb88fdf5a1e9f08e8da8f0e1b53be1404b5c89ce15e
+# $limit: Int = limit
+# $showComments: Boolean! = !!(showComments)
+# typenames: Comment, Todo, User
+# merges TodoDetails_ViewerContext from src/TodoDetails.tsx (TodoDetails, read through ViewerContext) into TodoListQuery
+# includes TodoItem_Avatar_user from src/TodoItem.tsx (Avatar)
+# merges TodoItem_ViewerContext from src/TodoItem.tsx (TodoItem, read through ViewerContext) into TodoListQuery
+# includes TodoItem_todo from src/TodoItem.tsx (TodoItem)
+# merges TodoList_onToggle_t from src/TodoList.tsx (TodoList, what TodoItem passes to onToggle) into TodoItem_todo
+query TodoListQuery($limit: Int, $showComments: Boolean!) {
+  todos_10fafee0: todos(limit: $limit) {
+    __typename
+    comments_f42f3e5c: comments(first: 2) @include(if: $showComments) {
+      __typename
+      author {
+        __typename
+        id  # key
+        name
+      }
+      body
+      id
+    }
+    id
+    status
+    ...TodoItem_todo
+  }
+  viewer {
+    __typename
+    avatar_70424ad1: avatar(size: 24)
+    id
+    name
+  }
+}
+
+fragment TodoItem_Avatar_user on User {
+  __typename
+  avatar_70424ad1: avatar(size: 24)
+  id
+  name
+}
+
+fragment TodoItem_todo on Todo {
+  __typename
+  author {
+    __typename
+    id
+    ...TodoItem_Avatar_user
+  }
+  id
+  status
+  text
+}
+# why each field: nogql print TodoListQuery --json --fields
+```
+
+The row's `todo.author.id === viewer?.id` reads from two places, a fragment and a context;
+`nogql why` says where each one is selected:
+
+<!-- $ nogql why src/TodoItem.tsx:28 -->
+```text
+src/TodoItem.tsx:28:13: todo.author
+  selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
+  in query AllTodos_feedPagesQuery via TodoItem_todo: data.todoPages_adc87858.edges.node.author
+  in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author
+  in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
+
+src/TodoItem.tsx:28:20: todo.author.id
+  selects User.id in fragment TodoItem_todo (src/TodoItem.tsx) at author.id
+  in query AllTodos_feedPagesQuery via TodoItem_todo: data.todoPages_adc87858.edges.node.author.id
+  in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author.id
+  in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author.id
+
+src/TodoItem.tsx:28:35: viewer?.id
+  selects User.id in fragment TodoItem_ViewerContext (src/TodoItem.tsx) at id
+  in query TodoListQuery via TodoItem_ViewerContext: data.viewer.id
+```
+
+Then [`LatestTodo`](src/LatestTodo.tsx) (a subscription, its latest event and a reducer over
+them), [`Search`](src/Search.tsx) (a union narrowed on `__typename`, `keepPrevious`),
+[`TodoDetails`](src/TodoDetails.tsx) (a definition from [`details.ts`](src/details.ts) and a
+list that belongs to the author), and [`entry-server.tsx`](src/entry-server.tsx) (the same app
+rendered to HTML). [`nogql.config.ts`](nogql.config.ts) turns on persisted operations: a build
+writes `persisted-operations.json`, and the in-page server answers ids.
+
+## Run it, and its tests
+
+```sh
+pnpm install
+pnpm --filter nogql-example-todos dev      # http://localhost:5173
+pnpm --filter nogql-example-todos check    # nogql check
+pnpm --filter nogql-example-todos build    # vite build, with persisted-operations.json
+pnpm --filter nogql-example-todos test     # the screens on the fixture client
+```
+
+- [`test/App.test.tsx`](test/App.test.tsx): `TodoList` and `AllTodos` on `mockClient()`, its
+  fields functions over one list so a mutation changes what a refetch reads. "Mark all done"
+  shows at once and the list is asked again after it; the toggle shows its arm; a poll tick asks
+  for both loaded pages again (`refetch: poll`).
+- [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, rendered on the
+  server and used in happy-dom, with and without persisted operations.
+- [`test/fixtures.test.ts`](test/fixtures.test.ts) and
+  [`test/screen-fixtures.test.ts`](test/screen-fixtures.test.ts): what `nogql print --fixture`
+  prints, pasted as it is, renders every screen.
