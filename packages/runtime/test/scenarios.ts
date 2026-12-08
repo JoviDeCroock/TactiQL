@@ -76,6 +76,11 @@ export function createServer(count = 7) {
     mutationTextFailure: false,
     /** Milliseconds each response takes, by request number. */
     delay: (_request: number, _variables: Record<string, unknown>) => 5,
+    /**
+     * A promise the response waits for after its delay, by request number: a test that is
+     * about a request in flight releases it when it is ready, however busy the machine is.
+     */
+    hold: (_request: number, _variables: Record<string, unknown>): Promise<void> | undefined => undefined,
     /** Changes every todo's text: a refetch shows it. */
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
@@ -116,6 +121,7 @@ export function createServer(count = 7) {
     const variables = body.variables ?? {};
     const number = server.requests.push({ operation: body.operationName, variables });
     await new Promise((resolve) => setTimeout(resolve, server.delay(number, variables)));
+    await server.hold(number, variables);
     const mutation = body.query.trimStart().startsWith('mutation');
     if (!mutation && (server.fail > 0 || server.failIf(variables))) {
       if (server.fail > 0) server.fail--;
