@@ -12126,6 +12126,35 @@ export class ModuleAnalysis {
     return this.dynamicValue(node, type, path, root);
   }
 
+  /**
+   * `{ offset: 0, ...paging }` → `{ ...paging, offset: paging.offset ?? 0 }`: the property
+   * written before a spread that may hold it, moved after it and choosing there. Only for a
+   * property written as `name: value` (or `name`), a spread of a name or a property chain
+   * (read twice, so it must not have effects), and a value that does not read the spread.
+   */
+  private afterSpreadFix(name: string, earlier: { value: Ast.Node; spread?: boolean; property?: Ast.Node }, spread: Ast.Node, at: Ast.Node): Pick<Diagnostic, 'fix'> {
+    const k = this.kind;
+    const property = earlier.property;
+    if (earlier.spread || !property || !this.isEffectFree(spread) || !/^[A-Za-z_$][\w$]*$/.test(name)) return {};
+    const list = (property.parent as Ast.ObjectLiteralExpression).properties;
+    const index = list.findIndex((each) => same(each, property));
+    const next = list[index + 1];
+    if (!next || property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return {};
+    const object = this.text(spread);
+    const value = this.text(earlier.value);
+    if (value.includes(object)) return {};
+    return {
+      fix: {
+        description: `Write "${name}" after the spread`,
+        edits: [
+          // The property and the separator after it, up to the next property.
+          { file: this.file, start: property.getStart(this.sourceFile), end: next.getStart(this.sourceFile), text: '' },
+          { file: this.file, start: at.end, end: at.end, text: `, ${name}: ${object}.${name} ?? ${/^[\w$.'"]+$/.test(value) ? value : `(${value})`}` },
+        ],
+      },
+    };
+  }
+
   /** The arguments of a field call such as `x.todos({ limit: 10 })`, in printing order. */
   private fieldArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, root: RootIR): Argument[] | undefined {
     const k = this.kind;
@@ -12133,7 +12162,7 @@ export class ModuleAnalysis {
     if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return [];
     if (first.kind !== k.ObjectLiteralExpression) return this.argumentsOfObject(field, call, first, root);
     // What each argument is, as the object is built: a later property wins over an earlier one.
-    const members = new Map<string, { value: Ast.Node; spread?: boolean }>();
+    const members = new Map<string, { value: Ast.Node; spread?: boolean; property?: Ast.Node }>();
     for (const property of (first as Ast.ObjectLiteralExpression).properties) {
       if (property.kind === k.SpreadAssignment) {
         // `{ ...base, offset: 1 }`: each argument the spread object holds, read from it (see `argumentsOfObject`).
@@ -12147,7 +12176,7 @@ export class ModuleAnalysis {
               `Arguments of "${field.name}": "...${this.text(spread)}" may or may not hold "${name}", which is written before it, so the argument ` +
               `is one of two values the query cannot tell apart when it starts. Write "${name}" after the spread, choosing there: ` +
               `{ ...${this.text(spread)}, ${name}: ${/^[\w$.]+$/.test(this.text(spread)) ? this.text(spread) : `(${this.text(spread)})`}.${name} ?? ${earlier.spread ? 'undefined' : this.text(earlier.value)} }.`,
-              { recipe: 'write-after-spread' });
+              { recipe: 'write-after-spread', ...this.afterSpreadFix(name, earlier, spread, property) });
             return undefined;
           }
           members.set(name, { value: spread, spread: true });
@@ -12164,7 +12193,7 @@ export class ModuleAnalysis {
           `is not one): write "${this.text(property).split('\n')[0]}" as name: value.`, { recipe: 'name-value' });
         return undefined;
       }
-      members.set(name, { value });
+      members.set(name, { value, property });
     }
     const pairs: Argument[] = [];
     for (const [name, { value, spread }] of members) {
@@ -17162,8 +17191,39 @@ export class ModuleAnalysis {
         `errorsOf() returns the errors of data shown in spite of them, and ${root.name} is not started with { partial: true }: ` +
         'a result with errors throws to the error boundary, so there is never data with errors to ask about. ' +
         `Start it with ${call} to show partial data, or drop errorsOf() and handle the error in the boundary.`,
-        { recipe: 'start-partial', related: [this.host.locate(this.file, meta.call.getStart(this.sourceFile), meta.call.end, `${root.name} starts here`)] });
+        { recipe: 'start-partial', related: [this.host.locate(this.file, meta.call.getStart(this.sourceFile), meta.call.end, `${root.name} starts here`)], ...this.partialFix(meta.call, options, meta.pages ? 2 : 0) });
     }
+  }
+
+  /**
+   * `{ partial: true }` written into the call that starts the query: as its options when it
+   * has none, as a property of an options object literal, or in place of `partial: false`.
+   * Options from elsewhere (a variable) get no fix: the object may be shared.
+   */
+  private partialFix(call: Ast.CallExpression, options: Ast.Node | undefined, position: number): Pick<Diagnostic, 'fix'> {
+    const k = this.kind;
+    const edit = (start: number, end: number, text: string): Pick<Diagnostic, 'fix'> =>
+      ({ fix: { description: 'Start the query with { partial: true }', edits: [{ file: this.file, start, end, text }] } });
+    if (!options) {
+      if (call.arguments.length !== position) return {};
+      if (position === 0) {
+        const open = this.sourceFile.text.indexOf('(', call.expression.end);
+        return open < 0 || open >= call.end ? {} : edit(open + 1, open + 1, '{ partial: true }');
+      }
+      const last = call.arguments[position - 1]!;
+      return edit(last.end, last.end, ', { partial: true }');
+    }
+    const node = this.skipOuter(options);
+    if (node.kind !== k.ObjectLiteralExpression) return {};
+    const properties = (node as Ast.ObjectLiteralExpression).properties;
+    const written = properties.find((property) => property.kind === k.PropertyAssignment && this.nameOfProperty((property as Ast.PropertyAssignment).name) === 'partial');
+    if (written) {
+      const value = (written as Ast.PropertyAssignment).initializer;
+      return this.skipOuter(value).kind === k.FalseKeyword ? edit(value.getStart(this.sourceFile), value.end, 'true') : {};
+    }
+    if (properties.some((property) => property.kind === k.SpreadAssignment || property.kind === k.ShorthandPropertyAssignment && this.nameOfProperty((property as Ast.ShorthandPropertyAssignment).name) === 'partial')) return {};
+    const start = node.getStart(this.sourceFile) + 1;
+    return edit(start, start, properties.length ? ' partial: true,' : ' partial: true ');
   }
 
   /** Whether query options written in the source set `partial` to `true`. */

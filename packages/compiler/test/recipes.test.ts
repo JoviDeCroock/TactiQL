@@ -234,6 +234,11 @@ function selected(documents: readonly string[]): Set<string> {
   return found;
 }
 
+/** Applies edits of one file, as an agent does: from the last to the first. */
+export function applyEdits(text: string, edits: readonly { start: number; end: number; text: string }[]): string {
+  return [...edits].sort((a, b) => b.start - a.start || b.end - a.end).reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), text);
+}
+
 const show = (diagnostics: readonly Diagnostic[]) =>
   diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe ?? '-'}] ${diagnostic.message}`);
 
@@ -287,6 +292,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
     if (recipe.reads) {
       const reads = selected(after.result.operations.map((operation) => operation.document));
       for (const read of recipe.reads) expect([...reads], `${after.source}\nselects ${read}`).toContain(read);
+    }
+    // A machine fix, applied as it is, does what the after does: no error left, the same fields selected.
+    const fixes = reported.filter((diagnostic) => diagnostic.code === code && diagnostic.fix);
+    if (fixes.length) {
+      const fixed = applyEdits(before.source, fixes.flatMap((diagnostic) => diagnostic.fix!.edits));
+      const result = (await compilerFor(key)).transform(path, fixed, { verify: true })!;
+      expect(show(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === code)), fixed).toEqual([]);
+      const reads = selected(result.operations.map((operation) => operation.document));
+      for (const read of recipe.reads ?? []) expect([...reads], `${fixed}\nselects ${read}`).toContain(read);
     }
   });
 });

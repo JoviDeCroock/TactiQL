@@ -12,6 +12,7 @@
  */
 import {
   getNamedType,
+  isInputObjectType,
   getNullableType,
   isCompositeType,
   isListType,
@@ -263,8 +264,13 @@ export function optimisticShape(
   }
   const type = host.schema.compositeFieldType(field);
   if (!type || !set) return typedShape(host, field, value);
-  // A mutation that takes no key of what it returns makes the object: it has no id yet.
-  const creates = !field.args.some((arg) => host.keyFieldsOf(type).includes(arg.name));
+  // A mutation that takes no key of what it returns, as an argument or a field of an input
+  // object it takes (`updateTodo(input: { id, ... })`), makes the object: it has no id yet.
+  const keys = host.keyFieldsOf(type);
+  const creates = !field.args.some((arg) => {
+    const named = getNamedType(arg.type);
+    return keys.includes(arg.name) || (isInputObjectType(named) && keys.some((key) => key in named.getFields()));
+  });
   return objectShape(host, value, type, set, `${field.name}()`, creates);
 }
 
