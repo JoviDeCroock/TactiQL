@@ -35,6 +35,7 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1012/always-defined': 'no program found: a required value behind a condition the query cannot evaluate gets a placeholder when its type has one, and Int, Float, String, Boolean and ID all do',
   'NOGQL1012/ambient-or-prop': 'no program found: a child computing an argument from a prop and a module-level const is compiled with both',
   'NOGQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
+  'NOGQL1033/split-expression-so': 'no program found: a call nested in the arguments of another is compiled (a query read in a mutation\'s arguments), or is NOGQL1004',
   'NOGQL1040/pass-from-start': 'needs a component passing 33 props on: compiler.test.ts "links props passed on through many levels in polynomial time"; the after runs in soundness.test.ts (adviceRecipes.ts)',
   'NOGQL1015/child-with-value': 'needs a required argument of a custom scalar: every other input type has a placeholder to send while the guard does not hold',
   'NOGQL1055/call-items-here': 'no program found: a list of another module passed to a component of the project is followed (src/recipes/columns.ts), and one passed to a library is reported only when the library calls its functions with data',
@@ -74,6 +75,7 @@ const alsoReported: Record<string, string[]> = {
  * reported with the first.
  */
 const alternativeTo: Record<string, string> = {
+  'NOGQL1056/read-in-callback': 'return-from-parameters',
   'NOGQL1011/literal-default': 'pass-prop',
   'NOGQL1137/pass-as-prop': 'provide-above',
   'NOGQL2005/own-query': 'read-in-parent',

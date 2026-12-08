@@ -1010,47 +1010,54 @@ const entries = {
   },
   NOGQL1030: {
     title: 'Mutation or subscription field is picked by a key the compiler cannot read',
-    rule: 'Name the field',
+    rule: 'Call a mutation or subscription field by its name',
     explanation:
       'The field after `mutation` / `subscription` decides which operation is compiled at that call. A computed key only ' +
       'works when its type is one string literal; anything else could name a different field at runtime than the one compiled.',
     recipes: [
       {
-        id: 'name-field',
-        title: 'Name the field',
-        before: 'const field = pickField();\nawait mutation[field]({ id });',
-        after: 'await (archive ? mutation.archiveTodo({ id }) : mutation.deleteTodo({ id }));',
+        id: 'call-by-name',
+        title: 'Call each field by its name, and choose between the calls',
+        before: "const field: string = pickField();\nreturn mutation[field as 'deleteTodo']({ id });",
+        after: 'return archive ? mutation.pin({ id }) : mutation.deleteTodo({ id });',
+        setup: "declare function pickField(): 'deleteTodo' | 'pin';\n" +
+          'export async function remove(id: string, archive: boolean) {\n  const mutation = startMutation();\n  {{recipe}}\n}',
+        reads: ['Mutation.deleteTodo'],
       },
     ],
   },
   NOGQL1031: {
     title: 'Subscription reducer cannot be followed',
-    rule: 'Pass one reducer function, not an expression that picks one',
+    rule: 'Pass a subscription one reducer function, written inline or declared in the project',
     explanation:
       'What a reducer reads from each event decides which fields the subscription selects. The compiler has to see the ' +
       'reducer function itself: written inline, or a function declared in the project and passed by name.',
     recipes: [
       {
-        id: 'pass-reducer-function',
+        id: 'one-reducer',
         title: 'Pass one reducer function, not an expression that picks one',
-        before: 'subscription.todoAdded({ listId }, newestFirst ? prepend : append);',
-        after:
-          'subscription.todoAdded({ listId }, (all: Todo[] = [], todo) =>\n  newestFirst ? [todo, ...all] : [...all, todo],\n);',
+        before: 'startSubscription().todoAdded({}, reducers[kind]!)',
+        after: "startSubscription().todoAdded({}, (all: string[] = [], todo) => (kind === 'first' ? [todo.text, ...all] : [...all, todo.text]))",
+        setup: 'declare const reducers: Record<string, (all: string[] | undefined, todo: Todo) => string[]>;\n' +
+          'export function Feed({ kind }: { kind: string }) {\n  const texts = {{recipe}};\n  return <p>{texts?.join()}</p>;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1032: {
     title: 'Spread arguments in a mutation or subscription call',
-    rule: 'Pass the arguments object and the options explicitly',
+    rule: 'Pass a mutation or subscription its arguments object and options, not a spread',
     explanation:
       'The compiler rewrites the call: the first argument becomes the variables, and a reducer or options follow. With ' +
       'spread arguments it cannot tell which is which.',
     recipes: [
       {
-        id: 'pass-arguments-object',
-        title: 'Pass the arguments object and the options explicitly',
-        before: 'await mutation.addTodo(...args);',
-        after: 'const [input, options] = args;\nawait mutation.addTodo(input, options);',
+        id: 'pass-one-by-one',
+        title: 'Pass the arguments object and the options one by one',
+        before: 'return (await mutation.addTodo(...args)).id;',
+        after: 'const [input] = args;\nreturn (await mutation.addTodo(input)).id;',
+        setup: 'export async function add(args: [{ text: string }]) {\n  const mutation = startMutation();\n  {{recipe}}\n}',
+        reads: ['Mutation.addTodo', 'Todo.id'],
       },
     ],
   },
@@ -1192,7 +1199,7 @@ const entries = {
   },
   NOGQL1056: {
     title: 'A callback returns data it does not get through its parameters',
-    rule: 'Return data from the parameters',
+    rule: 'A callback that returns data returns it from its parameters',
     explanation:
       'When a component calls a callback and reads the result (`props.pick(todos).text`), those reads are added to what ' +
       'the component passed to the callback, which works when every function passed for it returns data it was called ' +
@@ -1200,86 +1207,104 @@ const entries = {
       'function out of sight) returns something the component\'s reads cannot be added to.',
     recipes: [
       {
-        id: 'return-data-parameters',
-        title: 'Return data from the parameters',
-        before: '<Picker todos={todos} pick={() => selected} />',
-        after: '<Picker todos={todos} pick={(all) => all.find((todo) => todo.id === selectedId)} />',
+        id: 'return-from-parameters',
+        when: 'A callback returns data it does not get through its parameters, and its result is read where it is called',
+        title: 'Return data from what the callback is called with',
+        before: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => Todo | undefined }) {\n  return <b>{pick(todos)?.text}</b>;\n}\n" +
+          'export function Page({ selected }: { selected: Todo }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={() => selected} />;\n}',
+        after: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => Todo | undefined }) {\n  return <b>{pick(todos)?.text}</b>;\n}\n" +
+          'export function Page({ selectedId }: { selectedId: string }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={(all) => all.find((todo) => todo.id === selectedId)} />;\n}',
+        reads: ['Todo.text'],
       },
       {
-        id: 'read-fields-callback',
-        title: 'Read the fields in the callback instead',
-        before: 'const picked = props.pick(todos);\nreturn <b>{picked.text}</b>;',
-        after: '// pick: (todos: Todo[]) => string, returning the text it reads\nreturn <b>{props.pick(todos)}</b>;',
+        id: 'read-in-callback',
+        when: 'The callback has the data it means to return, and the caller only shows what it reads of it',
+        title: 'Read the fields in the callback, and return what it reads',
+        before: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => Todo | undefined }) {\n  return <b>{pick(todos)?.text}</b>;\n}\n" +
+          'function Page({ selected }: { selected: Todo }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={() => selected} />;\n}\n' +
+          "export function Root() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Page selected={todo} />;\n}",
+        after: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => string | undefined }) {\n  return <b>{pick(todos)}</b>;\n}\n" +
+          'function Page({ selected }: { selected: Todo }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={() => selected.text} />;\n}\n' +
+          "export function Root() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Page selected={todo} />;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1060: {
     title: 'startPages() is not given two inline functions',
-    rule: 'Write both functions inline',
+    rule: 'Write both functions of startPages() inline',
     explanation:
       'The compiler builds the query of a paginated list from the page function, and computes its variables per page from ' +
       'the page parameter, so it has to see the function itself. The second function says which page comes next; the runtime ' +
       'runs it on every page it loads.',
     recipes: [
       {
-        id: 'write-both-functions',
+        id: 'write-both-inline',
         title: 'Write both functions inline',
-        before: 'const feed = startPages(readPage, nextCursor);',
-        after:
-          'const feed = startPages(\n  (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n' +
-          '  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),\n);',
+        before: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), next)',
+        after: 'startPages(\n  (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n' +
+          '  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n)',
+        setup: 'declare const next: (page: { pageInfo: { endCursor: string | null } }) => string | null;\n' +
+          'export function Feed() {\n  const feed = {{recipe}};\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['PageInfo.endCursor'],
       },
     ],
   },
   NOGQL1061: {
     title: 'An operation is started inside a startPages() function',
-    rule: 'Read the data from the page query, or start the operation in the component',
+    rule: 'Start other operations in the component, not in a function of startPages() or a definition',
     explanation:
       'The functions of startPages() run once per page, while rendering. Every page is read from the one query the page ' +
       'function is given, so starting another query, a mutation or a subscription there would start one per page.',
     recipes: [
       {
-        id: 'read-data-page',
-        title: 'Read the data from the page query, or start the operation in the component',
-        before: '(query, after = null) => {\n  const viewer = startQuery().viewer;\n  return query.todoPages({ first: 10, after });\n}',
-        after: 'const viewer = startQuery().viewer;\nconst feed = startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), next);',
+        id: 'start-in-component',
+        title: 'Start the other operation in the component, and read the page from the query the page function is given',
+        before: 'const feed = startPages((query, after: string | null = null) => {\n  const viewer = startQuery().viewer;\n  return { list: query.todoPages({ first: 10, after }), name: viewer?.name };\n}, (page) => (page.list.pageInfo.hasNextPage ? page.list.pageInfo.endCursor : null));\nreturn <p>{feed.pages.length}</p>;',
+        after: 'const viewer = startQuery().viewer;\nconst feed = startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null));\nreturn <p>{viewer?.name}{feed.pages.length}</p>;',
+        setup: 'export function Feed() {\n  {{recipe}}\n}',
+        reads: ['User.name', 'PageInfo.endCursor'],
       },
     ],
   },
   NOGQL1062: {
     title: 'The query root of a page is used other than to read from it',
-    rule: 'Read the fields in the page function and return them',
+    rule: 'Read fields from a query root where it is given; return what is read',
     explanation:
       'The page function is given the query root of one page. What it returns is the page, and the fields read from the root ' +
       'are what gets fetched; the root itself handed on or kept elsewhere would be the data of one page, read where the compiler ' +
       'does not follow it.',
     recipes: [
       {
-        id: 'read-fields-page',
-        title: 'Read the fields in the page function and return them',
-        before: '(query, after = null) => ({ query, after })',
+        id: 'read-from-root',
+        title: 'Read the fields in the page function, and return them',
+        before: '(query, after: string | null = null) => ({ query, after })',
         after: '(query, after: string | null = null) => query.todoPages({ first: 10, after })',
+        setup: 'export function Feed() {\n  const feed = startPages({{recipe}}, () => null);\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['Query.todoPages'],
       },
     ],
   },
   NOGQL1063: {
     title: 'A startPages() function has a shape the runtime cannot call',
-    rule: 'Take the query and the page parameter, and return synchronously',
+    rule: 'Write the functions of startPages() as plain functions of at most two parameters',
     explanation:
       'The page function is called as (query, pageParameter) and the second function as (page, pageParameter), once per page, ' +
       'while rendering. Rest parameters, more parameters, async functions and generators do not fit that.',
     recipes: [
       {
-        id: 'take-query-page',
+        id: 'plain-function',
         title: 'Take the query and the page parameter, and return synchronously',
-        before: 'async (query, after = null) => query.todoPages({ first: 10, after })',
+        before: 'async (query, after: string | null = null) => query.todoPages({ first: 10, after })',
         after: '(query, after: string | null = null) => query.todoPages({ first: 10, after })',
+        setup: 'export function Feed() {\n  const feed = startPages({{recipe}}, () => null);\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['Query.todoPages'],
       },
     ],
   },
   NOGQL1064: {
     title: 'The page function reads nothing from its query',
-    rule: 'Return what the page reads from the query',
+    rule: 'Return from a page function what it reads from its query',
     explanation:
       'Each page is one run of the query the page function reads from. A page function that returns nothing read from its ' +
       'query leaves nothing to fetch.',
@@ -1289,39 +1314,43 @@ const entries = {
         title: 'Return what the page reads from the query',
         before: '(query, offset = 0) => offset',
         after: '(query, offset = 0) => query.todos({ limit: 10, offset })',
+        setup: 'export function Feed() {\n  const feed = startPages({{recipe}}, () => null);\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['Query.todos'],
       },
     ],
   },
   NOGQL1065: {
     title: 'The page parameter holds schema data',
-    rule: 'Pass the cursor or the id instead of the object',
+    rule: 'Make the page parameter what the server takes to find a page: a cursor, an offset or an id',
     explanation:
       'The page parameter becomes variables of the query that fetches each page, so it has to be something the server takes ' +
       'to find a page: a cursor, an offset or an id. Schema data cannot be sent as a variable.',
     recipes: [
       {
-        id: 'pass-cursor-id',
+        id: 'pass-cursor',
         title: 'Pass the cursor or the id instead of the object',
-        before: '(page) => page.edges.at(-1)?.node',
-        after: '(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined)',
+        before: 'startPages((query, after: Todo | null = null) => query.todoPages({ first: 10, after: after?.id }), (page) => page.edges.at(-1)?.node)',
+        after: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null))',
+        setup: 'export function Feed() {\n  const feed = {{recipe}};\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['PageInfo.endCursor'],
       },
     ],
   },
   NOGQL1066: {
     title: 'refetch() is not given what startQuery() or startPages() returned',
-    rule: 'Refetch where the query starts, and pass a callback down',
+    rule: 'Refetch what startQuery() or startPages() returned, where the query starts',
     explanation:
       'refetch() runs the query that returned its argument again, and the runtime knows which one only for the value ' +
       'startQuery() or startPages() returned (or a hook returned of it). Data read from a query, or received by a component, ' +
       'cannot tell which query it came from.',
     recipes: [
       {
-        id: 'refetch-query-starts',
-        title: 'Refetch where the query starts, and pass a callback down',
-        before: 'function TodoList({ todos }: { todos: Todo[] }) {\n  return <button onClick={() => refetch(todos)}>Refresh</button>;\n}',
-        after:
-          'function TodoList({ todos, onRefresh }: { todos: Todo[]; onRefresh: () => void }) {\n' +
-          '  return <button onClick={onRefresh}>Refresh</button>;\n}\n// in the parent: <TodoList todos={query.todos()} onRefresh={() => refetch(query)} />',
+        id: 'refetch-query',
+        title: 'Refetch the query where it starts, and pass a callback down to a child that refreshes it',
+        before: 'const todo = startQuery().todo({ id: \'1\' });\nreturn <button onClick={() => todo && refetch(todo)}>{todo?.text}</button>;',
+        after: 'const query = startQuery();\nconst todo = query.todo({ id: \'1\' });\nreturn <button onClick={() => refetch(query)}>{todo?.text}</button>;',
+        setup: 'export function Page() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
@@ -1446,16 +1475,19 @@ const entries = {
   },
   NOGQL1075: {
     title: 'The optimistic value names a field the result does not have',
-    rule: 'Write fields of the type the mutation returns',
+    rule: 'Write only fields the mutation\'s result type has in an optimistic value',
     explanation:
       'An optimistic value is shaped like the mutation\'s result: the object it returns, with the fields that change. A ' +
       'mutation that returns a scalar has no object to show, and a field its type does not have cannot be shown either.',
     recipes: [
       {
-        id: 'write-fields-type',
+        id: 'fields-of-result',
         title: 'Write fields of the type the mutation returns',
-        before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, isDone: true } })",
-        after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
+        before: 'mutation.updateTodo({ input: { id: todo.id } }, { optimistic: { id: todo.id, isDone: true } })',
+        after: 'mutation.updateTodo({ input: { id: todo.id } }, { optimistic: { id: todo.id, done: true } })',
+        setup: 'export function Toggle({ todo }: { todo: Todo }) {\n  const mutation = startMutation();\n  return <button onClick={() => {{recipe}}}>{todo.text}</button>;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Toggle todo={todo} />;\n}",
+        reads: ['Todo.done'],
       },
     ],
   },

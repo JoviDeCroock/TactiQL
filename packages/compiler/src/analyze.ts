@@ -9237,7 +9237,8 @@ export class ModuleAnalysis {
       const pages = this.operationMeta.get(root)!.pages;
       // A call is never moved to where the query starts, whatever it calls: that is the
       // reason to give, not what its callee is bound to.
-      const call = root.operation === 'query' ? this.firstCall(expression) : undefined;
+      // (Not a call that reads the query's own data, `q.todos(...).length`: that is known only once the query has run.)
+      const call = root.operation === 'query' && !(!change && this.queryDataIn(expression)) ? this.firstCall(expression) : undefined;
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change, at, extra);
       else if (call) this.callNotHoisted(expression, call, hint, !!pages);
       else if (pages?.kind === 'definition') this.definitionReads(expression, pages);
@@ -17787,10 +17788,13 @@ export class ModuleAnalysis {
         if (returned.kind === 'opaque' || returned.kind === 'query') {
           if (returned.kind === 'opaque' && returned.why === REPORTED) return { targets: EMPTY.targets, why: REPORTED };
           const at = this.host.position(fn);
+          // (A reason that says the same again is left out.)
+          const why = returned.kind === 'opaque' && !returned.why.includes('does not get through its parameters') ? ` (${returned.why})` : '';
           this.report('error', codes.callbackReturn, call,
             `"${this.text(call.expression)}" returns what the function passed for it returns, and the one at ${at} returns data it does not ` +
-            `get through its parameters${returned.kind === 'opaque' ? ` (${returned.why})` : ''}, so the fields read from the result here cannot ` +
-            `be added to its query. Return data from what "${this.text(call.expression)}" is called with, or read the fields in that function.`);
+            `get through its parameters${why}, so the fields read from the result here cannot ` +
+            `be added to its query. Return data from what "${this.text(call.expression)}" is called with, or read the fields in that function.`,
+            { recipe: 'return-from-parameters' });
           return { targets: EMPTY.targets, why: REPORTED };
         }
         values.push(this.fromReturned(returned, call, fn, []));
