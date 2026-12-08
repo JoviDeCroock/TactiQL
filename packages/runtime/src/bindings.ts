@@ -23,6 +23,7 @@ import {
 } from './index.ts';
 import {
   addRenderCheck,
+  answerOf,
   cachePartial,
   completeResult,
   carried,
@@ -31,6 +32,7 @@ import {
   fromNetwork,
   guardUncompiled,
   cachelessFrom,
+  eventOf,
   isDefinition,
   missedElsewhere,
   mutationExecutor,
@@ -538,15 +540,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const dataOf = (result: { data?: unknown }): object | undefined =>
     typeof result.data === 'object' && result.data !== null ? result.data : undefined;
 
-  /**
-   * A response with neither data nor errors (`{ "data": null }`, which GraphQL servers do
-   * not send) is a failure: nothing can be shown.
-   */
-  const answerOf = (result: OperationResult): OperationResult =>
-    dataOf(result) || result.error
-      ? result
-      : { ...result, error: new CombinedError({ networkError: new Error('The response has neither data nor errors.'), response: undefined }) };
-
   const awaitResult = (
     client: Client,
     query: DocumentInput,
@@ -708,8 +701,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       let done = false;
       const subscription = request.client
         .query(request.query, request.variables, { ...request.context, requestPolicy })
-        .subscribe((result) => {
-          carried(request.client, result);
+        .subscribe((answer) => {
+          const result = carried(request.client, answer);
           if (done || result.stale || result.hasNext || !fromNetwork(result)) return;
           done = true;
           resolve(result);
@@ -802,17 +795,17 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         if (site.open !== stream) return;
         // The stream ended: urql hands out the last event again, which the reducer must not fold twice.
         if (completes(result, previous)) return;
+        const answer = eventOf(result, previous);
         previous = result;
         // Its objects patch what is on screen, as a mutation's result does.
-        if (!result.error && result.data != null) {
-          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, site.refetch));
+        if (!answer.error) {
+          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, site.refetch));
         }
         setState((current) => {
           if (site.open !== stream) return current;
           const base = current.stream === stream ? current : { stream, received: false };
-          if (result.error) return { ...base, error: result.error };
-          if (result.data == null) return base;
-          const event = guardData(result.data as Record<string, unknown>, artifact, variables)[site.field];
+          if (answer.error) return { ...base, error: answer.error };
+          const event = guardData(answer.data as Record<string, unknown>, artifact, variables)[site.field];
           const value = site.reducer ? site.reducer(base.received ? base.value : undefined, event) : event;
           return { stream, received: true, value };
         });

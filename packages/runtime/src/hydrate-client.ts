@@ -8,7 +8,7 @@ import { Context, Provider } from 'urql';
 import type { Client } from '@urql/core';
 // `@nogql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
 import { useInsertHTML, type InsertHTML } from '@nogql/runtime/insert-html';
-import { flush, isClient, restore, streamedScript, tabClient, type HydrationPayload } from './hydration.ts';
+import { flush, isClient, nameTab, openStream, restore, streamedScript, tabClient, tabId, type HydrationPayload } from './hydration.ts';
 
 /** The client a `<Hydrate>` above provides: a nested one restores into the same client. */
 const Hydrating = createContext<Client | undefined>(undefined);
@@ -17,33 +17,61 @@ export interface HydrateClientProps extends HydrationPayload {
   children?: ReactNode;
 }
 
-/** Clients whose results a server sends in inserted HTML already. */
-const streaming = new WeakSet<Client>();
+/** The clients each server render (its framework's way to insert HTML) streams the results of already. */
+const streaming = new WeakMap<InsertHTML, WeakSet<Client>>();
 
 /**
  * While a server renders the tab's client components to HTML: each time it flushes HTML,
- * a script ahead of it sends what their queries fetched since the last one.
+ * a script ahead of it sends what their queries fetched since the last one, named for the
+ * boundary's tab (`tab`), whichever client the boundary has (its own, or a Provider's).
  */
-function streamFrom(insert: InsertHTML | undefined, client: Client): void {
-  if (!insert || typeof window !== 'undefined' || streaming.has(client)) return;
-  streaming.add(client);
+function streamFrom(insert: InsertHTML | undefined, client: Client, tab: string): void {
+  if (!insert || typeof window !== 'undefined') return;
+  let clients = streaming.get(insert);
+  if (!clients) streaming.set(insert, (clients = new WeakSet()));
+  if (clients.has(client)) return;
+  clients.add(client);
+  if (!openStream(client)) return;
   insert(() => {
-    const script = streamedScript(client);
+    const script = streamedScript(client, tab);
     return script === undefined ? null : createElement('script', { dangerouslySetInnerHTML: { __html: script } });
   });
 }
 
-export function HydrateClient({ results, sentAt, config, children }: HydrateClientProps): ReactNode {
+/** What a mounted boundary keeps between renders. */
+interface Kept {
+  /** The tab's client it made for its config (on a server, each call of `tabClient` makes one). */
+  tab: { id: string; client: Client } | undefined;
+  /** The payload it renders, and the client it had when that payload arrived: the one it is restored into. */
+  payload: { results: object; client: Client } | undefined;
+}
+
+export function HydrateClient({ results, sentAt, request, config, children }: HydrateClientProps): ReactNode {
   const outer = useContext(Hydrating);
   // A client the app provides itself (a urql Provider in a client layout) is the tab's client.
   const provided = useContext(Context) as unknown;
   const insert = useInsertHTML();
-  const [own] = useState(() => outer ?? (isClient(provided) ? provided : tabClient(config)));
-  const client = outer ?? own;
-  streamFrom(insert, client);
+  const [kept] = useState<Kept>(() => ({ tab: undefined, payload: undefined }));
+  // The client of every render: the one a `<Hydrate>` above or the Provider gives now (it
+  // changes when the app switches clients, signing out), else the tab's client for the config.
+  const id = tabId(config);
+  let client: Client;
+  if (outer) client = outer;
+  else if (isClient(provided)) client = provided;
+  else {
+    if (kept.tab?.id !== id) kept.tab = { id, client: tabClient(config) };
+    client = kept.tab.client;
+  }
+  // What the server streams for this boundary is named for its tab, and read by its client here.
+  streamFrom(insert, client, id);
+  if (typeof window !== 'undefined') nameTab(client, id);
+  // A payload is the server's answer for the client the page had when it arrived: after a
+  // switch it is not restored into the new client (it may be another account's data); the
+  // next payload (a navigation, router.refresh()) is the new client's.
+  if (kept.payload?.results !== results) kept.payload = { results, client };
   // Before the children render: their first render reads it without a request. What is newer
   // than what components on screen show reaches them once this render committed.
-  restore(client, { results, sentAt });
+  if (kept.payload.client === client) restore(client, { results, sentAt, request });
   // (React runs no effects on a server.)
   useLayoutEffect(() => flush(client));
   if (outer) return children;

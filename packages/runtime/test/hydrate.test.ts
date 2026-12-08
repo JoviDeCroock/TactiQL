@@ -363,6 +363,298 @@ describe('the tab client (React)', () => {
     act(() => root.unmount());
   });
 
+  describe('under a urql Provider whose client changes (signing out, another account)', () => {
+    const viewer: CompiledDefinition = {
+      arity: 0,
+      artifact: { kind: 'query', name: 'HydrateSwitchViewerQuery', id: 'hydrate-switch-viewer', document: 'query HydrateSwitchViewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+      variables: () => [{}, undefined],
+      read: (data) => (data as { viewer: { name: string } }).viewer.name,
+    };
+    const viewerKey = String(createRequest(toDocument(viewer.artifact), {}).key);
+    const config = { url: 'http://localhost/graphql' };
+    function Viewer() {
+      return bindings.startQuery(viewer) as string;
+    }
+    const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('@urql/exchange-graphcache')).cacheExchange()]] as const;
+    /** A client of one account: the server answers with its name, and each request is counted under it. */
+    const account = async (name: string, cache: () => Promise<import('@urql/core').Exchange>, requests: string[]) => {
+      const { fetchExchange } = await import('@urql/core');
+      return connect({ ...config, exchanges: [await cache(), fetchExchange], fetch: async () => {
+        requests.push(name);
+        return Response.json({ data: { viewer: { __typename: 'User', id: name, name } } });
+      } }).client;
+    };
+    const sentFor = (name: string): HydrationPayload => payload({ [viewerKey]: { viewer: { __typename: 'User', id: name, name } } }, config);
+    const boundary = (client: unknown, results: HydrationPayload, children: unknown) =>
+      createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
+        createElement(HydrateClient, { ...results, children: createElement(React.Suspense, { fallback: 'loading' }, children as never) })));
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    it.each(caches)('everything under it follows the new client, and back (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      const empty: HydrationPayload = { results: {}, sentAt: Date.now(), config };
+      const { container, root } = await render(boundary(alice, empty, createElement(Viewer)));
+      await settle();
+      expect(container.textContent).toBe('Alice');
+      await act(async () => root.render(boundary(bob, empty, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob');
+      expect(requests).toEqual(['Alice', 'Bob']);
+      // Back to the first client: what it has is in its cache, and Bob's client gets nothing more.
+      await act(async () => root.render(boundary(alice, empty, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Alice');
+      expect(requests).toEqual(['Alice', 'Bob']);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('what was restored for the first client is not shown with the new one; a new payload is restored into it (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      const forAlice = sentFor('Alice (server)');
+      const { container, root } = await render(boundary(alice, forAlice, createElement(Viewer)));
+      expect(container.textContent).toBe('Alice (server)');
+      // The Provider switches while the page still has the payload it rendered for Alice.
+      await act(async () => root.render(boundary(bob, forAlice, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob');
+      expect(requests).toEqual(['Bob']);
+      // The server renders the page for Bob (a navigation, router.refresh()): its payload is Bob's client's.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await act(async () => root.render(boundary(bob, sentFor('Bob (server)'), createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob (server)');
+      // Back to Alice: her client has what was restored for her.
+      await act(async () => root.render(boundary(alice, forAlice, createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Alice (server)');
+      expect(requests).toEqual(['Bob']);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('two boundaries under one Provider both follow it (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      // The page keeps the payloads it rendered: the same objects in every render.
+      const forAlice = sentFor('Alice (server)');
+      const tree = (client: unknown) => createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
+        createElement(HydrateClient, { ...forAlice, children: createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) }),
+        ' / ',
+        createElement(HydrateClient, { results: {}, sentAt: Date.now(), config, children: createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) })));
+      const { container, root } = await render(tree(alice));
+      await settle();
+      expect(container.textContent).toBe('Alice (server) / Alice (server)');
+      await act(async () => root.render(tree(bob) as never));
+      await settle();
+      expect(container.textContent).toBe('Bob / Bob');
+      expect(requests).toEqual(['Bob']);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('a new payload for the same client (a navigation) is restored and shown without a request (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const { container, root } = await render(boundary(alice, sentFor('Alice (server)'), createElement(Viewer)));
+      expect(container.textContent).toBe('Alice (server)');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await act(async () => root.render(boundary(alice, sentFor('Alice (renamed)'), createElement(Viewer)) as never));
+      await settle();
+      expect(container.textContent).toBe('Alice (renamed)');
+      expect(requests).toEqual([]);
+      act(() => root.unmount());
+    });
+  });
+
+  describe('payloads that arrive late (a slow stream)', () => {
+    type User = { __typename: 'User'; id: string; name: string };
+    const user = (name: string, id = '1'): User => ({ __typename: 'User', id, name });
+    const viewer: CompiledDefinition = {
+      arity: 0,
+      artifact: { kind: 'query', name: 'HydrateLateViewerQuery', id: 'hydrate-late-viewer', document: 'query HydrateLateViewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+      variables: () => [{}, undefined],
+      read: (data) => (data as { viewer: User }).viewer.name,
+    };
+    /** Another query, of another user: nothing in the browser asks for it before the late chunk. */
+    const other: CompiledDefinition = {
+      arity: 0,
+      artifact: { kind: 'query', name: 'HydrateLateOtherQuery', id: 'hydrate-late-other', document: 'query HydrateLateOtherQuery { someone { __typename id name } }', typenames: ['User'] },
+      variables: () => [{}, undefined],
+      read: (data) => (data as { someone: User }).someone.name,
+    };
+    const keyOfDefinition = (definition: CompiledDefinition) => String(createRequest(toDocument(definition.artifact), {}).key);
+    const rename: OperationArtifact = {
+      kind: 'mutation',
+      name: 'HydrateLateRenameMutation',
+      id: 'hydrate-late-rename',
+      document: 'mutation HydrateLateRenameMutation($name: String!) { renameViewer(name: $name) { __typename id name } }',
+      typenames: ['User'],
+      entities: { User: { keys: ['id'], fields: ['name'] } },
+      optimistic: { keys: { User: ['id'] } },
+    };
+    const config = { url: 'http://localhost/graphql' };
+    const caches = [['document cache', async () => (await import('@urql/core')).cacheExchange], ['Graphcache', async () => (await import('@urql/exchange-graphcache')).cacheExchange()]] as const;
+
+    /** A server with one viewer, whose mutation answers may be held; the browser's client in a Provider, as a client layout makes it. */
+    const setup = async (cache: () => Promise<import('@urql/core').Exchange>) => {
+      const { fetchExchange } = await import('@urql/core');
+      const state = { saved: 'original', requests: [] as string[], hold: undefined as Promise<void> | undefined };
+      const api = connect({ ...config, preferGetMethod: false, exchanges: [await cache(), fetchExchange], fetch: async (_url, init) => {
+        const { operationName, variables } = JSON.parse(String(init?.body)) as { operationName: string; variables: { name?: string } };
+        state.requests.push(operationName);
+        if (operationName === rename.name) {
+          state.saved = variables.name!;
+          await state.hold;
+          return Response.json({ data: { renameViewer: user(state.saved) } });
+        }
+        return Response.json({ data: { viewer: user(state.saved) } });
+      } });
+      return { api, state };
+    };
+    /** One request of the server: what its chunks send, each fetched when it is made. */
+    const stream = () => {
+      const request = { id: `request-${Math.random()}`, startedAt: Date.now() };
+      return (results: [CompiledDefinition, string][]): HydrationPayload => {
+        const now = Date.now();
+        const data = (definition: CompiledDefinition, name: string) => (definition === other ? { someone: user(name, '2') } : { viewer: user(name) });
+        return { config, sentAt: now, request, results: Object.fromEntries(results.map(([definition, name]) => [keyOfDefinition(definition), { at: now, data: JSON.stringify(data(definition, name)) }])) };
+      };
+    };
+    function Name({ definition }: { definition: CompiledDefinition }) {
+      return bindings.startQuery(definition) as string;
+    }
+    const page = (client: unknown, chunks: [HydrationPayload, unknown][]) =>
+      createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
+        ...chunks.map(([chunk, children], index) => createElement(HydrateClient, { key: index, ...chunk, children: createElement(React.Suspense, { fallback: 'loading' }, children as never) }))));
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    const viewerName = (key: string) => createElement(Name, { key, definition: viewer });
+
+    it.each(caches)('a chunk fetched before a mutation and a refetch, delivered after them, does not put the old value back (%s)', async (_name, cache) => {
+      const { api, state } = await setup(cache);
+      const chunk = stream();
+      const first = chunk([[viewer, 'original']]);
+      const { container, root } = await render(page(api.client, [[first, viewerName('a')]]));
+      expect(container.textContent).toBe('original');
+      // The server sends the rest of the page now; it reaches the browser late.
+      const held = chunk([[viewer, 'original']]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await act(async () => void (await api.mutation(rename, 'renameViewer', { name: 'updated' }, { refetch: false })));
+      await act(async () => connect(api.client).fetch(viewer));
+      await settle();
+      expect(container.textContent).toBe('updated');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const before = state.requests.length;
+      await act(async () => root.render(page(api.client, [[first, viewerName('a')], [held, viewerName('b')]]) as never));
+      await settle();
+      expect(container.textContent).toBe('updatedupdated');
+      expect(state.requests.length).toBe(before);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('a chunk delivered while a mutation runs and after it settled, with no refetch: the optimistic value, then the result, stay (%s)', async (_name, cache) => {
+      const { api, state } = await setup(cache);
+      const chunk = stream();
+      const first = chunk([[viewer, 'original']]);
+      const { container, root } = await render(page(api.client, [[first, viewerName('a')]]));
+      expect(container.textContent).toBe('original');
+      const during = chunk([[viewer, 'original']]);
+      const after = chunk([[viewer, 'original']]);
+      let release!: () => void;
+      state.hold = new Promise((resolve) => (release = resolve));
+      let done!: Promise<unknown>;
+      await act(async () => void (done = api.mutation(rename, 'renameViewer', { name: 'saved' }, { optimistic: { __typename: 'User', id: '1', name: 'optimistic' }, refetch: false })));
+      expect(container.textContent).toBe('optimistic');
+      await act(async () => root.render(page(api.client, [[first, viewerName('a')], [during, viewerName('b')]]) as never));
+      await settle();
+      expect(container.textContent).toBe('optimisticoptimistic');
+      release();
+      await act(async () => void (await done));
+      await settle();
+      expect(container.textContent).toBe('savedsaved');
+      await act(async () => root.render(page(api.client, [[first, viewerName('a')], [during, viewerName('b')], [after, viewerName('c')]]) as never));
+      await settle();
+      expect(container.textContent).toBe('savedsavedsaved');
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('a late chunk is used for a query nothing in the browser asked for yet, not for one the browser fetched since the page began (%s)', async (_name, cache) => {
+      const { api, state } = await setup(cache);
+      const chunk = stream();
+      const first = chunk([[viewer, 'original']]);
+      const { container, root } = await render(page(api.client, [[first, viewerName('a')]]));
+      const late = chunk([[viewer, 'original'], [other, 'from the server']]);
+      state.saved = 'refetched';
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await act(async () => connect(api.client).fetch(viewer));
+      await settle();
+      expect(container.textContent).toBe('refetched');
+      const before = state.requests.length;
+      await act(async () => root.render(page(api.client, [[first, viewerName('a')], [late, [viewerName('b'), ' / ', createElement(Name, { key: 'other', definition: other })]]]) as never));
+      await settle();
+      expect(container.textContent).toBe('refetchedrefetched / from the server');
+      expect(state.requests.length).toBe(before);
+      act(() => root.unmount());
+    });
+
+    it.each([['in order', false], ['out of order', true]] as const)('two chunks of one stream delivered %s: the result the server fetched later wins', async (_order, reversed) => {
+      const { api, state } = await setup(caches[0][1]);
+      const chunk = stream();
+      const earlier = chunk([[viewer, 'fetched first']]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const later = chunk([[viewer, 'fetched again']]);
+      const [one, two] = reversed ? [later, earlier] : [earlier, later];
+      const { container, root } = await render(page(api.client, [[one, viewerName('a')]]));
+      await act(async () => root.render(page(api.client, [[one, viewerName('a')], [two, viewerName('b')]]) as never));
+      await settle();
+      expect(container.textContent).toBe('fetched againfetched again');
+      expect(state.requests).toEqual([]);
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('api.accept(result) by hand while a chunk is on its way: the accepted value stays (%s)', async (_name, cache) => {
+      const { api, state } = await setup(cache);
+      const chunk = stream();
+      const first = chunk([[viewer, 'original']]);
+      const { container, root } = await render(page(api.client, [[first, viewerName('a')]]));
+      const held = chunk([[viewer, 'original']]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      // A server action renamed the viewer; the component that called it hands its result over.
+      state.saved = 'accepted';
+      await act(async () => api.accept(user('accepted')));
+      expect(container.textContent).toBe('accepted');
+      await act(async () => root.render(page(api.client, [[first, viewerName('a')], [held, viewerName('b')]]) as never));
+      await settle();
+      expect(container.textContent).toBe('acceptedaccepted');
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(container.textContent).toBe('acceptedaccepted');
+      act(() => root.unmount());
+    });
+
+    it("results a server streamed in its HTML count as fetched when the page's request started", async () => {
+      const streamConfig = { url: 'http://localhost/late-stream', preferGetMethod: false as const };
+      const request = { id: `request-${Math.random()}`, startedAt: Date.now() };
+      // The page begins to arrive: its first chunk, then the browser fetches the query itself.
+      const { container, root } = await render(createElement(React.Suspense, { fallback: 'loading' },
+        createElement(HydrateClient, { results: {}, sentAt: Date.now(), request, config: streamConfig }, createElement(Texts, { limit: 2 }))));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+      expect(container.textContent).toBe('t1 t2');
+      // A script of the same request's HTML, sent before the browser's answer, arrives after it.
+      const sentAt = Date.now();
+      const list = ((globalThis as Record<symbol, unknown[]>)[Symbol.for('nogql.streamed')] ??= []);
+      list.push({ tab: JSON.stringify(streamConfig), sentAt, arrived: Date.now() + 5, request, results: { [keyOf(2)]: { at: sentAt, data: JSON.stringify(todosOf('old', 'old')) } } });
+      // The next request of the query: the browser's answer is newer than the script's result.
+      let fetched: unknown;
+      await act(async () => void (fetched = await connect(tabClient(streamConfig)).fetch(todos, 2)));
+      expect(texts(fetched)).toBe('t1 t2');
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+      expect(container.textContent).toBe('t1 t2');
+      act(() => root.unmount());
+    });
+  });
+
   it('renders a guarded list as children (react-dom reads `_debugInfo` of lists in development)', async () => {
     const tags = guardSnapshot(['a', 'b'], 'Tags_todo');
     const { container, root } = await render(createElement('p', null, tags as never));

@@ -1194,7 +1194,14 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   succeeds, the server's values stay on screen until each query has data from after the
   mutation, or data that agrees with it and no older request still on its way: a
   refetch that answers with data from before the mutation does not flash the old value
-  back, and a query that has nothing newer coming is asked for once more.
+  back, and a query that has nothing newer coming is asked for once more. A first load
+  whose request went out before the mutation returned keeps to this too in `api.live()`,
+  `api.watch()` and `api.fetch()`: the data they show or resolve with is never older
+  than the mutation's result (`api.fetch()` asks once more when it would be).
+- Data kept on screen while something else loads (`keepPrevious`, a live query's data
+  while new variables load, the data a failed refresh kept) is the server's data with the
+  values pending now, in components, `api.live()` and `api.watch()` alike: a value taken back leaves it
+  at once, and a confirmed value or a subscription event's shows in it.
 - Mutations that overlap stack: the later one wins a field, and each is taken back or
   confirmed on its own. A later one that succeeded keeps covering an earlier one still
   running; when that one settles, what stays is the server's value from a request
@@ -1400,7 +1407,10 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   threw): it never replaces data already on screen, whether it answers a refetch, new data
   after a mutation, or a page. A first load with errors throws, with partial data too,
   unless the query asked for it with `partial: true` ([Errors](#errors)). A response with
-  neither data nor errors (`{ "data": null }`) is a failure too.
+  neither data nor errors (`{ "data": null }`) is a failure too, however the query runs
+  (`startQuery()`, a feed's page, `api.live()`, `api.fetch()`, `api.query()`, `api.watch()`,
+  `api.preload()`, which then counts as no preload), and a subscription event with neither
+  ends the stream with that error.
 - Every mounted component that started the query refetches the request it has on screen
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while
@@ -1449,9 +1459,10 @@ export function InboxScreen() {
   boundary shows the error.
 - An error is never dropped because a cache answered: Graphcache keeps the data of a
   result with errors (the `null` a failed field bubbled up to) and not its errors, so the
-  runtime gives them back to what Graphcache answers later, on every mount, until an answer
-  from the network without errors replaces them. A strict query throws them, and
-  `errorsOf` returns them, whatever the cache.
+  runtime gives them back to what Graphcache answers later, on every mount and to every
+  reader (`api.live()`, `api.fetch()`, `api.query()`, `api.watch()`), until an answer from
+  the network without errors replaces them. A strict query throws them (a live query sets
+  `error`), and `errorsOf` returns them, whatever the cache.
 - It handles every error thrown below it, not only query errors: a boundary that let some
   through would surprise. Nest one around a part of the page to keep its failures there.
   It is the same for React and Preact.
@@ -2056,7 +2067,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   answer for an earlier value is dropped. Pass the signal itself, not `selectedId.value`
   (read once, when the module loads: NOGQL1146); derive one with `computed(() => ...)`. A
   definition whose reads are all excluded for an argument sends nothing and is not loading:
-  `data` is what its callback returns on the empty root.
+  `data` is what its callback returns on the empty root, with that argument (another such
+  argument gives what the callback returns for it).
 - Readers may read a field with an argument or under a condition that reads any signal
   (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`): the live
   query computes every variable of its operation where it runs and follows the signals they
@@ -2075,12 +2087,20 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 - Lazy and shared: the request starts when the first effect, component or `computed` that
   is watched reads a signal, and the live query stops a microtask after the last one goes
   (so StrictMode's second mount, or a component replacing another, keeps it). `.peek()`
-  and a `computed` nobody watches read without starting anything. However many read it,
+  and a `computed` nobody watches read without starting anything: they read what the cache
+  has for the argument and variables now (with nothing there, no data and `loading` true,
+  or with `keepPrevious` the previous data, stale), and such a `computed` reads again when
+  the argument or a signal of the variables changes. However many read it,
   there is one request. With the data in the cache, the first value is there at once, not
   loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
   put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
-  answer is in and rejects when it fails. `refetch`, `errorsOf` and `isStale` also take
+  answer is in and rejects when it fails. What it learns shows in the signals whether or
+  not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
+  with `partial`), until an answer without errors. Its request goes with the live query: one
+  made while something subscribes is let go of when the last subscriber leaves, one made
+  while nothing does by `dispose()` (which lets go of both); the promise then rejects with an
+  `AbortError`, and urql aborts the fetch when nothing else reads it. `refetch`, `errorsOf` and `isStale` also take
   `current.data.value`.
 - Options: `requestPolicy`, `partial`, `keepPrevious` and `context`, as for `startQuery()`.
 - The compiler follows the live query wherever it is read: `current.data.value?.text` and
@@ -2198,11 +2218,24 @@ fragment Author_todo on Todo { author { id name } id }
   `<Hydrate>` nested or inside a `Suspense` boundary that streams later sends what the ones
   before it did not, or fetched again since; `router.refresh()` and a navigation update the
   mounted readers without a request; and a result fetched before a mutation or an
-  `optimistic` value the tab already has does not overwrite it. Results of `api.query()`
+  `optimistic` value the tab already has does not overwrite it. A result `<Hydrate>` sends
+  counts as fetched when the server's request for the page started (the browser counts
+  that back from when the request's HTML began to arrive, not when its own chunk did), so
+  however late its part of the stream arrives it never replaces what the tab fetched,
+  mutated or accepted after that; two results of one request go by when the server
+  fetched them. Results of `api.query()`
   and failed results are not sent. A query no server component fetched is requested where
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
-  fetched streams in the HTML, so the browser does not request it again.
-  `<Hydrate url="/graphql">` gives the browser another address than the server's.
+  fetched streams in the HTML, so the browser does not request it again, whichever client
+  `<Hydrate>` has (its own, or a Provider's made by `connect(options)`). A Provider client
+  the server shares between requests (made once, at module level) streams nothing, with a
+  warning: no page sends another request's data. Make it per request
+  (`useState(() => connect({ url }).client)`).
+  `<Hydrate url="/graphql">` gives the browser another address than the server's. Under
+  a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
+  follows it: when the app switches clients (signing out, another account), everything
+  below reads and requests with the new one, and a payload the page rendered for the
+  old client is not restored into it (the next one, after a navigation, is).
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports, or one a server
   component calls or renders (through the project's functions and components), with no
