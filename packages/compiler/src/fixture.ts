@@ -34,6 +34,7 @@ import {
 } from 'graphql';
 import type { Compiler } from './compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
+import { modulesNamingFunction } from './scope.ts';
 
 /** A field of the fixture: a printed value, or an object of fields; in a list when `list`. A custom scalar's value is `scalar`. */
 type Value = { kind: 'leaf'; text: string; list: number; scalar?: true } | { kind: 'object'; fields: Map<string, Value>; list: number };
@@ -72,7 +73,8 @@ export interface FixtureOptions {
 /** The fixtures of every fragment of the functions named `name` (a component has one per parameter that receives data). */
 export function fixturesOf(compiler: Compiler, name: string, options: FixtureOptions = {}): Fixture[] {
   const out: Fixture[] = [];
-  for (const file of compiler.sourceFiles()) {
+  // Only a module whose text can name a function so can have one (see scope.ts).
+  for (const file of modulesNamingFunction(compiler, name)) {
     const analysis = compiler.analyze(file);
     if (!analysis) continue;
     for (const fragment of analysis.fragments.values()) {
@@ -484,7 +486,7 @@ export interface ScreenFixtureOptions extends FixtureOptions {
 export function screenFixtureOf(compiler: Compiler, name: string, options: ScreenFixtureOptions = {}): ScreenFixture | undefined {
   if (options.files?.length) return screenFrom(compiler, name, options.files, options);
   // Each module's function of this name is a screen of its own: the first that starts a query, the others named.
-  const screens = compiler.sourceFiles().flatMap((file) => {
+  const screens = modulesNamingFunction(compiler, name).flatMap((file) => {
     if (!compiler.analyze(file)?.screenOf(name)) return [];
     const screen = screenFrom(compiler, name, [file], options);
     return screen ? [screen] : [];

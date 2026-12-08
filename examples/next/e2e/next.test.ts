@@ -12,7 +12,7 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -27,6 +27,19 @@ const timings: string[] = [];
 // Next adds its build directory's types to tsconfig.json; the test's builds leave it as it was.
 const tsconfig = readFileSync(join(root, 'tsconfig.json'), 'utf8');
 const restoreTsconfig = () => writeFileSync(join(root, 'tsconfig.json'), tsconfig);
+/**
+ * Next.js adds its build directory's types to tsconfig.json when `next dev` starts, and
+ * webpack's `next dev` can miss a route directory created while it does (404 until a restart,
+ * with or without nogql: see the README's Next.js section). Written before it starts, there is
+ * nothing to add.
+ */
+function includeTypesOf(distDir: string): void {
+  const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
+  const missing = [`${distDir}/types/**/*.ts`, `${distDir}/dev/types/**/*.ts`].filter((entry) => !config.include.includes(entry));
+  if (!missing.length) return;
+  config.include.push(...missing);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(config, null, 2) + '\n');
+}
 
 interface Logged {
   operation: string;
@@ -466,15 +479,26 @@ async function toggle(server: Server, id: string): Promise<void> {
   });
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
+/** The first free port of 4400–4499 not handed out yet (one range for the test's servers), else any free port. */
+const handedPorts = new Set<number>();
+async function freePort(): Promise<number> {
+  const tryPort = (port: number) =>
+    new Promise<number | undefined>((resolve) => {
+      const server = createServer();
+      server.once('error', () => resolve(undefined));
+      server.listen(port, () => {
+        const { port: bound } = server.address() as { port: number };
+        server.close(() => resolve(bound));
+      });
     });
-  });
+  for (let port = 4400; port < 4500; port++) {
+    if (handedPorts.has(port)) continue;
+    if ((await tryPort(port)) === port) {
+      handedPorts.add(port);
+      return port;
+    }
+  }
+  return (await tryPort(0))!;
 }
 
 function env(distDir: string): NodeJS.ProcessEnv {
@@ -505,12 +529,21 @@ interface Server {
 }
 
 const running = new Set<Server>();
+/** The `next dev` servers among them: one per test. */
+const runningDev = new Set<Server>();
 
-/** Starts `next start` or `next dev` on a free port; stops only that process. */
+/**
+ * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
+ * dev` can miss a route directory created in the first seconds after it says it is ready (404
+ * until a restart, with or without nogql; more often on a loaded machine, and while Next.js
+ * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
+ * before it starts the server, and changes them after.
+ */
 async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
+  if (command === 'dev') includeTypesOf(distDir);
   const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir) });
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
@@ -521,11 +554,14 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
     output: () => output,
     async stop() {
       running.delete(server);
+      runningDev.delete(server);
       if (child.exitCode === null) child.kill('SIGTERM');
       await exited;
+      restoreTsconfig();
     },
   };
   running.add(server);
+  if (command === 'dev') runningDev.add(server);
   await until(async () => (await fetch(`${server.url}/graphql`)).ok, 60_000, () => output);
   timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
   return server;
@@ -662,6 +698,55 @@ export default function IslandPage() {
   };
 }
 
+/**
+ * A module with a hook that a page hands to a shell, a server component that does not import it:
+ * the shell starts rendering it, then stops; then a route re-exports it.
+ */
+const SHELLED = 'src/app/shelled';
+function addShelled(): { render(on: boolean): void; reexport(): void; remove(): void } {
+  const dir = join(root, SHELLED);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, 'Island.tsx'),
+    `import { startQuery } from '../../graphql';
+import { allTodos } from '../../queries';
+
+export function Island() {
+  return <p id="island">{startQuery(allTodos).length}</p>;
+}
+`,
+  );
+  const shell = (on: boolean) => `import type { ComponentType } from 'react';
+
+export function Shell({ Body }: { Body: ComponentType }) {
+  return <div id="shell">${on ? '<Body />' : 'empty'}</div>;
+}
+`;
+  writeFileSync(join(dir, 'Shell.tsx'), shell(false));
+  writeFileSync(
+    join(dir, 'page.tsx'),
+    `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../api';
+import { Island } from './Island';
+import { Shell } from './Shell';
+
+export const dynamic = 'force-dynamic';
+
+export default function ShelledPage() {
+  return <Hydrate api={getApi()} url="/graphql"><Shell Body={Island} /></Hydrate>;
+}
+`,
+  );
+  return {
+    render: (on) => writeFileSync(join(dir, 'Shell.tsx'), shell(on)),
+    reexport: () => {
+      mkdirSync(join(dir, 'again'), { recursive: true });
+      writeFileSync(join(dir, 'again', 'page.tsx'), "export { Island as default } from '../Island';\n");
+    },
+    remove: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
 const UNCHECKED = 'src/app/unchecked';
 const UNCHECKED_WAYS = ['props', 'list', 'context', 'promise'] as const;
 function addUnchecked(): { remove(): void } {
@@ -772,6 +857,12 @@ async function visit(server: Server, path: string): Promise<{ status: number; ht
   const manifest: Record<string, string> = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8'));
   return { status: response.status, html, document: entry && (entry.query ?? manifest[entry.documentId!]) };
 }
+
+// A test that timed out leaves its server running, and `next dev` refuses a second server in
+// the same directory: stop it before the next test starts.
+afterEach(async () => {
+  for (const server of [...runningDev]) await server.stop();
+});
 
 afterAll(async () => {
   for (const server of [...running]) await server.stop();
@@ -1060,8 +1151,8 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
   });
 
   it("puts nothing of the server's connect() options in any page, HTML or Flight (React's development payload included), and serves two users each their own data", async () => {
-    // A build directory of its own: after this many routes compiled in one, webpack's next dev
-    // started again on it missed a route added later (see the report of this round).
+    // A build directory of its own, so the routes it compiles leave the others' as they were.
+    // (A route webpack's next dev missed later came from Next.js adding to tsconfig.json: see `includeTypesOf`.)
     const server = await serve('dev', bundler, `.next-e2e-dev-pages-${bundler}`);
     try {
       await nothingOfTheServersOptions(server);
@@ -1126,21 +1217,50 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
   });
 
   it('reports NOGQL1185 without a restart when a module with a hook becomes a server module through a new import', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    // Written before the server starts: webpack's next dev can miss a route directory created
+    // while it is starting (see `serve`). The change the test is about comes after.
     const island = addIsland();
+    let server: Server | undefined;
     try {
+      server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
       let html = '';
-      await until(async () => (html = await (await fetch(`${server.url}/island`)).text()).includes('<p id="island">'), 30_000, () => server.output());
+      await until(async () => (html = await (await fetch(`${server!.url}/island`)).text()).includes('<p id="island">'), 30_000, () => server!.output());
       expect(html).toContain('<p id="island">5</p>');
       expect(server.output()).not.toContain('NOGQL1185');
       island.serverImports();
       await until(async () => {
-        await fetch(`${server.url}/island`);
-        return server.output().includes('NOGQL1185');
-      }, 30_000, () => server.output());
+        await fetch(`${server!.url}/island`);
+        return server!.output().includes('NOGQL1185');
+      }, 30_000, () => server!.output());
     } finally {
       island.remove();
-      await server.stop();
+      await server?.stop();
+    }
+  });
+
+  it('reports NOGQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
+    const shelled = addShelled();
+    let server: Server | undefined;
+    try {
+      server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+      const status = async (path: string) => (await fetch(server!.url + path)).status;
+      let html = '';
+      await until(async () => (html = await (await fetch(`${server!.url}/shelled`)).text()).includes('<div id="shell">'), 30_000, () => server!.output());
+      expect(html).toContain('<div id="shell">empty</div>');
+      expect(server!.output()).not.toContain('NOGQL1185');
+      // The shell does not import the module with the hook: what it renders changes what the server runs there.
+      shelled.render(true);
+      await until(async () => (await status('/shelled')) === 500 && server!.output().includes('NOGQL1185'), 30_000, () => server!.output());
+      expect(server!.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
+      shelled.render(false);
+      await until(async () => (await status('/shelled')) === 200, 30_000, () => server!.output());
+      const before = server!.output().length;
+      shelled.reexport();
+      await until(async () => (await status('/shelled/again')) === 500 && server!.output().slice(before).includes('NOGQL1185'), 30_000, () => server!.output().slice(before));
+      expect(server!.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
+    } finally {
+      shelled.remove();
+      await server?.stop();
     }
   });
 

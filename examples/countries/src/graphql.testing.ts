@@ -2,7 +2,7 @@
 import { bindMockClient, type MockFixture, type SchemaTable } from '@nogql/runtime/testing';
 import type { Query } from './graphql.js';
 
-/** What the mock client knows of the schema: each object type's fields and types, and the possible types. */
+/** What the mock client knows of the schema: each object type's fields and types, the possible types, and the arguments and input fields with their defaults. */
 const table: SchemaTable = {
   roots: { query: 'Query' },
   types: {
@@ -14,6 +14,10 @@ const table: SchemaTable = {
     Subdivision: { code: 'ID!', emoji: 'String', name: 'String!' },
   },
   possibleTypes: {},
+  arguments: {
+    Query: { continents: { filter: { type: 'ContinentFilterInput', default: {} } }, countries: { filter: { type: 'CountryFilterInput', default: {} } }, languages: { filter: { type: 'LanguageFilterInput', default: {} } } },
+  },
+  inputs: {},
 };
 
 /** The fixture of `mockClient()`: the schema's roots, with field names; a field is a value or a function of its arguments. */
