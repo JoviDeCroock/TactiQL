@@ -305,6 +305,25 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect((await run('print', '--fixture', 'Header')).stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
   });
 
+  it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
+    const { stdout } = await nogql('print', 'src/mutations.tsx');
+    expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
+    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo, link to User from Todo\n');
+    expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
+    expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
+    // One run for both files: each run analyses the whole fixture app.
+    const { json } = await nogql('print', 'src/mutations.tsx', 'src/TodoList.tsx', '--json');
+    const named = (name: string) => json.operations.find((operation: { name: string }) => operation.name === name);
+    const mutation = named('mutations_onSubmit_addTodoMutation');
+    expect(mutation.afterMutation).toMatchObject({ cache: 'document', others: expect.any(Number) });
+    expect(mutation.afterMutation.queries).toContainEqual({
+      query: 'TodoListQuery',
+      outcome: 'asked',
+      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
+    });
+    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User'] });
+  });
+
   it('print: comments why each field no read selected is there, which is never sent', async () => {
     const { stdout } = await nogql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');

@@ -1265,9 +1265,14 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await clear(server);
     click(page, '#toggle');
     await until(() => text(page, '#status') === 'DONE', 10_000);
-    await until(async () => names(await log(server)).includes('queries_todoByIdQuery'), 10_000);
-    // The mutation from the tab, then the queries that can hold a Todo, refetched by the tab's client.
-    expect(names(await log(server)).sort()).toEqual(['LiveStatus_toggleTodoMutation', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery', 'queries_todoByIdQuery']);
+    await until(async () => {
+      const sent = names(await log(server));
+      return ['queries_commentsOfQuery', 'queries_slowOpenTodosQuery'].every((name) => sent.includes(name));
+    }, 10_000);
+    // The mutation from the tab, then the queries its result cannot patch in full, asked again by the tab's client: a list
+    // of todos, and the comments (a list the result lacks). The todo itself is patched: `nogql print LiveStatus_toggleTodoMutation`.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(names(await log(server)).sort()).toEqual(['LiveStatus_toggleTodoMutation', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery']);
 
     await clear(server);
     click(page, '#toggle-server');

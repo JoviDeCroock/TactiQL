@@ -58,7 +58,8 @@
 import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 
-import { because, currentReason, listen, tagOf, tagRequests, type RequestTag } from './reasons.ts';
+import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
+import { decidable, decide, hasPlaces, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -216,6 +217,8 @@ interface Overlay {
   readonly lists: Set<number>;
   /** Whether a key the overlay holds once it settled may be asked again (rule 4): what `refetch` allows. */
   readonly asks: (key: number) => boolean;
+  /** Keys the result patched in full (see refetch-rule.ts): rule 4 does not ask them either. */
+  skips?: ReadonlySet<number> | undefined;
   /** A typed patch: data from before that agrees does not let it go where it shows its objects; the server's values are not in the result. */
   readonly strict: boolean;
   confirmed: boolean;
@@ -276,6 +279,8 @@ interface Stamp {
 export interface View {
   /** The object types the view's query can contain (`artifact.typenames`): what `refetch: ['Todo']` reaches. */
   readonly typenames?: readonly string[] | undefined;
+  /** Where the view's query can hold each keyed type (its artifact's `open` and `reads`): whether a result patched it in full. */
+  readonly places?: Places | undefined;
   /** The query keys this view shows, with the response data it last received for each. */
   shown(): Iterable<readonly [key: number, data: unknown]>;
   /** Whether the view last received a result for the key that is being refreshed, or none yet. */
@@ -360,6 +365,12 @@ interface Store {
   readonly during: Set<number>;
   /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
   readonly reasked: Map<number, 'waiting' | 'sent'>;
+  /**
+   * Query keys whose refetch after a mutation was left out because the result patched them
+   * (see refetch-rule.ts): urql's document cache let go of their cached result as it asked,
+   * so it does not ask them after the next mutation. That one's rule asks them itself.
+   */
+  readonly dropped: Set<number>;
 }
 
 type DocumentNode = Operation['query'];
@@ -415,6 +426,47 @@ interface Sent {
 interface Claim {
   readonly types: ReadonlySet<string>;
   readonly allow: boolean;
+  /** What the rule decided for the mounted queries (see refetch-rule.ts): for the refetches the cache asked for while this result passed. */
+  readonly rule?: Rule | undefined;
+}
+
+/** A result's verdicts per query key, for the refetches the cache asked for as it passed (`ops`), and the mutation they are for. */
+interface Rule {
+  readonly verdicts: ReadonlyMap<number, Verdict>;
+  readonly ops: ReadonlySet<Operation>;
+  readonly why: Omit<RequestTag, 'id'> | undefined;
+}
+
+/**
+ * A result's rule, a microtask after it passed (after the refetches the cache asked for went
+ * through `flush`): the request log hears of each query left alone, and a query to ask that
+ * the cache did not (its cached result was let go by an earlier skip) is asked here.
+ */
+function ruled(store: Store, rule: Rule): void {
+  const buffered = new Set([...rule.ops].map((operation) => operation.key));
+  for (const [key, verdict] of rule.verdicts) {
+    // Only what urql's document cache asked, or would have asked but for an earlier skip: Graphcache asks none of them.
+    if (!verdict.ask && (buffered.has(key) || store.dropped.has(key))) {
+      const asked = store.variables.get(key);
+      const name = asked?.document ? nameOfDocument(asked.document) : undefined;
+      if (name) skippedBy(store.client, rule.why?.after, name, asked!.variables ?? {}, verdict.rule);
+      continue;
+    }
+    if (!verdict.ask || buffered.has(key) || !store.dropped.has(key)) continue;
+    store.dropped.delete(key);
+    const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: verdict.rule } } : rule.why;
+    for (const view of store.views) {
+      if (![...view.shown()].some(([shown]) => shown === key)) continue;
+      if (why ? because(why, () => view.reexecute(key)) : view.reexecute(key)) break;
+    }
+  }
+}
+
+/** The name of a query's operation, as the request log names it. */
+function nameOfDocument(document: DocumentNode): string | undefined {
+  const definition = (document as unknown as { definitions: readonly { kind: string; name?: { value: string } }[] }).definitions
+    .find((node) => node.kind === 'OperationDefinition');
+  return definition?.name?.value;
 }
 
 const stores = new WeakMap<Client, Store>();
@@ -458,6 +510,7 @@ function storeOf(client: Client): Store {
       idle: [],
       during: new Set(),
       reasked: new Map(),
+      dropped: new Set(),
     };
     stores.set(client, store);
   }
@@ -574,15 +627,31 @@ function flush(store: Store): void {
     const types: readonly string[] = operation.context.additionalTypenames ?? [];
     const relevant = claims.filter((claim) => types.some((type) => claim.types.has(type)));
     if (relevant.length && relevant.every((claim) => !claim.allow)) continue;
-    original.call(store.client, operation);
+    // A result that patched the query in full does not ask it again (see refetch-rule.ts).
+    const verdictOf = (claim: Claim) => (claim.rule?.ops.has(operation) ? claim.rule.verdicts.get(operation.key) : undefined);
+    const asking = relevant.filter((claim) => claim.allow && verdictOf(claim)?.ask !== false);
+    if (relevant.length && !asking.length) {
+      // The cache let go of its result as it asked: it will not ask after the next mutation (see `ruled`).
+      if (relevant.some((claim) => verdictOf(claim))) store.dropped.add(operation.key);
+      continue;
+    }
+    store.dropped.delete(operation.key);
+    const only = asking.length === 1 ? asking[0]! : undefined;
+    const rule = only && verdictOf(only)?.rule;
+    const why = only?.rule?.why;
+    if (rule && why?.cause) {
+      const cause = { ...why.cause, types: types.filter((type) => only.types.has(type)), rule };
+      because({ ...why, cause }, () => original.call(store.client, operation));
+    } else original.call(store.client, operation);
   }
   release(store);
 }
 
 /** A mutation settled: whether the refetches the cache asks for because of the types in its result go out. */
-function claim(store: Store, types: ReadonlySet<string>, allow: boolean): void {
+function claim(store: Store, types: ReadonlySet<string>, allow: boolean, rule?: Rule): void {
   if (!store.filtering) return;
-  store.claims.push({ types, allow });
+  store.claims.push({ types, allow, rule });
+  if (rule) queueMicrotask(() => ruled(store, rule));
   // Claims count for the refetches asked for while the result passed, which wait a microtask.
   queueMicrotask(() => {
     if (!store.buffer.length) store.claims.splice(0);
@@ -2203,6 +2272,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
     asks: (key) => {
+      if (overlay.skips?.has(key) && !inserts.length) return false;
       if (refetch === undefined || inserts.length) return true;
       if (!refetch) return false;
       for (const view of store.views) {
@@ -2221,6 +2291,44 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   return overlay;
 }
 
+/**
+ * What a mutation's result decides for each query key a mounted view with the lists shows
+ * (see refetch-rule.ts): a key some view shows without them gets no verdict, and is asked
+ * as before. None at all for a result without a keyed object.
+ */
+function decideViews(store: Store, artifact: OperationArtifact, data: unknown): Rule | undefined {
+  const fields = artifact.entities;
+  if (!fields) return undefined;
+  const objects = new Map<string, Entity>();
+  collectResult(data, fields, objects);
+  const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
+  const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
+  const result: Result = {
+    objects,
+    unkeyed,
+    refOf: (value) => (value instanceof Ref ? value.entity : undefined),
+    keyOf: (object) => entityOf(object, keyNames),
+  };
+  if (!decidable(result)) return undefined;
+  const verdicts = new Map<number, Verdict>();
+  const unruled = new Set<number>();
+  // The queries the cache would ask again: those that can contain a type of the result.
+  const types = typenamesIn(data);
+  for (const view of store.views) {
+    if (!view.typenames?.some((typename) => types.has(typename))) continue;
+    for (const [key, shown] of view.shown()) {
+      if (unruled.has(key) || verdicts.get(key)?.ask) continue;
+      if (!hasPlaces(view.places)) {
+        unruled.add(key);
+        verdicts.delete(key);
+        continue;
+      }
+      verdicts.set(key, decide(result, view.places!, view.typenames, shown));
+    }
+  }
+  return { verdicts, ops: new Set(store.buffer), why: currentReason() };
+}
+
 const changes = (overlay: Overlay) => overlay.entities.size > 0 || overlay.removed.size > 0 || overlay.scoped.length > 0 || overlay.inserts.length > 0;
 
 /**
@@ -2234,7 +2342,10 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   track(store);
   const overlay = overlayFor(store, artifact, request);
   store.mutations++;
-  const filtering = request.refetch !== undefined;
+  // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
+  const ruled = request.refetch === undefined && request.insert === undefined && request.remove === undefined &&
+    !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
+  const filtering = request.refetch !== undefined || ruled;
   if (filtering) {
     store.filtering++;
     instrument(store);
@@ -2268,7 +2379,9 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
     confirm(value, data) {
       if (done) return;
       // Whether the refetches the cache asks for because of this result go out.
-      claim(store, typenamesIn(data), request.refetch === undefined);
+      const rule = ruled ? decideViews(store, artifact, data) : undefined;
+      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask ? [] : [key])));
+      claim(store, typenamesIn(data), request.refetch === undefined, rule);
       settle();
       confirm(store, overlay, artifact, value, data, pending);
       if (Array.isArray(request.refetch)) refetchTypes(store, request.refetch);

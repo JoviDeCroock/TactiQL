@@ -30,6 +30,7 @@ import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation } from '.
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
+import { compactPlaces, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   walkSelectionSets,
@@ -80,6 +81,8 @@ export interface LinkedOperation {
   dependencies: readonly string[];
   /** Every object type the response can contain: urql's `additionalTypenames`. */
   typenames: readonly string[];
+  /** A query: where it can hold each keyed type, for what is asked again after a mutation (see refetch-rule.ts). */
+  places?: QueryPlaces | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -2083,6 +2086,9 @@ export class Compiler implements AnalysisHost {
           ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
           : { name: fragment.name, file: fragment.file }),
       typenames: result.typenames,
+      places: operation.operation === 'query' && !result.problems.length
+        ? queryPlaces(this.schema, result.document, (type) => this.identityOf(type), this.config.refetch)
+        : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
       entities: mergeEntities(result.entities, operation.entities),
@@ -2145,6 +2151,8 @@ export class Compiler implements AnalysisHost {
       const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
       if (!strip) artifact.document = linked.sent;
       if (linked.typenames.length) artifact.typenames = linked.typenames;
+      // What is asked again after a mutation: the places it can hold each keyed type.
+      if (linked.places) Object.assign(artifact, compactPlaces(linked.places));
       if (verify) {
         const bound = this.linkBindings.get(linked);
         const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>

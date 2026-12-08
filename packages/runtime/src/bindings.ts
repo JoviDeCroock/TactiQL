@@ -1059,6 +1059,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       () =>
         optimism.watch(client, {
           typenames: artifact.typenames,
+          // What a mutation's result must carry for the query not to be asked again (see refetch-rule.ts).
+          places: artifact,
           shown: () => (site.shown ? [[site.shown.key, site.shown.data] as const] : []),
           // A refetch of ours is on its way even when the binding did not render its stale result.
           loading: (key) => site.loading || !!running.get(client)?.has(key),
