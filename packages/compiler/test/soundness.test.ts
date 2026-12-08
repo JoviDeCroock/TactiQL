@@ -610,6 +610,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(messages[4]).toContain('"loaded" is changed at changedRegistriesWriter.ts:11:6 (`import(\'./changedRegistries\')`)');
   });
 
+  it('reports a read of a list or object of functions changed through an item, a loop, a callback, a copy or what holds it, naming where', () => {
+    // Another module (registryItemPlugin.ts) changes each one, the module that declares one, the
+    // module that reads one, and a function its own local list: a read is only followed when
+    // every use of the list and of what is taken from it is a read.
+    const diagnostics = compile('registryItemWrites.ts').diagnostics;
+    const names = exported('registryItemWrites.ts').filter((name) => /^[A-Z]/.test(name));
+    expect(names).toHaveLength(27);
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(names.map(() => 'NOGQL1055'));
+    const message = (name: string) => diagnostics.find((diagnostic) => diagnostic.message.includes(`"${name}"`))?.message;
+    expect(message('inLoop')).toContain('"inLoop" is changed at registryItemPlugin.ts:');
+    expect(message('inLoop')).toContain('(`column.cell = doneCell`)');
+    expect(message('found')).toContain("(`found.find((column) => column.title === 'Text')!.cell");
+    expect(message('protoPushed')).toContain('"protoPushed" is changed at registryItemPlugin.ts:');
+    expect(message('helperPushed')).toContain('(`list.push(doneColumn)`)');
+    expect(message('returned')).toContain('"returned" is handed on at registryItemPlugin.ts:');
+    expect(message('mine')).toContain('(`column.cell = doneCell`)');
+  });
+
   it('selects what every function a call may return reads, or reports the call', async () => {
     // A function a call returns, called with data; a function whose result is read that may
     // be one of several (a parameter typed by one, a `let`, an object's property, a call's
