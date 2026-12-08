@@ -2555,8 +2555,15 @@ export const getServiceApi = cache(() =>
   `await getApi()` there reads the action's request's cookie.
 - **Signing out**: a server action deletes the cookie, then the page loads again in full
   (`window.location.assign('/login')`), so the tab's client starts again, empty, and asks
-  as an anonymous visitor: until then it holds the member's results. (An api that ends
-  with the session, `connect(signal)`, is a separate change, not in this release.)
+  as an anonymous visitor: until then it holds the member's results. A browser that holds
+  its own token can switch accounts without a full load instead, with `connect(signal)`
+  ([Sign-in and sign-out](#sign-in-and-sign-out-connectsignal)). That api is the
+  browser's: it takes no options, so `clientComponentsAsVisitor` and `shared` are not
+  for it, and a module the server runs never makes it (NOGQL1186). Set its signal only in
+  the browser: in the HTML pass a `'use client'` module's signal is one for the server
+  process, every visitor's. A urql `Provider` above `<Hydrate>` gives the client
+  `<Hydrate>` uses, in the HTML pass too, so the visitor's options reach the HTML pass
+  only where no Provider is rendered there.
 - **One api for every request.** An api made once (at module level) and given to
   `<Hydrate>` in two requests serves both from one cache: the second request's preload is
   answered with the first one's data, and its `<Hydrate>` sends nothing the first one

@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
 import { htmlPassClient, tabClient, visitorsFiled, VISITOR_TTL, fileVisitor, type BrowserClientConfig } from '../src/hydration.ts';
-import { QueryBoundary, startQuery } from '../src/react.ts';
+import { Provider, QueryBoundary, startQuery } from '../src/react.ts';
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it. */
 vi.mock('@nogql/runtime/insert-html', async () => {
@@ -271,6 +271,20 @@ describe('the HTML pass of a signed-in page', () => {
       delete (globalThis as { window?: unknown }).window;
       (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for('nogql.visitors')]!.clear();
     }
+  });
+
+  it('a urql Provider above <Hydrate> (a client layout giving a session\'s client) is the client the HTML pass uses, not the visitor\'s options', async () => {
+    const server = membersApi();
+    // What a 'use client' layout renders on the server when it provides a client of its own
+    // (a connect(signal) session's, say): one client for the server process, with no token.
+    const provided = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+    framework.scope = { kind: 'request' };
+    const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
+    framework.scope = undefined;
+    const { html } = await htmlPass(createElement(Provider, { value: provided }, element as ReactNode));
+    expect(server.requests).toEqual([{ operation: 'Me_viewerQuery', authorization: null, cookie: null }]);
+    expect(html).not.toContain('Ada');
+    framework.released.splice(0).forEach((release) => release());
   });
 });
 
