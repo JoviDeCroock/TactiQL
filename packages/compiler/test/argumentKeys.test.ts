@@ -14,7 +14,7 @@ import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+import { Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const schema = buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
@@ -314,6 +314,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
     const own = /"comments_[0-9a-f]{8}":"(comments_[0-9a-f]{8})"/.exec(code!)![1];
     const changedModule = await load(changed);
     expect(() => changedModule.Nested!()).toThrow(new RegExp(`"avatar" is read from the data of Keys_NestedQuery at todo_58c353e4\\.${own}\\.0\\.author with size = 4, but .* with 3 for it`));
+  });
+
+  it('says which key a read is under at each site, and why, in nogql why and nogql print', () => {
+    const line = components.split('\n').findIndex((text) => text.includes('<figure>')) + 1;
+    const column = components.split('\n')[line - 1]!.indexOf('avatar') + 1;
+    const result = why(compilers.inline, join(root, 'src', 'Keys.tsx'), line, column)!;
+    const unrelated = result.operations.find((inclusion) => inclusion.operation.name === 'Keys_UnrelatedQuery')!;
+    expect(unrelated.path).toEqual(['viewer', expect.stringMatching(/^avatar_[0-9a-f]{8}$/)]);
+    expect(unrelated.path[1]).not.toBe('avatar_8958ccf1');
+    expect(unrelated.key).toEqual({
+      key: unrelated.path[1],
+      site: expect.stringMatching(/^Keys\.tsx:\d+:\d+$/),
+      why: expect.stringMatching(/^avatar\(size: 24\) is read on the same object at Keys\.tsx:\d+:\d+$/),
+    });
+    expect(unrelated.sent).toEqual(['size: 96']);
+    // Deeper, through a site that passes its values on: the key of the outer site.
+    const chip = components.split('\n').findIndex((text) => text.includes('<img src={user.avatar({ size }) ?? \'\'} width')) + 1;
+    const deep = why(compilers.inline, join(root, 'src', 'Keys.tsx'), chip, column)!.operations.filter((inclusion) => inclusion.operation.name === 'Keys_DeepQuery');
+    expect(deep.map((inclusion) => [inclusion.path.join('.'), inclusion.sent, !!inclusion.key])).toEqual([
+      ['todo_58c353e4.author.avatar_8958ccf1', ['size: 16'], false],
+      [expect.stringMatching(/^todo_58c353e4\.author\.avatar_[0-9a-f]{8}$/), ['size: 64'], true],
+    ]);
+    // nogql print: the document says it at the field.
+    const printed = compile('inline', 'Keys.tsx', false).operations.find((operation) => operation.name === 'Keys_UnrelatedQuery')!;
+    expect(printed.annotated).toMatch(/avatar_[0-9a-f]{8}: avatar\(size: 96\) +# own key of the site at Keys\.tsx:\d+:\d+: avatar\(size: 24\) is read on this object at Keys\.tsx:\d+:\d+/);
   });
 
   it('reads the shared key in a component rendered alone with a fixture, and both values from a fixture of the parent', async () => {

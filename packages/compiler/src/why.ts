@@ -77,6 +77,13 @@ export interface WhyInclusion {
    * when the field has none.
    */
   sent?: string[];
+  /**
+   * When a JSX site on the way reads under response keys of its own (see `KeyPlan` in
+   * link.ts): the key the field is under there (the last of `path`), where the site is,
+   * and why it has keys of its own. The compiler passes the component the key in the
+   * hidden prop `$nogql`.
+   */
+  key?: { key: string; site: string; why: string };
 }
 
 /** An `@include` (or `@skip`) variable on the way to a field, and the code it is computed from. */
@@ -280,23 +287,30 @@ function includeAt(set: SelectionSet, keys: readonly string[], spread: string | 
 }
 
 /** Every way an operation reaches a fragment through spreads, with the response path to each spread. */
+/** A site with keys of its own on the way to a fragment (see `WhyInclusion.key`). */
+type SiteKeys = NonNullable<ReturnType<Compiler['siteKeys']>>;
+
 function inclusions(
   compiler: Compiler,
   set: SelectionSet,
   target: FragmentIR,
   path: string[],
   via: string[],
-  out: { via: string[]; path: string[] }[],
+  out: { via: string[]; path: string[]; keys?: SiteKeys }[],
+  root: RootIR,
+  keys?: SiteKeys,
 ): void {
   for (const spread of set.spreads.values()) {
     if (via.includes(spread.name)) continue;
     const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
     if (!fragment) continue;
-    if (fragment === target) out.push({ via: [...via, fragment.name], path });
-    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out);
+    // A spread passing a keyed site's values on reads under its keys; another may have its own.
+    const own = keys && compiler.passesOn(spread, fragment, root) ? keys : compiler.siteKeys(root, spread);
+    if (fragment === target) out.push({ via: [...via, fragment.name], path, ...(own ? { keys: own } : {}) });
+    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own);
   }
-  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, key], via, out);
-  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out);
+  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys);
+  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys);
 }
 
 const describeRoot = (root: RootIR): WhyLanding['root'] => ({ kind: root.kind, name: root.name, file: root.file });
@@ -601,11 +615,13 @@ class Why {
     for (const operation of operations) {
       const ir = this.compiler.analyze(operation.file)?.operations.find((candidate) => candidate.name === operation.name);
       if (!ir) continue;
-      const found: { via: string[]; path: string[] }[] = [];
-      inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found);
+      const found: { via: string[]; path: string[]; keys?: SiteKeys }[] = [];
+      inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found, ir);
       for (const inclusion of found) {
-        const full = [...inclusion.path, ...path];
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full) });
+        const renames = inclusion.keys?.renames;
+        const full = [...inclusion.path, ...path.map((key) => renames?.get(key) ?? key)];
+        const key = renames?.has(path.at(-1)!) && inclusion.keys ? { key: { key: full.at(-1)!, site: inclusion.keys.site, why: inclusion.keys.why } } : {};
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full), ...key });
       }
     }
     return out;

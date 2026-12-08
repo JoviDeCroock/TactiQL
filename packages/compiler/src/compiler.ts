@@ -28,7 +28,7 @@ import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
-import { walkSelectionSets, type AmbientWrite, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
+import { walkSelectionSets, type AmbientWrite, type FragmentIR, type OperationIR, type OperationType, type RootIR, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { asSent, Linker, type LinkResult } from './link.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph } from './server.ts';
@@ -529,6 +529,33 @@ export class Compiler implements AnalysisHost {
       if (analysis && analysis.file !== file) this.analyses.set(analysis.file, analysis);
     }
     return analysis ?? undefined;
+  }
+
+  /**
+   * The keys of its own a spread of a module's root reads under (see `KeyPlan` in link.ts),
+   * where it is, and why: the read of another site on the same object. With `outer`, a
+   * spread that passes the values of a site with keys on (any depth) reads under those.
+   */
+  siteKeys(root: RootIR, spread: SpreadNode): { renames: ReadonlyMap<string, string>; site: string; why: string } | undefined {
+    const plan = this.linker.plan(root.file);
+    const renames = plan.keyed.get(spread);
+    if (!renames) return undefined;
+    const position = (at: number) => {
+      const analysis = this.analysisOf(root.file);
+      const place = analysis?.run().diagnostic('error', '', at, at, '');
+      return place ? `${basename(root.file)}:${place.line}:${place.column}` : basename(root.file);
+    };
+    const other = plan.against.get(spread);
+    return {
+      renames,
+      site: position(spread.start),
+      why: other ? `${other.field} is read on the same object at ${position(other.start)}` : 'another site reads the same fields on the same object',
+    };
+  }
+
+  /** Whether a spread passes values of the root it is in on to its fragment (see `KeyPlan` in link.ts). */
+  passesOn(spread: SpreadNode, child: FragmentIR, root: RootIR): boolean {
+    return this.linker.forwards(spread, child, root);
   }
 
   /** Analyzes one module: its operations, fragments and diagnostics. */
