@@ -235,7 +235,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const { code, diagnostics } = compile(name, true);
     expect(failures(diagnostics)).toEqual([]);
     const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
-    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function|class)/g, ''));
+    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=(?:async\s+)?function|class|const)/g, ''));
     const sent: Record<string, unknown>[] = [];
     const connect = () => ({
       async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
@@ -1486,6 +1486,52 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       expect([name, await call(name)]).toEqual([name, ['todo 1']]);
       expect(sent.at(-1)!.limit).toBe(1);
     }
+  });
+
+  it('copies the private names of "this" an ad-hoc query reads at the call, under keys the read reads', async () => {
+    const { call, sent, code } = adhoc('adhocPrivate.ts');
+    expect(code).toContain('$nogqlThis: this == null ? this : { ["#offset"]: this.#offset }');
+    expect(code).toContain('offset: $nogqlThis["#offset"]');
+    expect(code).toContain('"#offset" in $nogqlThis');
+    expect(await call('argument')).toEqual(['todo 2', 'todo 3']);
+    expect(sent.at(-1)).toEqual({ offset: 1 });
+    expect(await call('body')).toEqual(['todo 1', 'todo 3']);
+    expect(await call('both')).toEqual([['todo 1', 1]]);
+    expect(await call('accessor')).toEqual(['todo 1', 'todo 2']);
+    expect(await call('brand')).toEqual([['todo 1', true]]);
+    expect(await call('method')).toEqual([['todo 1', 'limit 1']]);
+    // What the message below says to write: `this` is the live object in the read, the argument a const.
+    expect(await call('advised')).toEqual([['todo 1', 'limit 2']]);
+    expect(await call('load')).toEqual([['todo 1', 1]]);
+    // A private method called in the read: `this` is used whole there, so an argument read of it is not copied.
+    expect(errors('adhocPrivateErrors.ts')).toEqual(['11:59 NOGQL1004']);
+    expect(compile('adhocPrivateErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("this.#describe()")');
+    expect(compile('adhocPrivateErrors.ts').diagnostics[0]!.message).toContain('(const limit = this.#limit;)');
+  });
+
+  it('names the kind of query a message is about (api.query(), startPages(), startQuery(), a definition), and what it says to write compiles', async () => {
+    const diagnostics = compile('queryKindErrors.ts').diagnostics;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '13:52 NOGQL1004', '16:32 NOGQL1101', '21:33 NOGQL1004', '25:43 NOGQL1003', '28:88 NOGQL1003', '33:10 NOGQL1101', '35:70 NOGQL1003', '36:64 NOGQL1101',
+    ]);
+    const [call, guard, throws, args, feed, start, defined, definedGuard] = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(call).toContain('must be known when api.query() is called');
+    expect(call).toContain('Compute the value before api.query() (const limit = next();)');
+    expect(guard).toContain('Assign it to a const before api.query() (const ok = check();)');
+    expect(throws).toContain('before api.query()');
+    expect(args).toContain('Keep the result in a const before api.query() (const args = make(n);) and pass it: query.todos(args)');
+    expect(feed).toContain('Keep the result in a const before startPages() (const args = first(n);)');
+    expect(start).toContain('Assign it to a const before startQuery() (const ok = check();)');
+    expect(defined).toContain('Take them as the definition\'s argument, (query, args) => query.todos(args)');
+    expect(defined).toContain('startQuery(defined, make(n))');
+    expect(definedGuard).toContain('(query, { ok }) => (ok ? ... : ...)');
+    expect(diagnostics.map((diagnostic) => diagnostic.message).join('\n')).not.toMatch(/page is requested|startPages\(\)[^]*api\.query|before startQuery\(\)[^]*api\.query/);
+    expect(compile('queryKindAdvised.ts').diagnostics).toEqual([]);
+    const { call: run, sent } = adhoc('queryKindAdvised.ts');
+    expect(await run('call')).toEqual(['todo 1']);
+    expect(await run('guard')).toEqual(['todo 1']);
+    expect(await run('argsCall', 2)).toEqual(['todo 1', 'todo 2']);
+    expect(sent.at(-1)).toEqual({ limit: 2 });
   });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {

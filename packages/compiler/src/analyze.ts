@@ -3780,6 +3780,8 @@ export class ModuleAnalysis {
       case k.TrueKeyword:
       case k.FalseKeyword:
       case k.NullKeyword:
+      // `#offset in this`: the name of a key, as a literal is.
+      case k.PrivateIdentifier:
         return true;
       case k.Identifier: {
         const declaration = this.declarationOf(node);
@@ -4264,10 +4266,13 @@ export class ModuleAnalysis {
     visit(blocked);
     if (!movable || !call) return;
     const guard = this.text(blocked);
+    const fix = meta.pages?.kind === 'definition'
+      ? `Make it part of the definition's argument, (query, { ok }) => (ok ? ... : ...), and compute it where "${meta.pages.name ?? DEFINE_QUERY}" is run ` +
+        `(startQuery(${meta.pages.name ?? DEFINE_QUERY}, { ok: ${guard} })), so the query sends nothing when no root field is read.`
+      : `Assign it to a const before ${this.startName(meta.pages)} (const ok = ${guard};) and test that, so the query sends nothing when no root field is read.`;
     this.report('warning', codes.rootGuardNotDecided, blocked,
       `"${guard}" cannot be decided when the query starts, so "${field}" is fetched regardless: ${operation.name} is sent even when ` +
-      `it is false. Assign it to a const before ${START_QUERY}() (const ok = ${guard};) and test that, so the query sends nothing ` +
-      'when no root field is read.');
+      `it is false. ${fix}`);
   }
 
   /**
@@ -4712,7 +4717,10 @@ export class ModuleAnalysis {
     if (this.isInPlace(expression, operation)) return { text, guarded: false };
     const otherwise = this.throwsOtherwise(expression);
     if (!otherwise && !this.mayThrow(expression)) return { text: this.hoistText(expression), guarded: this.mayBeNullish(this.skipOuter(expression)) };
-    const where = operation.operation === 'query' ? `query starts (${START_QUERY}() runs)` : `${operation.operation} is sent`;
+    const pages = this.operationMeta.get(operation)?.pages;
+    const runs = pages?.kind === 'pages' ? 'a page is requested' : pages?.kind === 'adhoc' ? 'api.query() is called'
+      : pages?.kind === 'definition' ? `the definition "${pages.name ?? DEFINE_QUERY}" runs` : `${START_QUERY}() runs`;
+    const where = operation.operation === 'query' ? `query starts (${runs})` : `${operation.operation} is sent`;
     // What narrows the value in the source (an early exit, a `switch`, a type guard) has
     // not run yet where it is computed: optional chaining keeps it from throwing there.
     // Anything else that throws has to be kept from running by the guards themselves.
@@ -9200,8 +9208,8 @@ export class ModuleAnalysis {
       // reason to give, not what its callee is bound to.
       const call = root.operation === 'query' ? this.firstCall(expression) : undefined;
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change, at, extra);
-      else if (call) this.callNotHoisted(expression, call, hint, !!pages);
       else if (pages?.kind === 'definition') this.definitionReads(expression, pages);
+      else if (call) this.callNotHoisted(expression, call, hint, pages?.kind);
       else if (pages?.kind === 'adhoc' && this.wholeCaptureIn(expression, this.operationMeta.get(root)!)) {
         const { name, use } = this.wholeCaptureIn(expression, this.operationMeta.get(root)!)!;
         const label = this.text(name);
@@ -11977,11 +11985,16 @@ export class ModuleAnalysis {
       const text = this.text(failed.node);
       const condition = this.argumentGuard(call);
       const passed = rewritten(failed.node, (spread) => (spread ? '...args' : 'args')) ?? `${this.text(call.expression)}(args)`;
+      const pages = this.pagesAround(call);
+      const before = this.startName(pages);
       this.report('error', codes.argsNotLiteral, failed.node,
         `Arguments of "${field.name}" are what "${text}" returns${part}, and calls are not moved to where the query starts, where they are needed. ` +
-        (condition
-          ? `Keep the result in a const before ${START_QUERY}() (const args = ${condition} ? ${text} : undefined;) and pass it where it is there: args ? ${passed} : ...`
-          : `Keep the result in a const before ${START_QUERY}() (const args = ${text};) and pass it: ${passed}`));
+        (pages?.kind === 'definition'
+          ? `Take them as the definition's argument, (query, args) => ${passed}, and compute them where "${pages.name ?? DEFINE_QUERY}" is run: ` +
+            `startQuery(${pages.name ?? DEFINE_QUERY}, ${text}).`
+          : condition
+          ? `Keep the result in a const before ${before} (const args = ${condition} ? ${text} : undefined;) and pass it where it is there: args ? ${passed} : ...`
+          : `Keep the result in a const before ${before} (const args = ${text};) and pass it: ${passed}`));
       return undefined;
     }
     const text = this.text(failed.node);
@@ -14668,22 +14681,35 @@ export class ModuleAnalysis {
     return found;
   }
 
+  /** The call a message says to compute a value before, by the kind of query: a feed's `startPages()`, `api.query()`, `startQuery()`. */
+  private startName(pages: PagesMeta | undefined): string {
+    return pages?.kind === 'pages' ? `${START_PAGES}()` : pages?.kind === 'adhoc' ? 'api.query()' : `${START_QUERY}()`;
+  }
+
+  /** The page function of a feed, the function of api.query() or the definition a node is in, if any. */
+  private pagesAround(node: Ast.Node): PagesMeta | undefined {
+    for (const meta of this.operationMeta.values()) if (meta.pages && within(node, meta.pages.page)) return meta.pages;
+    return undefined;
+  }
+
   /** NOGQL1004 for an argument that calls a function: compute it first, then pass the result. */
-  private callNotHoisted(expression: Ast.Node, call: Ast.Node, hint: string, pages: boolean): void {
+  private callNotHoisted(expression: Ast.Node, call: Ast.Node, hint: string, kind: 'pages' | 'adhoc' | undefined): void {
     const text = this.text(expression);
     const callee = this.text((call as Ast.CallExpression).expression ?? (call as Ast.TaggedTemplateExpression).tag);
     // Named after the argument (a GraphQL name), unless the expression already uses it.
     const name = /^[A-Za-z_]\w*$/.test(hint) && !new RegExp(`\\b${hint}\\b`).test(text) && !RESERVED.has(hint) ? hint : `${/^[A-Za-z_]\w*$/.test(hint) ? hint : 'value'}Value`;
-    const when = pages ? 'a page is requested' : `${START_QUERY}() runs`;
-    const before = pages ? `${START_PAGES}()` : `${START_QUERY}()`;
+    // Named by the kind of query it is in: a feed's page, an api.query() call, a startQuery().
+    const when = kind === 'pages' ? 'a page is requested' : kind === 'adhoc' ? 'api.query() is called' : `${START_QUERY}() runs`;
+    const before = this.startName(kind ? ({ kind } as PagesMeta) : undefined);
+    const start = kind === 'adhoc' ? 'api.query((query) => ...)' : `const query = ${before}`;
     this.report('error', codes.notHoistable, expression,
       `"${text}" must be known when ${when}, but it calls ${callee}(), and calls are not moved to where the query starts. ` +
       `Compute the value before ${before} (const ${name} = ${text};) and pass ${name} instead.`,
       {
         help:
           `Compute the value before the query starts, and pass the result:\n` +
-          `  - const query = ${before};\n  - ... { ${hint}: ${text} } ...\n` +
-          `  + const ${name} = ${text};\n  + const query = ${before};\n  + ... { ${hint}: ${name} } ...\n` +
+          `  - ${start};\n  - ... { ${hint}: ${text} } ...\n` +
+          `  + const ${name} = ${text};\n  + ${start};\n  + ... { ${hint}: ${name} } ...\n` +
           `When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.`,
       });
   }
@@ -19643,7 +19669,8 @@ export class ModuleAnalysis {
       const test = top.parent;
       if (test?.kind === k.BinaryExpression && (test as Ast.BinaryExpression).operatorToken.kind === k.InKeyword && same((test as Ast.BinaryExpression).right, top)) {
         const left = (test as Ast.BinaryExpression).left;
-        const key = this.literalKey(left) ?? this.capturedKey(left, callback);
+        // `#offset in this`: a private name is copied under a key of its own (see `capturedCopy`).
+        const key = left.kind === k.PrivateIdentifier ? (left as Ast.PrivateIdentifier).text : this.literalKey(left) ?? this.capturedKey(left, callback);
         if (key !== undefined) path.push(PRESENCE + key);
       }
       return { top, path };
@@ -19920,11 +19947,12 @@ export class ModuleAnalysis {
     const entries = heads.map((head) => {
       // `flags[key]`: the key is an expression, evaluated where the call is made like the copy.
       const computed = head.startsWith(COMPUTED_KEY) ? head.slice(COMPUTED_KEY.length) : undefined;
-      const member = computed !== undefined ? `${base}[${computed}]` : plain(head) ? `${base}.${head}` : `${base}[${JSON.stringify(head)}]`;
+      // `this.#offset` is read as it is, and kept under the key "#offset", which the read reads (see `capturesEdit`).
+      const member = computed !== undefined ? `${base}[${computed}]` : plain(head) || head.startsWith('#') ? `${base}.${head}` : `${base}[${JSON.stringify(head)}]`;
       const key = computed !== undefined ? `[${computed}]` : plain(head) ? head : `[${JSON.stringify(head)}]`;
       const entry = `${key}: ${ends.has(head) ? member : this.capturedCopy(member, deeper.get(head)!)}`;
       if (!tested.has(head)) return entry;
-      const name = computed ?? JSON.stringify(head);
+      const name = computed ?? (head.startsWith('#') ? head : JSON.stringify(head));
       return `...(${name} in ${base} ? { ${entry} } : {})`;
     });
     const copy = `${base} == null ? ${base} : { ${entries.join(', ')} }`;
@@ -19972,7 +20000,24 @@ export class ModuleAnalysis {
     const object = `{ ${captured.map(({ name }) => name).join(', ')} }`;
     // `this.limit` reads the copy: `$nogqlThis.limit`.
     const copied = this.thisReads.get(keyOf(callback));
-    const renamed = (copied?.nodes ?? []).map((node) => ({ start: node.getStart(this.sourceFile), end: node.end, text: copied!.name }));
+    const renamed: Edit[] = (copied?.nodes ?? []).map((node) => ({ start: node.getStart(this.sourceFile), end: node.end, text: copied!.name }));
+    // A private name of the copy is a key of it: `this.#offset` reads `$nogqlThis["#offset"]`, `#offset in this` is `"#offset" in $nogqlThis`.
+    const k = this.kind;
+    for (const node of copied?.nodes ?? []) {
+      let at = node;
+      while (at.parent && this.isWrapper(at.parent)) at = at.parent;
+      const parent = at.parent;
+      if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, at) &&
+          (parent as Ast.PropertyAccessExpression).name.kind === k.PrivateIdentifier) {
+        const name = (parent as Ast.PropertyAccessExpression).name;
+        const optional = this.sourceFile.text.slice(at.end, name.getStart(this.sourceFile)).includes('?.');
+        renamed.push({ start: at.end, end: name.end, text: `${optional ? '?.' : ''}[${JSON.stringify(this.text(name))}]` });
+      } else if (parent?.kind === k.BinaryExpression && (parent as Ast.BinaryExpression).operatorToken.kind === k.InKeyword &&
+          same((parent as Ast.BinaryExpression).right, at) && (parent as Ast.BinaryExpression).left.kind === k.PrivateIdentifier) {
+        const left = (parent as Ast.BinaryExpression).left;
+        renamed.push({ start: left.getStart(this.sourceFile), end: left.end, text: JSON.stringify(this.text(left)) });
+      }
+    }
     const before = this.sourceFile.text.slice(callback.getStart(this.sourceFile), first.getStart(this.sourceFile));
     // `query => ...`, without parentheses.
     if (!before.includes('(')) return [{ start: first.getStart(this.sourceFile), end: first.end, text: `(${this.text(first)}, ${object})` }, ...renamed];
