@@ -340,6 +340,19 @@ add('c76', "a page that re-exports a 'use client' component", 'renders', [], {
   'app/c76/Client.tsx': `'use client';\n${hook('app/c76/Client.tsx', 'Client76')}`,
   'app/c76/page.tsx': `export { default } from './Client';\n`,
 });
+add('c78', "a client component handed to createElement and memo by a server component", 'renders', [], {
+  'app/c78/Client.tsx': `'use client';\n${hook('app/c78/Client.tsx', 'Client78')}`,
+  'app/c78/page.tsx': `import { createElement, memo } from 'react';\nimport { Client78 } from './Client';\nconst Memo = memo(Client78);\nexport default function Page() { return <div>{createElement(Client78)}<Memo /></div>; }\n`,
+});
+add('c79', "client components picked from a constant object by a server component", 'renders', [], {
+  'app/c79/Client.tsx': `'use client';\n${hook('app/c79/Client.tsx', 'Client79')}`,
+  'app/c79/page.tsx': `import { Client79 } from './Client';\nfunction Plain() { return <p>plain</p>; }\nconst tabs = { a: Client79, b: Plain };\nexport default async function Page({ searchParams }: { searchParams: Promise<{ tab?: 'a' | 'b' }> }) {\n  const Tab = tabs[(await searchParams).tab ?? 'a'];\n  return <Tab />;\n}\n`,
+});
+add('c80', "a hook module a server component imports only for a constant", 'renders', [], {
+  'app/c80/Hook.tsx': `${hook('app/c80/Hook.tsx', 'Hook80')}export const title80 = 'c80';\n`,
+  'app/c80/Client.tsx': `'use client';\nimport { Hook80 } from './Hook';\nexport function Client() { return <Hook80 />; }\n`,
+  'app/c80/page.tsx': `import { Client } from './Client';\nimport { title80 } from './Hook';\nexport default function Page() { return <div><h1>{title80}</h1><Client /></div>; }\n`,
+});
 add('c71', "a shared module: the server renders one component, a client component the other", 'error', ['app/c71/shared.tsx:4'], {
   'app/c71/shared.tsx': `${hook('app/c71/shared.tsx', 'Server71')}export function Browser71() {\n  return <p>{startQuery(allTodos).length}</p>;\n}\n`,
   'app/c71/Client.tsx': `'use client';\nimport { Browser71 } from './shared';\nexport function Client() { return <Browser71 />; }\n`,
