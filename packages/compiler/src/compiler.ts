@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
-import { getNamedType, isObjectType, Kind, parse, print, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printValue } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
@@ -303,7 +303,8 @@ interface ListRead {
 
 /** What query data selects, per type it can be: its fields by response key, and what each selects below. */
 interface DataView {
-  fields(type: string): ReadonlyMap<string, { readonly name: string; readonly nested: DataView }>;
+  /** `when`: the field is selected only under a condition, which says which. */
+  fields(type: string): ReadonlyMap<string, { readonly name: string; readonly nested: DataView; readonly when?: string | undefined }>;
 }
 
 /** Selections of a list's items, with the root they are in and the path to them, for naming who reads a field. */
@@ -632,7 +633,7 @@ export class Compiler implements AnalysisHost {
       /** The arguments a read gives the field at `key`, as code (`size: 24`; a variable by its name). */
       const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
         .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? arg.value.name : printValue(arg.value)}`).join(', ');
-      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): { what: string; call: string; reader: Source } | undefined => {
+      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): { what: string; call: string; reader: Source; when?: string } | undefined => {
         const keys = this.identityOf(type);
         const has = view.fields(type);
         for (const [key, field] of itemFields(demand, type)) {
@@ -641,6 +642,8 @@ export class Compiler implements AnalysisHost {
           // A field with arguments is read as a call, with the arguments of the read that needs it.
           const call = field.args ? `${prefix}${field.name}({ ${argumentsOf(field.readers[0]!, key)} })` : `${prefix}${field.name}`;
           if (!found) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]! };
+          // Selected only when a condition holds: not there when it does not.
+          if (found.when !== undefined) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]!, when: found.when };
           const definition = this.schema.field(type, field.name);
           const named = definition && getNamedType(definition.type);
           if (!named || !field.nested.length || !isObjectType(named)) continue;
@@ -667,11 +670,20 @@ export class Compiler implements AnalysisHost {
               reported.add(id);
               const reader = describe(missing.reader);
               const first = missing.what.split('.')[0]!;
+              // Data a component receives: what its query selects of the object is more than the component reads (other
+              // readers add theirs) in some of the queries that render it, maybe not in each: its own reads are what is sure.
+              const own = source.root.kind === 'fragment'
+                ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
+                  `selects of ${data.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
+                  'is not counted, as it may not be there in each of them.)'
+                : '';
               const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
-                `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data without "${missing.what}", which ` +
+                `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data ` +
+                (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
                 `${reader.text} reads on the ${prefix}${field.name} of each item of that list: without it the list cannot show the new object until ` +
-                `the server answers. Read ${data.text}.${missing.call} where ${data.text} comes from (so its query fetches it), or write ${field.name} ` +
-                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }.`);
+                `the server answers. Read ${data.text}.${missing.call} where ${data.text} comes from${missing.when !== undefined ? ', where no condition is around the read' : ''} ` +
+                `(so its query fetches it), or write ${field.name} ` +
+                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }.${missing.when === undefined ? own : ''}`);
               diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
               diagnostic.help = helpFor(codes.insertValue, 'data');
               diagnostics.push(diagnostic);
@@ -712,7 +724,7 @@ export class Compiler implements AnalysisHost {
    * read merged in), or for data a fragment receives, as the fragment and those it spreads
    * select it. Undefined where the compiler does not know (a mutation's result).
    */
-  private dataView(source: DataSource, itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[] }>): DataView | undefined {
+  private dataView(source: DataSource, itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[]; readers: Source[] }>): DataView | undefined {
     const { root, path } = source;
     if (root.kind === 'fragment') {
       // The sets at the path, inline fragments included.
@@ -727,8 +739,26 @@ export class Compiler implements AnalysisHost {
         sets.forEach(visit);
         sets = next;
       }
+      /** The guards of a field every read of it is under, as code. */
+      const when = (readers: readonly Source[]) => {
+        const guards = readers.map((reader) => reader.set.fields.get(reader.path[reader.path.length - 1]!)?.cond);
+        if (guards.some((guard) => !guard)) return undefined;
+        // `guard:[0,"show"]`: the prop `show` is true; `not:` false; a value every query computes (ambient) holds.
+        const words = (key: string) => {
+          const at = key.indexOf(':');
+          const [use, rest] = [key.slice(0, at), key.slice(at + 1)];
+          if (use === 'ambient') return `${rest.startsWith('false') ? 'a value every query computes is false' : 'a value every query computes is true'}`;
+          try {
+            const [index, ...path] = JSON.parse(rest) as [number, ...string[]];
+            return `${path.length ? path.join('.') : `argument ${index + 1}`} is ${use === 'not' ? 'false' : 'true'}`;
+          } catch {
+            return key;
+          }
+        };
+        return [...new Set(guards.flatMap((guard) => [...guard!].map(words)))].join(' or ');
+      };
       const view = (sources: readonly Source[]): DataView => ({
-        fields: (type) => new Map([...itemFields(sources, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.nested) }])),
+        fields: (type) => new Map([...itemFields(sources, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.nested), when: when(field.readers) }])),
       });
       return view(sets.map((set) => ({ set, root, path })));
     }
@@ -739,30 +769,42 @@ export class Compiler implements AnalysisHost {
     if (!operation || operation.kind !== Kind.OPERATION_DEFINITION) return undefined;
     /** The fields of these selection sets by response key, through the fragments whose type condition holds for `type` (any, without one). */
     const collect = (sets: readonly SelectionSetNode[], type: string | undefined) => {
-      const out = new Map<string, { name: string; sets: SelectionSetNode[] }>();
+      // `when`: the conditions of the selections of a field, undefined once one has none.
+      const out = new Map<string, { name: string; sets: SelectionSetNode[]; when: string[] | undefined }>();
+      /** `@include(if: $a)` / `@skip(if: $a)` of a selection, as words, within those of what it is in. */
+      const condition = (node: { readonly directives?: readonly DirectiveNode[] | undefined }, outer: string | undefined) => {
+        const own = (node.directives ?? []).flatMap((directive) => {
+          const test = directive.arguments?.find((argument) => argument.name.value === 'if')?.value;
+          const text = test?.kind === Kind.VARIABLE ? `$${test.name.value}` : test ? print(test) : '';
+          return directive.name.value === 'include' ? [`${text} is true`] : directive.name.value === 'skip' ? [`${text} is false`] : [];
+        });
+        return own.length || outer !== undefined ? [...(outer === undefined ? [] : [outer]), ...own].join(' and ') : undefined;
+      };
       const applies = (condition: string | undefined) => !condition || type === undefined || condition === type || this.schema.possibleTypes(condition).includes(type);
-      const visit = (set: SelectionSetNode, seen: ReadonlySet<string>) => {
+      const visit = (set: SelectionSetNode, seen: ReadonlySet<string>, outer: string | undefined) => {
         for (const selection of set.selections) {
+          const when = condition(selection, outer);
           if (selection.kind === Kind.FIELD) {
             const key = selection.alias?.value ?? selection.name.value;
             let at = out.get(key);
-            if (!at) out.set(key, (at = { name: selection.name.value, sets: [] }));
+            if (!at) out.set(key, (at = { name: selection.name.value, sets: [], when: [] }));
+            at.when = when === undefined || !at.when ? undefined : [...at.when, when];
             if (selection.selectionSet) at.sets.push(selection.selectionSet);
           } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-            if (applies(selection.typeCondition?.name.value)) visit(selection.selectionSet, seen);
+            if (applies(selection.typeCondition?.name.value)) visit(selection.selectionSet, seen, when);
           } else {
             const fragment = fragments.get(selection.name.value);
-            if (fragment && !seen.has(fragment.name.value) && applies(fragment.typeCondition.name.value)) visit(fragment.selectionSet, new Set([...seen, fragment.name.value]));
+            if (fragment && !seen.has(fragment.name.value) && applies(fragment.typeCondition.name.value)) visit(fragment.selectionSet, new Set([...seen, fragment.name.value]), when);
           }
         }
       };
-      for (const set of sets) visit(set, new Set());
+      for (const set of sets) visit(set, new Set(), undefined);
       return out;
     };
     let sets: SelectionSetNode[] = [operation.selectionSet];
     for (const key of path) sets = collect(sets, undefined).get(key)?.sets ?? [];
     const view = (at: readonly SelectionSetNode[]): DataView => ({
-      fields: (type) => new Map([...collect(at, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.sets) }])),
+      fields: (type) => new Map([...collect(at, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.sets), when: field.when && [...new Set(field.when)].join(' or ') }])),
     });
     return view(sets);
   }
