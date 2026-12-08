@@ -314,6 +314,12 @@ interface Stream {
   client: Client;
   key: number;
   context: Partial<OperationContext> | undefined;
+  /**
+   * The object types whose queries refetch on each of its events: the option of the render
+   * that opened it, then of each commit that shows it. Never a later render's for other
+   * variables: an event of this stream arriving before its cleanup is not theirs.
+   */
+  refetch: readonly string[] | undefined;
 }
 
 /** What a call site has received: from which stream, and whether anything yet. */
@@ -332,8 +338,6 @@ interface CallSite {
   /** The field and reducer of the latest render, used to fold the next event. */
   field: string;
   reducer: Reducer | undefined;
-  /** The object types whose queries refetch on each event (the latest render's option). */
-  refetch?: readonly string[] | undefined;
 }
 
 const NOTHING_RECEIVED: Received = Object.freeze({ stream: undefined, received: false });
@@ -780,7 +784,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const subscribe: SubscriptionExecutor = (artifact, field, variables = NO_VARIABLES, reducerOrOptions, options) => {
     if (!artifact || field === undefined) notCompiled('startSubscription');
     const reducer = typeof reducerOrOptions === 'function' ? reducerOrOptions : undefined;
-    if (!reducer) options = reducerOrOptions as SubscriptionOptions | undefined;
+    if (!reducer && reducerOrOptions !== undefined) options = reducerOrOptions as SubscriptionOptions | undefined;
     const client = hooks.useClient();
     const request = createRequest(toDocument(artifact), variables);
     const pause = !!options?.pause;
@@ -789,12 +793,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const [site] = hooks.useState<CallSite>(() => ({ open: undefined, field, reducer }));
     site.field = field;
     site.reducer = reducer;
-    site.refetch = options?.refetch;
+    const refetch = options?.refetch;
     const [state, setState] = hooks.useState<Received>(() => NOTHING_RECEIVED);
 
     hooks.useEffect(() => {
       if (pause) return () => {};
-      const stream: Stream = { client, key: request.key, context };
+      const stream: Stream = { client, key: request.key, context, refetch };
       site.open = stream;
       let previous: OperationResult | undefined;
       const subscription = client.executeSubscription(request, context).subscribe((result) => {
@@ -805,7 +809,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         previous = result;
         // Its objects patch what is on screen, as a mutation's result does.
         if (!result.error && result.data != null) {
-          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, site.refetch));
+          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, stream.refetch));
         }
         setState((current) => {
           if (site.open !== stream) return current;
@@ -822,6 +826,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         subscription.unsubscribe();
       };
     }, [client, request.key, pause, context]);
+    // A commit that shows the open stream (the same variables) gives it this render's option.
+    useLayoutEffect(() => {
+      const open = site.open;
+      if (open && open.client === client && open.key === request.key && open.context === context) open.refetch = refetch;
+      return () => {};
+    }, [site, client, request.key, context, refetch]);
 
     // Until the effect opens the stream for what this render asks for, what was
     // received belongs to another stream (other variables, or before a pause).

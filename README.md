@@ -1329,7 +1329,9 @@ updates them.
   `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
   of exactly those types. A subscription's events patch and refetch nothing, unless its
-  options say `refetch: ['Todo']`, which refetches on each event.
+  options say `refetch: ['Todo']`, which refetches on each event: the option given with
+  the variables that opened the stream (an event of the previous variables' stream,
+  arriving before Preact cleans it up, does not use the new variables' option).
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
   cached result from before a patch of one of its types (a mutation with
   `refetch: false`, an event) sends one request for it, unless its request policy (the
