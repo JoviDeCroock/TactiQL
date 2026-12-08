@@ -27,6 +27,7 @@ import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateT
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
 import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
+import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
@@ -1871,6 +1872,9 @@ export class Compiler implements AnalysisHost {
         if (analysis.isPages(operation)) {
           const keys = Object.fromEntries(linked.typenames.map((type) => [type, this.identityOf(type)] as const).filter(([, names]) => names.length));
           if (Object.keys(keys).length) artifact.keys = keys;
+          // Where its lists are, for a page function whose value does not hold them as the data has them.
+          const lists = pageLists(this.schema, linked.document, (type) => this.identityOf(type));
+          if (lists.length) artifact.lists = lists;
         }
         if (linked.guards.length) artifact.guards = linked.guards;
       }
