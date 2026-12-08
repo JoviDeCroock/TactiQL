@@ -259,6 +259,12 @@ class Executor {
   async complete(run: Run, type: string, nodes: Selection[], value: unknown, path: (string | number)[], names: readonly string[]): Promise<unknown> {
     const at = names.join('.');
     if (type.endsWith('!')) {
+      // A null the fixture gave is an error at its field, as a server's is; a null from a
+      // field below already has its error.
+      if (value === null || value === undefined) {
+        run.errors.push({ message: `Cannot return null for non-null field ${at} (${type}): the fixture has ${value === null ? 'null' : 'nothing'} there.`, path });
+        throw new Bubble();
+      }
       const result = await this.complete(run, type.slice(0, -1), nodes, value, path, names);
       if (result === null) throw new Bubble();
       return result;
