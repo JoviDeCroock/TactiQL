@@ -61,6 +61,12 @@ const filteredQuery: OperationArtifact = {
   document: 'query FilteredQuery($id: ID!, $filter: Filter) { viewer { __typename id project_a1: project(id: $id, filter: $filter) { __typename id name } } }',
   typenames: ['Project', 'User'],
 };
+const filteredPages: OperationArtifact = {
+  kind: 'query', name: 'Filtered_feedPagesQuery', id: 'Filtered_feedPagesQuery',
+  document: `query Filtered_feedPagesQuery($id: ID!, $filter: Filter, $after: String) { viewer { __typename id project_a1: project(id: $id, filter: $filter) { __typename id drafts_b2: drafts(first: 2, after: $after) ${CONNECTION} } } }`,
+  typenames: ['Draft', 'DraftConnection', 'DraftEdge', 'PageInfo', 'Project', 'User'],
+  keys: { Draft: ['id'], Project: ['id'], User: ['id'] },
+};
 const draftSubscription: OperationArtifact = {
   kind: 'subscription', name: 'DraftChangedSubscription', id: 'DraftChangedSubscription',
   document: 'subscription DraftChangedSubscription($id: ID!) { draftChanged(id: $id) { __typename id status } }',
@@ -169,6 +175,28 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
       view.render(app(mock, h(Filtered, { id: 'p2', filter: { status: 'OPEN', mine: true } })));
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(view.text()).toBe('project p2');
+      expect(asked).toEqual(['p1', 'p2']);
+      const sent = log.filter((entry) => entry.outcome === 'network');
+      expect(sent.map((entry) => [entry.reason, entry.cause?.variables])).toEqual([['mount', undefined], ['arguments', ['id']]]);
+      log.stop();
+    });
+
+    it("names only the feed's variables that changed: an input object with its fields in another order is the same", async () => {
+      const asked: string[] = [];
+      const list = drafts();
+      const fixture = { query: { viewer: { id: 'u1', project: ({ id }: { id: string }) => (asked.push(id), { id, drafts: ({ first, after }: { first: number; after: string | null }) => pageOf(list, first, after) }) } } };
+      const mock = client(fixture);
+      const log = requestLog(mock);
+      function Filtered({ id, filter }: { id: string; filter: object }) {
+        const feed = startPages(filteredPages, (after: string | null = null) => [{ id, filter, after }, after],
+          (data: Record<string, any>) => data.viewer.project_a1.drafts_b2,
+          (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined));
+        return h('p', null, `${id}: ${feed.pages.flatMap((page) => page.edges).map(({ node }) => node.id).join(' ')}`);
+      }
+      view.render(app(mock, h(Filtered, { id: 'p1', filter: { status: 'OPEN', mine: true } })));
+      await until(() => expect(view.text()).toBe('p1: d1 d2'));
+      view.render(app(mock, h(Filtered, { id: 'p2', filter: { mine: true, status: 'OPEN' } })));
+      await until(() => expect(view.text()).toBe('p2: d1 d2'));
       expect(asked).toEqual(['p1', 'p2']);
       const sent = log.filter((entry) => entry.outcome === 'network');
       expect(sent.map((entry) => [entry.reason, entry.cause?.variables])).toEqual([['mount', undefined], ['arguments', ['id']]]);
