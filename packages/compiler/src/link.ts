@@ -83,6 +83,8 @@ export interface LinkHost {
   fragmentOf(spread: SpreadNode): FragmentIR | undefined;
   /** Whether a module is part of the TypeScript project, so the compiler analyzes it. */
   inProject?(file: string): boolean;
+  /** Whether the analysis of a module of the project reported an error, which says what it could not make. */
+  failed?(file: string): boolean;
   /** `file:line:column` of an offset, for messages that point at a second place. */
   position(file: string, offset: number): string;
   /** Fields every selection set of a type selects (`id`), for normalized caches. */
@@ -1507,6 +1509,8 @@ class OperationLink {
     if (!fragment) {
       // What a caller reads through a function it gets back: none, when it never reads through it.
       if (spread.optional) return undefined;
+      // A module of the project whose analysis reported an error: that error is the cause, where the code to change is.
+      if (this.host.failed?.(spread.file)) return undefined;
       // A module of the project that did not make it: nothing in the user's setup to change.
       if (this.host.inProject?.(spread.file)) {
         this.problem(codes.missingFragment,
