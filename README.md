@@ -2209,7 +2209,9 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
   answer is in and rejects when it fails. What it learns shows in the signals whether or
   not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
-  with `partial`), until an answer without errors. Its request goes with the live query: one
+  with `partial`), until an answer without errors. One request is one result: every live
+  query of the same request on the client shows that failure too, watched or not, as does a
+  first load that failed elsewhere (`api.fetch()`, a component). Its request goes with the live query: one
   made while something subscribes is let go of when the last subscriber leaves, one made
   while nothing does by `dispose()` (which lets go of both); the promise then rejects with an
   `AbortError`, and urql aborts the fetch when nothing else reads it. `refetch`, `errorsOf` and `isStale` also take
@@ -2236,6 +2238,62 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 - Costs: as for any definition, every run fetches what every reader reads. A live query
   lives as long as its module; what it has fetched stays in urql's cache.
 
+### Sign-in and sign-out: `connect(signal)`
+
+A browser session's client changes: none before sign-in, one per account after. Make the
+client a signal of the token and give `connect()` the signal itself; the api follows it.
+
+```tsx
+// src/session.ts
+import { computed, signal } from '@preact/signals-core';
+import { Client, cacheExchange, fetchExchange } from 'urql';
+import { connect, defineQuery } from './graphql';
+
+export const token = signal<string | null>(null);
+/** A client per token: a new account starts with an empty cache. */
+export const session = computed(() =>
+  token.value ? new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }) : null,
+);
+export const api = connect(session);
+export const viewer = defineQuery((query) => query.viewer);
+export const me = api.live(viewer);
+
+// src/App.tsx
+import { Provider } from '@nogql/runtime/react';
+import { me, session } from './session';
+
+function Profile() {
+  return <p>{me.data.value?.name}</p>;
+}
+
+/** Components run on the same client: the Provider gets the signal's value. */
+export function App() {
+  const client = session.value;
+  return client ? <Provider value={client}><Profile /></Provider> : <p>Signed out</p>;
+}
+```
+
+- A change of the signal shows nothing of the last client, in the same `batch` and before
+  anything reads it: `data` and `error` are `undefined`, not stale, with no optimistic
+  value of the last client; `loading` is `true` when there is a client and something reads
+  the live query, `false` for `null` (nothing is sent). Not with `keepPrevious`, not through
+  `.peek()` or a `computed` read in that batch, and not from a late answer for the old client.
+  A live query nobody observes stays lazy and reads the new client's cache.
+- `live` and `watch` follow the client (a watch's listener hears `{ data: undefined, loading }`).
+  `fetch`, `query`, `preload`, mutations and subscriptions use the client current when called;
+  while it is `null`, `preload` resolves without sending and the others reject: nothing waits
+  for the next client. A `fetch` or `query` on its way at a change rejects with an
+  `AbortError`, and a subscription ends with it. A mutation on its way settles on its own
+  client: code after `await` may run in the next session.
+- `api.client` is the client now, or `null`. The request log says `client` for the first
+  request of the new one ([Why did it fetch?](#why-did-it-fetch)).
+- `connect(session.value)` at the top of a module holds the client of that moment for good
+  (NOGQL1245). In development, a component that starts a query on another client of the
+  same endpoint than the signal's value warns once; two `connect(signal)`s for two
+  endpoints do not.
+- A server does not use this: a module the server runs makes a client per request
+  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session.
+
 Feeds (`startPages()`) as signals come next.
 
 ## Server components
@@ -2245,6 +2303,14 @@ definition and passes the data on as props; a client component that needs live d
 the same definition with `startQuery()`, and `<Hydrate>` hands it what the server fetched.
 Set `serverComponents: true` in the config, and in Next.js wrap the config in `withNogql()`
 ([Next.js](#nextjs)). See [`examples/next`](examples/next).
+
+Preact has no server components and no `<Hydrate>` yet. A Preact app renders on the server
+with urql's `ssrExchange`: render with `renderToStringAsync` of `preact-render-to-string`
+(it waits for every `startQuery()`), send `ssr.extractData()` with the HTML, and `hydrate()`
+in the browser with a client whose `ssrExchange({ isClient: true, initialState })` restores it.
+The first render uses the restored data without a request, whatever the policy says
+(`packages/runtime/test/query-edges.test.ts`, "preact server rendering"). Live queries read
+it too: `await api.preload(definition, arg)` before rendering on the server.
 
 ```tsx
 // src/api.ts
@@ -2719,13 +2785,14 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 | --- | --- | --- |
 | `mount` | A component, hook or live query mounted (the operation), a component's `startSubscription()` too | Lift the query to a parent that stays mounted, or use `keepPrevious` |
 | `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
+| `client` | The client of a `connect(signal)` changed (sign-in, another account): a live query or `api.watch` asks the new one (the operation) | Nothing: a new session has none of the last one's data; `api.preload` on sign-in starts it sooner |
 | `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or `api.subscription` | Call it less often, or read the data from a query that has it |
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
 | `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
-| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, or an answer Graphcache lost to a mutation asked again (`patch`, `cache-and-network`, `empty`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs |
+| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
 ## Coming from urql and Graphcache
@@ -3095,7 +3162,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1160 | Schema data is typed `any` (an annotation, a cast, a parameter that gets it): the fields read from it are not fetched | Leave the annotation or cast out, or type it with the generated type |
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
-| NOGQL1186 | A client made once for every request of a server (warning) | Make it per request: `const getApi = cache(() => connect({ url }))` |
+| NOGQL1186 | A client made once for every request of a server, or `connect(signal)` in a module the server runs (warning) | Make it per request: `const getApi = cache(() => connect({ url }))`; keep `connect(signal)` in a `'use client'` module |
 | NOGQL1165 | A nested feed's type cannot be read again by its key | Add `refetch: { Type: 'field' }` to the config, or `refetchFrom: (query) => query.field({ ... })` to the call |
 | NOGQL1166 | `refetchFrom` does not return the type the list belongs to | Return that entity from a root field: `refetchFrom: (query) => query.board({ name: board.name })`, written inline |
 | NOGQL1167 | A nested page function captures a value the parent cannot supply | Pass it as a prop or parameter; a list filtered by local state is its own query, `startPages((query, after = null) => …)` |
@@ -3106,6 +3173,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
+| NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
@@ -3118,6 +3186,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).
+- **`<Hydrate>` for Preact**: streaming what a server fetched into a Preact app (it renders
+  on the server with urql's `ssrExchange`, see [Server components](#server-components)).
 
 ## Examples
 

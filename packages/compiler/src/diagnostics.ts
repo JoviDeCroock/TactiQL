@@ -125,6 +125,7 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
+  connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
@@ -1761,6 +1762,21 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Start the feed in a component that gets the value once it is there',
         before: 'const viewer = startQuery().viewer;\nconst feed = startPages(viewer, (viewer, after = null) => viewer.todoPages({ first: 10, after }), next);',
         after: 'const viewer = startQuery().viewer;\nreturn viewer && <Todos user={viewer} />;\n// in Todos({ user }: { user: User }):\nconst feed = startPages(user, (user, after = null) => user.todoPages({ first: 10, after }), next);',
+      },
+    ],
+  },
+  NOGQL1245: {
+    title: 'connect() is given the value of a signal of clients, once',
+    explanation:
+      'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
+      'queries and watches ask the new one, and its other calls use the client current when called. Reading the signal ' +
+      '(session.value) when the module loads passes the client it holds then, and the api never follows it: after a sign-in it ' +
+      'still has no client, and after a sign-out it keeps the last user\'s.',
+    recipes: [
+      {
+        title: 'Pass the signal itself',
+        before: 'export const api = connect(session.value);',
+        after: 'export const api = connect(session);',
       },
     ],
   },

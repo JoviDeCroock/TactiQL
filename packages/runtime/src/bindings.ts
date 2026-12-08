@@ -28,6 +28,7 @@ import {
   cachePartial,
   completeResult,
   carried,
+  checkSessionClient,
   completes,
   consumePreload,
   fromNetwork,
@@ -955,6 +956,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }
     const site = created;
     tagRequests(client);
+    checkSessionClient(client, artifact.name);
     // Why this render starts a request, if it does: the call site showed other variables, or nothing yet.
     const before = site.shown ?? site.good;
     const why = before && before.key !== key

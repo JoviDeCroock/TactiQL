@@ -3556,6 +3556,7 @@ export class ModuleAnalysis {
     for (const call of calls) {
       if (call.kind !== k.CallExpression) continue;
       this.checkStream(call as Ast.CallExpression);
+      this.checkConnect(call as Ast.CallExpression);
       const use = this.definitionUse(call as Ast.CallExpression);
       if (!use) continue;
       const entry = use.kind === 'start' ? `${START_QUERY}()` : `api.${use.kind}()`;
@@ -10931,6 +10932,29 @@ export class ModuleAnalysis {
         'and the query runs again when it changes.',
         computed ? { fix: { description: 'Compute the argument with computed()', edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: fixed }] } } : undefined);
     }
+  }
+
+  /**
+   * `connect(session.value)` where the module loads: the api would hold the client of that
+   * moment for good. `connect(session)` follows it (NOGQL1245). In a function (a component
+   * that renders again when the signal changes) the value is read each time: not reported.
+   */
+  private checkConnect(call: Ast.CallExpression): void {
+    // Cheap checks first: a module-level call with one argument that reads `.value` or `.peek()`.
+    if (!this.host.signals || call.arguments.length !== 1 || this.functionOf(call)) return;
+    const arg = call.arguments[0]!;
+    if (arg.kind === this.kind.SpreadElement) return;
+    const value = this.skipOuter(arg);
+    if (!/\.(value|peek\(\))$/.test(this.text(value))) return;
+    if (this.generatedEntry(call) !== CONNECT) return;
+    const read = this.signalRead(value);
+    if (!read) return;
+    const signal = this.text(read);
+    this.report('error', codes.connectSignalValue, arg,
+      `"${this.text(arg)}" reads the signal once, when the module loads, so the api would keep the client it holds then: after a ` +
+        `sign-in it still has none, after a sign-out it keeps the last user's. Pass the signal itself, connect(${signal}): its live ` +
+        'queries and watches follow it, and its other calls use the client current when called.',
+      { fix: { description: `Pass the signal: connect(${signal})`, edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: signal }] } });
   }
 
   /** The first signal read (`.value`, `.peek()`) in an expression, outside the functions written in it (`computed(() => ...)`). */

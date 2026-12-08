@@ -72,6 +72,8 @@ export interface ServerFinding {
   start: number;
   end: number;
   name: string;
+  /** For `connect`: it is given a signal of clients (`connect(signal)`), not a client or options. */
+  signal?: boolean | undefined;
   /** For a hook in a function: the function's name (none for one at the module's top level). */
   unit?: string | undefined;
   /** For a hook: what makes the server run it (none: the module is a route, or the function is exported by one). */
@@ -954,10 +956,19 @@ export class ServerGraph {
           reach: 'how' in how ? how : undefined, origin: 'how' in how ? undefined : how,
         });
       } else if (symbol.name === CONNECT && candidate.top && reached !== undefined) {
-        findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name });
+        findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name, signal: this.givenSignal(candidate.call) });
       }
     });
     return findings;
+  }
+
+  /** Whether a `connect()` call is given a signal (`connect(session)`): its argument's type has `value`, `peek` and `subscribe`. */
+  private givenSignal(call: Ast.CallExpression): boolean {
+    const arg = call.arguments[0];
+    if (!arg) return false;
+    const { checker } = this.host;
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(arg));
+    return ['value', 'peek', 'subscribe'].every((name) => !!checker.getPropertyOfType(type, name));
   }
 
   private isFunction(node: Ast.Node): boolean {

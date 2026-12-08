@@ -132,7 +132,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       'NOGQL1185 app/mixed/Shared.tsx:14:14 error',
       'NOGQL1185 app/mixed/Shared.tsx:19:14 error',
       'NOGQL1186 app/bad/page.tsx:7:20 warning',
+      'NOGQL1186 app/session/page.tsx:13:20 warning',
     ]);
+    // connect(signal) is a browser session's: what a server does instead.
+    const session = diagnostics.find((diagnostic) => diagnostic.file.endsWith('session/page.tsx'))!;
+    expect(session.message).toContain('connect(signal) is for a browser session');
+    expect(session.message).toContain('cache(() => connect({ ... }))');
+    expect(session.message).toContain('<Hydrate>');
+    expect(diagnostics.find((diagnostic) => diagnostic.file.endsWith('bad/page.tsx'))!.message).not.toContain('connect(signal)');
     const hook = diagnostics.find((diagnostic) => diagnostic.file.endsWith('LiveTitle.tsx'))!;
     expect(hook.message).toBe(
       "startQuery() is a hook, and LiveTitle runs on the server: it is rendered at src/app/bad/page.tsx:10:17, by the page " +
