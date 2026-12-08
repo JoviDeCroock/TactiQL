@@ -2617,9 +2617,9 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 
 | Reason | What started it (`cause.name`) | What to change |
 | --- | --- | --- |
-| `mount` | A component, hook or live query mounted (the operation) | Lift the query to a parent that stays mounted, or use `keepPrevious` |
+| `mount` | A component, hook or live query mounted (the operation), a component's `startSubscription()` too | Lift the query to a parent that stays mounted, or use `keepPrevious` |
 | `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
-| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or a subscription | Call it less often, or read the data from a query that has it |
+| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or `api.subscription` | Call it less often, or read the data from a query that has it |
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
 | `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |

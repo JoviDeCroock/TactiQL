@@ -12,7 +12,8 @@ import type { Exchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
-import { bindMockClient, type MockFixture, type SchemaTable } from '../src/testing.ts';
+import { connect } from '../src/client.ts';
+import { bindMockClient, requestLog, type MockFixture, type SchemaTable } from '../src/testing.ts';
 import { type Bindings, type View, until } from './scenarios.ts';
 
 const SDL = `
@@ -21,9 +22,11 @@ const SDL = `
   type DraftConnection { edges: [DraftEdge!]! pageInfo: PageInfo! }
   type Draft { id: ID! reply: String! status: String! }
   type Project { id: ID! name: String! description: String drafts(first: Int!, after: String): DraftConnection! }
-  type User { id: ID! name: String! email: String project(id: ID!): Project }
+  input Filter { status: String mine: Boolean }
+  type User { id: ID! name: String! email: String project(id: ID!, filter: Filter): Project }
   type Query { viewer: User! }
   type Mutation { approveDraft(draftId: ID!): Draft }
+  type Subscription { draftChanged(id: ID!): Draft! }
 `;
 const mockClient = bindMockClient<MockFixture>(schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable);
 const graphcacheOptions = await (async () => {
@@ -50,6 +53,18 @@ const approveMutation: OperationArtifact = {
   typenames: ['Draft'],
   entities: { Draft: { keys: ['id'], fields: ['status'] } },
   optimistic: { keys: { Draft: ['id'] } },
+};
+
+/** The screen's query with an input object: `filter` is the same whatever the order of its fields. */
+const filteredQuery: OperationArtifact = {
+  kind: 'query', name: 'FilteredQuery', id: 'FilteredQuery',
+  document: 'query FilteredQuery($id: ID!, $filter: Filter) { viewer { __typename id project_a1: project(id: $id, filter: $filter) { __typename id name } } }',
+  typenames: ['Project', 'User'],
+};
+const draftSubscription: OperationArtifact = {
+  kind: 'subscription', name: 'DraftChangedSubscription', id: 'DraftChangedSubscription',
+  document: 'subscription DraftChangedSubscription($id: ID!) { draftChanged(id: $id) { __typename id status } }',
+  typenames: ['Draft'],
 };
 
 const drafts = () => ['d1', 'd2', 'd3'].map((id) => ({ id, reply: `reply ${id}`, status: 'PENDING' }));
@@ -137,6 +152,50 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('d1:PENDING d2:PENDING d3:PENDING'));
       await mutate(approveMutation, 'approveDraft', { draftId: 'd2' }, { optimistic: { id: 'd2', status: 'POSTING' }, refetch: false });
       await until(() => expect(view.text()).toBe('d1:PENDING d2:POSTED d3:PENDING'));
+    });
+
+    it('names only the variables that changed: an input object with its fields in another order is the same, and asks nothing again', async () => {
+      const asked: string[] = [];
+      const fixture = { query: { viewer: { id: 'u1', project: ({ id }: { id: string }) => (asked.push(id), { id, name: `project ${id}` }) } } };
+      const mock = client(fixture);
+      const log = requestLog(mock);
+      function Filtered({ id, filter }: { id: string; filter: object }) {
+        return h('p', null, startQuery(filteredQuery, { id, filter }).viewer.project_a1.name);
+      }
+      view.render(app(mock, h(Filtered, { id: 'p1', filter: { status: 'OPEN', mine: true } })));
+      await until(() => expect(view.text()).toBe('project p1'));
+      view.render(app(mock, h(Filtered, { id: 'p2', filter: { mine: true, status: 'OPEN' } })));
+      await until(() => expect(view.text()).toBe('project p2'));
+      view.render(app(mock, h(Filtered, { id: 'p2', filter: { status: 'OPEN', mine: true } })));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(view.text()).toBe('project p2');
+      expect(asked).toEqual(['p1', 'p2']);
+      const sent = log.filter((entry) => entry.outcome === 'network');
+      expect(sent.map((entry) => [entry.reason, entry.cause?.variables])).toEqual([['mount', undefined], ['arguments', ['id']]]);
+      log.stop();
+    });
+
+    it('logs a subscription a component starts as mount, and one the code starts (a handler, api.subscription) as call', async () => {
+      const fixture = { subscription: { draftChanged: async function* ({ id }: { id: string }) { yield { id, status: 'POSTED' }; } } };
+      const mock = client(fixture);
+      const log = requestLog(mock);
+      const startSubscription = (bindings as unknown as { startSubscription: () => (artifact: OperationArtifact, field: string, variables: object) => { status: string } | undefined }).startSubscription;
+      function Changed() {
+        const changed = startSubscription()(draftSubscription, 'draftChanged', { id: 'd1' });
+        return h('p', null, changed?.status ?? 'waiting');
+      }
+      view.render(app(mock, h(Changed, null)));
+      await until(() => expect(view.text()).toBe('POSTED'));
+      const subscribe = connect(mock).subscription as unknown as (artifact: OperationArtifact, field: string, variables: object) => AsyncIterable<{ status: string }>;
+      for await (const event of subscribe(draftSubscription, 'draftChanged', { id: 'd2' })) {
+        expect(event.status).toBe('POSTED');
+        break;
+      }
+      expect(log.map((entry) => [entry.kind, entry.reason, entry.variables])).toEqual([
+        ['subscription', 'mount', { id: 'd1' }],
+        ['subscription', 'call', { id: 'd2' }],
+      ]);
+      log.stop();
     });
   });
 }
