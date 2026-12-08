@@ -1,4 +1,4 @@
-export { Compiler, generatedFiles, rootFieldsOf, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
+export { Compiler, generatedFiles, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, schemaTable, installedGraphcache } from './companions.ts';
 export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';

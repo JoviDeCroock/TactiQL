@@ -3,9 +3,10 @@
  * sends it (and drops blank lines and the last line break), so the text the compiler emits is
  * the text urql sends. A server that registers the manifest, or one that checks that a text
  * hashes to its id (automatic persisted queries, `@urql/exchange-persisted`), accepts what
- * arrives. Every operation of the compiler's fixture app and of `examples/todos` goes through
- * urql's own `fetchExchange`, by GET and by POST, without a cache, with the document cache and
- * with Graphcache (both format the document, which urql then prints again).
+ * arrives. Every operation the compiler's fixture app and `examples/todos` send (a derived
+ * feed's stub is never sent, its routes' pages operations are) goes through urql's own
+ * `fetchExchange`, by GET and by POST, without a cache, with the document cache and with
+ * Graphcache (both format the document, which urql then prints again).
  */
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -14,7 +15,7 @@ import { Client, cacheExchange as documentCache, createRequest, fetchExchange } 
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, type LinkedOperation } from '../../compiler/src/index.ts';
+import { Compiler, resolveConfig, sentOperations, type LinkedOperation } from '../../compiler/src/index.ts';
 import { persistedHash, toDocument } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -82,7 +83,7 @@ describe.each(['typescript', 'tsrs'] as const)('persisted operations on the wire
     for (const [name, { root, keyFields }] of Object.entries(PROJECTS)) {
       const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...(keyFields === undefined ? {} : { keyFields }) }));
       compilers.push(compiler);
-      operations.set(name, compiler.check().operations);
+      operations.set(name, sentOperations(compiler.check().operations));
     }
   });
   afterAll(() => compilers.forEach((compiler) => compiler.close()));
