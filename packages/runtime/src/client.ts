@@ -591,6 +591,14 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
 }
 
 /**
+ * The error of the latest answer from the network for a request of the client, until one
+ * without errors: one key is one result, and its error is that result's, whoever asked.
+ */
+export function failedWith(client: Client, key: number): CombinedError | undefined {
+  return networkErrors.get(client)?.get(key);
+}
+
+/**
  * Reads what the cache holds for a request without sending anything, or nothing when that
  * read could do harm. urql hands the answer of a `cache-only` read to everything subscribed
  * to the same request: a miss replaces what a mounted hook holds (a failure, most of all,

@@ -20,7 +20,7 @@
  * screen, marked stale, until the answer for the new variables is in.
  */
 import { batch, computed, effect, Signal, untracked, type ReadonlySignal } from '@preact/signals-core';
-import { createRequest, type Client, type OperationContext, type OperationResult } from '@urql/core';
+import { createRequest, type Client, type CombinedError, type OperationContext, type OperationResult } from '@urql/core';
 import {
   carried,
   connect as connectCore,
@@ -33,6 +33,7 @@ import {
   onNetworkAnswer,
   onPreload,
   preloaded,
+  failedWith,
   readCache,
   registerSession,
   registerTarget,
@@ -322,6 +323,14 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     previous.client === client && previous.data !== undefined && previous.variables !== undefined && !previous.error &&
     (sameParam(previous.param, param) || (keep && sameShape(artifact, previous.variables, variables)));
 
+  /** The error a failed answer shows as: the same object for the same answer (signals compare with `===`). */
+  const failures = new WeakMap<object, Error>();
+  const failureFrom = (failed: CombinedError): Error => {
+    let failure = failures.get(failed);
+    if (!failure) failures.set(failed, (failure = queryError(artifact, query, failed)));
+    return failure;
+  };
+
   /** What nobody observing it shows: what the client's cache has for the current argument, else what was last shown of it. */
   const snapshot = (): State => {
     const request = variablesOf(clientNow(), currentArg());
@@ -343,6 +352,15 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     if (cached && cached.data != null && (!cached.error || partial) && (partial || !cachePartial(cached))) {
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
       return { data: show(client, key, cached.data, param, sent), loading: false, error: undefined, client, key, variables: sent, stale: false, errors, param };
+    }
+    // One key is one result: its latest answer failed (another live query's refetch, a component,
+    // api.fetch), so this one shows that error too, as a subscriber of the request would, keeping
+    // the data it shows of it (a refresh that failed), or none (a first load that failed).
+    const failed = failedWith(client, key);
+    if (failed) {
+      const failure = failureFrom(failed);
+      if (holding(client, key) && state.data !== undefined) return { ...state, data: reshown(state), loading: false, error: failure };
+      return { data: undefined, loading: false, error: failure, client, key, variables: undefined, stale: false, errors: NO_ERRORS };
     }
     if (holding(client, key)) return { ...state, data: reshown(state) };
     if (holds(state, client, param, variables)) return { ...state, data: reshown(state), loading: true, stale: true };
