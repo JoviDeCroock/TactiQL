@@ -87,6 +87,8 @@ export class BuildSession {
   log: (message: string) => void = (message) => console.warn(message);
   /** Why the config file did not load at its last change, while the last one that did is used; undefined when it did. */
   configError: string | undefined;
+  /** The files the last `changed` (or `rebuild`) found changed, for a tool that says what it checks again. */
+  lastChanged: string[] = [];
   /**
    * What each module was last compiled to, as handed out: after a change, the modules
    * whose output is now different are the ones the build tool must transform again.
@@ -140,6 +142,7 @@ export class BuildSession {
    */
   rebuild(): string[] {
     this.failed = false;
+    this.lastChanged = [];
     if (!this.compiler) return [];
     const changes: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
     for (const [file, time] of this.seen) {
@@ -229,6 +232,7 @@ export class BuildSession {
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
     for (const file of membership.deleted) if (!known.has(file)) changes.push({ file, event: 'delete' });
     if (!changes.length) return [];
+    this.lastChanged = changes.map((change) => change.file);
     this.prepared.clear();
     const config = this.config.configFiles;
     if (config.length && changes.some((change) => config.includes(change.file))) {

@@ -32,6 +32,7 @@ import { UsageError } from './errors.ts';
 import { agentGuide } from './guide.ts';
 import { initProject } from './init.ts';
 import { transform } from './transform.ts';
+import { checkWatch } from './watch.ts';
 
 /** Version of the `--json` envelope. Bumped on incompatible changes. */
 export const JSON_VERSION = 1;
@@ -58,10 +59,13 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql codegen',
   },
   check: {
-    usage: 'nogql check [files...]',
+    usage: 'nogql check [files...] [--watch]',
     summary: 'Analyze the project, or only the given modules and what their queries spread',
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
+      '--watch checks the project again on every change (its files, the tsconfig, the schema, the config) and prints\n' +
+      'what changed and a summary line; --json: one line per check, the envelope plus changed (the files) and\n' +
+      'configError (a config that did not load: the last one is used). Ctrl-C ends it, exit code 1 if the last check had errors.\n' +
       'Checking a module that only has fragments reports its own problems; problems of a fragment inside a query\n' +
       '(arguments, conflicts) are reported for the module that starts the query. The operations of other modules\n' +
       'that its reads are part of (the query of a hook it reads from) are checked too and listed (--json: feeds).',
@@ -346,6 +350,7 @@ export async function main(argv: string[]): Promise<void> {
         'out-dir': { type: 'string' },
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
+        watch: { type: 'boolean' },
         fixture: { type: 'string' },
         type: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
@@ -477,6 +482,7 @@ async function run(
     outDir?: string | undefined;
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
+    watch?: boolean | undefined;
     fixture?: string | undefined;
     type?: string | undefined;
   },
@@ -509,6 +515,30 @@ async function run(
       return 0;
     }
     case 'check':
+      if (options.watch) {
+        if (args.length) throw new UsageError('--watch checks the whole project: pass no files.');
+        await load(context, options.config);
+        const watching = context;
+        return checkWatch({
+          json: context.json,
+          color: context.color,
+          get config() {
+            return watching.config;
+          },
+          set config(config) {
+            watching.config = config;
+          },
+          display: (file) => context.display(file),
+          log: (message) => context.log(message),
+          envelope: (result, ok, started) => ({
+            version: JSON_VERSION,
+            ok,
+            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id, file: context.display(operation.file) })),
+            durationMs: Math.round(performance.now() - started),
+          }),
+        });
+      }
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
         const result = compiler.check(files);

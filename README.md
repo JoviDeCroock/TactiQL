@@ -209,12 +209,12 @@ old document. The plugins take part in each cache, nothing to configure:
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
 
-A change of `nogql.config.*` (or of a module it imports) while a dev server or a watcher
-runs loads it again, writes the generated module and compiles every
+A change of `nogql.config.*` (or of a module it imports) while a dev server, a watcher or
+`nogql check --watch` runs loads it again, writes the generated module and compiles every
 module again; a config that does not load (a syntax error, a `refetch` that does not fit
 the schema) is reported and the last one that loaded stays in use. A different `backend`
 takes a restart. The tools that do not follow changes at all: `nogql check`, `print`,
-`why`, `transform` and `persist`, and builds without watch mode, which
+`why`, `transform` and `persist` without `--watch`, and builds without watch mode, which
 read everything when they start.
 
 An import whose case differs from the file's name (`./todorow` for `TodoRow.tsx`) is
@@ -2536,6 +2536,8 @@ nogql init [--agents]            config + codegen; --agents writes the agent gui
 nogql codegen                    generate the schema module
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query)
+nogql check --watch              check the project again on every change: prints the diagnostics that changed and a
+                                 summary line; --json: one line per check (the envelope plus changed, configError?)
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
@@ -2547,6 +2549,11 @@ nogql transform [files...]       compile modules without a bundler plugin: --out
 nogql explain [code]             explain a diagnostic and how to fix it
 nogql agents                     print the guide for coding agents
 ```
+
+`check --watch` follows what a dev server follows (the project's files, files created and
+deleted, the tsconfig and what it extends, the schema, the config and what it imports); a
+config that does not load is reported and the last one stays (`configError` in `--json`).
+Ctrl-C ends it, with exit code 1 when the last check had errors, else 0.
 
 Every command has `--help` with an example. Run it in the package that has the config
 and depends on `@nogql/cli`; elsewhere it says where it looked, names the directories below

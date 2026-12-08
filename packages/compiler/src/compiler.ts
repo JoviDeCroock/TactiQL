@@ -1214,7 +1214,7 @@ export class Compiler implements AnalysisHost {
   /**
    * What the compiled output of a module depends on, besides its own text. This is the
    * rule every build tool integration follows (watch files, cache keys, hot updates,
-   * `nogql transform --json`), so it lives here alone.
+   * `nogql transform --json`, `nogql check --watch`), so it lives here alone.
    *
    * It is recorded, not listed: everything a module's analysis learns of other modules
    * comes through its `AnalysisHost` (`hostFor`), and everything the linking of its

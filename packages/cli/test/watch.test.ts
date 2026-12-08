@@ -1,0 +1,96 @@
+/**
+ * `nogql check --watch`: a check when it starts, then one per change, printing what
+ * changed; it follows the config file; Ctrl-C ends it with the exit code of the last check.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const bin = join(here, '..', 'bin', 'nogql.js');
+const fixture = join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture');
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-watch-')));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
+
+/** A watch running in a copy of the fixture, and what it printed. */
+function watching(name: string, json: boolean) {
+  const root = join(scratch, name);
+  cpSync(fixture, root, { recursive: true });
+  writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@nogql/runtime', backend: 'typescript' }));
+  rmSync(join(root, 'nogql.config.ts'));
+  const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : [])], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
+  let stdout = '';
+  let stderr = '';
+  child.stdout!.on('data', (chunk) => (stdout += chunk));
+  child.stderr!.on('data', (chunk) => (stderr += chunk));
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  /** Waits until the output has what `found` looks for. */
+  const until = async <T>(found: () => T | undefined, timeout = 90_000): Promise<T> => {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      const value = found();
+      if (value !== undefined) return value;
+      if (Date.now() > deadline) throw new Error(`Timed out.\nstdout:\n${stdout}\nstderr:\n${stderr}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+  const lines = () => stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown> & { ok: boolean; changed: string[]; diagnostics: { code: string; file: string }[] });
+  return { root, child, exited, until, lines, output: () => ({ stdout, stderr }) };
+}
+
+describe('nogql check --watch', { timeout: 240_000 }, () => {
+  it('--json: one line per check, with what changed; the config followed; Ctrl-C exits with the last state', async () => {
+    const watch = watching('json', true);
+    try {
+      const first = await watch.until(() => watch.lines()[0]);
+      expect(first).toMatchObject({ version: 1, ok: true, changed: [], diagnostics: [], durationMs: expect.any(Number) });
+      const viewer = (line: Record<string, unknown>) => (line.operations as { name: string; file: string; id: string }[]).find((operation) => operation.name === 'queries_viewerQuery');
+      expect(viewer(first)).toMatchObject({ file: 'src/queries.ts' });
+
+      writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
+      const broken = await watch.until(() => watch.lines().find((line) => !line.ok));
+      expect(broken.changed).toEqual(['src/broken.ts']);
+      expect(broken.diagnostics).toEqual([expect.objectContaining({ code: 'NOGQL1001', file: 'src/broken.ts' })]);
+
+      // A config that does not load: the last one stays, and the line says why.
+      const config = join(watch.root, 'nogql.config.json');
+      const good = readFileSync(config, 'utf8');
+      writeFileSync(config, '{ "schema": ');
+      const failed = await watch.until(() => watch.lines().find((line) => line.configError));
+      expect(failed.configError).toContain('could not be loaded');
+      expect(failed.changed).toEqual(['nogql.config.json']);
+      // Followed when it loads again: keyFields: false leaves id out of the query.
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(good), keyFields: false }));
+      const followed = await watch.until(() => watch.lines().find((line) => line.changed.includes('nogql.config.json') && !line.configError));
+      expect(viewer(followed)!.id).not.toBe(viewer(first)!.id);
+
+      watch.child.kill('SIGINT');
+      // The last check had an error.
+      expect(await watch.exited).toBe(1);
+      expect(watch.output().stderr).toBe('');
+    } finally {
+      watch.child.kill('SIGKILL');
+    }
+  });
+
+  it('prints what changed and a summary line; exits 0 when the last check had no errors', async () => {
+    const watch = watching('human', false);
+    try {
+      await watch.until(() => (/Checked the project: 0 error\(s\)/.test(watch.output().stderr) ? true : undefined));
+      writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
+      await watch.until(() => (/src\/broken\.ts changed: 1 error\(s\)/.test(watch.output().stderr) ? true : undefined));
+      expect(watch.output().stderr).toContain('error NOGQL1001');
+      rmSync(join(watch.root, 'src', 'broken.ts'));
+      await watch.until(() => (/src\/broken\.ts: no problems now/.test(watch.output().stderr) ? true : undefined));
+      watch.child.kill('SIGINT');
+      expect(await watch.exited).toBe(0);
+    } finally {
+      watch.child.kill('SIGKILL');
+    }
+  });
+});
