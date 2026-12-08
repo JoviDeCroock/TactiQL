@@ -227,16 +227,17 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo, link to User from Todo\n');
     expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
-    const { json } = nogql('print', 'src/mutations.tsx', '--json');
-    const mutation = json.operations.find((operation: { name: string }) => operation.name === 'mutations_onSubmit_addTodoMutation');
+    // One run for both files: each run analyses the whole fixture app.
+    const { json } = nogql('print', 'src/mutations.tsx', 'src/TodoList.tsx', '--json');
+    const named = (name: string) => json.operations.find((operation: { name: string }) => operation.name === name);
+    const mutation = named('mutations_onSubmit_addTodoMutation');
     expect(mutation.afterMutation).toMatchObject({ cache: 'document', others: expect.any(Number) });
     expect(mutation.afterMutation.queries).toContainEqual({
       query: 'TodoListQuery',
       outcome: 'asked',
       why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
     });
-    const list = nogql('print', 'src/TodoList.tsx', '--json').json.operations.find((operation: { name: string }) => operation.name === 'TodoListQuery');
-    expect(list).toMatchObject({ open: ['[Todo]', 'User'] });
+    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User'] });
   });
 
   it('print: comments why each field no read selected is there, which is never sent', () => {
