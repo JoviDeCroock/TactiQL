@@ -1538,8 +1538,16 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
       "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
       'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. The check is by ' +
-      'function: one a route exports, or one a server component calls or renders through the project\'s functions and ' +
-      'components. A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
+      'function: one a route exports or re-exports, a server action (the exports of a \'use server\' module, or a function ' +
+      'whose body starts with \'use server\', whoever imports it), or one a server component calls or renders through the ' +
+      'project\'s functions and components. In a Next.js project the routes are the route files by their place (page, layout, route, proxy, ' +
+      'instrumentation, ..., under app/ with the pageExtensions and distDir of next.config.*), whoever else imports them; ' +
+      'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
+      'Values on the way are followed: a constant object\'s member (tabs.a, tabs[key]), cond ? A : B, a component passed as ' +
+      'a prop or an argument and rendered where it is received, what a higher-order function returns or renders, memo(A), ' +
+      'forwardRef(A), createElement(A), what a library function is handed (items.map(Row)), and lazy loading (await import(), ' +
+      'lazy(() => import()), next/dynamic without ssr: false). Not followed: a component ' +
+      'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
     recipes: [
       {
         title: 'Await the definition in the server component, pass the data as props',

@@ -101,7 +101,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see below |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](#queries-as-signals) |
-| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components) |
+| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
@@ -165,6 +165,12 @@ with a compiler of the whole project. Both write the persisted manifest, with th
 operations of both graphs. Options: `config`, `root` (the directory `next` runs in) and
 `verify` (on in `next dev`). For the app router, set `serverComponents: true` in the config
 ([Server components](#server-components)).
+
+A route directory created in the first seconds after a webpack `next dev` (`--webpack`)
+says it is ready can answer 404 until the server restarts, with or without nogql: more
+often on a busy machine, and when Next.js adds the build directory's types to
+`tsconfig.json` as it starts (a new `distDir`). Restart `next dev`. It has not been seen
+with Turbopack.
 
 #### Build caches
 
@@ -2342,11 +2348,33 @@ fragment Author_todo on Todo { author { id name } id }
   below reads and requests with the new one, and a payload the page rendered for the
   old client is not restored into it (the next one, after a navigation, is).
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
-  the server runs are an error (NOGQL1185): a function a route exports, or one a server
-  component calls or renders (through the project's functions and components), with no
-  `'use client'` module on the way; the error names where it is called or rendered. A
+  the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
+  `export { default } from './Impl'`, `export * from`, through barrels), a server action
+  (the exports of a `'use server'` module, or a function whose body starts with `'use
+  server'`, whoever imports it: a client component's button, usually), or one a server
+  component calls or renders (through the project's functions and components, and the
+  values on the way: `tabs.a` and `tabs[key]` of a constant object, `cond ? A : B`, a
+  component passed as a prop or an argument and rendered where it is received, what a
+  higher-order function returns or renders, `memo(A)`, `forwardRef(A)`, `createElement(A)`,
+  what a library function is handed: `items.map(Row)`; and lazy loading: `await
+  import('./A')`, `lazy(() => import('./A'))`, `dynamic(() => import('./A'))` render the
+  module's export on the server, `dynamic(..., { ssr: false })` does not), with no `'use client'` module on
+  the way; the error names where it is called or rendered. Not followed: a component kept
+  where only the run decides (a `let` assigned later, an array or a `Map` filled at run
+  time); React's own error reports that one when the page renders. A
   module may export both a helper the server calls and a component only client components
-  render. Put `'use client'` at the top of the module that calls the hook.
+  render. Put `'use client'` at the top of the module that calls the hook. In a Next.js
+  project the routes are its route files by their place (`page`, `layout`, `template`,
+  `default`, `loading`, `error`, `not-found`, `route`, metadata files such as
+  `opengraph-image.tsx` under `app/` or `src/app/`, route groups, parallel and intercepting
+  routes included, private `_folders` not; `proxy`/`middleware` and `instrumentation` beside
+  it), with the `pageExtensions` and `distDir` of `next.config.*`, whoever else imports them
+  (a test, a story, another route). `withNogql()` hands those to the compiler and `nogql
+  check` reads `next.config.*`. Elsewhere (another framework), a route is a module nothing
+  in the project imports but tests; `serverComponents: { entries: ['src/routes/*.tsx'] }`
+  names more. Dev servers (Vite, webpack, Turbopack) report it on the edit that causes it,
+  without a restart: a route file created, a module that starts rendering the component a
+  page hands it, though it does not import the module with the hook.
 - **One client per request**: `connect({ url })` at the top of a module a server imports
   serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
   `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or
