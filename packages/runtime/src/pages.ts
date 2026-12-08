@@ -455,8 +455,7 @@ export function createPages(host: PagesHost) {
     // The feed's own later pages read the same object again: the item is not theirs.
     const except = (key: number) => feed.pages.some((page) => !page.given && page.key === key);
     if (nested.via === 'root') return { parent: null, key: list, except };
-    let entity: unknown = first.good.data;
-    for (const key of nested.path) entity = typeof entity === 'object' && entity !== null ? (entity as Record<string, unknown>)[key] : undefined;
+    const entity = entityAt(nested, first.good.data);
     if (typeof entity !== 'object' || entity === null) return undefined;
     // Without key fields the parent's object is known only by where the parent's query has it.
     if (!nested.keys.length) {
@@ -479,10 +478,24 @@ export function createPages(host: PagesHost) {
   const listKey = (feed: Feed): string | undefined => {
     const first = feed.shown?.sources[0];
     if (!first) return undefined;
-    let entity: unknown = unguarded(first.good.data);
-    for (const key of feed.nested!.path) entity = typeof entity === 'object' && entity !== null ? unguarded((entity as Record<string, unknown>)[key]) : undefined;
+    const entity = entityAt(feed.nested!, first.good.data, true);
     if (typeof entity !== 'object' || entity === null) return undefined;
     return listField(feed, entity, first.page.param);
+  };
+
+  /**
+   * Where a nested feed's list sits in its parent's data: the entity at the path of the pages
+   * operation (`nested.path`) in a page's data (page one's is the parent's object wrapped
+   * under that path, see `wrap`), and in that entity the field the page function reads (see
+   * `listField`). The one place that walks the path; `raw` reads past the development guard.
+   */
+  const entityAt = (nested: Nested, data: unknown, raw = false): unknown => {
+    let entity = raw ? unguarded(data) : data;
+    for (const key of nested.path) {
+      entity = typeof entity === 'object' && entity !== null ? (entity as Record<string, unknown>)[key] : undefined;
+      if (raw) entity = unguarded(entity);
+    }
+    return entity;
   };
 
   /**
@@ -532,8 +545,7 @@ export function createPages(host: PagesHost) {
 
   /** The entity a nested feed's page is read from; in development, checked to be the one the parent handed over. */
   const entityOf = (feed: Feed, nested: Nested, page: Page, data: unknown): unknown => {
-    let value = data;
-    for (const key of nested.path) value = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+    const value = entityAt(nested, data);
     if (page.given) return value;
     const fix = viaFix(nested);
     if (value == null) {
@@ -600,6 +612,32 @@ export function createPages(host: PagesHost) {
       return key !== undefined ? key === itemKey(keys, itemsB[index]) : sameData(item, itemsB[index]);
     });
   };
+
+  /**
+   * Page one has new data, from where (see `reconcile`): `answer`, a result for its own
+   * query key (its request, or the cache updating it); `handed`, a new object the parent
+   * handed over in a render that committed; `render`, the parent's object in a render that
+   * has not committed yet (what that render shows, see `handedOver`).
+   */
+  type Origin = 'answer' | 'handed' | 'render';
+
+  /**
+   * What happens to the pages after page one when page one has new data: `keep`, they are
+   * still the ones it leads to (the same members, see `sameMembers`: only fields of its
+   * items changed); `refresh`, they are older than it and asked for again, while the list
+   * on screen stays until they are in. The one place that decides it, for every origin;
+   * each caller applies the verdict to what it holds (a stamp, the feed, a render's list).
+   * A page one handed over while its own request runs is not compared: that answer decides.
+   */
+  const reconcile = (feed: Feed, pageOne: Page, next: Page, origin: Origin, callbacks: Callbacks = feed.callbacks): 'keep' | 'refresh' => {
+    if (origin !== 'answer' && pageOne.running !== undefined) return 'refresh';
+    return sameMembers(feed, pageOne, next, callbacks) ? 'keep' : 'refresh';
+  };
+
+  /** Page one: the page nearest the feed's start, which a nested feed's parent hands over. */
+  const isPageOne = (feed: Feed, page: Page): boolean => page === feed.pages[0];
+  /** Whether the feed has pages after page one, which a change of page one may make older. */
+  const hasLaterPages = (feed: Feed): boolean => feed.pages.length > 1;
 
   /** What `valueOf` made the page's value of, right after it did. */
   const sourceOf = (page: Page): Source => ({ page, good: page.good!, data: page.memo!.data, raw: page.memo!.value });
@@ -911,7 +949,7 @@ export function createPages(host: PagesHost) {
     const sent = answers ? page.running! : page.good ? page.sent : page.opened;
     if (answers) page.running = undefined;
     clock++;
-    if (page === feed.pages[0]) host.release(feed.client, page.key);
+    if (isPageOne(feed, page)) host.release(feed.client, page.key);
     if (result.error && feed.partial && result.data != null) {
       // `partial`: data that came with errors is what the page shows.
       if (page.good?.data !== result.data) {
@@ -928,7 +966,8 @@ export function createPages(host: PagesHost) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
     } else if (result.data != null) {
-      const before = page.good && page === feed.pages[0] && feed.pages.length > 1 && !feed.refresh ? { ...page, memo: undefined, plain: undefined } : undefined;
+      // Page one as it was, for `reconcile`: a `refetch(feed)` asks for every page anyway.
+      const before = page.good && isPageOne(feed, page) && hasLaterPages(feed) && !feed.refresh ? { ...page, memo: undefined, plain: undefined } : undefined;
       page.good = result;
       page.given = false;
       page.sent = stamp(result.data, moved(feed, before, page, sent));
@@ -942,23 +981,21 @@ export function createPages(host: PagesHost) {
   };
 
   /**
-   * When page one's new data counts as sent, for the pages after it (see `sameMembers`):
-   * a cache update that changed its members (a normalized cache adding or removing an item)
-   * makes them older than it, and they are asked for again; one that answers a request but
-   * has the same members (only fields changed) leaves them as they are. A `refetch(feed)`
-   * asks for them all anyway.
+   * When page one's new data counts as sent, for the pages after it (see `reconcile`): kept,
+   * as old as before (they stay); refreshed, as new as now (they are older, and asked for
+   * again). A cache update that changed its members (a normalized cache adding or removing
+   * an item) refreshes them; one that answers a request with the same members keeps them.
    */
   const moved = (feed: Feed, before: Page | undefined, page: Page, sent: number): number => {
     if (!before) return sent;
-    let same: boolean;
+    let verdict: 'keep' | 'refresh';
     try {
-      same = sameMembers(feed, before, page, feed.callbacks);
+      verdict = reconcile(feed, before, page, 'answer');
     } catch {
       // A callback that throws: the next settle throws it where it is caught.
       return sent;
     }
-    if (same) return Math.min(sent, before.sent);
-    return Math.max(sent, clock);
+    return verdict === 'keep' ? Math.min(sent, before.sent) : Math.max(sent, clock);
   };
 
   /**
@@ -1201,9 +1238,9 @@ export function createPages(host: PagesHost) {
     // The same response data with the parent's overlays as they are now: the render showed it.
     if (page.given && page.good === fresh) return;
     const view = viewOf(feed, page, fresh);
-    const same = page.running === undefined && sameMembers(feed, page, view, feed.callbacks);
+    const verdict = reconcile(feed, page, view, 'handed');
     close(page);
-    if (same) {
+    if (verdict === 'keep') {
       // The same members in another object (a normalized cache hands the parent what
       // `refetch(feed)` brought for page one, or patched an item's field; a parent refetch
       // that brought the same items): the chain stays as it is.
@@ -1639,10 +1676,10 @@ export function createPages(host: PagesHost) {
     const view = viewOf(feed, first, resultFor(feed, nested, value));
     valueOf(feed, view, callbacks);
     const hasMore = callbacks.next(chainOf(feed, view, callbacks), view.param) != null;
-    if (!before || feed.pages.length === 1 || !hasMore) return listOf(feed, callbacks, [sourceOf(view)], hasMore);
-    // The same page one as the feed has (its members, see `sameMembers`): the pages after it are still its own.
-    const same = first.running === undefined && sameMembers(feed, first, view, callbacks);
-    return (same && consistent(feed, callbacks, view)) || repatched(feed, before, callbacks);
+    if (!before || !hasLaterPages(feed) || !hasMore) return listOf(feed, callbacks, [sourceOf(view)], hasMore);
+    // The same page one as the feed has (see `reconcile`): the pages after it are still its own.
+    const keep = reconcile(feed, first, view, 'render', callbacks) === 'keep';
+    return (keep && consistent(feed, callbacks, view)) || repatched(feed, before, callbacks);
   };
 
   /** The `Pages` object for a list: the one handed out last when nothing changed. */
