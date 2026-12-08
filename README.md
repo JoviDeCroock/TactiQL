@@ -2578,8 +2578,9 @@ related locations, which the same fix resolves.
 With `--json`, a command prints exactly one JSON object on stdout, with `durationMs`,
 and nothing on stderr unless it failed to run. The exit code is 0 without errors, 1
 with errors, 2 for a usage or config problem. A usage or config problem is in the same
-envelope: `ok: false`, `operations: []` and one diagnostic whose `code` is `usage`,
-`config` or `internal`, with `range: null`.
+envelope: `ok: false`, `operations: []`, `durationMs`, `error` (the message) and one
+diagnostic whose `code` is `usage`, `config` or `internal`, with `file` (the config file
+of a config problem, else `null`), `range: null` and `related: []`.
 
 ```json
 { "version": 1, "ok": false,

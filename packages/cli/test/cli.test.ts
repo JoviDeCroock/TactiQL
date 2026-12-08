@@ -465,6 +465,7 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
         related: [],
       }],
       operations: [],
+      durationMs: expect.any(Number),
     });
     expect(nogql('check', 'src/nope.ts').status).toBe(2);
     expect(nogql('frobnicate').status).toBe(2);

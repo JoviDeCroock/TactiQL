@@ -126,6 +126,7 @@ export const codes = {
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
   importCasing: 'NOGQL1260',
+  stripWithGraphcache: 'NOGQL1261',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1589,6 +1590,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: "Write the file's name as it is on disk",
         before: "import { TodoRow } from '../todos/todorow';",
         after: "import { TodoRow } from '../todos/TodoRow';",
+      },
+    ],
+  },
+  NOGQL1261: {
+    title: 'Graphcache with persisted.stripDocuments',
+    explanation:
+      'Graphcache writes a result into its normalized cache by walking the query document of the operation. `stripDocuments` ' +
+      'removes the document text from compiled operations (clients send ids only), so Graphcache has nothing to walk. ' +
+      "`'production'` strips in production builds only: the app works in development and breaks once deployed. To send ids " +
+      'and keep the documents, use @urql/exchange-persisted with generateHash: persistedHash: it sends the id first and the ' +
+      'text when the server does not know it.',
+    recipes: [
+      {
+        title: 'Keep the documents and send ids with @urql/exchange-persisted',
+        before: "persisted: { manifest: 'persisted-operations.json', stripDocuments: true }",
+        after: "persisted: { manifest: 'persisted-operations.json' }\n// client: persistedExchange({ generateHash: persistedHash }) before fetchExchange",
       },
     ],
   },

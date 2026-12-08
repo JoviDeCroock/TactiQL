@@ -336,6 +336,7 @@ function ownerOf(
 }
 
 export async function main(argv: string[]): Promise<void> {
+  const started = performance.now();
   let context: Context | undefined;
   try {
     const { values, positionals } = parseArgs({
@@ -381,7 +382,8 @@ export async function main(argv: string[]): Promise<void> {
         range: null,
         related: [],
       };
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: message, diagnostics: [diagnostic], operations: [] }, null, 2));
+      const durationMs = Math.round(performance.now() - (context?.started ?? started));
+      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: message, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
     }
     console.error(usage ? message : (error as Error).stack ?? message);
     // Config problems surface as errors from loading the config or the project.

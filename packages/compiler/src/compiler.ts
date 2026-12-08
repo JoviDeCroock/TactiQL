@@ -1624,7 +1624,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]);
     // Computed when the module is done: rewriting it can still ask about other modules.
     const done = <T extends object>(result: T) => {
       const depends = this.dependencyOf(file);
@@ -1780,6 +1780,23 @@ export class Compiler implements AnalysisHost {
    * a response key (`comments_253c1bf9`) a plain object does not have; `mock()` answers it.
    */
   /**
+   * Graphcache normalizes a result by the query document of the operation: with
+   * `stripDocuments` the compiled operations carry none, and it cannot write them. Said at
+   * the import of `@urql/exchange-graphcache` in the builds that strip (`strip`: those of
+   * this transform, or for a check of the project the config's setting).
+   */
+  private graphcacheDiagnostics(analysis: ModuleAnalysis, strip: boolean | 'production'): Diagnostic[] {
+    if (!strip) return [];
+    const source = this.sourceFileOf(analysis.file);
+    const node = source?.imports.find((specifier) => /^@urql\/exchange-graphcache(\/|$)/.test((specifier as Ast.StringLiteral).text));
+    if (!node) return [];
+    const setting = this.config.persisted?.stripDocuments === 'production' ? "stripDocuments: 'production'" : 'stripDocuments: true';
+    return [analysis.diagnostic('error', codes.stripWithGraphcache, node.end - (node as Ast.StringLiteral).text.length - 2, node.end,
+      `Graphcache needs the query documents to normalize results, and ${setting} leaves them out of the compiled operations${strip === 'production' ? ' of production builds' : ''}. ` +
+      "Set persisted.stripDocuments to false and send ids with @urql/exchange-persisted (generateHash: persistedHash), which keeps the documents for the cache.")];
+  }
+
+  /**
    * Relative imports whose spelling differs from the file's name on disk only in case
    * (`./todorow` for `TodoRow.tsx`): on a case-insensitive volume the import works, but the
    * checker then knows the module by the spelling it saw first, which names its fragments
@@ -1879,12 +1896,13 @@ export class Compiler implements AnalysisHost {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis));
+      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
+        ...this.graphcacheDiagnostics(analysis, this.config.persisted?.stripDocuments ?? false));
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
         if (other && other.file !== fragment.file) {
           diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
-            `Fragment "${fragment.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
+            `Fragment "${fragment.name}" is also produced by ${relative(this.config.root, other.file)}. Rename one of the functions or modules.`), elsewhere(other)));
         }
         seenFragments.set(fragment.name, fragment);
       }
@@ -1892,7 +1910,7 @@ export class Compiler implements AnalysisHost {
         const other = seenOperations.get(operation.name);
         if (other) {
           diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
-            `Operation "${operation.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
+            `Operation "${operation.name}" is also produced by ${relative(this.config.root, other.file)}. Rename one of the functions or modules.`), elsewhere(other)));
         }
         seenOperations.set(operation.name, operation);
         const linked = this.link(operation);

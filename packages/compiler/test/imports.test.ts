@@ -1,6 +1,8 @@
 /**
- * What the compiler says about how modules import each other: an import in other case
- * than the file (NOGQL1260).
+ * What the compiler says about how modules import each other and what they import:
+ * an import in other case than the file (NOGQL1260), Graphcache with documents stripped
+ * (NOGQL1261), and two modules producing one name (NOGQL2001, naming the other file
+ * relative to the root).
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,5 +54,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
     expect(casing[0]!.message).toContain('Write "./TodoRow"');
     expect(compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1260')).toHaveLength(1);
     expect(compiler.miscasedImports(page)).toEqual([join(root, 'src', 'todorow.ts')]);
+  });
+
+  it('reports Graphcache in a project that strips documents (NOGQL1261)', async () => {
+    const files = {
+      'client.ts': `import { cacheExchange } from '@urql/exchange-graphcache';\nexport const exchange = cacheExchange;\n`,
+      'page.ts': `import { startQuery } from './graphql';\nexport function Page() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.text);\n}\n`,
+    };
+    const stripped = await compilerFor(files, { persisted: { manifest: 'persisted-operations.json', stripDocuments: true } });
+    const client = join(stripped.root, 'src', 'client.ts');
+    const found = stripped.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1261');
+    expect(found).toEqual([expect.objectContaining({ severity: 'error', file: client, line: 1 })]);
+    expect(found[0]!.message).toContain('stripDocuments: true');
+    expect(stripped.compiler.transform(client)!.diagnostics.map((diagnostic) => diagnostic.code)).toContain('NOGQL1261');
+    // A build that keeps the documents (a dev server) says nothing.
+    expect(stripped.compiler.transform(client, undefined, { stripDocuments: false })!.diagnostics).toEqual([]);
+
+    const production = await compilerFor(files, { persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' } });
+    const [message] = production.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1261').map((diagnostic) => diagnostic.message);
+    expect(message).toContain("stripDocuments: 'production'");
+    expect(message).toContain('of production builds');
+
+    const kept = await compilerFor(files, { persisted: { manifest: 'persisted-operations.json' } });
+    expect(kept.compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1261')).toEqual([]);
+  });
+
+  it('names the other module of a duplicate name relative to the root (NOGQL2001)', async () => {
+    const page = `import { startQuery } from '../graphql';\nexport function Page() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.text);\n}\n`;
+    const { root, compiler } = await compilerFor({ 'a/list.ts': page, 'b/list.ts': page.replace('todo.text', 'todo.id') });
+    const messages = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2001').map((diagnostic) => diagnostic.message);
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.join('\n')).toMatch(/also produced by src\/[ab]\/list\.ts\./);
+    expect(messages.join('\n')).not.toContain(root);
   });
 });
