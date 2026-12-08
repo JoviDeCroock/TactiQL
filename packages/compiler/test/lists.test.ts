@@ -310,7 +310,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "Write the id of the object that changes:",
         "Write the value as a literal, or a condition between literals:",
         "Name the object with __typename and its key fields:",
-        "Write a list of objects as [], a list of literals, or a map that returns one:",
+        "Leave out the items that are not there, before the map:",
         "Write every field the list's items read: null or [] for what the new object has none of yet:",
       ]
     `);

@@ -27,7 +27,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Ast, Sync } from './backend.ts';
-import { codes, helpFor } from './diagnostics.ts';
+import { codes } from './diagnostics.ts';
 import {
   createSelectionSet,
   type ArgValue,
@@ -58,7 +58,8 @@ export interface OptimisticHost {
   nameOfProperty(name: Ast.Node | undefined): string | undefined;
   text(node: Ast.Node): string;
   /** `help` replaces the registry's recipes when the code has several causes: the one that fits this message. */
-  report(code: string, node: Ast.Node, message: string, help?: string): void;
+  /** Reports `message`; its help is the recipes of `cause` (`helpFor`), which says what the fix is for this case. */
+  report(code: string, node: Ast.Node, message: string, cause: string): void;
 }
 
 /**
@@ -122,7 +123,7 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
     if (held.length) {
       host.report(codes.optimisticLiteral, options,
         `Write the options of ${where} as an object literal in the call, like ${examples(held)}, not "${host.text(options)}": ` +
-        `its type allows ${whats(held)}, and the compiler has to see ${held.length > 1 ? 'them' : 'that'}: ${whys(held)}.`);
+        `its type allows ${whats(held)}, and the compiler has to see ${held.length > 1 ? 'them' : 'that'}: ${whys(held)}.`, 'options');
     }
     return {};
   }
@@ -159,7 +160,7 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
       option === 'optimistic' && property.kind === k.ShorthandPropertyAssignment
         ? 'Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, ' +
             'not as a variable: the compiler selects every field written in it, so it has to see them.'
-        : `Write ${option} as a property with its value, like { ${OPTION[option].example} }: the compiler has to see it (${OPTION[option].why}).`);
+        : `Write ${option} as a property with its value, like { ${OPTION[option].example} }: the compiler has to see it (${OPTION[option].why}).`, option === 'optimistic' && property.kind === k.ShorthandPropertyAssignment ? 'variable' : 'options');
   }
   const carrying = mayHold(host, spreads.map((spread) => host.skipOuter(spread.expression)), READ_OPTIONS);
   spreads.forEach((spread, index) => {
@@ -173,7 +174,7 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
       `when the options of ${where} are spread: the compiler reads ${held.length > 1 ? 'them' : 'it'} in the call (${whys(held)}). ` +
       `Spread only options without ${held.length > 1 ? 'them' : 'one'} (a type without ${held.length > 1 ? '' : 'an '}` +
       `${listed(held.map((option) => `"${option}"`))} ${held.length > 1 ? 'properties' : 'property'}, like { context }), and write ` +
-      `${held.length > 1 ? 'them' : 'it'} in the call: { ...rest, ${OPTION[held[0] as ReadOption].example} }.`);
+      `${held.length > 1 ? 'them' : 'it'} in the call: { ...rest, ${OPTION[held[0] as ReadOption].example} }.`, 'spread-options');
   });
   const named = mayName(host, computed.map((name) => host.skipOuter(name.expression)), READ_OPTIONS);
   computed.forEach((name, index) => {
@@ -182,7 +183,7 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
     for (const option of may) hidden.add(option);
     host.report(codes.optimisticLiteral, name,
       `Write the options of ${where} with plain names, like ${examples(may)}: "${host.text(name)}" may be ` +
-      `${listed(may.map((option) => `"${option}"`))}, and the compiler has to see ${whats(may)}: ${whys(may)}.`);
+      `${listed(may.map((option) => `"${option}"`))}, and the compiler has to see ${whats(may)}: ${whys(may)}.`, 'options');
   });
   // Written before a spread that may replace it, or next to a name that may be it: not what runs.
   for (const option of hidden) delete read[option as ReadOption];
@@ -249,7 +250,7 @@ export function optimisticShape(
     host.report(codes.optimisticList, value,
       `${field.name}() returns a list (${String(field.type)}); an optimistic value changes objects that are on screen, found by ` +
       'their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns ' +
-      '(insert: and remove: next to optimistic change lists while it runs).');
+      '(insert: and remove: next to optimistic change lists while it runs).', 'result');
     return undefined;
   }
   const type = host.schema.compositeFieldType(field);
@@ -283,7 +284,7 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
         `${where} returns ${String(field.type)}, not an object, so its optimistic value names the objects it changes: write each ` +
         `as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with ` +
         `todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "${host.text(item)}", so the compiler ` +
-        'sees which type each is and which fields it writes.', helpFor(codes.optimisticPatch, 'literal'));
+        'sees which type each is and which fields it writes.', 'literal');
       continue;
     }
     let typename: string | undefined;
@@ -306,7 +307,7 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
       host.report(codes.optimisticTypename, dynamic,
         `Write the __typename of the object the optimistic value of ${where} changes as a string literal, like ` +
         `{ __typename: 'Todo', id: todo.id, done: true }, not "${host.text(dynamic)}": the compiler reads which type it is to ` +
-        'check its fields, and the runtime finds the objects to change by it.');
+        'check its fields, and the runtime finds the objects to change by it.', 'literal');
       continue;
     }
     const type = typename === undefined ? undefined : host.schema.schema.getType(typename);
@@ -315,7 +316,7 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
       host.report(codes.optimisticPatch, item,
         `${where} returns ${String(field.type)}, so its optimistic value cannot be shaped like the result: write which object it ` +
         `changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }` +
-        (typename === undefined ? '' : ` ("${typename}" is not an object type of the schema)`) + '.', helpFor(codes.optimisticPatch, 'typename'));
+        (typename === undefined ? '' : ` ("${typename}" is not an object type of the schema)`) + '.', 'typename');
       continue;
     }
     const shape = objectShape(host, item, type.name, createSelectionSet(type.name), `the ${type.name} in the optimistic value of ${where}`);
@@ -350,7 +351,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     host.report(codes.optimisticLiteral, value,
       `Write the optimistic value of ${where} as an object literal with the fields to show, like { id: todo.id, done: true } ` +
       `(or a condition between literals, c ? { ... } : null), not "${host.text(value)}": the compiler selects every field ` +
-      'written in it, so it has to see them.', helpFor(codes.optimisticLiteral, 'literal'));
+      'written in it, so it has to see them.', 'literal');
     return undefined;
   }
   let ok = true;
@@ -376,7 +377,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
             'like { id: todo.id, done: !todo.done }: every field in an optimistic value is selected by the mutation, and a spread ' +
             'hides which ones (and would copy everything else the object has).'
         : `Write each field of ${where} as "name: value": the compiler selects every field written in an optimistic value, so ` +
-            `it has to see its name, and "${host.text(property)}" does not show one.`);
+            `it has to see its name, and "${host.text(property)}" does not show one.`, 'spread');
   }
 
   const possible = host.schema.possibleTypes(type);
@@ -388,7 +389,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       const name = (given as Ast.StringLiteral).text;
       if (!possible.includes(name)) {
         host.report(codes.optimisticTypename, typename.value,
-          `"${name}" is not a type ${where} can be; it can be ${possible.join(', ')}.`);
+          `"${name}" is not a type ${where} can be; it can be ${possible.join(', ')}.`, 'wrong');
         return undefined;
       }
       types = [name];
@@ -396,13 +397,13 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       host.report(codes.optimisticTypename, typename.value,
         `${where} is a ${type}, which can be ${possible.join(' or ')}: write which one this object is as a string literal, ` +
         `{ __typename: '${possible[0] ?? type}', ... }, not "${host.text(typename.value)}": the compiler selects the fields for ` +
-        'that type, and the runtime finds the objects to change by it.');
+        'that type, and the runtime finds the objects to change by it.', 'literal');
       return undefined;
     }
   } else if (host.schema.isAbstract(type)) {
     host.report(codes.optimisticTypename, node,
       `${where} is a ${type}, which can be ${possible.join(' or ')}: write which one this object is, ` +
-      `{ __typename: '${possible[0] ?? type}', ... }, so the runtime knows which objects to change.`);
+      `{ __typename: '${possible[0] ?? type}', ... }, so the runtime knows which objects to change.`, 'missing');
     return undefined;
   }
 
@@ -416,7 +417,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     if (!fields.length) {
       host.report(codes.optimisticKey, node,
         `${name} has no key fields (the keyFields config, \`id\` by default), so nothing tells which ${name} on screen this ` +
-        `value is for. Write the __typename of a type that has them, or leave ${where} out of the optimistic value.`);
+        `value is for. Write the __typename of a type that has them, or leave ${where} out of the optimistic value.`, 'payload');
       return undefined;
     }
     const missing = fields.filter((key) => !written.has(key));
@@ -426,7 +427,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       host.report(codes.optimisticKey, node,
         `The ${name} in the optimistic value of ${where} has no ${missing.join(', ')}: objects on screen are found by their key ` +
         `fields, so without ${missing.length > 1 ? 'them' : 'it'} the value changes nothing; write ${missing.join(' and ')} in it. ` +
-        'An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.');
+        'An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.', 'key');
     }
     keys[name] = fields;
   }
@@ -441,14 +442,14 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     const definition = definitions[0]?.definition;
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${type} has no field "${name}", so an optimistic value cannot show one.`);
+      host.report(codes.optimisticTarget, entry.property, `${type} has no field "${name}", so an optimistic value cannot show one.`, 'field');
       continue;
     }
     if (definition.args.length) {
       ok = false;
       host.report(codes.optimisticArguments, entry.property,
         `"${name}" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: ` +
-        'it shows the new value when the mutation returns.');
+        'it shows the new value when the mutation returns.', 'arguments');
       continue;
     }
     const named = getNamedType(definition.type);
@@ -458,7 +459,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       host.report(codes.optimisticList, entry.property,
         `"${name}" is a list of ${named.name}: adding to it, removing from it or reordering it cannot be shown optimistically. ` +
         'Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) ' +
-        'as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)');
+        'as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)', 'field');
       continue;
     }
     for (const { owner } of definitions) {
@@ -502,14 +503,14 @@ function pathShape(
     const definition = definitions[0]?.definition;
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${types.join(' | ')} has no field "${name}", so an optimistic value cannot show one.`);
+      host.report(codes.optimisticTarget, entry.property, `${types.join(' | ')} has no field "${name}", so an optimistic value cannot show one.`, 'field');
       continue;
     }
     if (definition.args.length) {
       ok = false;
       host.report(codes.optimisticArguments, entry.property,
         `"${name}" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: ` +
-        'it shows the new value when the mutation returns.');
+        'it shows the new value when the mutation returns.', 'arguments');
       continue;
     }
     const named = getNamedType(definition.type);
@@ -522,7 +523,7 @@ function pathShape(
       host.report(codes.optimisticLiteral, hidden,
         `Write the optimistic value of ${where}.${name} as an object literal with the fields to show, like ` +
         `{ ${name}: { id: ${host.text(hidden)}.id, done: true } }, not "${host.text(hidden)}": the compiler selects every ` +
-        'field written in it, so it has to see them.', helpFor(codes.optimisticLiteral, 'literal'));
+        'field written in it, so it has to see them.', 'literal');
       continue;
     }
     if (!isCompositeType(named) || !arms.nodes.length) {
@@ -530,14 +531,14 @@ function pathShape(
       host.report(codes.optimisticKey, entry.property,
         `${types.join(' | ')} in ${where} has no key fields, so nothing finds it on screen and its own fields ("${name}") cannot ` +
         'be shown: it only leads to the objects inside it that have them. Leave it out, and write the objects with an id, ' +
-        `like { ${name === 'issue' ? 'todo' : 'issue'}: { id: issue.id, status: 'DONE' } }.`);
+        `like { ${name === 'issue' ? 'todo' : 'issue'}: { id: issue.id, status: 'DONE' } }.`, 'payload');
       continue;
     }
     if (isListType(getNullableType(definition.type))) {
       ok = false;
       host.report(codes.optimisticList, entry.property,
         `"${name}" is a list of ${named.name}: adding to it, removing from it or reordering it cannot be shown optimistically. ` +
-        'Leave it out; use insert: or remove: next to optimistic to change a list while the mutation runs.');
+        'Leave it out; use insert: or remove: next to optimistic to change a list while the mutation runs.', 'field');
       continue;
     }
     for (const { owner } of definitions) {
@@ -774,7 +775,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
       if (types.length && missing.length) {
         host.report(codes.removeTarget, item,
           `The ${types[0]} removed by ${where} has no ${missing.join(', ')}: lists on screen find it by its key fields. Write ` +
-          `{ __typename: '${types[0]}', ${missing.map((key) => `${key}: ...`).join(', ')} }, or pass the object read from query data.`);
+          `{ __typename: '${types[0]}', ${missing.map((key) => `${key}: ...`).join(', ')} }, or pass the object read from query data.`, 'key');
         continue;
       }
     } else {
@@ -784,7 +785,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
     if (!types.length) {
       host.report(codes.removeTarget, item,
         `Cannot tell which object "${host.text(item)}" removed by ${where} is: pass an object read from query data, or write ` +
-        "its type and key fields, { __typename: 'Comment', id: comment.id }.");
+        "its type and key fields, { __typename: 'Comment', id: comment.id }.", 'object');
       continue;
     }
     const keyless = types.filter((type) => !keyed(host, entities, type));
@@ -792,7 +793,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
       host.report(codes.removeTarget, item,
         `${keyless.join(', ')} ${keyless.length > 1 ? 'have' : 'has'} no key fields (the keyFields config, \`id\` by default), so ` +
         `nothing finds ${keyless.length > 1 ? 'them' : 'it'} in the lists on screen: ${where} cannot remove it while it runs. Leave remove out; ` +
-        'the lists refresh when the mutation returns.');
+        'the lists refresh when the mutation returns.', 'keyless');
     }
   }
 }
@@ -827,7 +828,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   if (!host.isFeed(host.typeAt(target))) {
     host.report(code, named,
       `"${host.text(named)}" is not what startPages() returned, so ${where} cannot ${verb} it: remove: { from: feed, value } names a feed; ` +
-        'to hide the object from every list, write remove: value.');
+        'to hide the object from every list, write remove: value.', option === 'insert' ? 'derived' : 'feed');
     return undefined;
   }
   const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
@@ -835,7 +836,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   const element = connection?.node ?? (carried.length === 1 ? carried[0] : undefined);
   if (!element) {
     host.report(code, named,
-      `The pages of "${host.text(named)}" are not one list of objects of one type, so ${where} cannot ${verb} them. ${LIST_HELP}.`);
+      `The pages of "${host.text(named)}" are not one list of objects of one type, so ${where} cannot ${verb} them. ${LIST_HELP}.`, option === 'insert' ? 'derived' : 'feed');
     return undefined;
   }
   host.notRead(target);
@@ -850,7 +851,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   if (node.kind !== k.ObjectLiteralExpression) {
     host.report(codes.insertTarget, insert,
       `Write the insert option of ${where} as an object literal in the call, { into: todo.comments({ first: 20 }), value: { ... } }, ` +
-      `not "${host.text(insert)}": the compiler resolves the list it names when it compiles the call.`);
+      `not "${host.text(insert)}": the compiler resolves the list it names when it compiles the call.`, 'literal');
     return;
   }
   const into = propertyOf(host, node, 'into');
@@ -884,7 +885,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     if (!access || !receiver || name === undefined || !definition || parents.some((parent) => !host.schema.field(parent, name))) {
       host.report(codes.insertTarget, into,
         `"${host.text(into)}" is not a list the compiler can find on screen, so ${where} cannot insert into it (a list made in the ` +
-        `code, like feed.pages.flatMap(...) or a filtered copy, is in no query). ${LIST_HELP}.`);
+        `code, like feed.pages.flatMap(...) or a filtered copy, is in no query). ${LIST_HELP}.`, 'derived');
       return;
     }
     const named = getNamedType(definition.type);
@@ -898,7 +899,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
         !element
           ? `"${name}" of ${parents.join(' | ')} is ${String(definition.type)}, not a list of objects or a connection, so ${where} cannot insert into it. ${LIST_HELP}.`
           : `${keyless.join(', ')} has no key fields, so the lists of "${name}" on screen cannot be told apart from those of other ` +
-            `${keyless.join(', ')} objects. ${LIST_HELP}.`);
+            `${keyless.join(', ')} objects. ${LIST_HELP}.`, !element ? 'field' : 'keyless');
       return;
     }
     check = { where, into: host.text(into), field: name, type: element, parents: root ? [host.schema.queryType!] : parents, values: [] };
@@ -961,7 +962,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
         host.report(codes.insertArguments, called,
           `The arguments of "${name}" in insert.into call ${host.text((called as Ast.CallExpression).expression ?? called)}(), so they ` +
           `cannot be the values a query on screen read the list with: write them as in the read that shows the list ` +
-          `(${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`);
+          `(${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`, 'call');
         if (value) insertValue(host, value, element, where, entities);
         return;
       }
@@ -972,7 +973,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
         else {
           host.report(codes.insertArguments, call!.arguments[0] ?? into,
             `The arguments of "${name}" in insert.into could not be read like a query reads them: write them as in the read that ` +
-            `shows the list (${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`);
+            `shows the list (${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`, 'call');
         }
       });
     }
@@ -1124,8 +1125,7 @@ function insertValue(
   if (arms.empty && item) {
     host.report(codes.insertValue, value,
       `An item of a list in the value ${where} inserts cannot be nothing ("${host.text(value)}" may be null, undefined or false): ` +
-      'the list would hold it. Write the items it has, like xs.filter((x) => x.ready).map((x) => ({ ... })).',
-      helpFor(codes.insertValue, 'list'));
+      'the list would hold it. Write the items it has, like xs.filter((x) => x.ready).map((x) => ({ ... })).', 'item');
     return undefined;
   }
   const out: WrittenObject[] = [];
@@ -1153,7 +1153,7 @@ function insertObject(
   if (node.kind !== k.ObjectLiteralExpression) {
     host.report(codes.insertValue, value,
       `Write ${what} as an object literal, like { id: temporaryId(), text }, not "${host.text(value)}": the compiler checks it has ` +
-      'the fields the list\'s items read.', helpFor(codes.insertValue, 'literal'));
+      'the fields the list\'s items read.', 'literal');
     return undefined;
   }
   const written = new Map<string, { property: Ast.Node; value: Ast.Node }>();
@@ -1163,7 +1163,7 @@ function insertObject(
     if (name === undefined) {
       host.report(codes.insertValue, property,
         `Write each field of ${what} as "name: value"${property.kind === k.SpreadAssignment ? ' instead of spreading' : ''}: the ` +
-        'compiler checks each field against the type of the list\'s items.');
+        'compiler checks each field against the type of the list\'s items.', 'spread');
       return undefined;
     }
     written.set(name, { property, value: property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name });
@@ -1175,7 +1175,7 @@ function insertObject(
   if (!host.schema.possibleTypes(type).includes(concrete) || host.schema.isAbstract(concrete)) {
     host.report(codes.insertValue, typename?.value ?? node,
       `${What} is a ${type}, which can be ${host.schema.possibleTypes(type).join(' or ')}: write which one it is, ` +
-      `{ __typename: '${host.schema.possibleTypes(type)[0] ?? type}', ... }.`, helpFor(codes.insertValue, 'type'));
+      `{ __typename: '${host.schema.possibleTypes(type)[0] ?? type}', ... }.`, 'type');
     return undefined;
   }
   // A nested object's type is the field's, which only the compiler knows: the runtime builds
@@ -1189,8 +1189,7 @@ function insertObject(
     ok = false;
     host.report(codes.insertValue, node,
       `${What} has no ${missing.join(', ')}: write ${missing.map((key) => `${key}: temporaryId()`).join(', ')} for an object the ` +
-      'server has not made yet (temporaryId() from the runtime makes one that cannot collide).',
-      helpFor(codes.insertValue, 'key'));
+      'server has not made yet (temporaryId() from the runtime makes one that cannot collide).', 'key');
   }
   const fields = new Map<string, readonly WrittenObject[]>();
   const data = new Map<string, { text: string; sources: () => readonly DataSource[] }[]>();
@@ -1199,7 +1198,7 @@ function insertObject(
     const definition = host.schema.field(concrete, name);
     if (!definition) {
       ok = false;
-      host.report(codes.insertValue, entry.property, `${concrete} has no field "${name}", so ${what} cannot have one.`, helpFor(codes.insertValue, 'field'));
+      host.report(codes.insertValue, entry.property, `${concrete} has no field "${name}", so ${what} cannot have one.`, 'field');
       continue;
     }
     // A field with arguments (`avatar(size)`, `comments(first)`) is written once: a new object's
@@ -1222,7 +1221,7 @@ function insertObject(
             `Write "${name}" of ${what} as a list the compiler can see the items of: [] for none yet, a list of object literals ` +
             `([{ ${host.keyFieldsOf(named.name).length && !host.schema.isAbstract(named.name) ? `${host.keyFieldsOf(named.name)[0]}: temporaryId(), ` : ''}... }]) ` +
             `or ${host.text(arm).length < 40 ? host.text(arm) : 'items'}.map((item) => ({ ... })), not "${host.text(arm)}": ` +
-            `each ${named.name} is checked like the value, against what the list's items read of it.`, helpFor(codes.insertValue, 'list'));
+            `each ${named.name} is checked like the value, against what the list's items read of it.`, 'list');
           continue;
         }
         for (const item of items) {

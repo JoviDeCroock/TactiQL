@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { getNamedType, isObjectType, Kind, parse, print, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { printValue } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -569,13 +570,18 @@ export class Compiler implements AnalysisHost {
       for (const source of sources) readers.add(source.root.file);
       const reported = new Set<string>();
       /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
-      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): { what: string; reader: Source } | undefined => {
+      /** The arguments a read gives the field at `key`, as code (`size: 24`; a variable by its name). */
+      const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
+        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? arg.value.name : printValue(arg.value)}`).join(', ');
+      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): { what: string; call: string; reader: Source } | undefined => {
         const keys = this.identityOf(type);
         const has = view.fields(type);
         for (const [key, field] of itemFields(demand, type)) {
           if (field.name.startsWith('__') || keys.includes(field.name)) continue;
           const found = has.get(key);
-          if (!found) return { what: `${prefix}${field.name}`, reader: field.readers[0]! };
+          // A field with arguments is read as a call, with the arguments of the read that needs it.
+          const call = field.args ? `${prefix}${field.name}({ ${argumentsOf(field.readers[0]!, key)} })` : `${prefix}${field.name}`;
+          if (!found) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]! };
           const definition = this.schema.field(type, field.name);
           const named = definition && getNamedType(definition.type);
           if (!named || !field.nested.length || !isObjectType(named)) continue;
@@ -605,8 +611,8 @@ export class Compiler implements AnalysisHost {
               const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
                 `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data without "${missing.what}", which ` +
                 `${reader.text} reads on the ${prefix}${field.name} of each item of that list: without it the list cannot show the new object until ` +
-                `the server answers. Read ${data.text}.${missing.what} where ${data.text} comes from (so its query fetches it), or write ${field.name} ` +
-                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${first} }.`);
+                `the server answers. Read ${data.text}.${missing.call} where ${data.text} comes from (so its query fetches it), or write ${field.name} ` +
+                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }.`);
               diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
               diagnostic.help = helpFor(codes.insertValue, 'data');
               diagnostics.push(diagnostic);

@@ -3641,7 +3641,7 @@ export class ModuleAnalysis {
       skipOuter: (node) => this.skipOuter(node),
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
-      report: (code, node, message, help) => this.report('error', code, node, message, help === undefined ? undefined : { help }),
+      report: (code, node, message, cause) => this.report('error', code, node, message, { help: helpFor(code, cause) }),
     };
   }
 
