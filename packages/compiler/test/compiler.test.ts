@@ -1086,12 +1086,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const [wrapped] = bindingErrors().filter((each) => each.line === 50);
     expect(`${wrapped?.column} ${wrapped?.code}`).toBe('51 NOGQL2005');
     expect(wrapped!.message).toContain(
-      'The same object gets comments(first: 1) through argBindingErrors_One_todo (argBindingErrors.tsx:50:30) and comments(first: 2) through argBindingErrors_Two_todo',
+      'The same object gets comments(first: 1) through One (argBindingErrors.tsx:50:30) and comments(first: 2) through Two (argBindingErrors.tsx:50:51)',
     );
     expect(wrapped!.help).toMatchInlineSnapshot(`
       "Read comments with the same arguments on both paths:
-        comments(first: 1) through argBindingErrors_One_todo, at argBindingErrors.tsx:50:30
-        comments(first: 2) through argBindingErrors_Two_todo, at argBindingErrors.tsx:50:51
+        comments(first: 1) through One, at argBindingErrors.tsx:50:30
+        comments(first: 2) through Two, at argBindingErrors.tsx:50:51
       Or give one of them its own query: render it from a component that starts one."
     `);
     // Guards: the native document widens them wherever they meet, so it stays valid.
