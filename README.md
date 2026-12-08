@@ -1135,6 +1135,23 @@ one of two functions), it is a compile error that says to destructure `run` wher
 `optimistic` is what to show while the mutation runs. Its shape follows what the
 mutation returns: the object itself, a payload wrapper around it, or a scalar.
 
+What a value may be, in one place (`optimistic`, `insert.value` and everything inside them):
+
+| Written as | Where | Checked |
+| --- | --- | --- |
+| an object literal, `{ id: todo.id, done: true }` | everywhere | each field against the type; key fields (`id`) present |
+| a condition between those, `c ? { ... } : { ... }`, `c ? { ... } : null`, `c && { ... }`, `a ?? b` | everywhere | each arm alone; the fields of all arms are selected |
+| `null` | a nested object; an arm | clears the object, or shows nothing for the whole value |
+| a list: `[]`, `[{ ... }, { ... }]`, `xs.map((x) => ({ ... }))` (`flatMap`, after `filter`) | a scalar result's typed patch; a list field of an inserted value | each item like an object literal; an empty list is nothing |
+| query data, `author: query.viewer` | a nested object of an inserted value | its own query selects what the list's items read of it |
+
+Not taken: a variable, a spread, a function that builds the object (`xs.map(toPatch)`), a list
+field of a patched object (NOGQL1074), a field with arguments in a patch (NOGQL1073; an inserted
+value writes it once). An insert shows at once when its `value` has the key fields and every
+field the items of the list `into` names read, in any query or feed of the project (`null` or
+`[]` for what it has none of yet); one that lacks a field is NOGQL1129 naming the component
+that reads it. Other lists of the same type show it where it has every field their items read.
+
 ```tsx
 // src/TodoRow.tsx
 import { startMutation, type Todo } from './graphql';
@@ -2772,9 +2789,9 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1064 | The page function reads nothing from its query | Return what the page reads: `query.todos({ limit: 10, offset })` |
 | NOGQL1065 | The page parameter holds schema data | Make it a cursor, an offset or an id |
 | NOGQL1066 | `refetch()` is not given what `startQuery()` or `startPages()` returned | Refetch where the query starts; pass an `onRefresh` callback to children |
-| NOGQL1070 | The optimistic value, remove or insert is not written where the compiler can read it | Write `{ optimistic: { id: todo.id, done: !todo.done } }`, `{ remove: todo }` or `{ insert: { into, value } }` in the call, without spreads; spread or pass in a variable only options whose type has none of them |
+| NOGQL1070 | The optimistic value, remove or insert is not written where the compiler can read it | Write the value in the call as a literal or a condition between literals (`c ? { ... } : null`), its fields one by one; options with plain names, spread only without `optimistic`, `remove`, `insert` |
 | NOGQL1071 | An object in the optimistic value has no key fields | Write its `id`; write a payload wrapper only as the path to the keyed objects inside it; show a created object with `insert: { into, value }` |
-| NOGQL1072 | The optimistic value does not say which type its object is | Write `__typename: 'Todo'`, a string literal, for an interface or union |
+| NOGQL1072 | The optimistic value does not say which type its object is | Write `__typename: 'Todo'`, a string literal of a type the field can return |
 | NOGQL1073 | A field with arguments is in the optimistic value | Leave it out; it updates when the mutation returns |
 | NOGQL1074 | The optimistic value writes a list of objects | Leave it out, or add and remove items with `insert` and `remove` (a list of scalars can be written) |
 | NOGQL1075 | The optimistic value names a field the result does not have | Write fields of the object the mutation returns |
@@ -2794,11 +2811,11 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1102 | `startQuery()` is called in a function that is neither a component nor a hook (warning) | Name the function `use...` and call it while rendering; outside of rendering use `defineQuery()` and `connect()` |
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
-| NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Project', id, ...fields }` or an array of those |
-| NOGQL1126 | `remove` does not name an object, or `remove.from` is not a feed | Pass the object from the query, or `{ __typename: 'Todo', id }`; `from` names what `startPages()` returned |
-| NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`list.todos`, `query.todos()`) or the feed, not an array made in code |
+| NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Todo', id, ...fields }`, a list of those, or `xs.map((x) => ({ __typename: 'Todo' as const, id: x.id, ... }))` |
+| NOGQL1126 | `remove` does not name an object, or `remove.from` is not a feed | Pass the object from the query, or `{ __typename: 'Todo', id }`; `from` names what `startPages()` returned; a type without key fields cannot be removed |
+| NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`query.todos({ limit })`, `todo.comments({ first })`) or the feed, not an array made in code or a list of an object without key fields |
 | NOGQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
-| NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
+| NOGQL1129 | `insert.value` is not an object of the list, or lacks a field the list reads | An object literal with key fields (`id: temporaryId()`) and every field the list's items read (`null` / `[]` for none yet); lists as `[]`, literals or `xs.map(...)`; query data that selects what the list reads |
 | NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal or context from its module |
 | NOGQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)` |
 | NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop (a reader of a hook's or a context's data: render it outside the provider) |
