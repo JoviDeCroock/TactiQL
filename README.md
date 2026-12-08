@@ -1128,7 +1128,9 @@ from a context whose providers put it in their value (`<Remove value={remove}>`,
 several, `useMemo(() => ({ remove, rename }), deps)`, in any module), read with
 `useContext`: what each may run reads is selected. A hook that returns one of two values of schema data is
 read the same way: callers select on both, and fields of its own query under a condition
-it can compute get `@include`. Called with schema data through anything else (a ref,
+it can compute get `@include`. One that returns one of two of its parameters
+(`usePick(a, b, flag)` returning `flag ? a : b`) has what its caller reads selected on both
+`a` and `b` without `@include`: both are fetched, whichever it returns. Called with schema data through anything else (a ref,
 `useMemo`), it is a compile error that says to destructure `run` where `useAction` is
 called, or to pass the id.
 

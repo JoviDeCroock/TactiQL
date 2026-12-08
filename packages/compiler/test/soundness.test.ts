@@ -474,6 +474,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(errors('chosenActionHook.ts')).toEqual([]);
   });
 
+  it('selects what a function literal provided as a context value reads where its readers call it with data', () => {
+    // Every provider of the context, a named function or a literal (also two in one component), adds what it reads to the reader's fragment.
+    for (const [name, document] of Object.entries(documents('contextFunctions.tsx'))) {
+      const fragment = document.slice(document.indexOf('fragment contextFunctions_Row_todo'));
+      for (const field of ['done', 'text', 'author {\n    __typename\n    name\n  }', 'id', 'tags']) expect([name, fragment]).toEqual([name, expect.stringContaining(`  ${field}\n`)]);
+    }
+  });
+
+  it('follows lists filled through a copy of a Map that shares them, however the copy is held', async () => {
+    const texts = ['todo 1', 'todo 2', 'todo 3'];
+    expect((await run('mapCopy.ts', 'FillCopy')).value).toEqual(texts);
+    expect((await run('mapCopy.ts', 'FillOriginal')).value).toEqual([false, true, false]);
+    expect((await run('mapCopy.ts', 'SetOnCopy')).value).toEqual(['1', '2', '3']);
+    expect((await run('mapCopy.ts', 'FillTemporary')).value).toEqual(texts);
+    expect((await run('mapCopy.ts', 'FillLet')).value).toEqual([texts, 0]);
+  });
+
   it('follows records read by a key that is also a field name, objects filled by a computed key, lists of objects made inline, tuples a generic helper makes, and functions called where they are written', async () => {
     expect((await run('flowsThird.ts', 'ByDone')).value).toEqual([['todo 2'], ['2'], ['todo 1', 'todo 3']]);
     expect((await run('flowsThird.ts', 'ByTags')).value).toEqual(['todo 2']);
@@ -1813,6 +1830,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(await call('either', true)).toEqual(['2', '3']);
     expect(await call('either', false)).toEqual(['1']);
     expect(await call('whole')).toEqual(['1']);
+    // A nested input object changed in flight: sent as of the call, and read as sent.
+    const { call: nested, sent } = adhoc('argumentFormsAdhoc.ts');
+    expect(await nested('nested')).toEqual(['1', '2']);
+    expect(sent).toEqual([{ limit: 2, filter: { done: true, authorIds: ['u1'] } }]);
   });
 
   it('runs each form of the actions, captures and grouping rounds with a feature of the rounds merged since', async () => {

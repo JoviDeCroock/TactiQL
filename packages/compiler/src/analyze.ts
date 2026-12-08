@@ -9,7 +9,9 @@ import {
   isListType,
   isNonNullType,
   isScalarType,
+  parseType,
   print,
+  typeFromAST,
   valueToLiteral,
   type GraphQLArgument,
   type GraphQLField,
@@ -2017,6 +2019,26 @@ export class ModuleAnalysis {
           return this.nameOfProperty((parent as Ast.PropertyAssignment).name);
         case k.ExportAssignment:
           return this.moduleName;
+        case k.JsxExpression: {
+          // `<Show value={(todo) => todo.text}>`: the value of a context, which its readers call (see `contextFunctions`).
+          const attribute = parent.parent;
+          const element = attribute?.kind === k.JsxAttribute ? attribute.parent?.parent : undefined;
+          const named = element && this.text((attribute as Ast.JsxAttribute).name) === 'value' ? this.providerNamed(element) : undefined;
+          if (!named) return undefined;
+          // Named after the component providing it, and the how-manieth value of that context written there.
+          let owner: Ast.Node | undefined = element!.parent;
+          while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
+          const ownerName = owner && this.isFnNode(owner) ? this.functionName(owner) : undefined;
+          let ordinal = 0;
+          const count = (node: Ast.Node): void => {
+            if (node.pos >= element!.pos) return;
+            const other = this.providerNamed(node);
+            if (other && this.text(other) === this.text(named) && this.isFunctionLiteral(this.skipOuter(this.jsxAttributes(node as Ast.JsxOpeningElement).get('value') ?? node))) ordinal++;
+            node.forEachChild(count);
+          };
+          if (owner) owner.forEachChild(count);
+          return `${ownerName ? `${ownerName}_` : ''}${this.text(named)}_value${ordinal ? `_${ordinal + 1}` : ''}`;
+        }
         case k.ReturnStatement: {
           // `get onSelect() { return (todo) => ... }`: the getter's name.
           let owner: Ast.Node | undefined = parent.parent;
@@ -15227,18 +15249,20 @@ export class ModuleAnalysis {
       `(\\bof\\s+|\\.\\.\\.\\s*|[(,]\\s*)${escaped}\\s*[),\\]]`);
     // (Only where something else is filled: a list taken out, or a function given it.)
     const elsewhere = !member && takenOutText.test(text) && [...text.matchAll(FILLER_CALLS)].some((match) => match[1] !== name.text);
+    // Copied (`new Map(groups)`): the copy holds the same lists, and may be filled however it is named.
+    const copied = !member && new RegExp(`new\\s+(Map|Set|WeakMap|WeakSet|Array)\\s*(<[^(]*>)?\\s*\\(\\s*${escaped}\\s*[,)]`).test(text);
     if (!force && !new RegExp(`(^|[^\\w$])${escaped}${path}\\s*(:[^;)]*)?(\\)\\s*)?(\\.\\s*(push|unshift|splice|set|add)\\s*\\(|\\[[^\\]]*\\]\\s*=[^=])`).test(text) &&
         (member || !new RegExp(`=\\s*${escaped}\\s*[;\\n]`).test(text)) &&
         // A list kept in it, filled where it is read by key (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`).
         (member || !new RegExp(`(^|[^\\w$])${escaped}\\s*(\\[|\\.\\s*get\\s*\\()`).test(text)) &&
         // Its member filled through a key computed where it is filled (`groups[todo.done ? 'a' : 'b'].push(todo)`).
         !(member && new RegExp(`(^|[^\\w$])${escaped}\\s*\\[[^\\]]*\\]\\s*\\.\\s*(push|unshift|splice|set|add)\\s*\\(`).test(text)) &&
-        !elsewhere) return undefined;
+        !elsewhere && !copied) return undefined;
     // Without asking the checker: what is put in through the names it has in its scope. Values that are
     // not schema data (`out.push(value * 2)`) leave the binding as it is.
     // (Nothing put in at all: undefined, as when the filter above fails, so a list handed on before it is filled is still found.)
     const syntactic = force ? [] : this.syntacticPuts(name, member);
-    if (!force && !elsewhere && !syntactic.some((node) => {
+    if (!force && !elsewhere && !copied && !syntactic.some((node) => {
       const put = this.resolve(node.kind === k.SpreadElement ? (node as Ast.SpreadElement).expression : node);
       return put === CYCLE || put.targets.length > 0 || !!put.why || !!put.members || !!put.lazy || !!put.param;
     })) return syntactic.length ? [] : undefined;
@@ -15383,6 +15407,17 @@ export class ModuleAnalysis {
           scan(declared, alias, depth + 1);
           return;
         }
+      }
+      // A copy (`const copy = new Map(groups)`, `new Map(groups).get(key)!.push(todo)`) holds the same lists: what is put
+      // into them through it is put into these. It is followed as this is (what is put into the copy itself counts too, which only adds).
+      if (!member && parent.kind === k.NewExpression && this.isContainer(parent) && same((parent as Ast.NewExpression).arguments?.[0], node) && depth < 8) {
+        // Held in a `let` too: what it holds later only adds.
+        const copy = unwrap(parent);
+        const declared = copy.parent?.kind === k.VariableDeclaration && same((copy.parent as Ast.VariableDeclaration).initializer, copy) ? (copy.parent as Ast.VariableDeclaration).name : undefined;
+        const alias = declared?.kind === k.Identifier ? this.checker.getSymbolAtLocation(declared) : undefined;
+        if (alias) scan(declared!, alias, depth + 1);
+        else use(copy, depth + 1);
+        return;
       }
       if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
         // `Array.prototype.push.call(list, todo)`: a method run on it, which may put data in.
@@ -19790,7 +19825,12 @@ export class ModuleAnalysis {
         // An ad-hoc query's read gets what its callback captures as of the call (see `adhocCaptures`).
         const captured = meta.pages.kind === 'adhoc' ? this.adhocCaptures(meta.pages.page) : [];
         const values = captured.map(({ name, value }) => (value === name ? name : `${name}: ${value}`));
-        text = `() => [${entries}, ${captured.length ? `{ ${values.join(', ')} }` : 'undefined'}]`;
+        // Its variables are sent when the client gets to them: an input object or a list is copied as the call makes it,
+        // so a change to one while the request is in flight changes neither what is sent nor what the read is checked against.
+        const sent = meta.pages.kind === 'adhoc' && variables.length
+          ? `{ ${variables.map((variable) => `${variable.name}: ${this.inputCopy(variable.expr, this.inputTypeOf(variable.type))}`).join(', ')} }`
+          : entries;
+        text = `() => [${sent}, ${captured.length ? `{ ${values.join(', ')} }` : 'undefined'}]`;
       } else {
         const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}`;
         text = bindings.length
@@ -20012,6 +20052,8 @@ export class ModuleAnalysis {
     if (known) return known;
     const k = this.kind;
     const roots = new Map<string, { declaration: Ast.Node; whole: boolean; written: boolean; paths: string[][]; use?: Ast.Node }>();
+    // The input type of each path that is a field argument read from an arguments object (by name, then path).
+    const typed = new Map<string, GraphQLInputType>();
     const written = (node: Ast.Node): boolean => {
       const parent = node.parent;
       if (!parent) return false;
@@ -20100,8 +20142,11 @@ export class ModuleAnalysis {
             else root.whole = true;
             root.use ??= top;
           } else if (this.argumentObjectRead(top)) {
-            // `query.todos(paging)`, `{ ...paging }`, `big ? large : small`: the arguments it holds.
-            root.paths.push(...this.argumentObjectRead(top)!.map((name) => [...path, name]));
+            // `query.todos(paging)`, `{ ...paging }`, `big ? large : small`: the arguments it holds, an input object or a list copied as deep as it is read.
+            for (const { name: argument, type } of this.argumentObjectRead(top)!) {
+              root.paths.push([...path, argument]);
+              if (type) typed.set([name, ...path, argument].join('\u0000'), type);
+            }
           } else {
             // `const { limit, nested: { size } } = settings`, `const page = settings.page`: what the
             // callback reads of the names it declares.
@@ -20121,7 +20166,7 @@ export class ModuleAnalysis {
     const whole = new Map<string, Ast.Node>();
     for (const [name, root] of [...roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (root.written) continue;
-      if (!root.whole) out.push({ name, value: this.capturedCopy(name === thisName ? 'this' : name, root.paths) });
+      if (!root.whole) out.push({ name, value: this.capturedCopy(name === thisName ? 'this' : name, root.paths, (path) => typed.get([name, ...path].join('\u0000'))) });
       else if (this.isMutableBinding(root.declaration)) out.push({ name, value: name });
       // Used whole, its properties are the live object's when the read runs: not hoisted from (see `checkHoist`).
       if (root.whole) whole.set(keyOf(root.declaration), root.use ?? root.declaration);
@@ -20138,9 +20183,10 @@ export class ModuleAnalysis {
    * one (`query.todos(paging)`, `{ ...paging }`, `big ? large : small`): what the read
    * takes of it. Undefined when it is used otherwise, or its type is not a plain object.
    */
-  private argumentObjectRead(node: Ast.Node): string[] | undefined {
+  private argumentObjectRead(node: Ast.Node): { name: string; type: GraphQLInputType | undefined }[] | undefined {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
+    let field: GraphQLField<unknown, unknown> | undefined;
     let at = node;
     for (let parent = at.parent; parent; at = parent, parent = at.parent) {
       if (this.isWrapper(parent)) continue;
@@ -20155,13 +20201,18 @@ export class ModuleAnalysis {
       if (parent?.kind !== k.CallExpression || !same((parent as Ast.CallExpression).arguments[0], at)) return undefined;
       const callee = this.skipOuter((parent as Ast.CallExpression).expression);
       if (callee.kind !== k.PropertyAccessExpression && callee.kind !== k.ElementAccessExpression) return undefined;
-      if (!this.resolve((callee as Ast.PropertyAccessExpression).expression).targets.length) return undefined;
+      const targets = this.resolve((callee as Ast.PropertyAccessExpression).expression).targets;
+      if (!targets.length) return undefined;
+      // The field's arguments: what each is copied as (see `inputCopy`).
+      const name = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text
+        : this.literalKey((callee as Ast.ElementAccessExpression).argumentExpression);
+      field = name === undefined ? undefined : this.schema.field(targets[0]!.set.type, name);
       break;
     }
     const type = this.checker.getNonNullableType(this.typeAt(node));
     if (!(type.flags & TypeFlags.Object) || this.checker.getIndexInfosOfType(type).length) return undefined;
     const names = this.checker.getPropertiesOfType(type).map((property) => property.name);
-    return names.length ? names : undefined;
+    return names.length ? names.map((name) => ({ name, type: field?.args.find((arg) => arg.name === name)?.type })) : undefined;
   }
 
   /**
@@ -20307,12 +20358,47 @@ export class ModuleAnalysis {
     return out;
   }
 
+  /** A printed GraphQL input type (`[ID!]!`) of the schema. */
+  private inputTypeOf(type: string): GraphQLInputType | undefined {
+    try {
+      return typeFromAST(this.schema.schema, parseType(type)) as GraphQLInputType | undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * An expression that copies the value of `expression` as far as a GraphQL input type
+   * reads it: an input object field by field, a list item by item (a single value is a
+   * list of one, which it is left as), a scalar or an enum value as it is. A value that
+   * is null or undefined is kept. Undefined below a type already being copied (a type
+   * that holds itself): copied as it is from there.
+   */
+  private inputCopy(expression: string, type: GraphQLInputType | undefined, seen: readonly string[] = []): string {
+    if (!type) return expression;
+    const nullable = getNullableType(type) as GraphQLInputType;
+    if (isListType(nullable)) {
+      const item = `$nogql_item${seen.length}`;
+      const inner = this.inputCopy(item, nullable.ofType as GraphQLInputType, seen);
+      const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+      return inner === item ? `(Array.isArray(${atomic}) ? [...${atomic}] : ${atomic})`
+        : `(Array.isArray(${atomic}) ? ${atomic}.map((${item}) => ${inner}) : ${this.inputCopy(atomic, nullable.ofType as GraphQLInputType, seen)})`;
+    }
+    if (!isInputObjectType(nullable) || seen.includes(nullable.name) || seen.length >= 8) return expression;
+    const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+    const fields = Object.values(nullable.getFields()).map((field) =>
+      `${field.name}: ${this.inputCopy(`${atomic}.${field.name}`, field.type, [...seen, nullable.name])}`);
+    return `(${atomic} == null ? ${atomic} : { ${fields.join(', ')} })`;
+  }
+
   /**
    * An expression that copies the properties at `paths` of `base` as they are now, in the
    * same nesting: `{ limit: settings.limit, nested: { size: settings.nested.size } }`. A
    * value that is null or undefined on the way is kept as it is (the read finds it so).
    */
-  private capturedCopy(base: string, paths: readonly (readonly string[])[]): string {
+  private capturedCopy(
+    base: string, paths: readonly (readonly string[])[], typeAt?: (path: readonly string[]) => GraphQLInputType | undefined, prefix: readonly string[] = [],
+  ): string {
     // A key tested with `in` (`PRESENCE`) is copied only when it is there, so `in` finds the same.
     const tested = new Set(paths.filter((path) => path.length === 1 && path[0]!.startsWith(PRESENCE)).map((path) => path[0]!.slice(PRESENCE.length)));
     const ends = new Set(paths.filter((path) => path.length === 1 && !path[0]!.startsWith(PRESENCE)).map((path) => path[0]!));
@@ -20332,7 +20418,9 @@ export class ModuleAnalysis {
       // `this.#offset` is read as it is, and kept under the key "#offset", which the read reads (see `capturesEdit`).
       const member = computed !== undefined ? `${base}[${computed}]` : plain(head) || head.startsWith('#') ? `${base}.${head}` : `${base}[${JSON.stringify(head)}]`;
       const key = computed !== undefined ? `[${computed}]` : plain(head) ? head : `[${JSON.stringify(head)}]`;
-      const entry = `${key}: ${ends.has(head) ? member : this.capturedCopy(member, deeper.get(head)!)}`;
+      // A field argument that is an input object or a list: copied as deep as the query reads it (see `inputCopy`).
+      const leaf = ends.has(head) ? this.inputCopy(member, typeAt?.([...prefix, head])) : undefined;
+      const entry = `${key}: ${leaf ?? this.capturedCopy(member, deeper.get(head)!, typeAt, [...prefix, head])}`;
       if (!tested.has(head)) return entry;
       const name = computed ?? (head.startsWith('#') ? head : JSON.stringify(head));
       return `...(${name} in ${base} ? { ${entry} } : {})`;
