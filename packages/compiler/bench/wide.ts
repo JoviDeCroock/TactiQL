@@ -1,0 +1,47 @@
+/**
+ * How often a module's output is recorded as depending on the whole project (`anything`:
+ * any change compiles it again), against the modules that read the shared fields of a
+ * type instead (`shared`: compiled again only when that list changes), for a project on
+ * disk or the bench's generated app.
+ *
+ *   node packages/compiler/bench/wide.ts [project directory] [--features 40] [--backend typescript|tsrs]
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { BuildSession, type BackendName } from '../src/index.ts';
+import { generate } from './app.ts';
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { features: { type: 'string', default: '40' }, backend: { type: 'string' } },
+});
+const generated = positionals[0] === undefined;
+const root = generated ? mkdtempSync(join(tmpdir(), 'nogql-wide-')) : resolve(positionals[0]!);
+try {
+  if (generated) generate(root, Number(values.features));
+  const configured = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.js', 'nogql.config.mjs', 'nogql.config.json'].some((name) => existsSync(join(root, name)));
+  const backend = values.backend as BackendName | undefined;
+  const session = new BuildSession(configured ? {} : { config: { root, schema: 'schema.graphql', ...(backend ? { backend } : {}) } });
+  await session.start(root, { serve: true, production: false });
+  try {
+    const compiler = session.compiler!;
+    let modules = 0;
+    const anything: string[] = [];
+    const shared: string[] = [];
+    for (const file of compiler.sourceFiles()) {
+      const result = session.transform(file, readFileSync(file, 'utf8'));
+      if (!result) continue;
+      modules++;
+      if (result.depends.anything) anything.push(relative(root, file));
+      else if (result.depends.shared.length) shared.push(relative(root, file));
+    }
+    console.log(`${generated ? `the bench app (${values.features} features)` : relative(process.cwd(), root) || '.'}: ${modules} modules, ${anything.length} depend on anything, ${shared.length} on the shared fields of a type`);
+    for (const file of anything) console.log(`  anything: ${file}`);
+  } finally {
+    session.close();
+  }
+} finally {
+  if (generated) rmSync(root, { recursive: true, force: true });
+}
