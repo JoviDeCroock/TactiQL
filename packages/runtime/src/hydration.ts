@@ -30,8 +30,11 @@ import {
   type Operation,
   type OperationResult,
   type RequestPolicy,
+  getOperationName,
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
+
+declare const process: { env: { NODE_ENV?: string } };
 
 /**
  * What the browser's client is made from: only what is safe to send there. Headers and
@@ -49,8 +52,30 @@ export interface BrowserClientConfig {
   requestPolicy?: RequestPolicy;
 }
 
-/** What `connect(options)` takes: urql's client options, `exchanges` optional (`cacheExchange` and `fetchExchange`). */
-export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & { exchanges?: Exchange[] };
+/**
+ * What `connect(options)` takes: urql's client options (all of them reach the client:
+ * `url`, `fetch`, `fetchOptions`, `preferGetMethod`, `requestPolicy`, ...), `exchanges`
+ * optional (`cacheExchange` and `fetchExchange`), and two of nogql's own.
+ */
+export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
+  exchanges?: Exchange[];
+  /**
+   * These options are the signed-in visitor's (their cookie or token in `fetchOptions`): the
+   * queries client components run while the server renders them to HTML, under a
+   * `<Hydrate>` given this api, go out with them too, as the visitor. Without it they go
+   * out with the url only, as an anonymous visitor. Never for an api that holds the
+   * server's own token: what client components fetch with it would be rendered into the
+   * page. The options never reach the browser. `<Hydrate>` refuses (and says why) when the
+   * api cannot be a visitor's: in a prerender or a `'use cache'` scope, or used by more
+   * than one request.
+   */
+  clientComponentsAsVisitor?: boolean;
+  /**
+   * The api is made once and serves every request on purpose (public data only): no
+   * warning when a `<Hydrate>` in another request gets it again, and no NOGQL1186.
+   */
+  shared?: boolean;
+};
 
 /** A result as it crosses to the browser (JSON text, as urql's `ssrExchange` sends it), and when it was fetched. */
 export interface SentResult {
@@ -142,6 +167,14 @@ interface Hydration {
   later: Set<number>;
   /** Keys a server's inserted HTML sent to the browser, with when the result was fetched (see `streamed`). */
   streamedAt: Map<number, number>;
+  /** The options `connect()` was given, when they are the visitor's (`clientComponentsAsVisitor`): what `<Hydrate>` files. */
+  visitor: ConnectOptions | undefined;
+  /** `shared: true`: made once for every request on purpose. */
+  shared: boolean;
+  /** Which of its options stay on the server (`fetchOptions`, `fetch`, `exchanges`): what the HTML pass goes without. */
+  serverOnly: string[];
+  /** On the HTML pass's url-only client: the options of the api above that it went without, for the development note. */
+  withheld: string[] | undefined;
 }
 
 const hydrations = new WeakMap<Client, Hydration>();
@@ -226,7 +259,16 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
       map((decided) => resultOf(decided.operation, decided.sent!, 'hit')),
     );
     const forwarded$ = pipe(
-      forward(pipe(decided$, filter((decided) => decided.sent === undefined), map((decided) => decided.operation))),
+      forward(
+        pipe(
+          decided$,
+          filter((decided) => decided.sent === undefined),
+          map((decided) => decided.operation),
+          onPush((operation) => {
+            if (hydration.withheld && operation.kind === 'query') noteWithheld(operation, hydration.withheld);
+          }),
+        ),
+      ),
       onPush((result) => {
         const now = Date.now();
         const { kind, key } = result.operation;
@@ -250,7 +292,15 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
  * `fetchExchange` by default). On a server (no `window`) it records what it fetches, for
  * `<Hydrate>`; restored results are handed out without a request.
  */
-export function createClient(options: ConnectOptions, tab?: string): Client {
+export function createClient(given: ConnectOptions, tab?: string): Client {
+  const { clientComponentsAsVisitor, shared, ...options } = given;
+  if (clientComponentsAsVisitor && shared) {
+    throw new Error(
+      'nogql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
+        'Make the visitor\'s api per request (cache(() => connect({ url, fetchOptions, clientComponentsAsVisitor: true })) from React), ' +
+        'and keep shared: true for an api of public data without it.',
+    );
+  }
   const config: BrowserClientConfig = { url: options.url };
   if (options.preferGetMethod !== undefined) config.preferGetMethod = options.preferGetMethod;
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
@@ -274,6 +324,10 @@ export function createClient(options: ConnectOptions, tab?: string): Client {
     push: undefined,
     streamedAt: new Map(),
     later: new Set(),
+    visitor: clientComponentsAsVisitor ? options : undefined,
+    shared: !!shared,
+    serverOnly: (['fetchOptions', 'fetch', 'exchanges'] as const).filter((key) => options[key] !== undefined),
+    withheld: undefined,
   };
   const exchanges: Exchange[] = [tracking(hydration), ...(options.exchanges ?? [cacheExchange, fetchExchange])];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
@@ -480,6 +534,99 @@ export function tabClient(config: BrowserClientConfig): Client {
   let client = tabClients.get(id);
   if (!client) tabClients.set(id, (client = createClient(browser, id)));
   return client;
+}
+
+/*
+ * The visitor's options for the HTML pass. React renders server components and client
+ * components on a server as two layers that share no module instance, no `cache()` and no
+ * async context, but one `globalThis` per process (also on the edge runtime): `<Hydrate>`,
+ * given an api whose options are the visitor's (`clientComponentsAsVisitor`), files those
+ * options there under a random handle and passes the client component only the handle; the
+ * HTML pass makes its client from them. The options never leave the server: the handle is
+ * all the page holds, it names an entry in this process's memory, and the entry is gone
+ * when the response ends (the framework's `after()`) or, as a backstop, some minutes after
+ * it was filed. A handle that finds nothing (an aborted request, a prerender's hole
+ * rendered later, a runtime without a shared global) gives today's url-only client,
+ * silently. The browser never looks a handle up.
+ */
+
+/** How long an entry may stay when nothing released it (no `after()` in the framework). */
+export const VISITOR_TTL = 5 * 60_000;
+
+interface Filed {
+  options: ConnectOptions;
+  at: number;
+}
+
+/** The registry, one per process: shared by both layers of a server render. */
+function visitors(): Map<string, Filed> {
+  const global = globalThis as { [key: symbol]: Map<string, Filed> | undefined };
+  return (global[Symbol.for('nogql.visitors')] ??= new Map());
+}
+
+/** 128 random bits, as hex. */
+function randomHandle(): string {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Files a client's visitor options for the HTML pass of this request, returning the handle
+ * (undefined when the client is no visitor's). Entries older than `VISITOR_TTL` go first.
+ * `release` is the framework's way to run something when the response ended.
+ */
+export function fileVisitor(client: Client, release: (run: () => void) => boolean, now = Date.now()): string | undefined {
+  const options = hydrations.get(client)?.visitor;
+  if (!options) return undefined;
+  const registry = visitors();
+  for (const [handle, filed] of registry) if (now - filed.at > VISITOR_TTL) registry.delete(handle);
+  const handle = randomHandle();
+  registry.set(handle, { options, at: now });
+  release(() => registry.delete(handle));
+  return handle;
+}
+
+/** How many entries the registry holds: for tests. */
+export const visitorsFiled = (): number => visitors().size;
+
+/** Whether a client's options are the visitor's (`clientComponentsAsVisitor`). */
+export const isVisitorClient = (client: Client): boolean => !!hydrations.get(client)?.visitor;
+
+/** Whether a client was made once for every request on purpose (`shared: true`). */
+export const isSharedClient = (client: Client): boolean => !!hydrations.get(client)?.shared;
+
+/** The options of a client the HTML pass would go without (`fetchOptions`, `fetch`, `exchanges`). */
+export const serverOnlyOptions = (client: Client): string[] => hydrations.get(client)?.serverOnly ?? [];
+
+/**
+ * The client the server's HTML pass uses under a `<Hydrate>`: made from the options filed
+ * under `handle` when there are some (the visitor's), else from the browser's config, as
+ * the browser's would be. In the browser it is always the tab's client.
+ */
+export function htmlPassClient(config: BrowserClientConfig, handle: string | undefined, withheld: string[] | undefined): Client {
+  if (!onServer()) return tabClient(config);
+  const filed = handle === undefined ? undefined : visitors().get(handle);
+  if (filed) return createClient(filed.options, tabId(config));
+  const client = tabClient(config);
+  const hydration = hydrations.get(client);
+  if (hydration && withheld?.length && process.env.NODE_ENV !== 'production') hydration.withheld = withheld;
+  return client;
+}
+
+const noted = new Set<string>();
+
+/** Development: a client component's query the HTML pass sent without the options of the api above it. */
+function noteWithheld(operation: Operation, withheld: string[]): void {
+  const name = getOperationName(operation.query) ?? 'a query';
+  if (noted.has(name)) return;
+  noted.add(name);
+  console.warn(
+    `nogql: ${name} was sent by the server's HTML pass (a client component's query) without the options of the api given to ` +
+      `<Hydrate> (${withheld.join(', ')}): the server rendered it as an anonymous visitor. If that api is the signed-in visitor's, ` +
+      'add clientComponentsAsVisitor: true to its connect(); never for an api that holds the server\'s own token. Or fetch it ' +
+      'in a server component, where the api has its options: void api.preload(definition, arg).',
+  );
 }
 
 /*

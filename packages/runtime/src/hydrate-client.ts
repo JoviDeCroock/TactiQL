@@ -8,12 +8,20 @@ import { Context, Provider } from 'urql';
 import type { Client } from '@urql/core';
 // `@nogql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
 import { useInsertHTML, type InsertHTML } from '@nogql/runtime/insert-html';
-import { flush, isClient, nameTab, openStream, restore, streamedScript, tabClient, tabId, type HydrationPayload } from './hydration.ts';
+import { flush, htmlPassClient, isClient, nameTab, openStream, restore, streamedScript, tabId, type HydrationPayload } from './hydration.ts';
 
 /** The client a `<Hydrate>` above provides: a nested one restores into the same client. */
 const Hydrating = createContext<Client | undefined>(undefined);
 
 export interface HydrateClientProps extends HydrationPayload {
+  /**
+   * The handle of the visitor's options `<Hydrate>` filed on the server for this request
+   * (`clientComponentsAsVisitor`): the server's HTML pass makes its client from them. The
+   * browser never looks it up.
+   */
+  visitor?: string;
+  /** Development: the options of the api above that the HTML pass goes without (see the note in `hydration.ts`). */
+  withheld?: string[];
   children?: ReactNode;
 }
 
@@ -40,13 +48,13 @@ function streamFrom(insert: InsertHTML | undefined, client: Client, tab: string)
 
 /** What a mounted boundary keeps between renders. */
 interface Kept {
-  /** The tab's client it made for its config (on a server, each call of `tabClient` makes one). */
+  /** The tab's client it made for its config (on a server, each boundary makes one: see `htmlPassClient`). */
   tab: { id: string; client: Client } | undefined;
   /** The payload it renders, and the client it had when that payload arrived: the one it is restored into. */
   payload: { results: object; client: Client } | undefined;
 }
 
-export function HydrateClient({ results, sentAt, request, config, children }: HydrateClientProps): ReactNode {
+export function HydrateClient({ results, sentAt, request, config, visitor, withheld, children }: HydrateClientProps): ReactNode {
   const outer = useContext(Hydrating);
   // A client the app provides itself (a urql Provider in a client layout) is the tab's client.
   const provided = useContext(Context) as unknown;
@@ -59,7 +67,8 @@ export function HydrateClient({ results, sentAt, request, config, children }: Hy
   if (outer) client = outer;
   else if (isClient(provided)) client = provided;
   else {
-    if (kept.tab?.id !== id) kept.tab = { id, client: tabClient(config) };
+    // On a server: the visitor's options when `<Hydrate>` filed them, else the browser's config.
+    if (kept.tab?.id !== id) kept.tab = { id, client: htmlPassClient(config, visitor, withheld) };
     client = kept.tab.client;
   }
   // What the server streams for this boundary is named for its tab, and read by its client here.
