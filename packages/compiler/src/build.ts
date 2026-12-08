@@ -179,8 +179,8 @@ export class BuildSession {
 
   /**
    * Compiles a module; undefined when it is not one of the project's. `dependencies` are
-   * the files its output depends on (see `Compiler.dependencyOf`): the build tool's
-   * watch files.
+   * the files its output depends on (see `Compiler.dependencyOf`), and the modules
+   * importing those whose importers it searched: the build tool's watch files.
    */
   transform(id: string, code: string): SessionResult | undefined {
     if (!this.compiler || !this.accepts(id)) return undefined;
@@ -456,12 +456,15 @@ export class BuildSession {
     // from the whole project. A file first seen now: one whose time is known is brought
     // up to date by `changed`.
     const compiler = this.compiler!;
-    const watched = result.depends.anything
-      ? compiler.projectFiles()
-      : [...result.dependencies, ...(result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf) : [])];
+    const importers = result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf).filter((file) => file !== id) : [];
+    const watched = result.depends.anything ? compiler.projectFiles() : [...result.dependencies, ...importers];
     for (const file of watched) if (!this.seen.has(file)) this.remember(file);
     return {
       ...result,
+      // A bundler that compiles a module again only when one of its files changes (webpack,
+      // Rspack) is given the modules importing those whose importers it searched too: one
+      // of them becoming a server module, say, changes it (NOGQL1185).
+      dependencies: importers.length ? [...new Set([...result.dependencies, ...importers])].sort() : result.dependencies,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error'),
     };

@@ -197,13 +197,14 @@ describe('webpack and Rspack', () => {
         // Every output depends on the schema, the generated module and the tsconfig, and on
         // what the checker says about the modules it imports.
         const always = ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'];
-        // The definition: its readers.
-        expect(transform('queries.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.ts', 'src/settings.ts'].sort(), cacheable: [false] });
-        // The parent: its child.
-        expect(transform('card.ts')).toEqual({ dependencies: [...always, 'src/badge.ts'].sort(), cacheable: [false] });
-        // A reader holds no operation: the modules it imports, and what the analysis of the
-        // definition it reads used (the definition's other readers).
-        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/queries.ts', 'src/settings.ts'].sort(), cacheable: [] });
+        // The definition: its readers, and the modules importing it (a new reader is one).
+        expect(transform('queries.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [false] });
+        // The parent: its child, and the modules importing it.
+        expect(transform('card.ts')).toEqual({ dependencies: [...always, 'src/badge.ts', 'src/reads.spec.ts'].sort(), cacheable: [false] });
+        // A reader holds no operation: the modules it imports, what the analysis of the
+        // definition it reads used (the definition's other readers), and the modules
+        // importing the definition, whose readers that analysis searched.
+        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [] });
         expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
       } finally {
         taps.get('done')!();
