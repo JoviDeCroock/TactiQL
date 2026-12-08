@@ -56,6 +56,7 @@
  * mounts later with such a result asks the network once (see `watch`).
  */
 import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
+import { pipe, subscribe } from 'wonka';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, tagOf, tagRequests, type RequestTag } from './reasons.ts';
@@ -441,8 +442,43 @@ function storeOf(client: Client): Store {
       reasked: new Map(),
     };
     stores.set(client, store);
+    countMutations(store);
   }
   return store;
+}
+
+/**
+ * A mutation the app sends past nogql (`client.mutation`) runs too: Graphcache answers the
+ * queries sent meanwhile as it does during one of nogql's (see `emptyAnswer`). Counted
+ * from when urql dispatches it until its results end (after its result, or when the app
+ * lets go of it: urql tears no mutation down). nogql's own are counted by `start` (their
+ * context says so).
+ */
+function countMutations(store: Store): void {
+  const raw = (operation: Operation) => operation.kind === 'mutation' && !operation.context.nogqlMutation;
+  const running = new Map<number, number>();
+  pipe(store.client.operations$, subscribe((operation: Operation) => {
+    if (!raw(operation)) return;
+    track(store);
+    store.mutations++;
+    running.set(operation.key, (running.get(operation.key) ?? 0) + 1);
+  }));
+  listen(store.client, {
+    ended: (operation) => {
+      const left = raw(operation) ? (running.get(operation.key) ?? 0) - 1 : -1;
+      if (left < 0) return;
+      if (left) running.set(operation.key, left);
+      else running.delete(operation.key);
+      settled(store);
+    },
+  });
+}
+
+/** A mutation settled: what waited until none runs asks now, after its result passed the exchanges. */
+function settled(store: Store): void {
+  if (--store.mutations || !store.idle.length) return;
+  const waiting = store.idle.splice(0);
+  setTimeout(() => waiting.forEach((ask) => ask()), 0);
 }
 
 /**
@@ -2135,11 +2171,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   let done = false;
   const settle = () => {
     done = true;
-    if (!--store.mutations && store.idle.length) {
-      // After the result passed the exchanges: what waited for it asks now.
-      const waiting = store.idle.splice(0);
-      setTimeout(() => waiting.forEach((ask) => ask()), 0);
-    }
+    settled(store);
     if (!filtering) return;
     store.filtering--;
     // The cache's refetches this result asked for wait in the buffer, until the next microtask.

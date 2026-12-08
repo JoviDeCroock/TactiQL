@@ -1502,13 +1502,18 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       ['a query', (size: number) => h(Limited, { key: 'view', limit: size }), 'limit'],
       ['a feed', (size: number) => h(Paged, { key: 'view', first: size }), 'first'],
     ] as const;
+    // `raw`: the app sends the mutation past nogql (`client.mutation`): it runs all the same.
+    // `abandoned`: another one it sent before is let go of before its answer: it runs no more
+    // (urql tears no mutation down, and drops its answer).
+    const ways = [[false, false], [true, false], [true, true]] as const;
     for (const [cacheName, exchange] of caches) {
-      for (const [shape, viewOf, size] of shapes) {
-        it(`${cacheName}: ${shape} answered after the mutation shows the server's data`, async () => {
+      for (const [shape, viewOf, size] of shapes) for (const [raw, abandoned] of ways) {
+        it(`${cacheName}: ${shape} answered after the mutation${raw ? ' (client.mutation)' : ''}${abandoned ? ', another let go of' : ''} shows the server's data`, async () => {
           const server = createServer();
           const answer = gate();
           const next = gate();
-          server.hold = ({ operation, variables }) => (operation === 'AddTodoMutation' ? answer.promise : variables[size] === 2 ? next.promise : undefined);
+          const never = gate();
+          server.hold = ({ operation, variables }) => (variables.text === 'abandoned' ? never.promise : operation === 'AddTodoMutation' ? answer.promise : variables[size] === 2 ? next.promise : undefined);
           const client = server.client(exchange());
           const render = (count: number) => view.render(strict(app(client, [viewOf(count), h(Mutator, { key: 'mutator' })])));
           const log = requestLog(client);
@@ -1516,16 +1521,26 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
           try {
             render(1);
             await until(() => expect(text()).toBe('t1:o'));
-            added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
+            if (abandoned) {
+              const sent = server.requests.length;
+              const letGo = client.mutation(addTodo.document!, { text: 'abandoned' }).subscribe(() => {});
+              await until(() => expect(server.requests.length).toBe(sent + 1));
+              letGo.unsubscribe();
+              never.release();
+              await sleep(20);
+            }
+            added = raw ? client.mutation(addTodo.document!, { text: 'new' }).toPromise() : seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
             render(2);
             // React keeps the suspended tree in the document, hidden.
             await until(() => expect(text()).toMatch(/Loading$/));
             answer.release();
             await added;
             next.release();
-            await until(() => expect(text()).toBe('t6:o t1:o'));
+            // The one let go of ran on the server: its row is first but one.
+            const shown = abandoned ? 't7:o t6:o' : 't6:o t1:o';
+            await until(() => expect(text()).toBe(shown));
             await sleep(30);
-            expect(text()).toBe('t6:o t1:o');
+            expect(text()).toBe(shown);
             // Asked again once at most, and only where Graphcache lost the answer. Graphcache
             // asks for the same request at that moment too, and urql sends one of the two (the
             // later replaces the earlier in its queue): the request that goes out keeps the
@@ -1538,6 +1553,8 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             expect(sent.length, lines).toBe(server.requests.filter((request) => request.operation !== 'AddTodoMutation').length);
             const again = sent.filter((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty');
             if (cacheName !== 'Graphcache') expect(again.length, lines).toBe(0);
+            // Graphcache saw the one let go of answered: whether it loses an answer depends on when.
+            else if (abandoned) expect(again.length, lines).toBeLessThanOrEqual(1);
             else if (shape === 'a feed') expect(again.map(lineOf), lines).toEqual([expect.stringMatching(/^page Feed_feedPagesQuery \(stale: empty\) after \d+$/)]);
             else if (view.react) expect(again.map(lineOf), lines).toEqual(again.length ? [expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/)] : []);
             else expect(again.map(lineOf), lines).toEqual([expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/)]);

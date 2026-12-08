@@ -14,7 +14,7 @@
  * returned a type the query can contain.
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
-import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+import { filter, onEnd, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 
 /**
  * Why nogql started an operation, named for what happened in the app:
@@ -131,6 +131,8 @@ export interface Listener {
   result?(result: OperationResult): void;
   /** The operation's request went to the network (its `fetch` was called), before any answer; also one urql lets go of later. */
   sent?(operation: Operation): void;
+  /** A reader of the operation's results let go of them, or they ended (a mutation's, after its result). */
+  ended?(operation: Operation): void;
 }
 
 const tagging = new WeakMap<Client, Tagging>();
@@ -263,7 +265,13 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     }
     for (const listener of state.listeners) listener.result?.(result);
   };
-  const piped = pipe(source as unknown as Source<OperationResult>, onPush(report));
+  const piped = pipe(
+    source as unknown as Source<OperationResult>,
+    onPush(report),
+    onEnd(() => {
+      for (const listener of state.listeners) listener.ended?.(operation);
+    }),
+  );
   // As urql's `withPromise` makes it: a source with `toPromise`, `then` and `subscribe`.
   const out = ((sink: Parameters<Source<OperationResult>>[0]) => piped(sink)) as unknown as Record<string, unknown>;
   out.toPromise = () => wonkaPromise(pipe(out as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext), take(1)));

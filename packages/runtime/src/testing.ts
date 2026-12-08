@@ -265,6 +265,25 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const sent = new Set<number>();
   let reported = false;
   let next = 0;
+  /**
+   * Operations urql tore down (`context.nogql.id`): one dispatched again (a reader subscribes
+   * again to the source it had) is another entry, with the reason it was made for. What is
+   * heard of it meanwhile (a cache answers as the operation passes, before the log hears of
+   * it) waits in `early` for that entry.
+   */
+  const ended = new Set<number>();
+  const settle = (id: number, outcome: NonNullable<RequestEntry['outcome']>, request: boolean) => {
+    const entry = byId.get(id);
+    if (!entry || ended.has(id)) {
+      // An answer that still comes for an operation urql let go of before its request went
+      // out makes it a request after all (a transport without fetch tells no request).
+      if (entry?.outcome === 'cancelled' && (request || outcome === 'network')) entry.outcome = outcome;
+      else if (!early.has(id) || request) early.set(id, outcome);
+      return;
+    }
+    if (request ? !entry.outcome || entry.outcome === 'cancelled' : !answered.has(id)) entry.outcome = outcome;
+    if (!request) answered.add(id);
+  };
   const stopListening = listen(client, {
     // A request that went out is one, answered or not (yet): urql may let go of it, the
     // server saw it. Its answer may still make it `failed`.
@@ -273,10 +292,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (!tag) return;
       reported = true;
       sent.add(tag.id);
-      const entry = byId.get(tag.id);
-      if (!entry) {
-        if (!early.has(tag.id)) early.set(tag.id, 'network');
-      } else if (!entry.outcome || entry.outcome === 'cancelled') entry.outcome = 'network';
+      settle(tag.id, 'network', true);
     },
     result(result) {
       const tag = tagOf(result.operation);
@@ -286,13 +302,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           // A transport without fetch (a WebSocket) tells no request: its answers do.
           : reported && !sent.has(tag.id) && result.operation.kind !== 'subscription' ? 'cache'
             : 'network';
-      if (answered.has(tag.id)) return;
-      answered.add(tag.id);
-      const entry = byId.get(tag.id);
-      // An answer that still comes for an operation urql let go of (it carries that operation)
-      // makes it a request after all.
-      if (!entry) early.set(tag.id, outcome);
-      else entry.outcome = outcome;
+      settle(tag.id, outcome, false);
     },
   });
   const subscription = subscribe((operation: Operation) => {
@@ -301,9 +311,13 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     if (operation.kind === 'teardown') {
       const entry = byId.get(tag.id);
       if (entry && !entry.outcome) entry.outcome = 'cancelled';
+      if (entry) ended.add(tag.id);
+      sent.delete(tag.id);
       return;
     }
-    if (byId.has(tag.id)) return;
+    if (byId.has(tag.id) && !ended.has(tag.id)) return;
+    ended.delete(tag.id);
+    answered.delete(tag.id);
     const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
     const entry: RequestEntry = {
       id: ++next,
@@ -315,9 +329,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       ...(after !== undefined ? { after } : {}),
       ...(tag.detail ? { detail: tag.detail } : {}),
     };
-    const answered = early.get(tag.id);
-    if (answered) {
-      entry.outcome = answered;
+    const outcome = early.get(tag.id);
+    if (outcome) {
+      entry.outcome = outcome;
+      if (outcome !== 'network' || !sent.has(tag.id)) answered.add(tag.id);
       early.delete(tag.id);
     }
     byId.set(tag.id, entry);

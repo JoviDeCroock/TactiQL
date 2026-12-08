@@ -636,7 +636,7 @@ export function mutationExecutor(client: Client): Mutate {
     // Without the artifact's typenames: urql's document cache refetches the queries of
     // every type in `additionalTypenames` on any result, a failed one included. The
     // types in the result's data are enough, and a failure changed nothing.
-    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, options?.context));
+    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, { ...options?.context, nogqlMutation: true }));
     // The guard compares later reads with what is sent now, not with what the variables hold then.
     const sent = sentVariables(variables);
     /**

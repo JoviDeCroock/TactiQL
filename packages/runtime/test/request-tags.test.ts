@@ -118,6 +118,27 @@ describe('the request log names the requests that went out', () => {
     log.stop();
   });
 
+  // A reader that subscribes again to the source it had (Preact's hook does, after a render
+  // that suspended) dispatches the same operation again: another request, another entry.
+  it('an operation dispatched again after its teardown is another entry', async () => {
+    const { client, log, sent, release } = setup();
+    const source = client.executeRequestOperation(client.createRequestOperation('query', createRequest(document, {})));
+    const first = source.subscribe(() => {});
+    await settle();
+    release();
+    await settle();
+    first.unsubscribe();
+    const second = source.subscribe(() => {});
+    await settle();
+    release();
+    await settle();
+    expect(sent).toHaveLength(2);
+    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (mount)']);
+    expect(log.map((entry) => entry.outcome)).toEqual(['network', 'network']);
+    second.unsubscribe();
+    log.stop();
+  });
+
   // A teardown after the fetch started drops the answer, not the request: the server saw it.
   it('a request urql lets go of after it went out is a request; one let go of before is cancelled', async () => {
     const { client, log, sent, release } = setup();
