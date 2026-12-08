@@ -14,6 +14,7 @@ import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
+import { now } from './clock.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -1425,7 +1426,7 @@ export function createPages(host: PagesHost) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
     let stopped = false;
-    let last = Date.now();
+    let last = now();
     const schedule = (delay: number) => {
       if (stopped || busy || timer !== undefined) return;
       timer = setTimeout(tick, Math.max(0, delay));
@@ -1434,7 +1435,7 @@ export function createPages(host: PagesHost) {
       timer = undefined;
       // A hidden page waits; becoming visible resumes it.
       if (stopped || !visible()) return;
-      last = Date.now();
+      last = now();
       const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
       if (site.feed !== feed || !feed.active || feed.skipped || feed.thrown || running) return schedule(interval);
       const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, poll: true };
@@ -1451,7 +1452,7 @@ export function createPages(host: PagesHost) {
         }, () => {})
         .finally(() => {
           busy = false;
-          schedule(interval - (Date.now() - last));
+          schedule(interval - (now() - last));
         });
       settleOutside(feed);
     };
@@ -1459,7 +1460,7 @@ export function createPages(host: PagesHost) {
       if (!visible() || busy) return;
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
-      schedule(interval - (Date.now() - last));
+      schedule(interval - (now() - last));
     };
     doc?.addEventListener?.('visibilitychange', onVisibility);
     schedule(interval);
