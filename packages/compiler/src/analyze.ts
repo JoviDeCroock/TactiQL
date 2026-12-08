@@ -1993,7 +1993,7 @@ export class ModuleAnalysis {
   private functionName(fn: FnNode): string | undefined {
     const k = this.kind;
     if (fn.kind === k.MethodDeclaration) {
-      const own = this.nameOfProperty(fn.name);
+      const own = this.nameOfProperty(fn.name) ?? this.memberSpelling(fn.name);
       const owner = fn.parent as Ast.ClassDeclaration;
       const className = owner && (owner.kind === k.ClassDeclaration || owner.kind === k.ClassExpression) ? this.className(owner) : undefined;
       return own && className ? `${className}_${own}` : own;
@@ -2014,7 +2014,7 @@ export class ModuleAnalysis {
           return this.nameOfProperty((parent as Ast.PropertyAssignment).name);
         case k.PropertyDeclaration: {
           // `render = (todo: Todo) => ...` in a class: named after its class, as a method is.
-          const own = this.nameOfProperty((parent as Ast.PropertyDeclaration).name);
+          const own = this.nameOfProperty((parent as Ast.PropertyDeclaration).name) ?? this.memberSpelling((parent as Ast.PropertyDeclaration).name);
           const className = parent.parent && (parent.parent.kind === k.ClassDeclaration || parent.parent.kind === k.ClassExpression)
             ? this.className(parent.parent as Ast.ClassLikeDeclaration) : undefined;
           return own && className ? `${className}_${own}` : own;
@@ -2031,6 +2031,15 @@ export class ModuleAnalysis {
       return undefined;
     }
     return undefined;
+  }
+
+  /** A class member's name that is no property name, for its fragment: `#title` as `title`, `[renderRow]` (a symbol) as `renderRow`. */
+  private memberSpelling(name: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (name.kind === k.PrivateIdentifier) return (name as Ast.PrivateIdentifier).text.slice(1);
+    if (name.kind !== k.ComputedPropertyName) return undefined;
+    const key = this.skipOuter((name as Ast.ComputedPropertyName).expression);
+    return key.kind === k.Identifier || key.kind === k.PropertyAccessExpression ? this.text(key).replace(/\W+/g, '_') : undefined;
   }
 
   /**
@@ -2116,10 +2125,12 @@ export class ModuleAnalysis {
    * `renderItem={cb}`, a function as children) is called from. Undefined when it is
    * not handed over that way.
    */
-  private callbackSite(fn: FnNode): {
+  private callbackSite(fn: FnNode, which?: number): {
     node: CallLike; index: number; name: string | undefined; path: readonly string[]; siblings: Ast.Node[]; receiver: Ast.Node | undefined;
     /** Passed by the name of the `const` that holds it (`todos.map(render)`). */
     named?: true;
+    /** The `const` of lists or objects that holds it is passed this many times (`which` picks one; see `callbackOfUncached`). */
+    uses?: number;
   } | undefined {
     const k = this.kind;
     let node: Ast.Node = fn;
@@ -2144,6 +2155,7 @@ export class ModuleAnalysis {
     const path: string[] = [];
     let own: Ast.Node[] = [];
     let named = false;
+    let uses: number | undefined;
     for (let depth = 0; depth < 8; depth++) {
       if (parent.kind === k.PropertyAssignment && parent.parent?.kind === k.ObjectLiteralExpression &&
           same((parent as Ast.PropertyAssignment).initializer, node)) {
@@ -2157,10 +2169,13 @@ export class ModuleAnalysis {
         path.unshift(ELEMENT);
         node = parent;
       } else if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
-        const passed = this.onlyUse(parent as Ast.VariableDeclaration);
-        if (!passed) return undefined;
+        const passed = this.passedUses(parent as Ast.VariableDeclaration);
+        // A function held by its own `const` and passed several times owns a fragment, as a named function does.
+        if (!passed || (passed.length > 1 && (!path.length || uses !== undefined))) return undefined;
+        if (passed.length > 1) uses = passed.length;
         named ||= !path.length;
-        node = passed;
+        node = passed[passed.length > 1 ? which ?? 0 : 0]!;
+        if (!node) return undefined;
       } else if (path.length && (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression)) {
         node = parent;
       } else {
@@ -2180,7 +2195,7 @@ export class ModuleAnalysis {
           ? (callee as Ast.PropertyAccessExpression).expression
           : undefined;
       const siblings = [...own, ...args.filter((arg) => !same(arg, argument) && arg.kind !== k.SpreadElement)];
-      return { node: call, index, name: path[0], path, siblings, receiver, ...(named ? { named: true as const } : {}) };
+      return { node: call, index, name: path[0], path, siblings, receiver, ...(named ? { named: true as const } : {}), ...(uses ? { uses } : {}) };
     };
     if (this.isCallLike(parent)) return fromCall(parent, node);
     if (parent.kind !== k.JsxExpression) return undefined;
@@ -2200,7 +2215,7 @@ export class ModuleAnalysis {
     }
     const siblings = [...own, ...[...this.jsxAttributes(element)].filter(([other]) => other !== name).map(([, value]) => value)];
     if (name !== 'children') siblings.push(...this.jsxChildren(element));
-    return { node: element, index: 0, name, path: [name, ...path], siblings, receiver: undefined, ...(named ? { named: true as const } : {}) };
+    return { node: element, index: 0, name, path: [name, ...path], siblings, receiver: undefined, ...(named ? { named: true as const } : {}), ...(uses ? { uses } : {}) };
   }
 
   /**
@@ -2208,6 +2223,15 @@ export class ModuleAnalysis {
    * argument or a JSX attribute, directly. Undefined otherwise, or when it is changed.
    */
   private onlyUse(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    const uses = this.passedUses(variable);
+    return uses?.length === 1 ? uses[0] : undefined;
+  }
+
+  /**
+   * Where a `const` is passed, when every use of it besides its declaration is passed as
+   * an argument or a JSX attribute, directly. Undefined otherwise, or when it is changed.
+   */
+  private passedUses(variable: Ast.VariableDeclaration): Ast.Node[] | undefined {
     const k = this.kind;
     if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || this.mutatedList(variable)) return undefined;
     const symbol = this.symbolAt(variable.name);
@@ -2215,13 +2239,18 @@ export class ModuleAnalysis {
     const uses = this.checker.getReferencesToSymbolInFile(this.file, symbol)
       .map((handle) => handle.resolve())
       .filter((reference) => !reference || !same(reference, variable.name));
-    if (uses.length !== 1 || !uses[0]) return undefined;
-    let use: Ast.Node = uses[0];
-    while (use.parent && (use.parent.kind === k.ParenthesizedExpression || use.parent.kind === k.AsExpression || use.parent.kind === k.SatisfiesExpression)) use = use.parent;
-    const parent = use.parent;
-    if (parent && this.isCallLike(parent) && (parent.arguments ?? []).some((arg) => same(arg, use))) return use;
-    if (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) return use;
-    return undefined;
+    if (!uses.length) return undefined;
+    const out: Ast.Node[] = [];
+    for (const reference of uses) {
+      if (!reference) return undefined;
+      let use: Ast.Node = reference;
+      while (use.parent && (use.parent.kind === k.ParenthesizedExpression || use.parent.kind === k.AsExpression || use.parent.kind === k.SatisfiesExpression)) use = use.parent;
+      const parent = use.parent;
+      if (parent && this.isCallLike(parent) && (parent.arguments ?? []).some((arg) => same(arg, use))) out.push(use);
+      else if (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) out.push(use);
+      else return undefined;
+    }
+    return out;
   }
 
   /** A call or JSX element whose callee is declared outside the project, or cannot be told. */
@@ -2258,6 +2287,24 @@ export class ModuleAnalysis {
     if (this.actionName(fn)) return undefined;
     const found = this.callbackSite(fn);
     if (!found) return undefined;
+    // A list or object of functions passed several times (`renderTable(todos, columns)` twice): its functions are called
+    // at each with what is passed alongside there, so they read the data of every one.
+    if (found.uses) {
+      const each: (Callback | undefined)[] = [];
+      for (let which = 0; which < found.uses; which++) {
+        const site = which ? this.callbackSite(fn, which) : found;
+        each.push(site && this.callbackAt(fn, site));
+      }
+      if (each.every((callback) => callback?.sources?.length)) {
+        const sources: Ast.Node[] = [];
+        for (const callback of each) for (const source of callback!.sources!) if (!sources.some((other) => same(other, source))) sources.push(source);
+        return { sources };
+      }
+      // Each call calls it itself (a project function taking the list): it owns a fragment, spread where each calls it.
+      if (each.every((callback) => callback?.bound)) return each[0];
+      const why = each.find((callback) => callback?.why)?.why;
+      return { why: why ?? `the list or object that holds it is passed to several calls, and not every one of them passes the data it is called with alongside it. Pass it where the data is passed with it at each call` };
+    }
     const callback = this.callbackAt(fn, found);
     // A function passed by the name of its `const` (`edges.map(render)`) is followed like
     // one written there only when its data comes from what is passed alongside; otherwise
@@ -2347,6 +2394,14 @@ export class ModuleAnalysis {
     if (why) return why;
     const sources = inputs.filter(carrying);
     if (!sources.length) {
+      // `new Table<Todo>([{ cell: (todo) => todo.text }])`, `table.render(todos)`: functions kept in an instance to call later.
+      if (site.node.kind === this.kind.NewExpression && !isExternalPath(this.signatureOf(site.node).declaration?.path ?? '/node_modules/')) {
+        return {
+          why: `"${callee}" keeps the functions its constructor is given and calls them later, with data the compiler does not follow from that ` +
+            `call back to this one. Hand the data and the functions to the same call: a method that takes both ` +
+            `(\`render(rows: readonly Row[], columns: Column<Row>[])\`), or a function (\`renderTable(todos, columns)\`)`,
+        };
+      }
       return {
         why:
           `nothing passed to "${callee}" alongside this function carries that data. Pass the data to the same call`,
@@ -18960,6 +19015,12 @@ export class ModuleAnalysis {
     }
     if (declaration.kind === k.FunctionType || declaration.kind === k.CallSignature || declaration.kind === k.MethodSignature) {
       return `"${callee}" is a value of a function type, so the compiler cannot see which function runs`;
+    }
+    // `new TodoView(todo).title`: a class of the project that keeps what its constructor is given in a field.
+    if (node.kind === k.NewExpression && (declaration.kind === k.Constructor || declaration.kind === k.ClassDeclaration || declaration.kind === k.ClassExpression)) {
+      return `"${callee}" keeps what its constructor is given, and the compiler does not follow data into the fields of an instance ` +
+        `to where they are read. Hand the data to the method that reads it (\`title(todo: Todo) { return todo.text; }\`, ` +
+        `\`new ${callee}().title(todo)\`), or to a function`;
     }
     return `the compiler cannot see the code of "${callee}"`;
   }

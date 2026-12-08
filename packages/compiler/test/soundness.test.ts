@@ -578,6 +578,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, args, value] of table) expect([fn, (await run('structuralImplementations.ts', fn, ...args)).value]).toEqual([fn, value]);
   });
 
+  it('selects what class members of every spelling read (arrow fields, static arrow fields, #private and symbol-named methods), and says what to write for a class that keeps functions or data in fields', async () => {
+    const table: [string, string, unknown][] = [
+      ['classMembers.ts', 'ArrowFields', ['todo 1', false]], ['classMembers.ts', 'StaticArrow', 'todo 1'],
+      ['classMembers.ts', 'PrivateMethod', 'todo 1'], ['classMembers.ts', 'SymbolMethod', false],
+      ['classMemberAdvice.ts', 'TableMethod', [['todo 1', false]]], ['classMemberAdvice.ts', 'TableFunction', [['todo 1', false]]],
+      ['classMemberAdvice.ts', 'ViewModelMethod', 'todo 1'],
+    ];
+    for (const file of ['classMembers.ts', 'classMemberAdvice.ts']) {
+      expect(compile(file).diagnostics).toEqual([]);
+      expect(table.filter(([at]) => at === file).map(([, fn]) => fn).sort()).toEqual(exported(file).sort());
+    }
+    for (const [file, fn, value] of table) expect([fn, (await run(file, fn)).value]).toEqual([fn, value]);
+    const messages = compile('classMemberErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
+    expect(messages.filter((message) => message.includes('"GenericTable" keeps the functions its constructor is given')).length).toBe(2);
+    expect(messages.some((message) => message.includes('renderTable(todos, columns)'))).toBe(true);
+    expect(messages.some((message) => /^28:28 NOGQL1007 .*"TodoViewModel" keeps what its constructor is given.*new TodoViewModel\(\)\.title\(todo\)/.test(message))).toBe(true);
+    expect(messages.join('\n')).not.toContain('cannot see the code of');
+  });
+
   it('selects what every component a JSX tag picked at run time may render reads, or names the tag', () => {
     // A map, a conditional, a function of another module, a let, a switch, a list, a local map, ||,
     // useMemo, a spread of props, a component passed as a prop, memo() and forwardRef().
