@@ -10796,10 +10796,13 @@ export class ModuleAnalysis {
    * that renders again when the signal changes) the value is read each time: not reported.
    */
   private checkConnect(call: Ast.CallExpression): void {
-    if (!this.host.signals || this.generatedEntry(call) !== CONNECT || this.functionOf(call)) return;
-    const arg = call.arguments[0];
-    if (!arg || arg.kind === this.kind.SpreadElement) return;
+    // Cheap checks first: a module-level call with one argument that reads `.value` or `.peek()`.
+    if (!this.host.signals || call.arguments.length !== 1 || this.functionOf(call)) return;
+    const arg = call.arguments[0]!;
+    if (arg.kind === this.kind.SpreadElement) return;
     const value = this.skipOuter(arg);
+    if (!/\.(value|peek\(\))$/.test(this.text(value))) return;
+    if (this.generatedEntry(call) !== CONNECT) return;
     const read = this.signalRead(value);
     if (!read) return;
     const signal = this.text(read);
