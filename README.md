@@ -2594,12 +2594,14 @@ after?, outcome?, detail? }`, where:
 - `kind` is `query`, `page`, `mutation` or `subscription`;
 - `operation` is the operation's name; for a mutation it is the field, as the code calls
   it;
-- `id` counts from 1 in this log, and `after` refers to an entry of this log;
+- `id` counts from 1 in this log, and `after` refers to an entry of this log (none when
+  that one came before the log started, or `clear()` removed it);
 - `detail` is free text that may change between versions.
 
 An entry means nogql started an operation, not that an HTTP request was sent. A cache may
-answer it. `outcome` is `network`, `cache` or `failed` once its answer arrives, so a test
-that counts requests filters on `network`. `log.lines()` gives each entry as one line in a
+answer it. `outcome` is `network`, `cache` (an answer the cache gave, at once too) or
+`failed` (no data, with errors or without: the call failed) once its answer arrives, so a
+test that counts requests filters on `network`. `log.lines()` gives each entry as one line in a
 stable form, `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 

@@ -10,6 +10,7 @@ import { Provider } from '@nogql/runtime/react';
 import { lineOf, requestLog, type RequestEntry } from '@nogql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import { cacheExchange, mapExchange } from 'urql';
 import { expect, it } from 'vitest';
 import { Feed } from '../src/app/Feed';
 import { LiveStatus } from '../src/app/todos/[id]/LiveStatus';
@@ -94,5 +95,34 @@ it('pages a feed, runs a mutation shown at once, and follows a live query, each 
     ['query', 'queries_todoByIdQuery', 'mutation', { id: 't1' }],
   ]);
   for (const entry of refetched) expect(entry.after).toBe(mutation!.id);
+  log.stop();
+});
+
+it("logs a feed's page answered with neither data nor errors as failed, as the feed takes it", async () => {
+  const texts = ['one', 'two', 'three'];
+  const fixture = {
+    query: {
+      todoPages: ({ first, after }) => {
+        const start = after ? Number(after) : 0;
+        const edges = texts.slice(start, start + first).map((text, index) => ({ cursor: String(start + index + 1), node: { id: `f${start + index + 1}`, text } }));
+        return { edges, pageInfo: { hasNextPage: start + first < texts.length, endCursor: edges.at(-1)?.cursor ?? null } };
+      },
+    },
+  } satisfies ClientFixture;
+  // A server that answers the second page with `{ "data": null }`.
+  const empty = mapExchange({ onResult: (result) => (result.operation.variables.after === '2' ? { ...result, data: null } : result) });
+  const client = mockClient(fixture, { exchanges: [cacheExchange, empty] });
+  const log = requestLog(client);
+  const container = document.createElement('div');
+  await act(async () => createRoot(container).render(<Provider value={client}><Suspense fallback="loading feed"><Feed /></Suspense></Provider>));
+  const text = (selector: string) => container.querySelector(selector)?.textContent;
+  for (let i = 0; i < 100 && text('#feed') !== 'onetwo'; i++) await settle();
+  log.clear();
+  await act(async () => (container.querySelector('#more') as HTMLButtonElement).click());
+  for (let i = 0; i < 100 && !log.some((entry) => entry.outcome); i++) await settle();
+  expect(log.map((entry) => [entry.kind, entry.variables, entry.outcome])).toEqual([['page', { after: '2' }, 'failed']]);
+  // The feed keeps its pages and offers the page again.
+  expect(text('#feed')).toBe('onetwo');
+  expect(container.querySelector('#more')).not.toBeNull();
   log.stop();
 });

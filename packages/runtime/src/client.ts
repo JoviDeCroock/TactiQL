@@ -635,8 +635,10 @@ export function mutationExecutor(client: Client): Mutate {
     });
     return new Promise((resolve, reject) => {
       // Settled where the result leaves the exchanges, before any refetch it causes is sent.
-      source.subscribe((result) => {
-        if (result.hasNext) return;
+      source.subscribe((response) => {
+        if (response.hasNext) return;
+        // A response with neither data nor errors is a failure, as a query's is (`failureOf`).
+        const result = failureOf(response);
         if (result.error) pending.fail();
         // What it asks for again (its `refetch` option, the lists it changed) is for this mutation.
         else because({ reason: 'mutation', cause: { name: field }, after: tagOf(result.operation)?.id }, () =>

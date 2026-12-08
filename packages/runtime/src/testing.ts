@@ -15,7 +15,7 @@
  * A custom scalar's value is not schema data: the fields named in `scalars` (as
  * `nogql print --fixture` lists them) are returned as they are given.
  */
-import type { Client, Operation } from '@urql/core';
+import type { Client, Operation, OperationResult } from '@urql/core';
 import { subscribe } from 'wonka';
 import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
@@ -247,6 +247,19 @@ export interface RequestLog extends Array<RequestEntry> {
 }
 
 /**
+ * What an answer says of its request: `failed` when it has no data, with errors or without
+ * (the call fails either way, see `failureOf`), unless it is a `cache-only` read that missed;
+ * `cache` when a cache gave it (a `cache-only` read never reaches the network); `network`
+ * otherwise.
+ */
+function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']> {
+  const data = typeof result.data === 'object' && result.data !== null;
+  const cacheOnly = result.operation.context.requestPolicy === 'cache-only';
+  if (!data && (result.error || !cacheOnly)) return 'failed';
+  return cacheOnly || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+}
+
+/**
  * One line for an entry, in a stable form: `mutation approveDraft`,
  * `query ProjectDetailsQuery (refetch) after 1`,
  * `page DraftQueue_feedPagesQuery (consistency: page one changed) after 2`.
@@ -270,18 +283,23 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const log = [] as unknown as RequestLog;
   /** Entries by `context.nogql.id`. */
   const byId = new Map<number, RequestEntry>();
+  /** Tags whose entries `clear()` removed: their operations are not logged again, nor linked to. */
+  const cleared = new Set<number>();
+  /** Outcomes of answers that came before their operation reached the log (a cache answers at once). */
+  const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   let next = 0;
   const stopListening = listen(client, {
     result(result) {
       const tag = tagOf(result.operation);
-      const entry = tag && byId.get(tag.id);
-      if (!entry || entry.outcome || result.stale) return;
-      entry.outcome = result.error && result.data == null ? 'failed' : result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+      if (!tag || result.stale || cleared.has(tag.id)) return;
+      const entry = byId.get(tag.id);
+      if (entry) entry.outcome ??= outcomeOf(result);
+      else if (!early.has(tag.id)) early.set(tag.id, outcomeOf(result));
     },
   });
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
-    if (operation.kind === 'teardown' || !tag || byId.has(tag.id)) return;
+    if (operation.kind === 'teardown' || !tag || byId.has(tag.id) || cleared.has(tag.id)) return;
     const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
     const entry: RequestEntry = {
       id: ++next,
@@ -293,12 +311,22 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       ...(after !== undefined ? { after } : {}),
       ...(tag.detail ? { detail: tag.detail } : {}),
     };
+    const outcome = early.get(tag.id);
+    if (outcome) {
+      entry.outcome = outcome;
+      early.delete(tag.id);
+    }
     byId.set(tag.id, entry);
     if (print) print(lineOf(entry));
     else log.push(entry);
   })(client.operations$);
   Object.defineProperties(log, {
-    clear: { value: () => void log.splice(0) },
+    clear: { value: () => {
+      log.splice(0);
+      for (const id of byId.keys()) cleared.add(id);
+      byId.clear();
+      early.clear();
+    } },
     stop: { value: () => {
       subscription.unsubscribe();
       stopListening();
