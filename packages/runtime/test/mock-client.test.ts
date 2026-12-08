@@ -230,6 +230,23 @@ describe('mockClient', () => {
     ]);
   });
 
+  it('ends a subscription when its events end, or with an error, as urql ends a stream: toPromise() and for await finish', async () => {
+    const document = 'subscription Drafts($projectId: ID!) { draftChanged(projectId: $projectId) { __typename id status } }';
+    const artifact = { kind: 'subscription' as const, name: 'Drafts', id: 'Drafts', document, typenames: ['Draft'] };
+    const ending = mockClientOf(table, { subscription: { draftChanged: async function* ({ projectId }: { projectId: string }) { yield { id: `${projectId}-1`, status: 'PENDING' }; yield { id: `${projectId}-2`, status: 'POSTED' }; } } });
+    const events: unknown[] = [];
+    const subscribe = connect(ending).subscription as unknown as (artifact: unknown, field: string, variables: object) => AsyncIterable<{ id: string }>;
+    for await (const event of subscribe(artifact, 'draftChanged', { projectId: 'p1' })) events.push(event.id);
+    expect(events).toEqual(['p1-1', 'p1-2']);
+    expect((await ending.subscription<any>(gql(document), { projectId: 'p2' }).toPromise()).data.draftChanged.id).toBe('p2-2');
+    // One value, not an iterable: one event.
+    const once = mockClientOf(table, { subscription: { draftChanged: { id: 'd1', status: 'POSTED' } } });
+    expect((await once.subscription<any>(gql(document), { projectId: 'p1' }).toPromise()).data.draftChanged.id).toBe('d1');
+    const failing = mockClientOf(table, { subscription: { draftChanged: () => { throw new Error('subscription unavailable'); } } });
+    const failed = await failing.subscription(gql(document), { projectId: 'p1' }).toPromise();
+    expect(failed.error!.graphQLErrors.map(({ message, path }) => ({ message, path }))).toEqual([{ message: 'subscription unavailable', path: ['draftChanged'] }]);
+  });
+
   it("closes a subscription field's iterator when the subscription ends, also while it waits for an event", async () => {
     let release!: (step: IteratorResult<Record<string, string>>) => void;
     const waiting = new Promise<IteratorResult<Record<string, string>>>((resolve) => (release = resolve));

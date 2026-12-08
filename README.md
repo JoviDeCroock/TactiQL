@@ -2447,8 +2447,9 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
   settles. `throw mockClient.networkError()` fails the whole request. A subscription field
   is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
-  One that throws, at once or between events, is an error at that field; when the
-  subscription ends, its iterator is closed (`return()`), also while it waits for an event.
+  One that throws, at once or between events, is an error at that field and ends it; when
+  its events end, so does the subscription (`for await` finishes); when the subscription
+  ends first, its iterator is closed (`return()`), also while it waits for an event.
 - Mutations go through the real cache and the real optimistic code: urql's document cache
   by default, Graphcache with `mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })`.
   React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,

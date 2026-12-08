@@ -356,6 +356,9 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     const prepared = prepare(operation);
     if (prepared instanceof Error) return emit(makeErrorResult(operation, prepared));
     const { definition, run } = prepared;
+    /** The last result handed out: a subscription's end hands it out again, as urql's subscription exchange does. */
+    let last: OperationResult | undefined;
+    const send = (result: OperationResult) => emit((last = result));
     const respond = async (source: object, fresh: Run) => {
       try {
         let data: Record<string, unknown> | null;
@@ -365,11 +368,11 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
           if (!(error instanceof Bubble)) throw error;
           data = null;
         }
-        if (live()) emit(makeResult(operation, fresh.errors.length ? { data, errors: fresh.errors } : { data }));
+        if (live()) send(makeResult(operation, fresh.errors.length ? { data, errors: fresh.errors } : { data }));
       } catch (error) {
         if (!live()) return;
-        if (isNetworkError(error)) emit(makeErrorResult(operation, error as Error));
-        else emit(makeResult(operation, { data: null, errors: [{ message: (error as Error).message }] }));
+        if (isNetworkError(error)) send(makeErrorResult(operation, error as Error));
+        else send(makeResult(operation, { data: null, errors: [{ message: (error as Error).message }] }));
       }
     };
     if (kind !== 'subscription') return respond(root, run);
@@ -381,9 +384,10 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     }
     // A function that throws, or events that fail, are an error at the field, as a server's
     // subscribe resolver's are; `networkError()` fails the subscription.
+    // The error ends the stream (`hasNext: false`).
     const failed = (error: unknown) => {
       if (isNetworkError(error)) throw error;
-      if (live()) emit(makeResult(operation, { errors: [{ message: error instanceof Error ? error.message : String(error), path: [field.alias?.value ?? name] }] }));
+      if (live()) emit(makeResult(operation, { errors: [{ message: error instanceof Error ? error.message : String(error), path: [field.alias?.value ?? name] }], hasNext: false }));
     };
     let events: unknown = (root as Record<string, unknown>)[name];
     try {
@@ -392,7 +396,11 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
       return failed(error);
     }
     const iterable = asyncIterable(events);
-    if (!iterable) return respond({ ...root, [name]: events }, run);
+    /** The events ended: the last result again with `hasNext: false`, as urql's subscription exchange ends a stream (`for await` and `toPromise()` finish). */
+    const end = () => {
+      if (live() && last?.hasNext) emit({ ...last, hasNext: false });
+    };
+    if (!iterable) return respond({ ...root, [name]: events }, run).then(end);
     // Each event in turn. When the subscription ends first, the iterator is closed at once,
     // also while it waits for its next event, so what produces the events can stop.
     const iterator = iterable[Symbol.asyncIterator]();
@@ -411,7 +419,10 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
         finished = true;
         return failed(error);
       }
-      if (step.done) return void (finished = true);
+      if (step.done) {
+        finished = true;
+        return end();
+      }
       if (!live()) break;
       await respond({ ...root, [name]: step.value }, { ...run, errors: [] });
     }
