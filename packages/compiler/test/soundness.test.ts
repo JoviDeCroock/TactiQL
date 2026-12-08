@@ -597,6 +597,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(messages.join('\n')).not.toContain('cannot see the code of');
   });
 
+  it('follows Object.assign to the method it puts in, a provider an interface method places, and leaves out classes only test files make', async () => {
+    // `Object.assign({ n: 1 }, { renderAssigned })` handed where an interface is expected (was: nothing selected, no diagnostic).
+    expect(compile('objectAssigned.ts').diagnostics).toEqual([]);
+    expect((await run('objectAssigned.ts', 'Assigned')).value).toBe(false);
+    // A provider `layout().wrap(children)` places through an interface method (was: no NOGQL1137, the guard threw at the read).
+    expect(errors('providerByMethod.tsx')).toEqual(['13:40 NOGQL1137']);
+    // A subclass only a test file makes is no candidate for a class-typed parameter elsewhere.
+    expect(compile('testOnlyRenderers.ts').diagnostics).toEqual([]);
+    expect(Object.values(documents('testOnlyRenderers.ts')).join('\n')).not.toMatch(/\bauthor\b/);
+    expect((await run('testOnlyRenderers.ts', 'TestOnly', true)).value).toEqual([false]);
+    expect((await run('testOnlyRenderers.ts', 'TestOnly', false)).value).toEqual(['todo 1']);
+  });
+
   it('selects what every component a JSX tag picked at run time may render reads, or names the tag', () => {
     // A map, a conditional, a function of another module, a let, a switch, a list, a local map, ||,
     // useMemo, a spread of props, a component passed as a prop, memo() and forwardRef().

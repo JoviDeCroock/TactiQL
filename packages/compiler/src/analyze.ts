@@ -222,6 +222,8 @@ export interface AnalysisHost {
   memberFunctions(member: Member): Passed;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType: Map<string, Passed | undefined>;
+  /** Whether a file is a test file (`*.test.ts`, `*.spec.ts`, `__tests__/`) only test files import, directly or not. */
+  testOnly(file: string): boolean;
   /** `file:line:column` of a node anywhere in the project, for messages. */
   position(node: Ast.Node): string;
   /** The fields that find an object of a type on screen, for optimistic values. */
@@ -4997,6 +4999,11 @@ export class ModuleAnalysis {
       for (const fn of implemented.fns) if (!out.some((known) => same(known, fn))) out.push(fn);
     }
     if (out.length) return out;
+    // `layout().wrap(children)` with `wrap` an interface method: what the receiver is followed to holds (`functionsRun`).
+    if (!implemented && this.calleeMember(call.expression)?.name !== undefined && !this.paramPathOf(call.expression)) {
+      const found = this.functionsRun(call.expression);
+      if (!found.unknown && !found.params.length && found.fns.length) return found.fns;
+    }
     // A property or parameter that holds a function: the signature knows which.
     const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
@@ -16243,6 +16250,18 @@ export class ModuleAnalysis {
       if (found) return found === 'unknown' ? { ...none, unknown: node } : { ...none, values: [found], definite: true };
     }
     if (node.kind === k.CallExpression) {
+      // `Object.assign({ n: 1 }, { render })`: the last of the objects merged that has it.
+      const assign = this.calleeMember((node as Ast.CallExpression).expression);
+      if (assign?.name === 'assign' && this.isGlobalObject(assign.receiver, 'Object')) {
+        let state: PropertyValues = none;
+        for (const arg of [...(node as Ast.CallExpression).arguments].reverse()) {
+          if (arg.kind === k.SpreadElement) return { ...none, unknown: node };
+          const inner = this.propertyValues(arg, name, depth + 1);
+          state = merge(state, inner, inner.definite);
+          if (inner.definite) return state;
+        }
+        return state;
+      }
       // `makeOptions()`: what the objects a visible function of this module returns hold.
       // Its own parameters mean nothing here.
       const [fn, ...others] = this.calleeBodies(node as Ast.CallExpression);
@@ -18054,7 +18073,7 @@ export class ModuleAnalysis {
     const key = `${keyOf(callee)}`;
     if (this.implementations.has(key)) return this.implementations.get(key);
     // Once per member and receiver type in the project: every call of `render` on a `Cell` shares the answer.
-    const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}`;
+    const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${this.host.testOnly(this.file)}`;
     if (this.host.implementationsByType.has(byType)) {
       const known = this.host.implementationsByType.get(byType);
       this.implementations.set(key, known);
@@ -18076,7 +18095,10 @@ export class ModuleAnalysis {
       }
     }
     // The holders' types and whether each is the receiver's, in two round trips for all of them.
-    const candidates = this.host.membersNamed(member.name).filter((candidate) => !typed.some((declaration) => same(declaration, candidate.member)));
+    // A class or object only test files make never reaches code other modules run (outside tests: a test's own call sees them).
+    const inTest = this.host.testOnly(this.file);
+    const candidates = this.host.membersNamed(member.name).filter((candidate) => !typed.some((declaration) => same(declaration, candidate.member)) &&
+      (inTest || !this.host.testOnly(candidate.holder.getSourceFile().fileName)));
     this.prefetchTypes(candidates.filter((candidate) => !candidate.isStatic && candidate.holder.kind !== k.ClassExpression).map((candidate) => candidate.holder));
     const holders = candidates.map((candidate) => this.holderType(candidate));
     const checked = holders.map((holder, index) => ({ holder, index })).filter((entry): entry is { holder: Sync.Type; index: number } => !!entry.holder);
@@ -18404,7 +18426,8 @@ export class ModuleAnalysis {
       const type = this.withoutNullish(this.typeAt(expression));
       // An `any` may hold any function where the callee expects one.
       if (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return true;
-      return !!(type.flags & TypeFlags.Object) && !this.carriedAt(expression).length && !this.callSignaturesOf(type).length;
+      // (`Object.assign({ n: 1 }, { render })` is an intersection of the objects it merges.)
+      return !!(type.flags & (TypeFlags.Object | TypeFlags.Intersection)) && !this.carriedAt(expression).length && !this.callSignaturesOf(type).length;
     };
     const holders: { expression: Ast.Node; index: number; name: string | undefined }[] = this.isCallLike(node)
       ? (node.arguments ?? []).flatMap((arg, index) => (arg.kind !== k.SpreadElement && holding(arg) ? [{ expression: arg, index, name: undefined }] : []))

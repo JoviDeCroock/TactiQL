@@ -252,6 +252,9 @@ function mergeEntities(
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
 }
 
+/** A test file: `*.test.ts`, `*.spec.tsx`, anything under `__tests__/` (see `Compiler.testOnly`). */
+const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/]/;
+
 export class Compiler implements AnalysisHost {
   readonly config: ResolvedConfig;
   readonly backend: Backend;
@@ -284,6 +287,8 @@ export class Compiler implements AnalysisHost {
   private memberIndex = new Map<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType = new Map<string, Passed | undefined>();
+  /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
+  private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -386,6 +391,7 @@ export class Compiler implements AnalysisHost {
     this.listWriters.clear();
     this.memberIndex.clear();
     this.implementationsByType.clear();
+    this.testFiles.clear();
     this.exportTables.clear();
     this.serverGraph = undefined;
     this.closures.clear();
@@ -1159,6 +1165,15 @@ export class Compiler implements AnalysisHost {
   }
 
   /** The project files that reach one of these files through imports, these included. */
+  testOnly(file: string): boolean {
+    let known = this.testFiles.get(file);
+    if (known === undefined) {
+      known = TEST_FILE.test(file) && this.importersOf([file]).every((importer) => TEST_FILE.test(importer));
+      this.testFiles.set(file, known);
+    }
+    return known;
+  }
+
   importersOf(files: readonly string[]): string[] {
     const index = this.callerIndex();
     if (!this.reverseImports) {
