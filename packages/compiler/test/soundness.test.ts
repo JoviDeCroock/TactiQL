@@ -1927,6 +1927,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const { call: nested, sent } = adhoc('argumentFormsAdhoc.ts');
     expect(await nested('nested')).toEqual(['1', '2']);
     expect(sent).toEqual([{ limit: 2, filter: { done: true, authorIds: ['u1'] } }]);
+    // A recursive input type, nested 11 deep and changed at its deepest while in flight: sent and read as of the call.
+    const { call: recursive, sent: sentRecursive } = adhoc('argumentFormsAdhoc.ts');
+    expect(await recursive('recursive')).toEqual(['1', '2', '3']);
+    let filter: Record<string, unknown> = { done: true };
+    for (let depth = 0; depth < 10; depth++) filter = { and: [filter] };
+    expect(JSON.parse(JSON.stringify(sentRecursive))).toEqual([{ limit: 3, filter }]);
   });
 
   it('runs each form of the actions, captures and grouping rounds with a feature of the rounds merged since', async () => {

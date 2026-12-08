@@ -15,6 +15,7 @@ import {
   valueToLiteral,
   type GraphQLArgument,
   type GraphQLField,
+  type GraphQLInputObjectType,
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
@@ -20485,18 +20486,47 @@ export class ModuleAnalysis {
   private inputCopy(expression: string, type: GraphQLInputType | undefined, seen: readonly string[] = []): string {
     if (!type) return expression;
     const nullable = getNullableType(type) as GraphQLInputType;
+    const depth = seen.length;
     if (isListType(nullable)) {
-      const item = `$nogql_item${seen.length}`;
+      const item = `$nogql_item${depth}`;
       const inner = this.inputCopy(item, nullable.ofType as GraphQLInputType, seen);
       const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
       return inner === item ? `(Array.isArray(${atomic}) ? [...${atomic}] : ${atomic})`
         : `(Array.isArray(${atomic}) ? ${atomic}.map((${item}) => ${inner}) : ${this.inputCopy(atomic, nullable.ofType as GraphQLInputType, seen)})`;
     }
-    if (!isInputObjectType(nullable) || seen.includes(nullable.name) || seen.length >= 8) return expression;
+    if (!isInputObjectType(nullable)) return expression;
+    // A type that holds itself (`input Filter { and: [Filter!] }`): copied by a function that calls itself, as deep as
+    // the value goes. An object met again inside itself (which JSON cannot send) is kept as it is.
+    const copier = (name: string) => `$nogql_copy_${name}`;
+    if (seen.includes(nullable.name)) return `${copier(nullable.name)}(${expression}, $nogql_in_${nullable.name})`;
     const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
+    if (!this.inputRecurs(nullable)) {
+      const fields = Object.values(nullable.getFields()).map((field) =>
+        `${field.name}: ${this.inputCopy(`${atomic}.${field.name}`, field.type, [...seen, nullable.name])}`);
+      return `(${atomic} == null ? ${atomic} : { ${fields.join(', ')} })`;
+    }
+    const value = `$nogql_value${depth}`;
+    const within = `$nogql_in_${nullable.name}`;
     const fields = Object.values(nullable.getFields()).map((field) =>
-      `${field.name}: ${this.inputCopy(`${atomic}.${field.name}`, field.type, [...seen, nullable.name])}`);
-    return `(${atomic} == null ? ${atomic} : { ${fields.join(', ')} })`;
+      `${field.name}: ${this.inputCopy(`${value}.${field.name}`, field.type, [...seen, nullable.name])}`);
+    // `within`: the objects the copy is inside of, the outermost first; each call of the function names its own.
+    return `(function ${copier(nullable.name)}(${value}, $nogql_outer) { if (${value} == null || $nogql_outer.includes(${value})) return ${value}; ` +
+      `const ${within} = [...$nogql_outer, ${value}]; return { ${fields.join(', ')} }; })(${expression}, [])`;
+  }
+
+  /** Whether an input object type holds itself, through its fields and lists (`input Filter { and: [Filter!] }`). */
+  private inputRecurs(type: GraphQLInputObjectType): boolean {
+    const visited = new Set<string>();
+    const reaches = (current: GraphQLInputType): boolean => {
+      let named = getNullableType(current) as GraphQLInputType;
+      while (isListType(named)) named = getNullableType(named.ofType) as GraphQLInputType;
+      if (!isInputObjectType(named)) return false;
+      if (named.name === type.name) return true;
+      if (visited.has(named.name)) return false;
+      visited.add(named.name);
+      return Object.values(named.getFields()).some((field) => reaches(field.type));
+    };
+    return Object.values(type.getFields()).some((field) => reaches(field.type));
   }
 
   /**
