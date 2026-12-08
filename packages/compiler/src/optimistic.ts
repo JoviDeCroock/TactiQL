@@ -76,7 +76,10 @@ export type ReadOption = (typeof READ_OPTIONS)[number];
 /** The options the compiler read in a mutation call, each the value written for it (the last one, as in JavaScript). */
 export type ReadOptions = Partial<Record<ReadOption, Ast.Node>>;
 
-const listed = (names: readonly string[], joint = 'or') =>
+/** The options a mutation call takes (MutationOptions in the runtime). */
+export const MUTATION_OPTIONS = ['context', 'optimistic', 'refetch', 'remove', 'insert'] as const;
+
+export const listed = (names: readonly string[], joint = 'or') =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${joint} ${names[names.length - 1]}`;
 
 /** What each option is, how it is written, and why the compiler has to see it. */

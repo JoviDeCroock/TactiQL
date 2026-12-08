@@ -1041,6 +1041,15 @@ result patches it there too, see [the cache](#the-cache).)
 | resolves to | The root field's value (`addTodo`'s `Todo`): what the code reads from it is selected |
 | rejects with | urql's `CombinedError`: a network error, or GraphQL errors (also with partial data); an `optimistic` value is taken back first |
 
+A field without arguments takes only the options: `mutation.markAllRead({ optimistic })`,
+not `markAllRead({}, { optimistic })`, which the runtime would read as empty options.
+`nogql check` reports a call that does not have its values where they go (NOGQL1032, with
+the call written as it should be): more values than the arguments and one options object,
+options written into the arguments (`toggleTodo({ id, optimistic })`), an option the runtime
+does not have (`refetchQueries`, a misspelled `optimistc`, or arguments given to a field
+that has none), or spread arguments. The generated types catch most of these first; the
+check catches them where types are loose, and in plain JavaScript.
+
 Calling it starts the request; nothing suspends and nothing re-renders for it. Show that
 it runs with React's `useTransition` or `useActionState`, which keep `pending` true until
 the async function settles:
@@ -2751,7 +2760,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1018 | Callback or component passed by reference could get data from anywhere | Pass the callback to a function of the project, or make an out-of-sight callee generic (`<T>`); type the callback's parameter with the fields it reads (`Pick<Todo, 'id'>`); render the component where the data is |
 | NOGQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
 | NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
-| NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
+| NOGQL1032 | A mutation or subscription call does not have its arguments and options where they go | Arguments object first (none for a field without arguments), then one options object of `context`, `optimistic`, `refetch`, `remove`, `insert`; no spread |
 | NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
 | NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
 | NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name; call the function where its list or object is iterated, or by its key |

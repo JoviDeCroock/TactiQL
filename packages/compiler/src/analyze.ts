@@ -17,9 +17,9 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
-import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
+import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { listOptions, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -1032,6 +1032,17 @@ const shortHash = (text: string): string => createHash('sha256').update(text).di
 const isOptionalArgument = (arg: GraphQLArgument): boolean => !isNonNullType(arg.type) || arg.default !== undefined;
 
 /** A non-null field whose arguments are all optional, read as a property: the field with no arguments (see codegen's `$Field`). */
+/** The edit distance of two short names. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
 const readableWithout = (field: GraphQLField<unknown, unknown>): boolean => isNonNullType(field.type) && field.args.every(isOptionalArgument);
 
 /** A field argument's schema default, printed as GraphQL. */
@@ -3435,7 +3446,8 @@ export class ModuleAnalysis {
       this.report('error', codes.executorSpread, spread,
         `Pass the arguments of ${field.name}() one by one instead of spreading "${this.text(spread)}": ` +
         `${field.name}(${field.args.length ? 'args, ' : ''}${kind === 'subscription' ? 'reducer, ' : ''}options), ` +
-        'leaving out what you do not need, so the compiler can see the arguments object and the options.');
+        'leaving out what you do not need, so the compiler can see the arguments object and the options.',
+        { help: helpFor(codes.executorSpread, 'spread') });
     }
 
     let args: readonly Argument[] = [];
@@ -3460,7 +3472,7 @@ export class ModuleAnalysis {
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
     if (kind === 'subscription' && !spread) this.findReducer(call, executor);
-    if (kind === 'mutation' && !spread) {
+    if (kind === 'mutation' && !spread && this.mutationCallShape(call, field)) {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
       const read = readOptions(host, options, `${field.name}()`);
@@ -3470,6 +3482,76 @@ export class ModuleAnalysis {
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
+  }
+
+  /**
+   * A mutation call has its arguments object (when the field takes arguments) and then its
+   * options: `addTodo({ text }, { optimistic })`, `clearCompleted({ optimistic })`. Reports a
+   * call with more than that, options written where the arguments go, or an option the runtime
+   * does not have, each with where it goes instead; false when the options cannot be read.
+   */
+  private mutationCallShape(call: Ast.CallExpression, field: GraphQLField<unknown, unknown>): boolean {
+    const k = this.kind;
+    const takes = field.args.length > 0;
+    const name = `${field.name}()`;
+    const argumentList = field.args.map((arg) => arg.name).join(', ');
+    const literalKeys = (node: Ast.Node | undefined): string[] | undefined => {
+      const value = node && this.skipOuter(node);
+      if (!value || value.kind !== k.ObjectLiteralExpression) return undefined;
+      const keys: string[] = [];
+      for (const property of (value as Ast.ObjectLiteralExpression).properties) {
+        const key = property.kind === k.SpreadAssignment ? undefined : this.nameOfProperty((property as Ast.PropertyAssignment).name);
+        if (key === undefined) return undefined;
+        keys.push(key);
+      }
+      return keys;
+    };
+    const extra = call.arguments[takes ? 2 : 1];
+    if (extra) {
+      const first = literalKeys(call.arguments[0]);
+      this.report('error', codes.executorSpread, takes ? extra : call.arguments[0]!,
+        takes
+          ? `${name} takes its arguments object and its options, ${field.name}({ ${argumentList} }, { optimistic }), not ` +
+              `${call.arguments.length} values: "${this.text(extra)}" is not read. Put what it holds in the arguments or the options.`
+          : `${name} takes no arguments: its options are its only argument, ${field.name}({ optimistic: ... }), not ` +
+              `${field.name}(${this.text(call.arguments[0]!)}, { ... })${first && !first.length ? ' (an empty arguments object first)' : ''}: ` +
+              'the runtime would read the first value as the options, and the compiler reads the options where the runtime does.',
+        { help: helpFor(codes.executorSpread, takes ? 'arity' : 'none') });
+      return false;
+    }
+    const options = call.arguments[takes ? 1 : 0];
+    if (takes && !options) {
+      // `addTodo({ optimistic })`: options written where the arguments go.
+      const keys = literalKeys(call.arguments[0]);
+      const misplaced = keys?.filter((key) => (MUTATION_OPTIONS as readonly string[]).includes(key) && !field.args.some((arg) => arg.name === key));
+      if (misplaced?.length) {
+        this.report('error', codes.executorSpread, call.arguments[0]!,
+          `${name} takes its arguments first and its options second, ${field.name}({ ${argumentList} }, { ${misplaced.join(', ')} }): ` +
+            `${listed(misplaced.map((key) => `"${key}"`), 'and')} written in the arguments ${misplaced.length > 1 ? 'are not arguments' : 'is not an argument'} ` +
+            `of ${field.name}, so ${misplaced.length > 1 ? 'they do' : 'it does'} nothing there.`,
+          { help: helpFor(codes.executorSpread, 'order') });
+        return false;
+      }
+    }
+    const keys = literalKeys(options);
+    const unknown = keys?.filter((key) => !(MUTATION_OPTIONS as readonly string[]).includes(key)) ?? [];
+    if (unknown.length) {
+      // A misspelled option (`optimistc`), or arguments given to a mutation that has none.
+      const near = (key: string) => MUTATION_OPTIONS.find((option) => distance(option, key.toLowerCase()) <= 2);
+      const meant = unknown.flatMap((key) => {
+        const option = near(key);
+        return option ? [`${key} for ${option}`] : [];
+      });
+      const asArguments = !takes && !meant.length;
+      this.report('error', codes.executorSpread, options!,
+        `${listed(unknown.map((key) => `"${key}"`), 'and')} ${unknown.length > 1 ? 'are not options' : 'is not an option'} of ${name}` +
+          (meant.length ? ` (${listed(meant, 'and')}?)` : '') +
+          `: its options are ${listed([...MUTATION_OPTIONS], 'and')}, and the runtime ignores anything else` +
+          (asArguments ? `. ${field.name} takes no arguments, so "${this.text(options!)}" is read as its options.` : '.'),
+        { help: helpFor(codes.executorSpread, asArguments ? 'none' : 'option') });
+      return false;
+    }
+    return true;
   }
 
   /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */

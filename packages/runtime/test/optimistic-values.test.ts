@@ -82,8 +82,8 @@ function serverState() {
 }
 
 /** A project of `files` under `src/`, compiled module by module and loaded from a build directory. */
-async function project(backend: BackendName, files: Record<string, string>) {
-  const root = join(scratch, backend);
+async function project(backend: BackendName, files: Record<string, string>, name: string = backend) {
+  const root = join(scratch, name);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
@@ -296,6 +296,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await until(() => expect(view.text('timeline')).toContain('Mia: Thanks'));
     await view.api.answer(true);
     await until(() => expect(view.text('timeline')).not.toContain('Mia: Thanks'));
+    await view.unmount();
+  });
+
+  it('reports a mutation call with its options where the arguments go, and runs the call written as the help says', async () => {
+    const wrong = await project(backend, {
+      'Wrong.tsx': `import { startMutation, startQuery } from './graphql';
+
+export function Wrong() {
+  const query = startQuery();
+  const mutation = startMutation();
+  const unread = query.notifications.filter((notification) => !notification.read);
+  return () => mutation.markNotificationsRead({}, { optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })) });
+}
+`,
+    }, `${backend}-wrong`);
+    expect(wrong.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.line, diagnostic.help?.split('\n')[0]])).toEqual([
+      ['NOGQL1032', 7, 'Pass only the options to a mutation without arguments:'],
+    ]);
+    // Bell calls it with its options only: the value shows before the server answers.
+    const view = await mount('Bell.js', 'Bell', {});
+    await until(() => expect(view.text('unread')).toBe('2 unread'));
+    await view.click('read');
+    await until(() => expect(view.text('unread')).toBe('0 unread'));
+    await view.api.answer();
+    await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
     await view.unmount();
   });
 

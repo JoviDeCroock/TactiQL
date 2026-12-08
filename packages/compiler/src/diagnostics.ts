@@ -525,15 +525,44 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1032: {
-    title: 'Spread arguments in a mutation or subscription call',
+    title: 'A mutation or subscription call does not have its arguments and options where they go',
     explanation:
-      'The compiler rewrites the call: the first argument becomes the variables, and a reducer or options follow. With ' +
-      'spread arguments it cannot tell which is which.',
+      'The compiler rewrites the call: a mutation takes its arguments object (when the field has arguments) and then its ' +
+      'options, `addTodo({ text }, { optimistic })`; a mutation without arguments takes only the options, ' +
+      '`markAllRead({ optimistic })`; a subscription takes its arguments, a reducer and options. The compiler reads the ' +
+      'options where the runtime does, so a call with more values than that, options written where the arguments go, an ' +
+      'option the runtime does not have (`context`, `optimistic`, `refetch`, `remove` and `insert` are the options), or ' +
+      'spread arguments, whose values could go anywhere, is an error.',
     recipes: [
       {
+        cause: 'spread',
         title: 'Pass the arguments object and the options explicitly',
-        before: 'await mutation.addTodo(...args);',
-        after: 'const [input, options] = args;\nawait mutation.addTodo(input, options);',
+        before: 'const args = [{ text }, { refetch: false }] as const;\nmutation.addTodo(...args)',
+        after: 'mutation.addTodo({ text }, { refetch: false })',
+      },
+      {
+        cause: 'none',
+        title: 'Pass only the options to a mutation without arguments',
+        before: "mutation.markAllRead({}, { optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
+        after: "mutation.markAllRead({ optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
+      },
+      {
+        cause: 'arity',
+        title: 'Pass the arguments object, then one options object',
+        before: 'mutation.addTodo({ text }, { refetch: false }, { context: {} })',
+        after: 'mutation.addTodo({ text }, { refetch: false, context: {} })',
+      },
+      {
+        cause: 'order',
+        title: 'Pass the options second, after the arguments',
+        before: 'mutation.toggleTodo({ id: todo.id, optimistic: { id: todo.id, done: !todo.done } })',
+        after: 'mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: !todo.done } })',
+      },
+      {
+        cause: 'option',
+        title: 'Use the options the runtime has',
+        before: "mutation.addTodo({ text }, { refetchQueries: ['Todo'] })",
+        after: "mutation.addTodo({ text }, { refetch: ['Todo'] })",
       },
     ],
   },
