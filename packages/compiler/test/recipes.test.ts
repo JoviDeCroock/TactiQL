@@ -35,7 +35,7 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1012/always-defined': 'no program found: a required value behind a condition the query cannot evaluate gets a placeholder when its type has one, and Int, Float, String, Boolean and ID all do',
   'NOGQL1012/ambient-or-prop': 'no program found: a child computing an argument from a prop and a module-level const is compiled with both',
   'NOGQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
-  'NOGQL1033/split-expression-so': 'no program found: a call nested in the arguments of another is compiled (a query read in a mutation\'s arguments), or is NOGQL1004',
+  'NOGQL1033/split-expression': 'no program found: a call nested in the arguments of another is compiled (a query read in a mutation\'s arguments), or is NOGQL1004',
   'NOGQL1094/run-existing': 'reported by check(), which links every module: compiler.test.ts "takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)"',
   'NOGQL1165/config-refetch': 'a nogql.config.ts change: compiler.test.ts "reports what a nested feed cannot compile", and the config is checked by NOGQL1171',
   'NOGQL1135/export': 'needs the query to start in another module than the value: compiler.test.ts',

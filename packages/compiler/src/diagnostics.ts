@@ -1074,7 +1074,7 @@ const entries = {
       'rewrites that only partly overlap cannot both be applied. This is not expected to happen: please report it with the code.',
     recipes: [
       {
-        id: 'split-expression-so',
+        id: 'split-expression',
         title: 'Split the expression so each call stands on its own',
         before: 'const text = (await mutation.addTodo({ text: query.todos({ limit })[0].text })).text;',
         after: 'const first = query.todos({ limit })[0];\nconst added = await mutation.addTodo({ text: first.text });',
