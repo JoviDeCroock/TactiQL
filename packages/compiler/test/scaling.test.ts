@@ -212,6 +212,42 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     expect(growing.time, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
+  it('recompiles a component taking a value argument without asking the modules that render it', async () => {
+    // A component's compiled code takes the keys a site may pass whether or not one does (see
+    // `takesKeys` in compiler.ts), so a save of it analyses it alone: before, every module naming
+    // it was analysed to know whether one passes it keys, at every save.
+    const files = (count: number) => {
+      const out: Record<string, string> = {
+        'Leaf.tsx': `import type { User } from './graphql';\nexport function Leaf({ user, size }: { user: User; size: number }) {\n  return <b title={user.avatar({ size })}>{user.name}</b>;\n}\n`,
+        // One module renders it twice with two values on one object: those sites need keys of their own.
+        'Both.tsx': `import { startQuery } from './graphql';\nimport { Leaf } from './Leaf';\nexport function Both() {\n  const { viewer } = startQuery();\n  return <><Leaf user={viewer} size={24} /><Leaf user={viewer} size={96} /></>;\n}\n`,
+      };
+      for (let n = 0; n < count; n++) {
+        out[`Page${n}.tsx`] = `import { startQuery } from './graphql';\nimport { Leaf } from './Leaf';\nexport function Page${n}() {\n  return <Leaf user={startQuery().viewer} size={${n + 1}} />;\n}\n`;
+      }
+      return out;
+    };
+    const { root, compiler } = await compilerFor(files(3));
+    try {
+      const leaf = compiler.transform(join(root, 'src', 'Leaf.tsx'))!;
+      expect(leaf.diagnostics).toEqual([]);
+      expect(leaf.code).toContain('$nogql: $nogqlKeys');
+      expect(leaf.dependencies.filter((file) => /Page\d|Both/.test(file))).toEqual([]);
+      const both = compiler.transform(join(root, 'src', 'Both.tsx'))!;
+      expect(both.diagnostics).toEqual([]);
+      expect(both.code).toMatch(/size=\{96\} \$nogql=\{\{"avatar_[0-9a-f]{8}":"avatar_[0-9a-f]{8}"\}\}/);
+    } finally {
+      compiler.close();
+    }
+    const growing = await growth(files, 40, (compiler, root) => {
+      const leaf = join(root, 'src', 'Leaf.tsx');
+      compiler.transform(leaf);
+      writeFileSync(leaf, `import type { User } from './graphql';\nexport function Leaf({ user, size }: { user: User; size: number }) {\n  return <i title={user.avatar({ size })}>{user.name}</i>;\n}\n`);
+      compiler.update({ changed: [leaf] });
+      compiler.transform(leaf);
+    });
+    expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
+  });
   it('answers a question about one feature in the same round trips in a project twice the size', async () => {
     // `why` and `print <Name>` analyse the modules that can reach what they are asked about
     // (see scope.ts): a feature's row, its page and their imports, whatever else the project holds.
