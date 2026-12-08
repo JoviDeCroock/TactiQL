@@ -114,7 +114,7 @@ export interface ModuleDependencies {
    * writers): a change of any file that reaches one of them through imports can change it.
    */
   readonly importersOf: readonly string[];
-  /** It was computed from what the whole project does (`mutationResults: 'shared'`): any change can change it. */
+  /** It was computed from what the whole project does (`mutationResults: 'shared'`, members by name): any change can change it. */
   readonly anything: boolean;
 }
 
@@ -681,6 +681,28 @@ export class Compiler implements AnalysisHost {
         if (found) analyses.add(fileOf(found));
         return found;
       },
+      contextFunctionsOf: (declaration, path) => {
+        importers.add(fileOf(declaration));
+        for (const provider of compiler.contextProvidersOf(declaration)) analyses.add(provider);
+        return passed(compiler.contextFunctionsOf(declaration, path));
+      },
+      // Every module that mentions the name: any module can start or stop writing one.
+      membersNamed: (name) => {
+        uses.anything = true;
+        const found = compiler.membersNamed(name);
+        for (const member of found) analyses.add(fileOf(member.member));
+        return found;
+      },
+      memberFunctions: (member) => {
+        analyses.add(fileOf(member.member));
+        return passed(compiler.memberFunctions(member));
+      },
+    };
+    /** Functions handed on: what their modules' analyses say of them. */
+    const passed = (found: Passed): Passed => {
+      for (const fn of found.fns) analyses.add(fileOf(fn));
+      for (const param of found.params) analyses.add(fileOf(param.fn));
+      return found;
     };
     return host;
   }
@@ -1275,7 +1297,8 @@ export class Compiler implements AnalysisHost {
    *   definition or a context, its providers, the writers of a list): a change of any file
    *   that reaches that module through imports can change the output (`importersOf`);
    * - what the whole project does (with `mutationResults: 'shared'`, what any query
-   *   selects on a type a mutation returns): any change can change it (`anything`).
+   *   selects on a type a mutation returns; every member the project writes under a name
+   *   a call reaches through an object it cannot see): any change can change it (`anything`).
    *
    * What the type checker says about a module can depend on every file it reaches through
    * imports of values or types (a constant's literal type, a type alias, an overload) and on

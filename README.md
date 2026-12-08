@@ -183,7 +183,9 @@ of field names. So the output of a module depends on:
 - every module that imports one of the modules whose callers, readers, providers or
   writers its operations hold (a new caller of a hook is one), and with
   `mutationResults: 'shared'` (the default) every module of the project: a mutation's
-  document holds what any query selects on the types it returns;
+  document holds what any query selects on the types it returns (so does a module that
+  calls a function through an object whose members it looks up by name across the
+  project);
 - the schema, the generated module, the tsconfig with what it `extends` (packages in
   `node_modules` included) and the projects it `references` (which say what the
   project's files are and how imports resolve), and `nogql.config.*` with the project
