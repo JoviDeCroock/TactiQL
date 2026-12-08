@@ -17,7 +17,9 @@ const fixture = (side: string) => ({
     todo: ({ id }) => (asked.push(`${side} todo ${id}`), {
       id, text: 'Write tests', status: 'OPEN',
       author: { id: 'u1', name: 'Ada', avatar: ({ size }) => `/ada-${size}.png` },
-      comments: ({ first }) => (asked.push(`${side} comments ${first}`), [{ id: 'c1', body: 'Looks good', author: { id: 'u2', name: 'Grace' } }]),
+      comments: ({ first }) => (asked.push(`${side} comments ${first}`), [
+        { id: 'c1', body: 'Looks good', author: { id: 'u2', name: 'Grace', avatar: ({ size }) => `/${side}/grace-${size}.png` } },
+      ]),
     }),
     todos: [{ id: 't2', text: 'Ship', status: 'OPEN' }],
   },
@@ -38,7 +40,9 @@ it('renders a page with <Hydrate> on one mockClient: connect(client) as the api,
   const page = await html(await TodoPage({ params: Promise.resolve({ id: 't1' }) }), client);
   expect(page).toContain('<h1 id="title">Write tests</h1>');
   expect(page).toContain('<span id="status">OPEN</span>');
-  expect(page).toContain('<li>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
+  expect(page).toContain('<li><img class="avatar" src="/server/grace-16.png" alt="Grace" width="16" height="16"/>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
+  // Two sites of Avatar on one user, two sizes: the header's reads the shared key, the row's its own.
+  expect(page).toContain('<p id="first-commenter"><img class="avatar" src="/server/grace-48.png" alt="Grace" width="48" height="48"/></p>');
   expect(page).toContain('<ul id="open"><li>Ship</li></ul>');
   // The page's todo and the preload of its comments; LiveStatus reads the todo from the cache.
   expect(asked).toEqual(['server todo t1', 'server todo t1', 'server comments 5']);
@@ -52,7 +56,9 @@ it("restores what <Hydrate> sent into the browser's mockClient(), which answers 
   await new Promise((resolve) => setTimeout(resolve));
   const shown = await html(page, mockClient(fixture('browser')));
   expect(shown).toContain('<span id="status">OPEN</span>');
-  expect(shown).toContain('<li>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
+  // Comments and Avatar are client components: both sizes come from what <Hydrate> sent.
+  expect(shown).toContain('<li><img class="avatar" src="/server/grace-16.png" alt="Grace" width="16" height="16"/>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
+  expect(shown).toContain('<p id="first-commenter"><img class="avatar" src="/server/grace-48.png" alt="Grace" width="48" height="48"/></p>');
   expect(shown).toContain('<ul id="open"><li>Ship</li></ul>');
   // LiveStatus and Comments render what the page fetched and preloaded, OpenList what its own
   // <Hydrate> sent: the browser's fixture is asked for none of it.
