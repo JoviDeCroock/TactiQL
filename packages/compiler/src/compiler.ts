@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { Kind, parse, print, type SelectionNode } from 'graphql';
@@ -314,6 +314,8 @@ export class Compiler implements AnalysisHost {
   private analysisUses = new Map<string, Uses>();
   /** Per snapshot: what linking each module's operations used of other modules, by its file. */
   private linkUses = new Map<string, Uses>();
+  /** The files each module's imports have named in other case (see `miscasedImports`); kept across snapshots. */
+  private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
   private linking: string | undefined;
   /** Per snapshot: the project files each file reaches through imports (see `dependencyOf`). */
@@ -1591,7 +1593,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
     // Computed when the module is done: rewriting it can still ask about other modules.
     const done = <T extends object>(result: T) => {
       const depends = this.dependencyOf(file);
@@ -1746,6 +1748,52 @@ export class Compiler implements AnalysisHost {
    * fragment, or one it spreads, reads a field with arguments: the compiled read is of
    * a response key (`comments_253c1bf9`) a plain object does not have; `mock()` answers it.
    */
+  /**
+   * Relative imports whose spelling differs from the file's name on disk only in case
+   * (`./todorow` for `TodoRow.tsx`): on a case-insensitive volume the import works, but the
+   * checker then knows the module by the spelling it saw first, which names its fragments
+   * (a build session starts it again when the module with the import changes, see
+   * `miscasedImports`). Reported rather than corrected: on a case-sensitive volume the
+   * import does not resolve.
+   */
+  private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
+    const source = this.sourceFileOf(analysis.file);
+    if (!source) return [];
+    const out: Diagnostic[] = [];
+    const named: string[] = [];
+    for (const node of source.imports) {
+      const specifier = (node as Ast.StringLiteral).text;
+      if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
+      const written = importedFile(dirname(analysis.file), specifier);
+      if (!written) continue;
+      let real: string;
+      try {
+        real = realpathSync.native(written);
+        if (real === realpathSync(written)) continue;
+      } catch {
+        continue;
+      }
+      // Only the case differs (not a symlink): the spelling on disk, as the import would say it.
+      if (real.toLowerCase() !== realpathSync(written).toLowerCase()) continue;
+      named.push(written);
+      const fixed = casedSpecifier(specifier, written, real);
+      const end = node.end;
+      out.push(analysis.diagnostic('error', codes.importCasing, end - specifier.length - 2, end,
+        `The import "${specifier}" names ${relative(dirname(analysis.file), real)} in other case. Write "${fixed}": the module is otherwise known by two names, and its fragments are named after the one the checker met first.`));
+    }
+    // Kept when the import is fixed: the checker knows the file by that name still.
+    if (named.length) this.miscased.set(analysis.file, [...new Set([...(this.miscased.get(analysis.file) ?? []), ...named])]);
+    return out;
+  }
+
+  /**
+   * The files a module's imports have named in other case since this compiler started
+   * (NOGQL1260), spelled as the imports spell them: the checker may know them by that name.
+   */
+  miscasedImports(file: string): readonly string[] {
+    return this.miscased.get(this.analysisOf(file)?.file ?? file) ?? [];
+  }
+
   private fixtureDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
     const out: Diagnostic[] = [];
     for (const site of analysis.fixtures) {
@@ -1800,7 +1848,7 @@ export class Compiler implements AnalysisHost {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis));
+      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis));
       for (const fragment of analysis.fragments.values()) {
         const other = seenFragments.get(fragment.name);
         if (other && other.file !== fragment.file) {
@@ -1965,4 +2013,31 @@ function isDirectory(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+const IMPORTED = ['', '.ts', '.tsx', '.d.ts', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'];
+
+/** The file a relative import names, spelled as the import spells it (TypeScript's `./a.js` for `a.ts` included). */
+function importedFile(directory: string, specifier: string): string | undefined {
+  const base = resolve(directory, specifier);
+  const stem = base.replace(/\.[cm]?jsx?$/, '');
+  const candidates = [...IMPORTED.map((extension) => base + extension), ...IMPORTED.slice(1).map((extension) => stem + extension), ...IMPORTED.slice(1).map((extension) => join(base, `index${extension}`))];
+  return candidates.find((candidate) => existsSync(candidate) && !isDirectory(candidate));
+}
+
+/** An import's specifier with the case of the file it names on disk. */
+function casedSpecifier(specifier: string, written: string, real: string): string {
+  const segments = specifier.split('/');
+  const writtenParts = written.split(sep);
+  const realParts = real.split(sep);
+  // The specifier's segments are the path's last ones, but for an extension or index left out.
+  let index = realParts.length - 1;
+  if (writtenParts[index]?.toLowerCase().startsWith('index.') && !segments[segments.length - 1]!.toLowerCase().startsWith('index')) index--;
+  for (let segment = segments.length - 1; segment >= 0 && index >= 0; segment--, index--) {
+    const part = segments[segment]!;
+    if (part === '.' || part === '..') break;
+    const on = realParts[index]!;
+    segments[segment] = on.toLowerCase().startsWith(part.toLowerCase()) ? on.slice(0, part.length) : part;
+  }
+  return segments.join('/');
 }

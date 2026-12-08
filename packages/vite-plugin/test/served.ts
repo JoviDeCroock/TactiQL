@@ -25,6 +25,12 @@ export interface StepOptions {
   keepsLast?: true;
   /** It changes nothing a cold build compiles (otherwise a step that does is a mistake in the scenario). */
   same?: true;
+  /**
+   * Only these modules are compared after it: the cold build fails in them, and what it
+   * compiles elsewhere depends on the order the program met the files in (the steps after
+   * that fix it compare everything).
+   */
+  only?: readonly string[];
 }
 export interface Scenario {
   readonly name: string;
@@ -575,10 +581,11 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
   const failures: string[] = [];
   /** The cold build of the last step whose sources build. */
   let last: Cold | undefined;
-  const check = (keepsLast: boolean) => async (): Promise<string[]> => {
+  const check = (keepsLast: boolean, only?: readonly string[]) => async (): Promise<string[]> => {
     const reference = keepsLast && last ? last : await cold(root, mode);
-    const served = await live.served();
+    let served = await live.served();
     if (!served) return ['(still building)'];
+    if (only) served = new Map([...served].filter(([file]) => only.includes(file)));
     const lines = differences(served, reference);
     const failed = [...reference.modules.values()].some((text) => /^(ERROR|THROWS)/.test(text));
     const written = live.manifest?.();
@@ -587,11 +594,11 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
   };
   const step = async (label: string, options: StepOptions = {}) => {
     const keepsLast = !!options.keepsLast;
-    let lines = await settle(check(keepsLast));
+    let lines = await settle(check(keepsLast, options.only));
     // And it stays so: a build that was still to come serves the same.
     if (!lines.length) {
       await sleep(400);
-      lines = await settle(check(keepsLast));
+      lines = await settle(check(keepsLast, options.only));
     }
     if (!keepsLast) {
       const now = await cold(root, mode);
@@ -616,6 +623,8 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
+
+const DETAIL_ONLY: StepOptions = { only: ['src/pages/DetailPage.tsx'] };
 
 const PRIO = `import type { Todo } from '../graphql';\n\nexport function Prio({ todo }: { todo: Todo }) {\n  return <b>{todo.priority}</b>;\n}\n`;
 const withPrio = (root: string) => write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx')
@@ -804,6 +813,17 @@ export const scenarios: Scenario[] = [
         write(root, 'node_modules/acme-label/index.js', 'export function label(user) {\n  return user.bio ?? "";\n}\n');
         write(root, 'node_modules/acme-label/index.d.ts', "import type { User } from '../../src/graphql';\n\nexport declare function label(user: Pick<User, 'bio'>): string;\n");
       }],
+    ],
+  },
+  // V-4: an import in other case (on a case-insensitive volume) is NOGQL1260 in the module
+  // that writes it. Elsewhere a cold build names TodoRow's fragment after the spelling the
+  // program met first (todorow_TodoRow_todo), so only DetailPage is compared until it is fixed.
+  {
+    name: 'an import that names a file in other case',
+    steps: [
+      ['DetailPage imports ../todos/todorow (the file is TodoRow.tsx)', (root) => replace(root, 'src/pages/DetailPage.tsx', "'../todos/TodoRow'", "'../todos/todorow'"), DETAIL_ONLY],
+      ['TodoRow reads todo.due', (root) => replace(root, 'src/todos/TodoRow.tsx', '<li>{todo.text}', '<li>{todo.text}{todo.due}'), DETAIL_ONLY],
+      ['the import is written as on disk', (root) => replace(root, 'src/pages/DetailPage.tsx', "'../todos/todorow'", "'../todos/TodoRow'")],
     ],
   },
 ];

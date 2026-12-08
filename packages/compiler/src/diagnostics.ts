@@ -125,6 +125,7 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
+  importCasing: 'NOGQL1260',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1572,6 +1573,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Start the feed in a component that gets the value once it is there',
         before: 'const viewer = startQuery().viewer;\nconst feed = startPages(viewer, (viewer, after = null) => viewer.todoPages({ first: 10, after }), next);',
         after: 'const viewer = startQuery().viewer;\nreturn viewer && <Todos user={viewer} />;\n// in Todos({ user }: { user: User }):\nconst feed = startPages(user, (user, after = null) => user.todoPages({ first: 10, after }), next);',
+      },
+    ],
+  },
+  NOGQL1260: {
+    title: 'An import names a file in other case',
+    explanation:
+      'On a case-insensitive volume (macOS, Windows by default) `./todorow` finds `TodoRow.tsx`, and bundlers build it. The type ' +
+      'checker then knows the module by whichever spelling it saw first: the names of its fragments, and so the ids of the ' +
+      'operations, depend on it (a dev server or watcher starts the checker again when the module with the import changes). ' +
+      'On a case-sensitive volume (Linux, CI) the import does not resolve at all. The compiler does not ' +
+      'guess which spelling is meant: write the one on disk.',
+    recipes: [
+      {
+        title: "Write the file's name as it is on disk",
+        before: "import { TodoRow } from '../todos/todorow';",
+        after: "import { TodoRow } from '../todos/TodoRow';",
       },
     ],
   },

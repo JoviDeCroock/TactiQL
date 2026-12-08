@@ -224,6 +224,12 @@ export class BuildSession {
       const restarted = this.restart(config[0]!);
       if (restarted) return restarted;
     }
+    // A module whose import named a file in other case (NOGQL1260): the checker may know that
+    // file by the import's spelling, which names its fragments, until it starts again.
+    if (changes.some((change) => SOURCE.test(change.file) && compiler.miscasedImports(change.file).length)) {
+      const restarted = this.restart();
+      if (restarted) return restarted;
+    }
     // The tsconfig, what it extends and the projects it references: a change of any is one
     // of the project's options or files, which the checker reads from the tsconfig.
     const tsconfigs = new Set(compiler.tsconfigFiles());
@@ -266,16 +272,17 @@ export class BuildSession {
   }
 
   /**
-   * Loads the config again and starts a compiler for it, which writes the generated schema
-   * module: every module handed out is compiled again (returned). A config that does not
-   * load, or does not fit the schema, is reported (`log`) and the last one stays: undefined.
+   * Starts a compiler again, for the config loaded again from `file` when it is given (which
+   * writes the generated schema module): every module handed out is compiled again
+   * (returned). A config that does not load, or does not fit the schema, is reported (`log`)
+   * and the last one stays: undefined.
    */
-  private restart(file: string): string[] | undefined {
+  private restart(file?: string): string[] | undefined {
     const previous = this.compiler!;
     let compiler: Compiler;
     let config: ResolvedConfig;
     try {
-      config = reloadConfig(file);
+      config = file === undefined ? this.config : reloadConfig(file);
       compiler = previous.restart(config);
     } catch (error) {
       this.configError = (error as Error).message;
@@ -284,7 +291,7 @@ export class BuildSession {
       return undefined;
     }
     previous.close();
-    this.configError = undefined;
+    if (file !== undefined) this.configError = undefined;
     this.config = config;
     this.compiler = compiler;
     const handed = [...this.handed.keys()];
@@ -294,7 +301,7 @@ export class BuildSession {
     this.seen.clear();
     for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
     this.missing = compiler.missingPackages();
-    this.log(`nogql: ${relative(config.root, file)} changed: compiled again with it.`);
+    if (file !== undefined) this.log(`nogql: ${relative(config.root, file)} changed: compiled again with it.`);
     return handed.sort();
   }
 

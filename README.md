@@ -214,6 +214,12 @@ takes a restart. The tools that do not follow changes at all: `nogql check`, `pr
 `why`, `transform` and `persist`, and builds without watch mode, which
 read everything when they start.
 
+An import whose case differs from the file's name (`./todorow` for `TodoRow.tsx`) is
+NOGQL1260 rather than corrected: on a case-insensitive volume it works, but the module is
+then known by two names, and on a case-sensitive one it does not resolve. The checker
+keeps the name it met first, which names the module's fragments, so a dev server or
+watcher starts it again when a module that had such an import changes.
+
 `nogql transform --json` lists each module's `dependencies` (the files above) and
 `dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
 (a task runner caching a build, a custom transform cache) must key on every source of the
