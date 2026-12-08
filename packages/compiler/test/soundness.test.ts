@@ -557,6 +557,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('selects what overridden static methods, mixins and class expressions read', async () => {
+    const table: [string, unknown[], unknown][] = [
+      ['Static', [true], false], ['StaticThis', [], false],
+      ['Mixed', [], [['todo 1', false]]], ['MixedParameter', [], [['todo 1', false]]],
+      ['Expression', [], ['user 1']], ['NamedExpression', [], [false]],
+      ['MixinInterface', [true], [false]],
+    ];
+    expect(compile('classForms.ts').diagnostics).toEqual([]);
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('classForms.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, (await run('classForms.ts', fn, ...args)).value]).toEqual([fn, value]);
+  });
+
   it('reports a call of a function of an object another module changes, naming where', () => {
     // An assignment where it is imported, `Object.assign`, a computed key, through a re-export
     // and `import * as`, through `import()`: never what the function written there reads.

@@ -1989,7 +1989,7 @@ export class ModuleAnalysis {
     if (fn.kind === k.MethodDeclaration) {
       const own = this.nameOfProperty(fn.name);
       const owner = fn.parent as Ast.ClassDeclaration;
-      const className = owner && (owner.kind === k.ClassDeclaration || owner.kind === k.ClassExpression) ? owner.name?.text : undefined;
+      const className = owner && (owner.kind === k.ClassDeclaration || owner.kind === k.ClassExpression) ? this.className(owner) : undefined;
       return own && className ? `${className}_${own}` : own;
     }
     if (fn.kind !== k.ArrowFunction && fn.name) return fn.name.text;
@@ -2005,8 +2005,14 @@ export class ModuleAnalysis {
         case k.VariableDeclaration:
           return this.nameOfProperty((parent as Ast.VariableDeclaration).name);
         case k.PropertyAssignment:
-        case k.PropertyDeclaration:
           return this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        case k.PropertyDeclaration: {
+          // `render = (todo: Todo) => ...` in a class: named after its class, as a method is.
+          const own = this.nameOfProperty((parent as Ast.PropertyDeclaration).name);
+          const className = parent.parent && (parent.parent.kind === k.ClassDeclaration || parent.parent.kind === k.ClassExpression)
+            ? this.className(parent.parent as Ast.ClassLikeDeclaration) : undefined;
+          return own && className ? `${className}_${own}` : own;
+        }
         case k.ExportAssignment:
           return this.moduleName;
         case k.ReturnStatement: {
@@ -2015,6 +2021,28 @@ export class ModuleAnalysis {
           while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
           return owner?.kind === k.GetAccessor ? this.nameOfProperty((owner as Ast.GetAccessorDeclaration).name) : undefined;
         }
+      }
+      return undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * The name of a class for the fragments of its methods: its own, or for a class
+   * expression without one, the `const` that holds it (`const Done = class extends Base {}`)
+   * or the function that returns it (a mixin, `WithDone`).
+   */
+  private className(owner: Ast.ClassLikeDeclaration): string | undefined {
+    const k = this.kind;
+    if (owner.name) return owner.name.text;
+    let node: Ast.Node = owner;
+    for (let parent = node.parent; parent; node = parent, parent = node.parent) {
+      if (this.isWrapper(parent)) continue;
+      if (parent.kind === k.VariableDeclaration) return this.nameOfProperty((parent as Ast.VariableDeclaration).name);
+      if (parent.kind === k.ReturnStatement || this.isFunctionLiteral(parent)) {
+        let fn: Ast.Node | undefined = parent;
+        while (fn && !this.isFnNode(fn)) fn = fn.parent;
+        return fn ? this.functionName(fn as FnNode) : undefined;
       }
       return undefined;
     }
@@ -7263,6 +7291,25 @@ export class ModuleAnalysis {
   }
 
   /** The project classes `new` makes an instance of: the class, and those it extends. */
+  /**
+   * The class a `const` of the project holds: a class expression written there (`const Done =
+   * class extends Base {}`), or the one class expression a function of the project returns
+   * (`const Done = WithDone(Base)`, a mixin).
+   */
+  private heldClass(symbol: Sync.Symbol | undefined): Ast.ClassLikeDeclaration | undefined {
+    const k = this.kind;
+    const handle = symbol?.declarations.find((declaration) => declaration.kind === k.VariableDeclaration);
+    const variable = handle && !isExternalPath(handle.path) ? handle.resolve() as Ast.VariableDeclaration | undefined : undefined;
+    if (!variable?.initializer || !this.isConstName(variable.name)) return undefined;
+    const value = this.skipOuter(variable.initializer);
+    if (value.kind === k.ClassExpression) return value as Ast.ClassLikeDeclaration;
+    if (value.kind !== k.CallExpression) return undefined;
+    const [fn, ...others] = this.calleeBodies(value as Ast.CallExpression);
+    const returned = fn && !others.length ? this.returnedExpressions(fn) : undefined;
+    const classes = (returned ?? []).map((expression) => this.skipOuter(expression));
+    return classes.length === 1 && classes[0]!.kind === k.ClassExpression ? classes[0] as Ast.ClassLikeDeclaration : undefined;
+  }
+
   private classesOf(callee: Ast.Node): Ast.ClassLikeDeclaration[] {
     const k = this.kind;
     const out: Ast.ClassLikeDeclaration[] = [];
@@ -7270,7 +7317,8 @@ export class ModuleAnalysis {
     for (let depth = 0; node && depth < 8; depth++) {
       const symbol: Sync.Symbol | undefined = this.calleeTarget(node)?.symbol;
       const handle: Sync.Symbol['declarations'][number] | undefined = symbol?.declarations.find((declaration) => declaration.kind === k.ClassDeclaration || declaration.kind === k.ClassExpression);
-      const declaration: Ast.ClassLikeDeclaration | undefined = handle && !isExternalPath(handle.path) ? handle.resolve() as Ast.ClassLikeDeclaration | undefined : undefined;
+      const declaration: Ast.ClassLikeDeclaration | undefined = handle && !isExternalPath(handle.path) ? handle.resolve() as Ast.ClassLikeDeclaration | undefined
+        : this.heldClass(symbol);
       if (!declaration || out.some((other) => same(other, declaration))) break;
       out.push(declaration);
       const heritage: Ast.HeritageClause | undefined = declaration.heritageClauses?.find((clause) => clause.token === k.ExtendsKeyword);
@@ -17548,7 +17596,11 @@ export class ModuleAnalysis {
     const holder = candidate.holder;
     if (holder.kind === k.ClassDeclaration || holder.kind === k.ClassExpression) {
       const name = (holder as Ast.ClassDeclaration).name;
-      if (candidate.isStatic) return name ? this.typeAt(name) : undefined;
+      // A static member: the class itself (`typeof Fmt`), the type of its name as a value.
+      if (candidate.isStatic) {
+        const symbol = name && this.symbolAt(name);
+        return symbol ? this.checker.getTypeOfSymbol(symbol) : undefined;
+      }
       // A class expression (`const Done = class extends Base {}`, a mixin's `return class extends base {}`)
       // types as its constructor: its instances are what that makes.
       if (holder.kind === k.ClassExpression) {
