@@ -319,6 +319,27 @@ export default function ActionPage() {
   return <Failing />;
 }
 `,
+  // One client component twice on one user with two sizes: the second reads under keys of its own, passed across the boundary.
+  'faces/Face.tsx': `'use client';
+import type { User } from '../../../graphql';
+
+export function Face({ user, size }: { user: User; size: number }) {
+  return <img src={user.avatar({ size })} width={size} alt={user.name} />;
+}
+`,
+  'faces/page.tsx': `import { getApi } from '../../../api';
+import { defineQuery } from '../../../graphql';
+import { Face } from './Face';
+
+export const dynamic = 'force-dynamic';
+
+const lead = defineQuery((query) => query.todo({ id: 't1' }));
+
+export default async function FacesPage() {
+  const todo = await getApi().fetch(lead);
+  return todo && <p id="faces"><Face user={todo.author} size={24} /><Face user={todo.author} size={96} /></p>;
+}
+`,
   // A promise a server component starts and does not await; a client component waits with use().
   'streamed/Reader.tsx': `'use client';
 import { use } from 'react';
@@ -774,9 +795,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(operations.sort()).toEqual([
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // Routes of the test (see FIXTURES): actions_toggleMissing, e2e_nested_page_Later, viewer_me.
+      // Routes of the test (see FIXTURES): actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, viewer_me.
       'actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
+      'e2e_faces_page_leadQuery',
       'e2e_nested_page_Later_toggleTodoMutation',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
@@ -822,6 +844,16 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect($(page, '#never')).toBeNull();
     expect(requests).toEqual({ server: ['queries_todoByIdQuery'], html: [], browser: [] });
     await page.close();
+  });
+
+  it('renders one client component twice on one user with two sizes, the second under keys of its own passed across the boundary', async () => {
+    const manifest: Record<string, string> = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8'));
+    const document = Object.values(manifest).find((each) => each.includes('e2e_faces_page_leadQuery'))!;
+    expect(document).toMatch(/avatar_8958ccf1: avatar\(size: 24\)/);
+    expect(document).toMatch(/avatar_(?!8958ccf1)[0-9a-f]{8}: avatar\(size: 96\)/);
+    const html = await (await fetch(`${server.url}/e2e/faces`)).text();
+    const sizes = [...(/<p id="faces">(.*?)<\/p>/.exec(html)?.[1] ?? '').matchAll(/src="[^"?]*\/(\d+)\?u=ada" width="(\d+)"/g)].map((match) => [match[1], match[2]]);
+    expect(sizes).toEqual([['24', '24'], ['96', '96']]);
   });
 
   it('notFound() after a fetch that found nothing answers 404', async () => {
@@ -1083,6 +1115,10 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         // Never the page with the field silently empty.
         expect(html, way).not.toMatch(/<p>Write the compiler<\/p>/);
       }
+      // Two sizes on one user across the boundary, with the development checks on: each site reads its own key.
+      const faces = await (await fetch(`${server.url}/e2e/faces`)).text();
+      const sizes = [...(/<p id="faces">(.*?)<\/p>/.exec(faces)?.[1] ?? '').matchAll(/src="[^"?]*\/(\d+)\?u=ada" width="(\d+)"/g)].map((match) => [match[1], match[2]]);
+      expect(sizes).toEqual([['24', '24'], ['96', '96']]);
     } finally {
       routes.remove();
       await server.stop();
