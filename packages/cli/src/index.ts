@@ -643,7 +643,7 @@ async function run(
         const file = resolve(context.cwd, args[0] ?? config.persisted?.manifest ?? 'persisted-operations.json');
         if (ok) {
           mkdirSync(dirname(file), { recursive: true });
-          writeFileSync(file, manifestText(result.operations));
+          writeFileSync(file, manifestText(result.operations, config.root));
         }
         if (context.json) {
           context.emit({

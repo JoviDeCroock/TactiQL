@@ -384,7 +384,7 @@ export class BuildSession {
     if (!compiler && this.closedManifest !== undefined) return this.closedManifest;
     const operations = [...this.operations.values()].flat();
     if (compiler) for (const file of compiler.sourceFiles()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
-    return manifestText(operations);
+    return manifestText(operations, this.config.root);
   }
 
   /**

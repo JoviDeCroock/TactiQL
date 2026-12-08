@@ -183,14 +183,16 @@ export interface TransformOptions {
 /**
  * The persisted manifest (`{ id: document }`) of these operations, as every tool writes
  * it: ordered by operation name, two-space indented, with a final newline. Throws when
- * two operations share a name: servers and tooling tell operations apart by name.
+ * two operations share a name: servers and tooling tell operations apart by name (the
+ * message names their files from `root`, when it is given).
  */
-export function manifestText(operations: Iterable<LinkedOperation>): string {
+export function manifestText(operations: Iterable<LinkedOperation>, root?: string): string {
   const named = new Map<string, LinkedOperation>();
+  const name = (file: string) => (root ? relative(root, file) : file);
   for (const operation of operations) {
     const other = named.get(operation.name);
     if (other && other.id !== operation.id) {
-      throw new Error(`nogql: two operations are named "${operation.name}" (${other.file} and ${operation.file}). Rename one of the functions or modules.`);
+      throw new Error(`nogql: two operations are named "${operation.name}" (${name(other.file)} and ${name(operation.file)}). Rename one of the functions or modules.`);
     }
     named.set(operation.name, operation);
   }
@@ -595,6 +597,7 @@ export class Compiler implements AnalysisHost {
         return this.analyze(spread.file)?.fragments.get(spread.name);
       },
       inProject: (file) => !!this.analyze(file),
+      relative: (file) => relative(this.config.root, file),
       position: (file, offset) => {
         const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
