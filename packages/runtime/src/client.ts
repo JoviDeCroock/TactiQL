@@ -346,6 +346,47 @@ export function warnPreloadMismatch(client: Client, artifact: OperationArtifact,
   );
 }
 
+/** The signals `connect(signal)` was given (signals entry): one of their values is the client components should run on. */
+const sessionSignals: { peek(): Client | null }[] = [];
+const checkedClients = new WeakSet<Client>();
+const clientNumbers = new WeakMap<Client, number>();
+let clientCount = 0;
+
+/** A `connect(signal)`'s signal: the development check compares components' clients with its value. */
+export function registerSession(signal: { peek(): Client | null }): void {
+  sessionSignals.push(signal);
+}
+
+const endpointOf = (client: Client): string => client.createRequestOperation('query', createRequest('{__typename}', {})).context.url;
+/** A client as a warning names it: a number (in the order the check met them) and its endpoint. */
+function nameOf(client: Client): string {
+  let number = clientNumbers.get(client);
+  if (number === undefined) clientNumbers.set(client, (number = ++clientCount));
+  return `client #${number} (${endpointOf(client)})`;
+}
+
+/**
+ * Warns, in development and once per client, when a component starts a query on a client
+ * that is not the value of a `connect(signal)`'s signal but has its endpoint: a second
+ * `new Client()` left in a Provider, while live queries follow the signal. Two
+ * `connect(signal)`s on purpose (two endpoints) do not warn: a client of another endpoint
+ * than every signal's is not one of theirs.
+ */
+export function checkSessionClient(client: Client, name: string): void {
+  if (process.env.NODE_ENV === 'production' || !sessionSignals.length || checkedClients.has(client)) return;
+  const current = sessionSignals.map((signal) => signal.peek()).filter((each): each is Client => !!each);
+  if (!current.length || current.includes(client)) return;
+  checkedClients.add(client);
+  const endpoint = endpointOf(client);
+  const theirs = current.find((each) => endpointOf(each) === endpoint);
+  if (!theirs) return;
+  console.warn(
+    `nogql: ${name} starts on ${nameOf(client)}, and the signal given to connect(signal) holds ${nameOf(theirs)} for the same ` +
+      'endpoint: live queries follow the signal, and this component does not. Render the Provider with the signal\'s value ' +
+      '(<Provider value={session.value}>, in a component that re-renders when it changes) instead of a client of its own.',
+  );
+}
+
 function recordPreload(client: Client, key: number, outcome: number | 'failed'): void {
   let byKey = preloads.get(client);
   if (!byKey) preloads.set(client, (byKey = new Map()));
@@ -959,7 +1000,8 @@ export function connect(client: Client | ConnectOptions): Api {
             return true;
           },
         });
-        const subscription = because({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)).subscribe((answer) => {
+        // A watch of `connect(signal)` that follows a new client says so (`client`).
+        const subscription = becauseUnless({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)).subscribe((answer) => {
           if (missedElsewhere(answer, asked)) return;
           // What a cache has of the query in part is no answer: the rest is on its way (see `cachePartial`).
           if (cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;

@@ -21,6 +21,8 @@ import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type 
  *
  * - `mount`: a component, hook or live query started it (`cause.name`: the operation).
  * - `arguments`: its variables changed (`cause.variables`: which).
+ * - `client`: the client of a `connect(signal)` changed (sign-in, another account): a live
+ *   query or `api.watch` asks the new one (`cause.name`: the operation).
  * - `call`: the code called it: `api.fetch`, `api.query`, `api.preload`, a mutation, a subscription.
  * - `refetch`: `refetch()`, a boundary's retry, or `pollInterval` (`cause.name`: `refetch`, `retry`, `poll`).
  * - `mutation`: a mutation's result asked (`cause.name`: the mutation; `cause.types`: the
@@ -33,10 +35,10 @@ import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type 
  *   network after the cache answered (`cause.name`: `patch`, `cache-and-network`).
  * - `cache`: the urql cache asked again; nogql did not.
  */
-export type RequestReason = 'mount' | 'arguments' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
+export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
 
 /** Every `RequestReason`, in the order the README's table lists them. */
-export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'call', 'refetch', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
+export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'client', 'call', 'refetch', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
 
 /** What a reason is about: `name` at least (the operation, the mutation, the feed, or what asked). */
 export interface RequestCause {

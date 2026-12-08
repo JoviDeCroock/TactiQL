@@ -34,6 +34,7 @@ import {
   onPreload,
   preloaded,
   readCache,
+  registerSession,
   registerTarget,
   requestPolicyOf,
   sameShape,
@@ -41,6 +42,9 @@ import {
   targetOf,
   type Api,
   type CompiledDefinition,
+  type FetchOptions,
+  type WatchState,
+  type Watching,
   type Target,
 } from './client.ts';
 import type { ConnectOptions } from './hydration.ts';
@@ -49,6 +53,7 @@ import { guardData, liveMocks, markStale, sentVariables, type MockedState } from
 import { toDocument, withTypenames, type QueryErrorEntry, type RefetchOptions } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { sameParam } from './pages.ts';
+import { because, becauseUnless } from './reasons.ts';
 
 export { defineQuery, isDefinition } from './client.ts';
 export type { ReadonlySignal } from '@preact/signals-core';
@@ -87,6 +92,8 @@ interface State {
   readonly data: unknown;
   readonly loading: boolean;
   readonly error: Error | undefined;
+  /** The client its data came from (`null`: there is none, signed out); undefined before the first read. */
+  readonly client?: Client | null | undefined;
   /** The request it belongs to; undefined before the first argument is known. */
   readonly key: number | undefined;
   /** The variables the data was fetched with (the guard compares reads with them). */
@@ -141,24 +148,34 @@ class Reading<T> extends Signal<T> {
 interface Active {
   /** Stops following the argument and the signals the variables read. */
   unfollow: (() => void) | undefined;
-  /** The variables now: computed again when the argument or a signal they read changes. */
-  request: ReadonlySignal<Request | { thrown: Error }>;
+  /** The client and variables now: computed again when the client, the argument or a signal they read changes. */
+  request: ReadonlySignal<Asked>;
   /** The value of `request` last switched to. */
-  seen: Request | { thrown: Error } | undefined;
+  seen: Asked | undefined;
   current: Watched | undefined;
-  /** The requests of `refetch()` calls made meanwhile: let go of when the last subscriber leaves. */
-  refetches: Set<AbortController>;
 }
 
-/** The variables of an argument, what the definition's callback reads with, and the request's key. */
+/** The client, the variables of an argument, what the definition's callback reads with, and the request's key. */
 interface Request {
+  client: Client;
   variables: Record<string, unknown>;
   param: unknown;
   key: number;
 }
 
+/** What a live query asks for now: a request, the error computing its variables threw, or nothing (no client: signed out). */
+type Asked = Request | { thrown: Error } | { signedOut: true };
+
+/** A `refetch()` on its way: what lets go of it, the client it asked, and the subscriber's run it was made in. */
+interface Refetching {
+  controller: AbortController;
+  client: Client;
+  run: Active | undefined;
+}
+
 /** The request of one argument, while observed. */
 interface Watched {
+  client: Client;
   key: number;
   variables: Record<string, unknown>;
   param: unknown;
@@ -174,6 +191,7 @@ interface Watched {
 
 /** A shown value, kept so the same data is the same object (signals compare with `===`). */
 interface Shown {
+  client: Client;
   key: number;
   raw: unknown;
   patched: unknown;
@@ -194,7 +212,12 @@ function ownRead(name: string): Error {
   );
 }
 
-function live(client: Client, compiled: CompiledDefinition, argument: unknown, options: LiveOptions | undefined): Live<unknown> {
+/** Where a live query gets its client: one for good (`connect(client)`), or a signal of the current one (`connect(signal)`). */
+type Clients = Client | ReadonlySignal<Client | null>;
+
+const SIGNED_OUT: Asked = Object.freeze({ signedOut: true as const });
+
+function live(clients: Clients, compiled: CompiledDefinition, argument: unknown, options: LiveOptions | undefined): Live<unknown> {
   const { artifact } = compiled;
   const query = toDocument(artifact);
   const partial = !!options?.partial;
@@ -214,18 +237,27 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
    * read nobody observes depends on it, so a `computed` nobody watches reads the cache again.
    */
   const cache = new Signal(0);
+  /**
+   * What a subscriber asked last, to tell why the next request is sent (`arguments`,
+   * `client`): `null` after a sign-out (the next request is for another client), and none
+   * of the last client's own objects.
+   */
+  let lastAsked: { client: Client; variables: Record<string, unknown> } | null | undefined;
 
+  /** The client now, without subscribing to it; `null` when there is none (signed out). */
+  const clientNow = (): Client | null => (isSignal(clients) ? clients.peek() : clients);
   /** The argument now: a signal's value is read without subscribing to it. */
   const currentArg = () => (isSignal(argument) ? argument.peek() : argument);
 
-  /** What the definition reads of a result, with optimistic values: the same object for the same data. */
-  const show = (key: number, raw: unknown, param: unknown, variables: Record<string, unknown>) => {
+  /** What the definition reads of a result, with optimistic values: the same object for the same data of the same client. */
+  const show = (client: Client, key: number, raw: unknown, param: unknown, variables: Record<string, unknown>) => {
+    const same = shown?.client === client;
     // A cache that builds new objects for each read (Graphcache) gives equal data for the same request: shown as before.
-    if (shown && shown.raw !== raw && shown.variables === variables && sameParam(shown.raw, raw)) raw = shown.raw;
+    if (same && shown!.raw !== raw && shown!.variables === variables && sameParam(shown!.raw, raw)) raw = shown!.raw;
     const patched = optimism.patch(client, key, raw, artifact.nullable);
-    if (shown && shown.raw === raw && shown.patched === patched && shown.variables === variables && sameParam(shown.param, param)) return shown.value;
+    if (same && shown!.raw === raw && shown!.patched === patched && shown!.variables === variables && sameParam(shown!.param, param)) return shown!.value;
     const value = compiled.read(guardData(patched, artifact, variables, true), param);
-    shown = { key, raw, patched, param, variables, value };
+    shown = { client, key, raw, patched, param, variables, value };
     return value;
   };
 
@@ -235,7 +267,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
    * failed refresh) is the server's data with them, never with one that has let go since.
    */
   const reshown = (from: State): unknown =>
-    shown && shown.value === from.data ? show(shown.key, shown.raw, shown.param, shown.variables) : from.data;
+    shown && shown.value === from.data ? show(shown.client, shown.key, shown.raw, shown.param, shown.variables) : from.data;
 
   const target: Target = {
     refetch: (requestPolicy) => refetch(requestPolicy),
@@ -256,15 +288,23 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
 
   const sameState = (a: State, b: State) => a.data === b.data && a.loading === b.loading && a.error === b.error;
 
+  /** Whether the state is the data of this request of this client. */
+  const holding = (client: Client, key: number) => state.client === client && state.key === key;
+
+  /** What a live query shows with no client (signed out): nothing, and nothing on its way. */
+  const signedOut = (): State => ({ data: undefined, loading: false, error: undefined, client: null, key: undefined, variables: undefined, stale: false, errors: NO_ERRORS });
+
   /**
-   * The variables of an argument, or the error computing them threw (a default, or a read of
-   * this live query's own signals). Inside an effect, the signals they read are followed.
+   * The request of an argument on a client, or the error computing its variables threw (a
+   * default, or a read of this live query's own signals). Inside an effect, the signals they
+   * read are followed.
    */
-  const variablesOf = (arg: unknown): Request | { thrown: Error } => {
+  const variablesOf = (client: Client | null, arg: unknown): Asked => {
+    if (!client) return SIGNED_OUT;
     computing = true;
     try {
       const [variables, param] = compiled.variables(compiled.arity ? arg : undefined);
-      return { variables, param, key: createRequest(query, variables).key };
+      return { client, variables, param, key: createRequest(query, variables).key };
     } catch (thrown) {
       return { thrown: thrown instanceof Error ? thrown : new Error(String(thrown)) };
     } finally {
@@ -274,49 +314,58 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
 
   /**
    * Whether the data on screen stays, marked stale, while the request of other variables
-   * loads: the argument is the same (a signal only the variables read changed: the data is
-   * still that argument's), or `keepPrevious` keeps it and the new variables select the
-   * same fields.
+   * loads: it is this client's (never another client's, not with `keepPrevious`), and the
+   * argument is the same (a signal only the variables read changed: the data is still that
+   * argument's), or `keepPrevious` keeps it and the new variables select the same fields.
    */
-  const holds = (previous: State, param: unknown, variables: Record<string, unknown>) =>
-    previous.data !== undefined && previous.variables !== undefined && !previous.error &&
+  const holds = (previous: State, client: Client, param: unknown, variables: Record<string, unknown>) =>
+    previous.client === client && previous.data !== undefined && previous.variables !== undefined && !previous.error &&
     (sameParam(previous.param, param) || (keep && sameShape(artifact, previous.variables, variables)));
 
-  /** What nobody observing it shows: what the cache has for the current argument, else what was last shown. */
+  /** What nobody observing it shows: what the client's cache has for the current argument, else what was last shown of it. */
   const snapshot = (): State => {
-    const request = variablesOf(currentArg());
+    const request = variablesOf(clientNow(), currentArg());
+    if ('signedOut' in request) {
+      // Nothing of the last client stays referenced (see `switchTo`).
+      shown = undefined;
+      return signedOut();
+    }
     if ('thrown' in request) return { ...state, data: undefined, loading: false, error: request.thrown, key: undefined, stale: false, errors: NO_ERRORS };
-    const { variables, param, key } = request;
-    const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
+    const { client, variables, param, key } = request;
+    const sent = holding(client, key) && state.variables ? state.variables : sentVariables(variables);
     if (skippedBy(artifact, variables)) {
       // Nothing is sent for this argument: the definition reads the empty root with it.
-      return { data: show(key, emptyRoot(artifact), param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param };
+      return { data: show(client, key, emptyRoot(artifact), param, sent), loading: false, error: undefined, client, key, variables: sent, stale: false, errors: NO_ERRORS, param };
     }
     // With the errors a cache kept the data of (see `carried`); nothing after a failure, which asks again.
     const cached = readCache(client, query, variables, base);
     // What a cache has of the query in part is not in the cache, unless it shows partial data (see `cachePartial`).
     if (cached && cached.data != null && (!cached.error || partial) && (partial || !cachePartial(cached))) {
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
-      return { data: show(key, cached.data, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors, param };
+      return { data: show(client, key, cached.data, param, sent), loading: false, error: undefined, client, key, variables: sent, stale: false, errors, param };
     }
-    if (state.key === key) return { ...state, data: reshown(state) };
-    if (holds(state, param, variables)) return { ...state, data: reshown(state), loading: true, stale: true };
-    return { data: undefined, loading: true, error: undefined, key, variables: undefined, stale: false, errors: NO_ERRORS };
+    if (holding(client, key)) return { ...state, data: reshown(state) };
+    if (holds(state, client, param, variables)) return { ...state, data: reshown(state), loading: true, stale: true };
+    return { data: undefined, loading: true, error: undefined, client, key, variables: undefined, stale: false, errors: NO_ERRORS };
   };
 
-  /** The variables of the argument now; in a tracked scope, the argument and the signals they read are followed. */
-  const requestNow = () => variablesOf(isSignal(argument) ? argument.value : argument);
+  /** The client and the variables of the argument now; in a tracked scope, the client, the argument and the signals they read are followed. */
+  const requestNow = () => variablesOf(isSignal(clients) ? clients.value : clients, isSignal(argument) ? argument.value : argument);
   /** The same, computed again when one of them changes: a read nobody observes depends on it. */
   const variablesNow = computed(requestNow);
 
   /**
-   * What a read nobody observes depends on: the argument, every signal the variables read,
-   * and the cache. A `computed` nobody watches then reads again when one of them changed,
-   * and sees the cache's data for the argument now. Such a read starts no request: only a
-   * subscriber does.
+   * What a read nobody observes depends on: the client, the argument, every signal the
+   * variables read, and the cache. A `computed` nobody watches then reads again when one of
+   * them changed, and sees the cache's data for the argument now. Such a read starts no
+   * request: only a subscriber does.
    */
   const follow = () => {
-    if (active || disposed || mocked) return;
+    if (disposed || mocked) return;
+    // Observed, a read depends on the client signal: a computed read in the batch that changed
+    // the client (before the subscriber's effect runs) reads again, and its read switches
+    // first, so it never takes the last client's data for the new one.
+    if (active) return void (isSignal(clients) && clients.value);
     void cache.value;
     void variablesNow.value;
   };
@@ -331,36 +380,62 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     else state = next;
   };
 
-  /** Requests the result of an argument's variables and follows it, while observed. */
-  const switchTo = (request: Request | { thrown: Error }) => {
+  /** Why a subscriber's request is sent: it started, the client changed, or the arguments did. */
+  const whyOf = (request: Request) => {
+    const before = lastAsked;
+    lastAsked = { client: request.client, variables: request.variables };
+    if (before === undefined) return { reason: 'mount' as const, cause: { name: artifact.name } };
+    if (before === null || before.client !== request.client) return { reason: 'client' as const, cause: { name: artifact.name } };
+    const variables = changedNames(before.variables, request.variables);
+    return variables.length ? { reason: 'arguments' as const, cause: { name: artifact.name, variables } } : { reason: 'mount' as const, cause: { name: artifact.name } };
+  };
+
+  /** Requests the result of an argument's variables on the client now and follows it, while observed. */
+  const switchTo = (request: Asked) => {
     const run = active;
     if (!run) return;
+    if ('signedOut' in request) {
+      // No client (signed out): nothing of the last one shows, and nothing is sent.
+      run.current?.stop();
+      run.current = undefined;
+      letGo(() => true);
+      // Nothing of the last client stays referenced: its client is torn down with its session.
+      shown = undefined;
+      if (lastAsked) lastAsked = null;
+      publish(signedOut());
+      return;
+    }
     if ('thrown' in request) {
       run.current?.stop();
       run.current = undefined;
       publish({ ...state, data: undefined, loading: false, error: request.thrown, key: undefined, stale: false, errors: NO_ERRORS });
       return;
     }
-    const { variables, param, key } = request;
+    const { client, variables, param, key } = request;
     const current = run.current;
-    if (current && current.key === key) {
+    if (current && current.client === client && current.key === key) {
       // The same request (or none, for two arguments that both skip it): only what the callback reads with the argument may differ.
       if (!sameParam(current.param, param)) {
         current.param = param;
-        if (current.raw !== undefined) publish({ ...state, data: show(key, current.raw, param, current.variables), param });
+        if (current.raw !== undefined) publish({ ...state, data: show(client, key, current.raw, param, current.variables), param });
       }
       return;
     }
     current?.stop();
+    // Another client (sign-in, sign-out, another account): what was asked of the last one reaches nothing.
+    if (state.client !== undefined && state.client !== client) {
+      letGo((refetching) => refetching.client !== client);
+      shown = undefined;
+    }
     // The variables the snapshot showed this request's data with: the same data is the same object.
-    const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
-    const watched: Watched = { key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, kept: undefined, stop: () => {} };
+    const sent = holding(client, key) && state.variables ? state.variables : sentVariables(variables);
+    const watched: Watched = { client, key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, kept: undefined, stop: () => {} };
     run.current = watched;
     if (skippedBy(artifact, variables)) {
       // Nothing is sent for this argument: the definition reads the empty root, as the answer it has.
       watched.raw = emptyRoot(artifact);
       watched.loading = false;
-      publish({ data: show(key, watched.raw, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param });
+      publish({ data: show(client, key, watched.raw, param, sent), loading: false, error: undefined, client, key, variables: sent, stale: false, errors: NO_ERRORS, param });
       return;
     }
     // A preload of this request stands in for the first request, as for a first render.
@@ -375,7 +450,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     if (preload) consumePreload(client, key);
     const context = policy ? { ...base, requestPolicy: policy } : base;
     const previous = state;
-    const stays = holds(previous, param, variables);
+    const stays = holds(previous, client, param, variables);
     // What stays on screen meanwhile: the optimistic layer patches it, and takes back what it lets go of.
     if (stays && shown && shown.value === previous.data) watched.kept = shown;
 
@@ -391,11 +466,11 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
         if (!current_()) return;
         const kept = watched.raw === undefined && state.stale ? watched.kept : undefined;
         if (watched.raw === undefined && !kept) return;
-        const value = kept ? show(kept.key, kept.raw, kept.param, kept.variables) : show(key, watched.raw, watched.param, sent);
+        const value = kept ? show(kept.client, kept.key, kept.raw, kept.param, kept.variables) : show(client, key, watched.raw, watched.param, sent);
         if (value !== state.data) publish({ ...state, data: value });
       },
       reexecute: () => {
-        void client.query(query, variables, { ...base, requestPolicy: 'network-only' }).toPromise()
+        void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...base, requestPolicy: 'network-only' }).toPromise())
           .then((result) => optimism.answered(client, key, result));
         return true;
       },
@@ -425,14 +500,14 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
           // Data with errors: shown, with its errors, on a first load and a refresh alike.
           watched.raw = result.data;
           watched.errors = errorEntries(query, result.error);
-          publish({ data: show(key, result.data, watched.param, sent), loading: loadingNow, error: failure, key, variables: sent, stale: false, errors: watched.errors, param: watched.param });
+          publish({ data: show(client, key, result.data, watched.param, sent), loading: loadingNow, error: failure, client, key, variables: sent, stale: false, errors: watched.errors, param: watched.param });
           letGoOfKept();
         } else if (watched.raw !== undefined) {
           // A refresh that failed keeps the data on screen.
           publish({ ...state, loading: loadingNow, error: failure });
         } else {
           // A first load that failed shows no data (strict, as everywhere).
-          publish({ data: undefined, loading: loadingNow, error: failure, key, variables: undefined, stale: false, errors: NO_ERRORS });
+          publish({ data: undefined, loading: loadingNow, error: failure, client, key, variables: undefined, stale: false, errors: NO_ERRORS });
           letGoOfKept();
         }
         return;
@@ -440,10 +515,10 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       if (result.data == null) return;
       watched.raw = result.data;
       watched.errors = NO_ERRORS;
-      publish({ data: show(key, result.data, watched.param, sent), loading: loadingNow, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param: watched.param });
+      publish({ data: show(client, key, result.data, watched.param, sent), loading: loadingNow, error: undefined, client, key, variables: sent, stale: false, errors: NO_ERRORS, param: watched.param });
       letGoOfKept();
     };
-    const subscription = client.query(query, variables, context).subscribe(received);
+    const subscription = because(whyOf(request), () => client.query(query, variables, context)).subscribe(received);
     watched.stop = () => {
       subscription.unsubscribe();
       unwatch();
@@ -456,10 +531,10 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     if (answered) return;
     publish(stays
       ? { ...previous, loading: true, stale: true }
-      : { data: undefined, loading: true, error: undefined, key, variables: undefined, stale: false, errors: NO_ERRORS });
+      : { data: undefined, loading: true, error: undefined, client, key, variables: undefined, stale: false, errors: NO_ERRORS });
   };
 
-  /** Switches to the variables now, when they changed since the last switch. */
+  /** Switches to the client and variables now, when they changed since the last switch. */
   const apply = () => {
     const run = active;
     const next = run?.request.peek();
@@ -469,28 +544,32 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   };
 
   /**
-   * Follows the argument and every signal the variables read: a change of any of them runs
-   * the definition again, once per batch. Every read of the signals applies a change first,
-   * so a reader that runs before this effect in the same batch never takes the data of the
-   * old variables for the new ones. What switching reads is not followed.
+   * Follows the client, the argument and every signal the variables read: a change of any of
+   * them runs the definition again, once per batch. Every read of the signals applies a
+   * change first, so a reader that runs before this effect in the same batch never takes the
+   * data of the old client or variables for the new ones. What switching reads is not followed.
    */
   const begin = () => {
     // Its own: what the variables read besides signals (a module object) is read again for each subscriber.
     const request = computed(requestNow);
-    const run: Active = { unfollow: undefined, request, seen: undefined, current: undefined, refetches: new Set() };
+    const run: Active = { unfollow: undefined, request, seen: undefined, current: undefined };
     active = run;
+    lastAsked = undefined;
     run.unfollow = effect(() => {
       void request.value;
       untracked(apply);
     });
   };
 
-  /** The requests of `refetch()` calls made while nothing subscribed: let go of by `dispose()`. */
-  const refetches = new Set<AbortController>();
-  /** Lets go of refetch requests nothing waits on any more: urql tears each down when nothing else reads it. */
-  const letGo = (requests: Set<AbortController>) => {
-    for (const request of [...requests]) request.abort();
-    requests.clear();
+  /** The `refetch()` calls on their way (see `Refetching`). */
+  const refetches = new Set<Refetching>();
+  /** Lets go of the refetches `which` picks: urql tears each request down when nothing else reads it, and each call rejects. */
+  const letGo = (which: (refetching: Refetching) => boolean) => {
+    for (const refetching of [...refetches]) {
+      if (!which(refetching)) continue;
+      refetches.delete(refetching);
+      refetching.controller.abort();
+    }
   };
 
   const end = () => {
@@ -500,7 +579,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     run.unfollow?.();
     run.current?.stop();
     run.current = undefined;
-    letGo(run.refetches);
+    letGo((refetching) => refetching.run === run);
   };
 
   const watched = () => {
@@ -523,28 +602,33 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   const error = new Reading<Error | undefined>(undefined, sync, follow, watched, unwatched);
 
   /**
-   * `refetch(todo)`: asks the network for the current argument again. The request belongs to
-   * what asked: made while something subscribes, the last subscriber leaving lets go of it;
-   * made while nothing does, `dispose()` does. Let go of, the promise rejects with an `AbortError`.
+   * `refetch(todo)`: asks the client now for the current argument again. The request belongs
+   * to what asked: made while something subscribes, the last subscriber leaving lets go of
+   * it; made while nothing does, `dispose()` does; another client (sign-out, another account)
+   * lets go of it either way. Let go of, the promise rejects with an `AbortError`.
    */
   const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
     if (disposed || mocked) return Promise.resolve();
     // The variables now: a value they read that is not a signal (a module object) may have changed.
-    const asked = untracked(() => variablesOf(currentArg()));
-    if ('thrown' in asked) return Promise.resolve();
+    const asked = untracked(() => variablesOf(clientNow(), currentArg()));
+    // No client (signed out), or the variables threw: there is nothing to ask.
+    if (!('key' in asked)) return Promise.resolve();
     if (active) {
       untracked(apply);
-      if (active.current?.key !== asked.key) untracked(() => switchTo(asked));
+      if (active.current?.client !== asked.client || active.current.key !== asked.key) untracked(() => switchTo(asked));
     }
-    const request: { key: number; variables: Record<string, unknown>; param: unknown } = active?.current ?? asked;
-    const { key, variables, param } = request;
+    const { client, key, variables, param } = asked;
     // Nothing is sent for this argument: there is nothing to refresh.
     if (skippedBy(artifact, variables)) return Promise.resolve();
-    const owner = active ? active.refetches : refetches;
-    const controller = new AbortController();
-    owner.add(controller);
-    return abortableResult(client.query(query, variables, { ...base, requestPolicy }), controller.signal)
-      .finally(() => owner.delete(controller))
+    const refetching: Refetching = { controller: new AbortController(), client, run: active };
+    refetches.add(refetching);
+    // While nothing subscribes, nothing else sees the client change: this does, for as long as the request is on its way.
+    const unfollowClient = isSignal(clients) && !active ? followClient(clients, client, () => letGo((each) => each === refetching)) : undefined;
+    return abortableResult(becauseUnless({ reason: 'refetch', cause: { name: 'refetch' } }, () => client.query(query, variables, { ...base, requestPolicy })), refetching.controller.signal)
+      .finally(() => {
+        refetches.delete(refetching);
+        unfollowClient?.();
+      })
       .then((answer) => {
         // Ended without an answer: another reader tore the request down.
         if (!answer) return;
@@ -557,10 +641,10 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
         // request got the same answer. With none, as for one: data with errors shows with
         // them (`partial`), else the data stays, and the error shows (until an answer without
         // errors: the cache is not read after a failure, see `readCache`).
-        if (!active && !disposed && !mocked && state.key === key) {
+        if (!active && !disposed && !mocked && holding(client, key)) {
           if (partial && result.data != null) {
             const sent = state.variables ?? sentVariables(variables);
-            publish({ data: show(key, result.data, param, sent), loading: false, error: failure, key, variables: sent, stale: false, errors: errorEntries(query, result.error), param });
+            publish({ data: show(client, key, result.data, param, sent), loading: false, error: failure, client, key, variables: sent, stale: false, errors: errorEntries(query, result.error), param });
           } else publish({ ...state, loading: false, error: failure });
         }
         throw failure;
@@ -569,11 +653,11 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
 
   // A preload that settles while nobody observes: the signals read the cache again.
   const stopPreloads = onPreload((from) => {
-    if (from === client) sync();
+    if (from === clientNow()) sync();
   });
   // Anything else that fills the cache (api.fetch(), a component): what nobody observes reads it again when read.
   const stopAnswers = onNetworkAnswer((from) => {
-    if (from === client && !active && !disposed) cache.value = cache.peek() + 1;
+    if (from === clientNow() && !active && !disposed) cache.value = cache.peek() + 1;
   });
 
   const result: Live<unknown> = {
@@ -583,7 +667,7 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     dispose() {
       if (disposed) return;
       end();
-      letGo(refetches);
+      letGo(() => true);
       disposed = true;
       stopPreloads();
       stopAnswers();
@@ -612,6 +696,30 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
   return result;
 }
 
+/**
+ * Calls `changed` once the signal holds another client than `client`, until the returned
+ * function stops it: what a request on its way follows while nothing else does.
+ */
+function followClient(clients: ReadonlySignal<Client | null>, client: Client, changed: () => void): () => void {
+  let stop: (() => void) | undefined;
+  let done = false;
+  stop = effect(() => {
+    if (clients.value === client || done) return;
+    done = true;
+    untracked(changed);
+    queueMicrotask(() => stop?.());
+  });
+  return () => {
+    done = true;
+    stop?.();
+  };
+}
+
+/** The names of the variables that differ between two requests (`arguments`, as for components). */
+function changedNames(before: Record<string, unknown>, now: Record<string, unknown>): string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((name) => JSON.stringify(before[name]) !== JSON.stringify(now[name]));
+}
+
 /** `[arg, options]` of a call that takes the definition's argument only when it has one. */
 function split(definition: CompiledDefinition, rest: readonly unknown[]): [arg: unknown, options: LiveOptions | undefined] {
   return (definition.arity ? [rest[0], rest[1]] : [undefined, rest[0]]) as [unknown, LiveOptions | undefined];
@@ -621,22 +729,212 @@ function split(definition: CompiledDefinition, rest: readonly unknown[]): [arg: 
  * `connect(client)` with signals: the core api of the client, which also has `live`. The
  * same client gives the same object, shared with components and the core `connect`;
  * `connect({ url })` makes the client, as the core one does.
+ *
+ * `connect(signal)` takes a signal of the client instead (`computed(() => token.value ?
+ * createClient(token.value) : null)`): an api that follows it (sign-in, sign-out, another
+ * account). See `sessionApi`.
  */
-export function connect(client: Client | ConnectOptions): SignalsApi {
-  const api = connectCore(client) as Api & { live?: SignalsApi['live'] };
+export function connect(client: Client | ConnectOptions): SignalsApi;
+export function connect(client: ReadonlySignal<Client | null>): SessionApi;
+export function connect(client: Client | ConnectOptions | ReadonlySignal<Client | null>): SignalsApi | SessionApi;
+export function connect(client: Client | ConnectOptions | ReadonlySignal<Client | null>): SignalsApi | SessionApi {
+  if (isSignal(client)) return sessionApi(client as ReadonlySignal<Client | null>);
+  const api = connectCore(client as Client | ConnectOptions) as Api & { live?: SignalsApi['live'] };
   // Given options, the core made the client: the live queries run on that one.
   const made = api.client;
   api.live ??= (definition, ...rest) => {
-    if (!isDefinition(definition)) {
-      throw new Error(
-        'nogql: live() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ' +
-          'Pass the definition by its name, and make sure the nogql compiler runs on the module that defines it.',
-      );
-    }
-    const [arg, options] = split(definition, rest);
-    return live(made, definition, arg, options);
+    const [compiled, arg, options] = liveArgs(definition, rest);
+    return live(made, compiled, arg, options);
   };
   return api as SignalsApi;
+}
+
+/** The definition, argument and options of `live(definition, arg?, options?)`. */
+function liveArgs(definition: unknown, rest: readonly unknown[]): [CompiledDefinition, unknown, LiveOptions | undefined] {
+  if (!isDefinition(definition)) {
+    throw new Error(
+      'nogql: live() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ' +
+        'Pass the definition by its name, and make sure the nogql compiler runs on the module that defines it.',
+    );
+  }
+  const [arg, options] = split(definition, rest);
+  return [definition, arg, options];
+}
+
+/** What `connect(signal)` returns: the api of the client the signal holds now, which follows it. */
+export interface SessionApi extends Omit<SignalsApi, 'client'> {
+  /** The client now; `null` while the signal holds none (signed out). Read in an effect, it is followed. */
+  readonly client: Client | null;
+}
+
+const sessions = new WeakMap<object, SessionApi>();
+
+/** What a call that needs a client rejects with while the signal holds none. */
+function noClient(what: string): Error {
+  return new Error(
+    `nogql: ${what} needs a client, and the signal connect() was given holds null (signed out). It is not kept for the next ` +
+      'client: call it once there is one (after sign-in), or check api.client first.',
+  );
+}
+
+/** What a call on its way when the client changed rejects with: its answer belongs to the last session. */
+function switched(): DOMException {
+  return new DOMException(
+    'nogql: the client changed (sign-in, sign-out or another account) while this was on its way: its answer belongs to the ' +
+      'last session and reaches nothing.',
+    'AbortError',
+  );
+}
+
+/**
+ * Runs `start` with a signal that aborts when `signal` does or when the client changes, so
+ * that a call on its way at a switch rejects as an aborted call does and lets go of its request.
+ */
+function untilSwitch<T>(clients: ReadonlySignal<Client | null>, client: Client, signal: AbortSignal | undefined, start: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const fromCaller = () => controller.abort(signal!.reason);
+  if (signal?.aborted) controller.abort(signal.reason);
+  else signal?.addEventListener('abort', fromCaller, { once: true });
+  const stop = followClient(clients, client, () => controller.abort(switched()));
+  return start(controller.signal).finally(() => {
+    stop();
+    signal?.removeEventListener('abort', fromCaller);
+  });
+}
+
+/** `options` with `signal` in place of the caller's. */
+const withSignal = <O extends { signal?: AbortSignal | undefined } | undefined>(options: O, signal: AbortSignal) => ({ ...options, signal });
+
+/**
+ * `connect(signal)`: an api whose client is the signal's value now. The same signal gives the same object.
+ *
+ * - `live` and `watch` follow the client: at a switch they show nothing of the last client
+ *   (no data, no error, no optimistic value, not with `keepPrevious`), in the same batch;
+ *   loading when there is a client, not loading for `null` (nothing is sent).
+ * - `fetch`, `query`, `preload`, mutations and subscriptions use the client current when
+ *   called. With `null`, `preload` resolves without sending and the others reject (nothing
+ *   is kept for the next client). `fetch` and `query` on their way at a switch reject as for
+ *   an aborted `signal`, and a subscription ends with that error. A mutation on its way
+ *   settles on its client, with its refetches and optimistic values (which nothing shows any
+ *   more): code after `await` may run in the next session.
+ */
+function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
+  const known = sessions.get(clients);
+  if (known) return known;
+  registerSession(clients);
+  /** The api of the client now, or what to reject with. */
+  const current = (what: string): Api | Error => {
+    const client = clients.peek();
+    return client ? connectCore(client) : noClient(what);
+  };
+  const api: SessionApi = {
+    get client() {
+      return clients.value;
+    },
+    live: (definition, ...rest) => {
+      const [compiled, arg, options] = liveArgs(definition, rest);
+      return live(clients, compiled, arg, options);
+    },
+    preload: (definition, ...rest) => {
+      const client = clients.peek();
+      // A route loader must not throw: with no client there is nothing to preload.
+      return client ? connectCore(client).preload(definition, ...rest) : Promise.resolve();
+    },
+    fetch: (definition, ...rest) => {
+      const core = current('api.fetch()');
+      if (core instanceof Error) return Promise.reject(core);
+      const arity = isDefinition(definition) && definition.arity;
+      const options = (arity ? rest[1] : rest[0]) as FetchOptions | undefined;
+      return untilSwitch(clients, core.client, options?.signal, (signal) =>
+        core.fetch(definition, ...(arity ? [rest[0], withSignal(options, signal)] : [withSignal(options, signal)])));
+    },
+    query: (artifact, variables, read, options) => {
+      const core = current('api.query()');
+      if (core instanceof Error) return Promise.reject(core);
+      return untilSwitch(clients, core.client, options?.signal, (signal) => core.query(artifact, variables, read, withSignal(options, signal)));
+    },
+    watch: (definition, ...rest) => {
+      if (!isDefinition(definition)) throw new Error('nogql: watch() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else.');
+      let arg = definition.arity ? rest[0] : undefined;
+      const listener = (definition.arity ? rest[1] : rest[0]) as (state: WatchState<unknown>) => void;
+      if (typeof listener !== 'function') throw new Error('nogql: watch() takes a listener function after the definition and its argument.');
+      let inner: Watching | undefined;
+      let first = true;
+      // Each client (and none) in turn: the listener hears the new one start, never the last one's data.
+      const stop = effect(() => {
+        const client = clients.value;
+        untracked(() => {
+          inner?.();
+          inner = undefined;
+          const followed = !first;
+          first = false;
+          if (!client) return listener({ data: undefined, loading: false, error: undefined });
+          const start = () => connectCore(client).watch(definition, ...(definition.arity ? [arg, listener] : [listener]));
+          inner = followed ? because({ reason: 'client', cause: { name: definition.artifact.name } }, start) : start();
+        });
+      });
+      return Object.assign(() => {
+        stop();
+        inner?.();
+        inner = undefined;
+      }, {
+        update(next: unknown) {
+          arg = next;
+          inner?.update(next);
+        },
+      });
+    },
+    accept: (result, options) => {
+      // Nothing is on screen without a client.
+      clients.peek() && connectCore(clients.peek()!).accept(result, options);
+    },
+    mutation: ((...args: Parameters<Api['mutation']>) => {
+      const core = current('A mutation');
+      return core instanceof Error ? Promise.reject(core) : core.mutation(...args);
+    }) as Api['mutation'],
+    subscription: ((...args: Parameters<Api['subscription']>) => {
+      const client = clients.peek();
+      if (!client) return failing(noClient('A subscription'));
+      return untilSwitchStream(clients, client, connectCore(client).subscription(...args));
+    }) as Api['subscription'],
+  };
+  sessions.set(clients, api);
+  return api;
+}
+
+/** An async iterable whose first step rejects with `error`. */
+function failing(error: Error): AsyncIterable<never> {
+  return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(error) }) };
+}
+
+/** A subscription's events until the client changes: then it ends with the `switched` error, and lets go of its stream. */
+function untilSwitchStream<T>(clients: ReadonlySignal<Client | null>, client: Client, events: AsyncIterable<T>): AsyncIterable<T> {
+  return {
+    [Symbol.asyncIterator]() {
+      const iterator = events[Symbol.asyncIterator]();
+      let fail: (error: unknown) => void = () => {};
+      const ended = new Promise<never>((_, reject) => (fail = reject));
+      ended.catch(() => {});
+      const stop = followClient(clients, client, () => fail(switched()));
+      const close = async () => {
+        stop();
+        await iterator.return?.();
+      };
+      return {
+        next: () => Promise.race([iterator.next(), ended]).then(
+          (step) => (step.done ? (stop(), step) : step),
+          async (error: unknown) => {
+            await close();
+            throw error;
+          },
+        ),
+        return: async (value?: unknown) => {
+          await close();
+          return { done: true as const, value: value as T };
+        },
+      };
+    },
+  };
 }
 
 const NOT_A_TARGET =
