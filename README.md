@@ -2474,9 +2474,12 @@ after?, outcome?, detail? }`, where:
 - `detail` is free text that may change between versions.
 
 An entry means nogql started an operation, not that an HTTP request was sent. A cache may
-answer it. `outcome` is `network`, `cache` or `failed` once its answer arrives, so a test
-that counts requests filters on `network`. `log.lines()` gives each entry as one line in a
-stable form, `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+answer it, and a component that suspends starts its operation again as the render starts
+over. `outcome` is `network`, `cache` (also nogql's own read of the cache) or `failed` once
+its answer arrives, and `cancelled` when urql let go of it before any answer (a request it
+sent was aborted), so a test that counts requests filters on `network`. `log.lines()` gives
+each entry as one line in a stable form, with `[cache]` or `[cancelled]` at the end of one
+that was no request; `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
 ```ts fragment

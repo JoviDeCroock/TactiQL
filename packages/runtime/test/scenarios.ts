@@ -9,7 +9,7 @@ import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { holdFailures } from '../src/bindings.ts';
-import { requestLog } from '../src/testing.ts';
+import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 
 export interface Bindings {
@@ -1611,6 +1611,33 @@ export function scenarios(view: View, bindings: Bindings): void {
     ['Graphcache', (server: ReturnType<typeof createServer>) => server.client(graphcache())],
     ['without a cache', (server: ReturnType<typeof createServer>) => server.client(false)],
   ] as const;
+
+  // A component that suspends on its first load starts its operation more than once (a
+  // render that suspends starts over; nogql reads the cache first): the log shows one
+  // request, and marks each other entry for what it was. (Without a cache, React's
+  // StrictMode mounts twice and asks twice, as a client without a cache does.)
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) {
+    for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
+      it(`${cacheName}, ${name}: the request log of a first load under Suspense shows one request`, async () => {
+        const server = createServer();
+        const client = makeClient(server);
+        const log = requestLog(client);
+        try {
+          view.render(view.StrictMode ? h(view.StrictMode, null, app(client, h(Component, { limit: 2 }))) : app(client, h(Component, { limit: 2 })));
+          await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
+          await sleep(30);
+          expect(server.requests.length).toBe(1);
+          const kind = name === 'query' ? 'query' : 'page';
+          expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`))]);
+          // Every other entry says what it was: no entry is left without an outcome.
+          expect(log.filter((entry) => entry.outcome === undefined || entry.outcome === 'failed')).toEqual([]);
+          expect(log.lines().filter((line) => !line.endsWith('[cache]') && !line.endsWith('[cancelled]'))).toHaveLength(1);
+        } finally {
+          log.stop();
+        }
+      });
+    }
+  }
 
   // An error boundary that is reset, or a remount, is how an app recovers from a failed
   // first load: it must ask again, not show the old error.

@@ -179,8 +179,12 @@ export interface RequestEntry {
   readonly cause?: RequestCause | undefined;
   /** The `id` of the entry whose answer caused this one; none when that one came before the log started. */
   readonly after?: number | undefined;
-  /** `network`, `cache` (the cache answered) or `failed`, once its first answer arrived. */
-  outcome?: 'network' | 'cache' | 'failed';
+  /**
+   * `network`, `cache` (the cache answered, also a `cache-only` read that missed) or
+   * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
+   * answer (a render that suspended and started over, an unmount): a request it sent was aborted.
+   */
+  outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
   /** For people: free to change between versions. */
   readonly detail?: string | undefined;
 }
@@ -191,7 +195,10 @@ export interface RequestLog extends Array<RequestEntry> {
   clear(): void;
   /** Stops listening. */
   stop(): void;
-  /** The entries as lines (`lineOf`), for a test to compare as strings. */
+  /**
+   * The entries as lines (`lineOf`), for a test to compare as strings. An entry that was no
+   * request ends in its outcome: `[cache]`, `[cancelled]`.
+   */
   lines(): string[];
 }
 
@@ -219,18 +226,34 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const log = [] as unknown as RequestLog;
   /** Entries by `context.nogql.id`. */
   const byId = new Map<number, RequestEntry>();
+  /**
+   * Answers that came before their entry: a cache answers an operation as it passes the
+   * exchanges, before the log hears of the operation.
+   */
+  const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   let next = 0;
   const stopListening = listen(client, {
     result(result) {
       const tag = tagOf(result.operation);
-      const entry = tag && byId.get(tag.id);
-      if (!entry || entry.outcome || result.stale) return;
-      entry.outcome = result.error && result.data == null ? 'failed' : result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+      if (!tag || result.stale) return;
+      const outcome = result.error && result.data == null ? 'failed'
+        : result.operation.context.requestPolicy === 'cache-only' || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache'
+          : 'network';
+      const entry = byId.get(tag.id);
+      if (!entry) {
+        if (!early.has(tag.id)) early.set(tag.id, outcome);
+      } else if (!entry.outcome) entry.outcome = outcome;
     },
   });
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
-    if (operation.kind === 'teardown' || !tag || byId.has(tag.id)) return;
+    if (!tag) return;
+    if (operation.kind === 'teardown') {
+      const entry = byId.get(tag.id);
+      if (entry && !entry.outcome) entry.outcome = 'cancelled';
+      return;
+    }
+    if (byId.has(tag.id)) return;
     const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
     const entry: RequestEntry = {
       id: ++next,
@@ -242,6 +265,11 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       ...(after !== undefined ? { after } : {}),
       ...(tag.detail ? { detail: tag.detail } : {}),
     };
+    const answered = early.get(tag.id);
+    if (answered) {
+      entry.outcome = answered;
+      early.delete(tag.id);
+    }
     byId.set(tag.id, entry);
     if (print) print(lineOf(entry));
     else log.push(entry);
@@ -252,7 +280,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       subscription.unsubscribe();
       stopListening();
     } },
-    lines: { value: () => log.map(lineOf) },
+    lines: { value: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;
 }
