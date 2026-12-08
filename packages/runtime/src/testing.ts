@@ -240,9 +240,11 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         : result.operation.context.requestPolicy === 'cache-only' || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache'
           : 'network';
       const entry = byId.get(tag.id);
+      // An answer that still comes for an operation urql let go of (it carries that operation)
+      // makes it a request after all.
       if (!entry) {
         if (!early.has(tag.id)) early.set(tag.id, outcome);
-      } else if (!entry.outcome) entry.outcome = outcome;
+      } else if (!entry.outcome || entry.outcome === 'cancelled') entry.outcome = outcome;
     },
   });
   const subscription = subscribe((operation: Operation) => {
