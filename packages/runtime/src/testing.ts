@@ -162,7 +162,7 @@ export function restoreLive(): void {
 }
 
 export { networkError };
-export type { Answer, Answered, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
+export type { Answer, Answered, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
 
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
 export interface MockClient<F> {

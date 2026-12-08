@@ -26,6 +26,16 @@ export interface SchemaTable {
   readonly types: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** Each interface and union with its object types (as in `graphql.cache.ts`). */
   readonly possibleTypes: Readonly<Record<string, readonly string[]>>;
+  /** The arguments a schema default reaches, by type and field: their types and defaults. Others pass as the document gives them. */
+  readonly arguments?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, InputSpec>>>>>>;
+  /** The input object types a default reaches, with those of their fields: types and defaults. */
+  readonly inputs?: Readonly<Record<string, Readonly<Record<string, InputSpec>>>>;
+}
+
+/** An argument or an input object's field: its GraphQL type and its default, when the schema gives one. */
+export interface InputSpec {
+  readonly type: string;
+  readonly default?: unknown;
 }
 
 /**
@@ -151,6 +161,43 @@ class Executor {
     return !condition || condition === typename || !!this.table.possibleTypes[condition]?.includes(typename);
   }
 
+  /**
+   * A field's arguments as a server gives them to its resolver: each one the document gives
+   * (a variable that was not given counts as not given), the schema's default for the others,
+   * input objects with their fields' defaults.
+   */
+  argumentsOf(run: Run, typename: string, node: Selection): Record<string, unknown> {
+    const specs = this.table.arguments?.[typename]?.[node.name!.value] ?? {};
+    const args: Record<string, unknown> = {};
+    for (const argument of node.arguments ?? []) {
+      const value = valueOf(argument.value, run.variables);
+      if (value !== undefined) args[argument.name.value] = value;
+    }
+    for (const [name, spec] of Object.entries(specs)) {
+      const value = name in args ? args[name] : spec.default;
+      if (value !== undefined) args[name] = this.coerce(spec.type, value);
+    }
+    return args;
+  }
+
+  private coerce(type: string, value: unknown): unknown {
+    if (value === null || value === undefined) return value;
+    if (type.endsWith('!')) return this.coerce(type.slice(0, -1), value);
+    if (type.startsWith('[')) {
+      const item = type.slice(1, -1);
+      return Array.isArray(value) ? value.map((entry) => this.coerce(item, entry)) : [this.coerce(item, value)];
+    }
+    const fields = this.table.inputs?.[type];
+    if (!fields || typeof value !== 'object' || Array.isArray(value)) return value;
+    const out: Record<string, unknown> = {};
+    for (const [name, entry] of Object.entries(value)) if (entry !== undefined) out[name] = entry;
+    for (const [name, spec] of Object.entries(fields)) {
+      const entry = name in out ? out[name] : spec.default;
+      if (entry !== undefined) out[name] = this.coerce(spec.type, entry);
+    }
+    return out;
+  }
+
   /** The fields of a selection set for an object of a type, merged by response key (GraphQL's field collection). */
   private collect(run: Run, selections: readonly Selection[], typename: string, out: Map<string, Selection[]>, seen: Set<string>): void {
     for (const node of selections) {
@@ -195,7 +242,7 @@ class Executor {
           '`nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
       );
     }
-    const args = Object.fromEntries((nodes[0]!.arguments ?? []).map((argument) => [argument.name.value, valueOf(argument.value, run.variables)]));
+    const args = this.argumentsOf(run, typename, nodes[0]!);
     let value: unknown = (source as Record<string, unknown>)[name];
     try {
       if (typeof value === 'function') value = (value as (args: unknown) => unknown).call(source, args);
@@ -332,7 +379,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
       return emit(makeResult(operation, { data: null, errors: [{ message: `nogql: ${run.name} subscribes to ${name}, and the mock client's fixture has no "${name}" under subscription.` }] }));
     }
     let events: unknown = (root as Record<string, unknown>)[name];
-    const args = Object.fromEntries((field.arguments ?? []).map((argument) => [argument.name.value, valueOf(argument.value, run.variables)]));
+    const args = executor.argumentsOf(run, rootType, field);
     if (typeof events === 'function') events = (events as (args: unknown) => unknown)(args);
     const iterable = asyncIterable(events);
     if (!iterable) return respond({ ...root, [name]: events }, run);

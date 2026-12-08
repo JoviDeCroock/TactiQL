@@ -2438,7 +2438,9 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
 - A field with arguments is a plain value, which answers every argument, or a function of
   the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
   and every page `loadMore()` asks for; `toggleTodo: ({ id }) => ...` sees what a mutation
-  sends. A value of an interface or union says its `__typename`; elsewhere the schema gives it.
+  sends. They are the arguments a server's resolver gets: an argument the document leaves out
+  (or gives a variable that was not sent) has the schema's default, and an input object its
+  fields' defaults. A value of an interface or union says its `__typename`; elsewhere the schema gives it.
 - A field function that throws is a GraphQL error at that path, nulling up to the nearest
   nullable field as a server does (the first load's error, or partial data with
   `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it

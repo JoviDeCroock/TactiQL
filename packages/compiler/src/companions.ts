@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { minifyIntrospectionQuery } from '@urql/introspection';
-import { introspectionFromSchema, isAbstractType, isObjectType } from 'graphql';
+import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isInputObjectType, isObjectType, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType } from 'graphql';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { keyFieldsOf } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
@@ -183,12 +183,57 @@ export interface SchemaTableData {
   roots: { query?: string; mutation?: string; subscription?: string };
   types: Record<string, Record<string, string>>;
   possibleTypes: Record<string, string[]>;
+  /** Each field's arguments a default reaches (`defaultsOf`), by type and field: their input types and defaults. */
+  arguments: Record<string, Record<string, Record<string, InputSpec>>>;
+  /** Each input object type's fields a default reaches, likewise. */
+  inputs: Record<string, Record<string, InputSpec>>;
+}
+
+/** An argument or input field: its GraphQL type (`'[String!]'`) and its default, when the schema gives one. */
+export interface InputSpec { type: string; default?: unknown }
+
+/**
+ * The arguments and input fields a default reaches: one with a default, or of an input type
+ * with such a field (however deep). The others reach a fixture's function as the document
+ * gives them, so they are left out.
+ */
+function defaultsOf(types: readonly GraphQLNamedType[]): Pick<SchemaTableData, 'arguments' | 'inputs'> {
+  const inputs = types.filter(isInputObjectType);
+  const reaching = new Set<string>();
+  const reaches = (input: GraphQLArgument | GraphQLInputField) => input.default !== undefined || reaching.has(getNamedType(input.type).name);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const type of inputs) {
+      if (reaching.has(type.name) || !Object.values(type.getFields()).some(reaches)) continue;
+      reaching.add(type.name);
+      grew = true;
+    }
+  }
+  const specs = (fields: readonly (GraphQLArgument | GraphQLInputField)[]) => Object.fromEntries(fields.filter(reaches).map((field) => [field.name, inputSpec(field)]));
+  return {
+    arguments: Object.fromEntries(types.filter(isObjectType).flatMap((type) => {
+      const fields = Object.values(type.getFields()).filter((field) => field.args.some(reaches)).map((field) => [field.name, specs(field.args)]);
+      return fields.length ? [[type.name, Object.fromEntries(fields)]] : [];
+    })),
+    inputs: Object.fromEntries(inputs.filter((type) => reaching.has(type.name)).map((type) => [type.name, specs(Object.values(type.getFields()))])),
+  };
+}
+
+/** An argument's or input field's type and default value, as a server coerces it (enums by name, input objects with their own defaults). */
+function inputSpec(input: GraphQLArgument | GraphQLInputField): InputSpec {
+  const spec: InputSpec = { type: String(input.type) };
+  const given = input.default;
+  const value = given?.value !== undefined ? given.value : given?.literal ? coerceInputLiteral(given.literal, input.type) : undefined;
+  if (value !== undefined) spec.default = value;
+  return spec;
 }
 
 /**
  * Each object type's fields with their GraphQL types (to write `__typename`, to null what a
  * non-null field's error nulls, to tell objects from custom scalars) and the possible types
- * of each interface and union (to match fragments), sorted by name.
+ * of each interface and union (to match fragments), sorted by name; the arguments and input
+ * fields a default reaches, with their types and defaults (to call a fixture's function with
+ * the arguments a server would).
  */
 export function schemaTable(model: SchemaModel): SchemaTableData {
   const types = Object.values(model.schema.getTypeMap())
@@ -203,6 +248,7 @@ export function schemaTable(model: SchemaModel): SchemaTableData {
     types: Object.fromEntries(types.filter(isObjectType).map((type) =>
       [type.name, Object.fromEntries(Object.values(type.getFields()).map((field) => [field.name, String(field.type)]))])),
     possibleTypes: Object.fromEntries(types.filter(isAbstractType).map((type) => [type.name, [...model.possibleTypes(type.name)]])),
+    ...defaultsOf(types),
   };
 }
 
@@ -216,17 +262,24 @@ export function generateTestingModule(model: SchemaModel, generated: string): st
   const objects = record(Object.entries(table.types).map(([name, fields]) =>
     [name, `{ ${Object.entries(fields).map(([field, type]) => `${field}: '${type}'`).join(', ')} }`]));
   const possible = record(Object.entries(table.possibleTypes).map(([name, members]) => [name, `[${members.map((member) => `'${member}'`).join(', ')}]`]));
+  const spec = ({ type, ...rest }: InputSpec) => `{ type: '${type}'${'default' in rest ? `, default: ${JSON.stringify(rest.default)}` : ''} }`;
+  const specs = (entries: Record<string, InputSpec>) => `{ ${Object.entries(entries).map(([name, value]) => `${name}: ${spec(value)}`).join(', ')} }`;
+  const argumentsOf = record(Object.entries(table.arguments).map(([name, fields]) =>
+    [name, `{ ${Object.entries(fields).map(([field, args]) => `${field}: ${specs(args)}`).join(', ')} }`]));
+  const inputs = record(Object.entries(table.inputs).map(([name, fields]) => [name, specs(fields)]));
   const roots = Object.entries(table.roots).map(([kind, name]) => `${kind}: '${name}'`);
   const root = (name: string | undefined) => name ?? 'never';
   const imports = [...new Set(Object.values(table.roots))];
   let out = '// Generated by nogql from the schema. Do not edit: `nogql codegen` writes it again. Only tests import it.\n';
   out += "import { bindMockClient, type MockFixture, type SchemaTable } from '@nogql/runtime/testing';\n";
   if (imports.length) out += `import type { ${imports.join(', ')} } from './${generated}';\n`;
-  out += "\n/** What the mock client knows of the schema: each object type's fields and types, and the possible types. */\n";
+  out += "\n/** What the mock client knows of the schema: each object type's fields and types, the possible types, and the arguments and input fields with their defaults. */\n";
   out += 'const table: SchemaTable = {\n';
   out += `  roots: { ${roots.join(', ')} },\n`;
   out += `  types: {${objects ? `\n${objects}\n  ` : ''}},\n`;
   out += `  possibleTypes: {${possible ? `\n${possible}\n  ` : ''}},\n`;
+  out += `  arguments: {${argumentsOf ? `\n${argumentsOf}\n  ` : ''}},\n`;
+  out += `  inputs: {${inputs ? `\n${inputs}\n  ` : ''}},\n`;
   out += '};\n\n';
   out += "/** The fixture of `mockClient()`: the schema's roots, with field names; a field is a value or a function of its arguments. */\n";
   out += `export type ClientFixture = MockFixture<${root(model.queryType)}, ${root(model.mutationType)}, ${root(model.subscriptionType)}>;\n\n`;

@@ -106,6 +106,33 @@ describe('mockClient', () => {
     expect(other.data.viewer.project_a1).toBeNull();
   });
 
+  it('passes a field function the arguments a server would: schema defaults for what is omitted, input objects with their defaults', async () => {
+    const sdl = `
+      input Range { from: Int = 0 to: Int }
+      enum Order { NEWEST OLDEST }
+      type Query { greeting(name: String = "Ada", order: Order = NEWEST, range: Range = { to: 5 }, tags: [String] = "all"): String! }`;
+    const source = `query Greeting($name: String, $range: Range, $order: Order = OLDEST) {
+      omitted: greeting
+      unset: greeting(name: $name, range: $range)
+      ordered: greeting(order: $order)
+      given: greeting(name: null, range: { to: 9 }, tags: "mine")
+    }`;
+    const greeting = (args: Record<string, unknown>) => JSON.stringify(args);
+    const { buildSchema, graphql } = await import('graphql');
+    const server = await graphql({ schema: buildSchema(sdl), source, rootValue: { greeting } });
+    expect(server.errors).toBeUndefined();
+    expect(JSON.parse((server.data as Record<string, string>).omitted!)).toEqual({ name: 'Ada', order: 'NEWEST', range: { from: 0, to: 5 }, tags: ['all'] });
+    const client = mockClientOf(schemaTable(SchemaModel.fromSDL(sdl)) as SchemaTable, { query: { greeting } });
+    const result = await run(client, gql(source), {});
+    expect(result.error).toBeUndefined();
+    // The same arguments; the order of their keys is the server's own business.
+    const parsed = (data: Record<string, string>) => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, JSON.parse(value)]));
+    expect(parsed(result.data)).toEqual(parsed(server.data as Record<string, string>));
+    // A variable given an input object gets the input's defaults too.
+    const given = await run(client, gql(source), { name: 'Grace', range: { to: 1 } });
+    expect(JSON.parse(given.data.unset)).toEqual({ name: 'Grace', order: 'NEWEST', range: { from: 0, to: 1 }, tags: ['all'] });
+  });
+
   it('names the operation, the path and the field a fixture lacks', async () => {
     const client = mockClientOf(table, { query: { viewer: { id: 'u1', project: { id: 'p1', name: 'x' } } } });
     const { data, error } = await run(client, screen, { id: 'p1', details: false });
