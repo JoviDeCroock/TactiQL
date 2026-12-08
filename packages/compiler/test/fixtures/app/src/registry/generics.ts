@@ -9,12 +9,9 @@ interface Formatter<Row> {
   format: (row: Row) => string;
 }
 
-/** Holds one, in a property, or behind a method. */
+/** Holds one, in a property (behind a method: genericsErrors.ts). */
 interface Holder<Row> {
   value: Row;
-}
-interface Getter<Row> {
-  get(): Row;
 }
 
 function applyFormat(formatter: Formatter<Todo>, todo: Todo) {
@@ -32,17 +29,8 @@ function holderText(holder: Holder<Todo>) {
   return holder.value.text;
 }
 
-function getterDone(getter: Getter<Todo>) {
-  return getter.get().done;
-}
-
-/** What a holder holds is the data it was made with. */
+/** What a holder holds is the data it was made with: the holder's fragment is spread on it (was NOGQL1007). */
 export function Held() {
   const todo = startQuery().todo({ id: '2' })!;
   return holderText({ value: todo });
-}
-
-export function Got() {
-  const todo = startQuery().todo({ id: '3' })!;
-  return getterDone({ get: () => todo });
 }

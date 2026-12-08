@@ -1,0 +1,259 @@
+/**
+ * Why nogql started an operation. Every operation it starts carries, in production too,
+ * `operation.context.nogql`: `{ id, reason, cause?, after? }` (one small object, without
+ * the variables), so any exchange can see why it was started (a `mapExchange`, urql's
+ * devtools, a header for server logs). `requestLog(client)` in `@nogql/runtime/testing`
+ * collects them.
+ *
+ * Each place that starts operations says why around the call (`because`): the operation
+ * enters the client's `executeRequestOperation` (or `reexecuteOperation`, for one it asks
+ * again) while that holds, and is tagged there. What urql's caches ask again by
+ * themselves (`reexecuteOperation` outside any of nogql's calls: the document cache's
+ * refetch by type after a mutation, Graphcache asking the network after a partial
+ * result) is `cache`, or `mutation` when exactly one mutation that settled just before
+ * returned a type the query can contain.
+ */
+import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
+import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+
+/**
+ * Why nogql started an operation, named for what happened in the app:
+ *
+ * - `mount`: a component, hook or live query started it (`cause.name`: the operation).
+ * - `arguments`: its variables changed (`cause.variables`: which).
+ * - `call`: the code called it: `api.fetch`, `api.query`, `api.preload`, a mutation, a subscription.
+ * - `refetch`: `refetch()`, a boundary's retry, or `pollInterval` (`cause.name`: `refetch`, `retry`, `poll`).
+ * - `mutation`: a mutation's result asked (`cause.name`: the mutation; `cause.types`: the
+ *   types of its result the query can contain, when the cache asked).
+ * - `subscription`: a subscription's event asked (its `refetch` option).
+ * - `page`: `loadMore()` (`cause.name`: the feed, `cause.param`: the page parameter).
+ * - `consistency`: a feed asked a page again to keep its pages one list (`cause.rule`:
+ *   `page one changed`, `next parameter changed`, `order`, `overlap`).
+ * - `stale`: data older than an optimistic patch, or `cache-and-network` asking the
+ *   network after the cache answered (`cause.name`: `patch`, `cache-and-network`).
+ * - `cache`: the urql cache asked again; nogql did not.
+ */
+export type RequestReason = 'mount' | 'arguments' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
+
+/** Every `RequestReason`, in the order the README's table lists them. */
+export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'call', 'refetch', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
+
+/** What a reason is about: `name` at least (the operation, the mutation, the feed, or what asked). */
+export interface RequestCause {
+  readonly name: string;
+  /** `arguments`: the variables that changed. */
+  readonly variables?: readonly string[];
+  /** `mutation`: the types of its result the query can contain. */
+  readonly types?: readonly string[];
+  /** `page`: the page parameter. */
+  readonly param?: unknown;
+  /** `consistency`: which rule. */
+  readonly rule?: string;
+}
+
+/** What `operation.context.nogql` holds. */
+export interface RequestTag {
+  /** Per client, in the order operations were started. */
+  readonly id: number;
+  readonly reason: RequestReason;
+  readonly cause?: RequestCause | undefined;
+  /** The `id` of the operation whose answer caused this one. */
+  readonly after?: number | undefined;
+  /** For people: free to change between versions. */
+  readonly detail?: string | undefined;
+  /** A feed's page (`startPages()`): its log entry's kind is `page`. */
+  readonly page?: boolean | undefined;
+}
+
+type Why = Omit<RequestTag, 'id'>;
+interface Tag extends Omit<RequestTag, 'id'> {
+  id: number;
+  reason: RequestReason;
+  cause?: RequestCause | undefined;
+  after?: number | undefined;
+  detail?: string | undefined;
+}
+
+let ambient: Why | undefined;
+
+/** Runs `start` with operations it starts tagged with this reason. */
+export function because<T>(why: Why, start: () => T): T {
+  const before = ambient;
+  ambient = why;
+  try {
+    return start();
+  } finally {
+    ambient = before;
+  }
+}
+
+/** Runs `start` with this reason, unless a caller gave one already (a mutation's refetch of a view). */
+export function becauseUnless<T>(why: Why, start: () => T): T {
+  return ambient ? start() : because(why, start);
+}
+
+/** The reason operations started now get, for `after` links (see `pages.ts`). */
+export function currentReason(): Why | undefined {
+  return ambient;
+}
+
+/** The tag an operation or a result's operation carries. */
+export function tagOf(operation: Operation | undefined): RequestTag | undefined {
+  return operation?.context?.nogql as RequestTag | undefined;
+}
+
+interface Tagging {
+  next: number;
+  /** Mutations whose result passed in this task: the refetches the cache asks for now are theirs. */
+  settled: { id: number; name: string; types: Set<string> }[];
+  /** `requestLog`: told of each operation tagged and each result. */
+  listeners: Set<Listener>;
+  /** Tags started with `cache-and-network`, which asks the network again by itself. */
+  cacheAndNetwork: WeakSet<object>;
+  /** Tags of operations an answer came for. */
+  answered: WeakSet<object>;
+  /** Refetches the cache asked for in this pass, attributed together before urql dispatches the first of them. */
+  unattributed: { own: Tag; operation: Operation }[];
+}
+
+export interface Listener {
+  tagged?(operation: Operation): void;
+  result?(result: OperationResult): void;
+}
+
+const tagging = new WeakMap<Client, Tagging>();
+
+/**
+ * Tags every operation started on the client from now on (see the module comment). Called
+ * wherever nogql meets a client; once per client.
+ */
+export function tagRequests(client: Client): void {
+  if (tagging.has(client)) return;
+  const state: Tagging = { next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet() };
+  tagging.set(client, state);
+  const execute = client.executeRequestOperation;
+  const reexecute = client.reexecuteOperation;
+  client.executeRequestOperation = ((operation: Operation) => {
+    if (operation.kind === 'teardown') return execute.call(client, operation);
+    const prior = tagOf(operation) as Tag | undefined;
+    const why: Why = ambient ?? (prior ? again(state, prior) : { reason: 'mount', cause: { name: nameOf(operation) } });
+    const tagged = tag(state, operation, why);
+    // Observed always: a log started later hears the answers of the operations the cache asks again.
+    return observed(state, tagged, execute.call(client, tagged));
+  }) as Client['executeRequestOperation'];
+  client.reexecuteOperation = (operation: Operation) => {
+    if (operation.kind === 'teardown') return reexecute.call(client, operation);
+    const prior = tagOf(operation) as Tag | undefined;
+    if (ambient) return reexecute.call(client, tag(state, operation, ambient));
+    // `cache-and-network`: the cache answered and asks the network again.
+    if (prior && state.cacheAndNetwork.has(prior) && operation.context.requestPolicy === 'network-only') {
+      return reexecute.call(client, tag(state, operation, { reason: 'stale', cause: { name: 'cache-and-network' }, after: prior.id, page: prior.page }));
+    }
+    const tagged = tag(state, operation, prior ? again(state, prior) : { reason: 'cache' });
+    // The cache asks while a mutation's result passes its exchange; the mutation is known
+    // once that result came out, before the refetch is dispatched (a microtask later).
+    // urql dispatches what it queued a microtask later, all at once: one microtask before
+    // that, queued with the first, attributes every refetch of this pass.
+    state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged });
+    if (state.unattributed.length === 1) {
+      queueMicrotask(() => {
+        for (const { own, operation } of state.unattributed.splice(0)) attribute(state, own, operation);
+      });
+    }
+    return reexecute.call(client, tagged);
+  };
+}
+
+/**
+ * An operation the cache asks again by itself. One not answered yet is the same request
+ * still (Graphcache hands the answer to the newest operation for the key), with its
+ * reason. Otherwise which answer made the cache ask is not known (it asks while that
+ * answer is still inside its exchange), so there is no `after`: `detail` names the
+ * operation it repeats.
+ */
+function again(state: Tagging, prior: Tag): Why {
+  const detail = `asks #${prior.id} again`;
+  if (!state.answered.has(prior)) return { reason: prior.reason, cause: prior.cause, after: prior.after, detail, page: prior.page };
+  return { reason: 'cache', detail, page: prior.page };
+}
+
+/** The operation with a new tag. */
+function tag(state: Tagging, operation: Operation, why: Why): Operation {
+  const tagged: Tag = { id: ++state.next, ...why };
+  if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
+  if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
+  const result = makeOperation(operation.kind, operation, { ...operation.context, nogql: tagged });
+  for (const listener of state.listeners) listener.tagged?.(result);
+  return result;
+}
+
+/** A refetch the cache asked for: the mutation that settled just before it, when exactly one returned a type the query can contain. */
+function attribute(state: Tagging, own: Tag, operation: Operation): void {
+  if (own.reason !== 'cache') return;
+  const types: readonly string[] = operation.context.additionalTypenames ?? [];
+  const matching = state.settled.filter((mutation) => types.some((type) => mutation.types.has(type)));
+  if (matching.length !== 1) return;
+  const mutation = matching[0]!;
+  own.reason = 'mutation';
+  own.cause = { name: mutation.name, types: types.filter((type) => mutation.types.has(type)) };
+  own.after = mutation.id;
+}
+
+/** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
+function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
+  const seen = new WeakSet<object>();
+  const report = (result: OperationResult) => {
+    if (seen.has(result)) return;
+    seen.add(result);
+    const answering = tagOf(result.operation);
+    if (answering && !result.stale) state.answered.add(answering);
+    if (operation.kind === 'mutation' && result.operation.key === operation.key) {
+      const own = tagOf(result.operation);
+      if (own) {
+        const settled = { id: own.id, name: nameOf(result.operation), types: typenamesIn(result.data) };
+        state.settled.push(settled);
+        // The refetches it causes are asked for while its result passes: by the next task they are all known.
+        setTimeout(() => state.settled.splice(state.settled.indexOf(settled), 1), 0);
+      }
+    }
+    for (const listener of state.listeners) listener.result?.(result);
+  };
+  const piped = pipe(source as unknown as Source<OperationResult>, onPush(report));
+  // As urql's `withPromise` makes it: a source with `toPromise`, `then` and `subscribe`.
+  const out = ((sink: Parameters<Source<OperationResult>>[0]) => piped(sink)) as unknown as Record<string, unknown>;
+  out.toPromise = () => wonkaPromise(pipe(out as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext), take(1)));
+  out.then = (resolve?: (value: OperationResult) => unknown, reject?: (reason: unknown) => unknown) => (out.toPromise as () => Promise<OperationResult>)().then(resolve, reject);
+  out.subscribe = (onResult: (result: OperationResult) => void) => subscribe(onResult)(out as unknown as Source<OperationResult>);
+  return out as unknown as ReturnType<Client['executeRequestOperation']>;
+}
+
+/** Listens to what the client's operations are started for, and their results. */
+export function listen(client: Client, listener: Listener): () => void {
+  tagRequests(client);
+  const state = tagging.get(client)!;
+  state.listeners.add(listener);
+  return () => void state.listeners.delete(listener);
+}
+
+/** The operation's name; a mutation's is its root field, as the code calls it (`mutation.approveDraft()`). */
+export function nameOf(operation: Operation): string {
+  const definition = operation.query.definitions.find((node) => node.kind === 'OperationDefinition') as
+    | { name?: { value: string }; selectionSet: { selections: readonly { kind: string; name?: { value: string } }[] } }
+    | undefined;
+  if (operation.kind === 'mutation') {
+    const field = definition?.selectionSet.selections.find((selection) => selection.kind === 'Field');
+    if (field?.name) return field.name.value;
+  }
+  return definition?.name?.value ?? 'anonymous';
+}
+
+/** Every `__typename` in data. */
+function typenamesIn(data: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(data)) for (const item of data) typenamesIn(item, out);
+  else if (typeof data === 'object' && data !== null) {
+    const record = data as Record<string, unknown>;
+    if (typeof record.__typename === 'string') out.add(record.__typename);
+    for (const [name, value] of Object.entries(record)) if (name !== '__typename') typenamesIn(value, out);
+  }
+  return out;
+}

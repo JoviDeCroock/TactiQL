@@ -169,7 +169,9 @@ describe('the tab client (React)', () => {
       return server.fetch('http://localhost/graphql', init as RequestInit);
     }) as typeof fetch;
   });
-  const createElement = ((...args: never[]) => (React.createElement as (...rest: never[]) => unknown)(...args)) as typeof React.createElement;
+  // Loosely typed: the test hands its components props the overloads cannot pair.
+  const createElement = (type: unknown, props?: object | null, ...children: unknown[]) =>
+    (React.createElement as (...rest: unknown[]) => import('react').ReactElement)(type, props, ...children);
   const act = (callback: () => unknown) => React.act(callback as never);
 
   const render = async (tree: unknown) => {

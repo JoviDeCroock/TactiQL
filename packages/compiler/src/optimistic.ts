@@ -694,6 +694,14 @@ function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly s
 function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>): void {
   const k = host.kind;
   const node = host.skipOuter(value);
+  // `remove: { from: feed, value }`: the objects leave that feed only.
+  const from = node.kind === k.ObjectLiteralExpression && !propertyOf(host, node, '__typename') ? propertyOf(host, node, 'from') : undefined;
+  if (from) {
+    const removed = propertyOf(host, node, 'value');
+    if (!feedTarget(host, from, where, 'remove')) return;
+    if (removed) removeTypes(host, removed, where, entities);
+    return;
+  }
   const items = node.kind === k.ArrayLiteralExpression ? [...(node as Ast.ArrayLiteralExpression).elements] : [value];
   for (const item of items) {
     const each = host.skipOuter(item.kind === k.SpreadElement ? (item as Ast.SpreadElement).expression : item);
@@ -747,6 +755,36 @@ const LIST_HELP =
   'Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), ' +
   'of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed)';
 
+/**
+ * What `startPages()` returned, named by `insert.into` or `remove.from`: rewritten into what
+ * the runtime finds its lists by (`{ feed, type, edge }`). The type of its items, or
+ * undefined when it is reported.
+ */
+function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, option: 'insert' | 'remove'): string | undefined {
+  const target = host.skipOuter(named);
+  const json = JSON.stringify;
+  const verb = option === 'insert' ? 'insert into' : 'remove from';
+  const code = option === 'insert' ? codes.insertTarget : codes.removeTarget;
+  if (!host.isFeed(host.typeAt(target))) {
+    host.report(code, named,
+      `"${host.text(named)}" is not what startPages() returned, so ${where} cannot ${verb} it: remove: { from: feed, value } names a feed; ` +
+        'to hide the object from every list, write remove: value.');
+    return undefined;
+  }
+  const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
+  const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
+  const element = connection?.node ?? (carried.length === 1 ? carried[0] : undefined);
+  if (!element) {
+    host.report(code, named,
+      `The pages of "${host.text(named)}" are not one list of objects of one type, so ${where} cannot ${verb} them. ${LIST_HELP}.`);
+    return undefined;
+  }
+  host.notRead(target);
+  host.edit(host.start(target), host.start(target), '{ feed: ');
+  host.edit(target.end, target.end, `, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''} }`);
+  return element;
+}
+
 function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>): void {
   const k = host.kind;
   const node = host.skipOuter(insert);
@@ -765,17 +803,8 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
 
   if (host.isFeed(host.typeAt(target))) {
     // A feed: the runtime finds the list in its first or last page.
-    const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
-    const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
-    element = connection?.node ?? (carried.length === 1 ? carried[0] : undefined);
-    if (!element) {
-      host.report(codes.insertTarget, into,
-        `The pages of "${host.text(into)}" are not one list of objects of one type, so ${where} cannot insert into them. ${LIST_HELP}.`);
-      return;
-    }
-    host.notRead(target);
-    host.edit(host.start(target), host.start(target), '{ feed: ');
-    host.edit(target.end, target.end, `, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''} }`);
+    element = feedTarget(host, into, where, 'insert');
+    if (!element) return;
   } else {
     let access: Ast.Node | undefined;
     let call: Ast.CallExpression | undefined;

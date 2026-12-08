@@ -14,6 +14,7 @@ import {
   type FnNode,
   type FieldWrites,
   type LiveQuery,
+  type Member,
   type OpaqueRun,
   type Passed,
   type Returned,
@@ -279,6 +280,8 @@ export class Compiler implements AnalysisHost {
   private providers = new Map<string, readonly string[]>();
   private contextFunctions = new Map<string, Passed>();
   private listWriters = new Map<string, Ast.Node | undefined>();
+  /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
+  private memberIndex = new Map<string, readonly Member[]>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -379,6 +382,7 @@ export class Compiler implements AnalysisHost {
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
+    this.memberIndex.clear();
     this.exportTables.clear();
     this.serverGraph = undefined;
     this.closures.clear();
@@ -981,19 +985,43 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
-  listWriter(variable: Ast.VariableDeclaration): Ast.Node | undefined {
-    const key = `${variable.getSourceFile().fileName}:${variable.pos}:${variable.end}`;
+  listWriter(variable: Ast.VariableDeclaration, elsewhere = false): Ast.Node | undefined {
+    const home = variable.getSourceFile().fileName;
+    const key = `${home}:${variable.pos}:${variable.end}${elsewhere ? ':elsewhere' : ''}`;
     if (this.listWriters.has(key)) return this.listWriters.get(key);
     const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
     let writer: Ast.Node | undefined;
     // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
     for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      if (elsewhere && file === home) continue;
       // (The generated schema module has no analysis, and writes nothing of the project.)
       writer = this.analysisOf(file)?.writesList(variable);
       if (writer) break;
     }
+    // A module that loads it with `import()` or `require()` may change it under any name.
+    if (!writer) {
+      for (const file of [...this.callerIndex().importersOf(home)].sort()) {
+        if (file === home) continue;
+        writer = this.analysisOf(file)?.dynamicLoadOf(home);
+        if (writer) break;
+      }
+    }
     this.listWriters.set(key, writer);
     return writer;
+  }
+
+  membersNamed(name: string): readonly Member[] {
+    const cached = this.memberIndex.get(name);
+    if (cached) return cached;
+    const members: Member[] = [];
+    // Every module that mentions the name, in a stable order.
+    for (const file of [...this.callerIndex().filesWith(name)].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
+    this.memberIndex.set(name, members);
+    return members;
+  }
+
+  memberFunctions(member: Member): Passed {
+    return this.analysisOf(member.member.getSourceFile().fileName)?.memberFunctions(member) ?? { fns: [], params: [], unknown: member.member };
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {

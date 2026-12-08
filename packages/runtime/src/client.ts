@@ -16,11 +16,13 @@ import {
   type OperationResult,
   type RequestPolicy,
 } from '@urql/core';
+import { filter, map, pipe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
+import { because, becauseUnless, tagOf, tagRequests } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -146,13 +148,44 @@ function abortReason(signal: AbortSignal): unknown {
 }
 
 /**
- * The first result of a query that is final (not stale, nothing more to come), as urql's
- * `toPromise()` gives it. With a signal that aborts first it rejects with the signal's reason
- * and lets go of the request: urql tears it down when nothing else reads it, which aborts the
- * fetch. A result after that reaches nothing of this call.
+ * Whether a result is what a cache made of the part of a query it has: Graphcache, given the
+ * schema, hands out what it has with `null` where it lacks a nullable field, marked
+ * `partial`. It is not the query's answer: only a query that asked for `partial: true`
+ * shows it; under `cache-only` it is what is not in the cache (see `answerOf`).
  */
-function firstResult(source: { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void }; toPromise(): Promise<OperationResult> }, signal: AbortSignal | undefined): Promise<OperationResult> {
-  if (!signal) return source.toPromise();
+export const cachePartial = (result: { error?: unknown; operation?: Operation | undefined }): boolean =>
+  !result.error && result.operation?.context?.meta?.cacheOutcome === 'partial';
+
+/**
+ * A result as an answer to its query: a cache's partial result under `cache-only` is a miss
+ * (no data, no error), which is what that policy hands out for a request the cache lacks.
+ */
+export function answerOf<R extends OperationResult>(result: R): R {
+  return cachePartial(result) && result.operation.context.requestPolicy === 'cache-only' ? { ...result, data: undefined } : result;
+}
+
+/** Whether a result is a query's final answer: not stale, nothing more to come, not a cache's partial result (see `cachePartial`). */
+export const finalAnswer = (result: OperationResult): boolean =>
+  !result.stale && !result.hasNext && (!cachePartial(result) || result.operation.context.requestPolicy === 'cache-only');
+
+type ResultSource = { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void } };
+
+/**
+ * The first final answer of a query (see `finalAnswer`), or undefined when its source ends
+ * without one (another reader tore the request down). urql's `toPromise()` would take a
+ * cache's partial result for it.
+ */
+export function completeResult(source: ResultSource): Promise<OperationResult | undefined> {
+  return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(finalAnswer), map(answerOf), take(1)));
+}
+
+/**
+ * The first final answer of a query (see `completeResult`). With a signal that aborts first it
+ * rejects with the signal's reason and lets go of the request: urql tears it down when nothing
+ * else reads it, which aborts the fetch. A result after that reaches nothing of this call.
+ */
+function firstResult(source: ResultSource, signal: AbortSignal | undefined): Promise<OperationResult> {
+  if (!signal) return completeResult(source) as Promise<OperationResult>;
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(abortReason(signal));
     let done = false;
@@ -169,9 +202,9 @@ function firstResult(source: { subscribe(onResult: (result: OperationResult) => 
     };
     signal.addEventListener('abort', abort, { once: true });
     subscription = source.subscribe((result) => {
-      if (done || result.stale || result.hasNext) return;
+      if (done || !finalAnswer(result)) return;
       finish();
-      resolve(result);
+      resolve(answerOf(result));
     });
     // Answered while subscribing (the cache had it): let go of it now.
     if (done) subscription.unsubscribe();
@@ -496,6 +529,7 @@ function warnScalar(artifact: OperationArtifact, field: string, options: Mutatio
 export function mutationExecutor(client: Client): Mutate {
   let executor = mutators.get(client);
   if (executor) return executor;
+  tagRequests(client);
   const mutate: Mutate = (artifact, field, variables = NO_VARIABLES, options) => {
     if (!artifact || field === undefined) notCompiled('startMutation');
     const literal = options?.optimistic;
@@ -512,7 +546,7 @@ export function mutationExecutor(client: Client): Mutate {
     // Without the artifact's typenames: urql's document cache refetches the queries of
     // every type in `additionalTypenames` on any result, a failed one included. The
     // types in the result's data are enough, and a failure changed nothing.
-    const source = client.mutation(toDocument(artifact), variables, options?.context);
+    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, options?.context));
     // The guard compares later reads with what is sent now, not with what the variables hold then.
     const sent = sentVariables(variables);
     const unwrap = (result: OperationResult) => {
@@ -530,7 +564,9 @@ export function mutationExecutor(client: Client): Mutate {
       source.subscribe((result) => {
         if (result.hasNext) return;
         if (result.error) pending.fail();
-        else pending.confirm((result.data as Record<string, unknown> | null | undefined)?.[field] ?? null, result.data);
+        // What it asks for again (its `refetch` option, the lists it changed) is for this mutation.
+        else because({ reason: 'mutation', cause: { name: field }, after: tagOf(result.operation)?.id }, () =>
+          pending.confirm((result.data as Record<string, unknown> | null | undefined)?.[field] ?? null, result.data));
         try {
           resolve(unwrap(result));
         } catch (error) {
@@ -622,7 +658,7 @@ function subscriptionStream(client: Client): Subscribe {
         const request = createRequest(toDocument(artifact), variables);
         let previous: OperationResult | undefined;
         subscription = observe<OperationResult>(
-          client.executeSubscription(request, options?.context),
+          because({ reason: 'call', cause: { name: field } }, () => client.executeSubscription(request, options?.context)),
           (result) => {
             if (done) return;
             if (completes(result, previous)) return;
@@ -630,7 +666,7 @@ function subscriptionStream(client: Client): Subscribe {
             if (result.error) return finish(result.error);
             if (result.data == null) return;
             // Its objects patch what is on screen, as a mutation's result does.
-            optimism.event(client, artifact, result.data, options?.refetch);
+            because({ reason: 'subscription', cause: { name: field }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, options?.refetch));
             const value = event(result);
             const read = waiting.shift();
             if (read) read.resolve({ done: false, value });
@@ -681,6 +717,7 @@ export function connect(client: Client | ConnectOptions): Api {
   if (!isClient(client)) return connect(createClient(client));
   let api = apis.get(client);
   if (api) return api;
+  tagRequests(client);
 
   const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined) => {
     const signal = signalOf(options);
@@ -689,7 +726,7 @@ export function connect(client: Client | ConnectOptions): Api {
     if (skippedBy(artifact, variables)) return guardData(emptyRoot(artifact), artifact, variables);
     const context = withTypenames(artifact, { ...options?.context, requestPolicy: options?.requestPolicy ?? 'network-only' });
     const sent = sentVariables(variables);
-    const result = carried(client, await firstResult(client.query(toDocument(artifact), variables, context), signal));
+    const result = carried(client, await firstResult(because({ reason: 'call', cause: { name: artifact.name } }, () => client.query(toDocument(artifact), variables, context)), signal));
     if (result.error) throw result.error;
     return guardData(result.data, artifact, sent);
   };
@@ -720,7 +757,8 @@ export function connect(client: Client | ConnectOptions): Api {
       // After a failure the cache is not read (see `readCache`): it may hold an older result.
       const failedBefore = !!networkErrors.get(client)?.has(key);
       const cached = readCache(client, query, variables, context);
-      if (cached && cached.data != null && !cached.error) {
+      // What a cache has of the query in part is not in the cache (see `cachePartial`).
+      if (cached && cached.data != null && !cached.error && !cachePartial(cached)) {
         // Found: the next render reads it, even one whose policy asks the network.
         recordPreload(client, key, Date.now());
         trackDefinition(client, key);
@@ -728,7 +766,7 @@ export function connect(client: Client | ConnectOptions): Api {
       }
       // Not in the cache, or kept there with an error: ask the network, whatever the
       // client's default policy is (a preload exists to fetch; `cache-only` would not).
-      const request = firstResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), signal)
+      const request = firstResult(because({ reason: 'call', cause: { name: compiled.artifact.name }, detail: 'preload' }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal)
         .then(
           // A result with any error is not kept as a preload: the render asks again, whatever
           // its policy, and follows the first-load rule (a failure throws to its boundary).
@@ -823,14 +861,16 @@ export function connect(client: Client | ConnectOptions): Api {
             if (optimism.patch(client, key, watched.raw, artifact.nullable) !== watched.shown) emit({ ...state, data: show(watched) });
           },
           reexecute: () => {
-            void client.query(query, variables, { ...context, requestPolicy: 'network-only' }).toPromise()
+            void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' }).toPromise())
               .then((result) => optimism.answered(client, key, result));
             return true;
           },
         });
-        const subscription = client.query(query, variables, context).subscribe((answer) => {
+        const subscription = because({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)).subscribe((answer) => {
           if (missedElsewhere(answer, asked)) return;
-          const result = carried(client, answer);
+          // What a cache has of the query in part is no answer: the rest is on its way (see `cachePartial`).
+          if (cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;
+          const result = carried(client, answerOf(answer));
           if (stopped || current !== watched) return;
           optimism.received(client, key, result);
           loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
