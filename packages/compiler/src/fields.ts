@@ -15,6 +15,8 @@
  * - `feed`: the first page of a nested feed, sent with its parent (`first page of ...`);
  * - `entity`: how a feed's pages query finds its entity again (`node(id:)`, the key fields);
  * - `optimistic`: an optimistic value or a list insert writes it.
+ * - `siteKey`: its response key is one a JSX site has of its own, because another site (or the
+ *   component itself) reads the same field on that object with other arguments.
  *
  * Everything but `read`, `structural`, `key` and `typename` is what linking and analysis
  * note on the field (`FieldNode.note`): `BECAUSE_NOTES` maps each note to its kind, and a
@@ -24,7 +26,7 @@ import { getNamedType, Kind, parse, type DocumentNode, type FieldNode, type Frag
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import { conditionsAt, formatConditions, structuralSites, whyFile } from './why.ts';
 
-export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic'] as const;
+export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic', 'siteKey'] as const;
 export type BecauseKind = (typeof BECAUSE_KINDS)[number];
 
 /** The notes linking and analysis put on a field they add (`FieldNode.note`), as kinds; `$` is a name. */
@@ -34,6 +36,7 @@ export const BECAUSE_NOTES: readonly { note: RegExp; kind: BecauseKind }[] = [
   { note: /^first page of (\w+)$/, kind: 'feed' },
   { note: /^how (\w+) finds its entity$/, kind: 'entity' },
   { note: /^in an optimistic value$/, kind: 'optimistic' },
+  { note: /^own key of the site at /, kind: 'siteKey' },
 ];
 
 export interface IgnoredGuard {

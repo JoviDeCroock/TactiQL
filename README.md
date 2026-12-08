@@ -2556,6 +2556,29 @@ spreads of different fragments (`<Child first={n} />` next to a `<Wrapper first=
 that renders `<Child first={first} />`), GraphQL cannot tell the fragments' variables
 are equal, so the native document uses the inline specializations there.
 
+**Two sites, two values, one object.** Where two JSX sites would put different arguments
+under one response key on one object (`<Chip user={viewer} size={24} />` next to
+`<Card user={viewer} size={96} />`, one component rendered twice with two sizes, or a
+grandchild the size is passed straight on to), the later site's fields are aliased under keys
+of its own (`avatar_5f0e11aa: avatar(size: 96)`) and the compiler passes that element a hidden
+prop, `$nogql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`, which the component reads its keys
+through and passes on wherever it passes the value on; equal values share a key. A component
+rendered without the prop (alone in a test with `mock()`, or where nothing collides) reads the
+shared key, and only components some site passes keys to read through the prop. The compiler
+does this only where it can prove the prop arrives (every component on the way is a function of
+the project rendered by name in JSX, `memo()` of one included, whose props are destructured or
+read by property, and whose read is in its own body); in development, with `verify`, a read
+whose keys did not arrive throws, naming the site. These stay NOGQL2005, whose help reads the
+field where both are rendered and passes the value, or gives one of them its own query:
+
+- a site rendered by a call (`Chip({ user, size })`) or through `createElement`, a component
+  from a prop, or a wrapper the compiler cannot see through;
+- a component that hands its props object on whole (`Object.keys(props)`, `<Inner {...props} />`);
+- a read in a helper function the value is passed to (`avatarOf(user, size)`);
+- a field named in `insert: { into }`, or a feed's page (`startPages(user, …)`);
+- values set inside two different children (`<One />` and `<Two />` each rendering
+  `<Page n={…} />`), which no site passes.
+
 ## Testing
 
 A screen, a component that starts queries there or in the components it renders, is
@@ -2997,7 +3020,9 @@ lists every reason the field is there, none left out: `read` and `structural` (w
 subscription's root field), `key` (a key field, on every object), `typename`, `cache` (a
 keyed object of a mutation's payload), `otherQueries` (what other queries select of its
 type), `feed` (the first page of a nested feed, sent with its parent), `entity` (how a
-feed's later pages find its entity) and `optimistic` (an optimistic value writes it).
+feed's later pages find its entity), `optimistic` (an optimistic value writes it) and
+`siteKey` (the response key is one site's own: another site reads the field on that object
+with other arguments).
 A read under a guard the query cannot compute where it starts has `ignoredGuard: { text,
 file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
 needs the field whatever its guard says. In text, `print` comments each field no read
@@ -3179,7 +3204,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
-| NOGQL2005 | Same fragment spread with different arguments | Pass the same values, or move one to its own query |
+| NOGQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, or move one to its own query |
 
 ## Not built yet
 

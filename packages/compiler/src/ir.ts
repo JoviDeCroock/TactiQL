@@ -64,6 +64,12 @@ export interface SpreadNode {
   /** Range of the (first) place the fragment is spread from, in the root's file. */
   start: number;
   end: number;
+  /**
+   * The JSX elements rendering the function by name that spread it here (spreads passing the
+   * same values are one), by the offset after their attributes: where compiled code passes a
+   * site of its own response keys (see `KeyPlan` in link.ts). Absent for a call.
+   */
+  elements?: readonly number[] | undefined;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
   bindings?: readonly Argument[] | undefined;
   /**
@@ -89,6 +95,9 @@ export interface SpreadNode {
    */
   writes?: readonly AmbientWrite[] | undefined;
 }
+
+/** The name of the hidden prop a JSX site passes its own response keys in (see `KeyPlan` in link.ts). */
+export const KEYS_PROP = '$nogql';
 
 /** A write to a module-level value (see `SpreadNode.writes`). */
 export interface AmbientWrite {

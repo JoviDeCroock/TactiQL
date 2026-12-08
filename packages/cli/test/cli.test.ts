@@ -520,7 +520,7 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     const explained = nogql('explain', 'nogql1003', '--json');
     expect(explained.status).toBe(0);
     expect(explained.json.codes[0]).toMatchObject({ code: 'NOGQL1003', title: 'Arguments are not an object literal' });
-    expect(nogql('explain').stdout).toContain('NOGQL2005  Same fragment spread with different arguments');
+    expect(nogql('explain').stdout).toContain('NOGQL2005  One field read with two sets of arguments on one object');
 
     const usage = nogql('why', 'src/errors.ts', '--json');
     expect(usage.status).toBe(2);

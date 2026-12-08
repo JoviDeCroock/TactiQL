@@ -49,9 +49,12 @@ describe('diagnostics', () => {
     ]);
     // The help is about this code, not the registry's generic example.
     expect(conflict.help).toMatchInlineSnapshot(`
-      "Pass ArgItem_todo the same "comments" in both places:
+      "Read comments where both are rendered, once for each, and pass the value as a prop instead of the object (the child can still take the object for its other fields):
+        argErrors.tsx:18:34  todo.comments({ first: 1 })
+        argErrors.tsx:18:67  todo.comments({ first: 2 })
+      Or pass ArgItem_todo the same "comments" in both places:
         argErrors.tsx:18:34  comments: 1
-        argErrors.tsx:18:72  comments: 2
+        argErrors.tsx:18:67  comments: 2
       Or render one of them from a component that starts its own query."
     `);
     const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;

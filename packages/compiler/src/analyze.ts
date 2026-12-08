@@ -56,6 +56,7 @@ import {
   type AmbientWrite,
   ambientBindingKey,
   ambientKey,
+  KEYS_PROP,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
@@ -99,6 +100,26 @@ export interface Edit {
  * `this` an ad-hoc query's read is handed (see `copiedThis`).
  */
 const VERIFY_BINDING = '$nogqlVerify';
+/** The binding a component takes the hidden prop with the keys of its site in (see `keyParameter`). */
+const KEYS_BINDING = '$nogqlKeys';
+
+/** The keys a site passes for a component's reads (see `KeyPlan` in link.ts): constants of JSX elements, and the functions that take them. */
+export interface KeySites {
+  readonly constants: ReadonlyMap<number, ReadonlyMap<string, string>>;
+  /** By fragment: the keys of its reads that go through the hidden prop, and the elements it passes the prop on at. */
+  readonly takers: ReadonlyMap<string, { readonly keys: ReadonlySet<string>; readonly forwards: readonly number[] }>;
+}
+
+/** What `keyRewrites` hands `rewrites()`: edits of parameters and elements, and the reads that look their keys up (by node). */
+export interface KeyRewrites {
+  readonly edits: readonly Edit[];
+  readonly lookups: ReadonlyMap<string, string>;
+}
+
+const NO_KEYS: KeyRewrites = { edits: [], lookups: new Map() };
+
+/** The key of a read, renamed when the keys its site passes say so. */
+const lookupText = (binding: string, key: string): string => `${binding}?.${key} ?? ${JSON.stringify(key)}`;
 const RECEIVER_BINDING = '$nogqlReceiver';
 const THIS_BINDING = '$nogqlThis';
 
@@ -16844,7 +16865,10 @@ export class ModuleAnalysis {
       const key = passedId ? `${id}(${passedId})` : id;
       const existing = target.set.spreads.get(key);
       const { providers, writes } = this.renderedAround(site, target.root);
+      // A JSX element can be handed a hidden prop after its attributes (see `KeyPlan` in link.ts).
+      const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
       if (existing) {
+        if (element !== undefined && !existing.elements?.includes(element)) existing.elements = [...(existing.elements ?? []), element];
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
         if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
@@ -16854,6 +16878,7 @@ export class ModuleAnalysis {
         const start = site.getStart(this.sourceFile);
         target.set.spreads.set(key, {
           name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
+          ...(element !== undefined ? { elements: [element] } : {}),
           ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
         });
       }
@@ -19546,13 +19571,27 @@ export class ModuleAnalysis {
    * any order. An operation's final variables (`variablesOf`) are known once it is
    * linked, since linking adds those that fragment arguments need.
    */
-  rewrites(variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables, verify = false): Edit[] {
+  rewrites(
+    variablesOf: (operation: OperationIR) => readonly VariableDef[] = (operation) => operation.variables,
+    verify = false,
+    keys: KeyRewrites = NO_KEYS,
+  ): Edit[] {
     const checked = verify ? this.checked() : [];
     const replaced = new Set(checked.flatMap((read) => {
       const id = keyOf(read.access);
       return [this.aliasEdits.get(id), this.aliasEdits.get(`${id}:call`), this.aliasEdits.get(`${id}:close`)];
     }));
-    const edits: Edit[] = this.edits.filter((edit) => !replaced.has(edit));
+    // A read through the keys a site passes: the key it reads is looked up (see `keyRewrites`).
+    const looked: Edit[] = [];
+    for (const read of this.checkedReads.values()) {
+      const binding = keys.lookups.get(keyOf(read.access));
+      const alias = this.aliasEdits.get(keyOf(read.access));
+      if (binding === undefined || !alias || replaced.has(alias)) continue;
+      replaced.add(alias);
+      looked.push(this.lookupEdit(read, alias, binding));
+    }
+    const edits: Edit[] = [...this.edits.filter((edit) => !replaced.has(edit)), ...looked, ...keys.edits];
+    this.lookups = keys.lookups;
     for (const operation of this.operations) {
       if (operation.operation === 'query') edits.push(...this.queryEdit(operation, variablesOf(operation)));
     }
@@ -19567,6 +19606,150 @@ export class ModuleAnalysis {
     ].sort((a, b) => a.size - b.size);
     for (const { apply } of composite) edits.push(...apply());
     return outermost(edits);
+  }
+
+  /** The bindings reads look their keys up in, for the `rewrites()` under way (see `keyRewrites`). */
+  private lookups: ReadonlyMap<string, string> = new Map();
+
+  /** A read of a key the site may rename: `user[$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]`. */
+  private lookupEdit(read: CheckedRead, alias: Edit, binding: string): Edit {
+    const k = this.kind;
+    const { access, key } = read;
+    const lookup = `[${lookupText(binding, key)}]`;
+    if (access.kind === k.PropertyAccessExpression) {
+      const receiver = (access as Ast.PropertyAccessExpression).expression;
+      const optional = !!(access as Ast.PropertyAccessExpression).questionDotToken;
+      return { start: receiver.end, end: alias.end, text: `${optional ? '?.' : ''}${lookup}` };
+    }
+    // `user["avatar"](...)`: the bracket is the alias edit's (a key with effects keeps them: `[(n++, ` ... `, "key")]`).
+    if (alias.text.startsWith('[(')) return alias;
+    return { start: alias.start, end: alias.end, text: lookup };
+  }
+
+  /**
+   * How a function owning a fragment takes the hidden prop a site passes its response keys
+   * in (see `KeyPlan` in link.ts): a destructured props parameter gets one more binding
+   * (`{ user, size, $nogql: $nogqlKeys }`, also before a rest element, which then leaves it
+   * out), a props parameter used only for its properties is read as `props.$nogql`. Anything
+   * else would lose the prop or hand it on to what does not expect it: why, then.
+   */
+  keyParameter(fragment: FragmentIR): { read: string; edits: Edit[] } | { reason: string } {
+    const known = this.keyParameters.get(fragment);
+    if (known) return known;
+    const result = this.keyParameterUncached(fragment);
+    this.keyParameters.set(fragment, result);
+    return result;
+  }
+
+  private keyParameters = new Map<FragmentIR, { read: string; edits: Edit[] } | { reason: string }>();
+
+  /**
+   * Why the reads of a fragment's fields under `keys` (those whose arguments come from the
+   * fragment's own) cannot look their keys up in what a site passes: a read outside the
+   * function owning the fragment has no binding to look in, one that also reads another
+   * root's data would look that up too, and `insert.into` and a feed's source take the key
+   * the compiler writes, not the one a site passes.
+   */
+  keyReadsProblem(fragment: FragmentIR, keys: ReadonlySet<string>): string | undefined {
+    const fn = this.fragmentFns.get(fragment);
+    if (!fn || !keys.size) return undefined;
+    const name = this.functionName(fn) ?? fragment.name;
+    const into = new Set(this.keyedReads.map((read) => keyOf(read.access)));
+    for (const read of this.checkedReads.values()) {
+      if (!read.roots.has(fragment.name) || !keys.has(read.key)) continue;
+      const text = `"${this.text(read.call)}"`;
+      const start = read.access.getStart(this.sourceFile);
+      if (start < fn.getStart(this.sourceFile) || read.access.end > fn.end) {
+        return `${text} is read outside ${name}, where the keys a site passes ${name} do not reach`;
+      }
+      for (let node = read.access.parent; node && node !== fn; node = node.parent) {
+        if (node.kind !== this.kind.CallExpression) continue;
+        const operation = this.operationsByCall.get(keyOf(node));
+        if (operation && this.operationMeta.get(operation)?.pages) {
+          return `${text} in ${name} is the page of a feed of ${name}'s data, whose first page is read by the key the compiler writes`;
+        }
+      }
+      if (into.has(keyOf(read.access))) return `${name} names ${text} in insert.into, which finds its list by the key the compiler writes`;
+      if (read.roots.size > 1) return `${text} in ${name} reads data that is not only ${name}'s, which keys of its site would rename too`;
+    }
+    return undefined;
+  }
+
+  /** The function owning a fragment of this module (one per parameter slot holding data). */
+  fragmentFunction(fragment: FragmentIR): FnNode | undefined {
+    return this.fragmentFns.get(fragment);
+  }
+
+  private keyParameterUncached(fragment: FragmentIR): { read: string; edits: Edit[] } | { reason: string } {
+    const k = this.kind;
+    const fn = this.fragmentFns.get(fragment);
+    const name = fn ? this.functionName(fn) ?? 'the component' : fragment.name;
+    const slot = fn && this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === fragment.name);
+    if (!fn || !slot || slot.index !== 0 || !fn.body) return { reason: `${name} does not take the data as a prop of its props object` };
+    const parameter = fn.parameters[0]!;
+    if (parameter.dotDotDotToken) return { reason: `${name} takes its props as a rest parameter, which has no place for the keys` };
+    const pattern = parameter.name;
+    if (pattern.kind === k.ObjectBindingPattern) {
+      const binding = this.binding(KEYS_BINDING);
+      const elements = (pattern as Ast.ObjectBindingPattern).elements;
+      const rest = elements.find((element) => !!element.dotDotDotToken);
+      const last = elements.at(-1);
+      const text = `${KEYS_PROP}: ${binding}`;
+      const edit = rest
+        ? { start: rest.getStart(this.sourceFile), end: rest.getStart(this.sourceFile), text: `${text}, ` }
+        : last
+          ? { start: last.end, end: last.end, text: `, ${text}` }
+          : { start: pattern.getStart(this.sourceFile) + 1, end: pattern.getStart(this.sourceFile) + 1, text: ` ${text} ` };
+      return { read: binding, edits: [edit] };
+    }
+    if (pattern.kind !== k.Identifier) return { reason: `${name} takes its props apart as a list` };
+    const symbol = this.symbolAt(pattern);
+    if (!symbol) return { reason: `the compiler cannot follow the props of ${name}` };
+    for (const handle of this.checker.getReferencesToSymbolInFile(this.file, symbol)) {
+      const reference = handle.resolve();
+      if (!reference || same(reference, pattern)) continue;
+      const parent = reference.parent;
+      const read = parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
+        same((parent as Ast.PropertyAccessExpression).expression, reference) && !(this.isAssignment(parent.parent!) && same(parent.parent.left, parent));
+      if (!read) {
+        return { reason: `${name} hands its props object on as a whole ("${this.text(parent ?? reference)}"), which would take the keys along: destructure the props it uses instead` };
+      }
+    }
+    return { read: `${(pattern as Ast.Identifier).text}.${KEYS_PROP}`, edits: [] };
+  }
+
+  /**
+   * What compiled code of this module does with the response keys sites pass (see `KeyPlan`
+   * in link.ts): each JSX element with keys of its own passes them as a constant, and each
+   * function that is passed keys takes them, reads the keys of the fields whose arguments
+   * it is passed through them, and passes them on where it passes those arguments on.
+   */
+  keyRewrites(sites: KeySites): KeyRewrites {
+    const edits: Edit[] = [];
+    const lookups = new Map<string, string>();
+    const reads = new Map<string, string>();
+    const passed = new Map<number, string>();
+    for (const [name, taker] of sites.takers) {
+      const fragment = this.fragments.get(name);
+      if (!fragment) continue;
+      const parameter = this.keyParameter(fragment);
+      if ('reason' in parameter) continue;
+      for (const edit of parameter.edits) if (!edits.some((other) => other.start === edit.start && other.text === edit.text)) edits.push(edit);
+      reads.set(name, parameter.read);
+      for (const element of taker.forwards) passed.set(element, parameter.read);
+      for (const read of this.checkedReads.values()) {
+        if (!read.roots.has(name) || !taker.keys.has(read.key)) continue;
+        lookups.set(keyOf(read.access), parameter.read);
+      }
+    }
+    for (const element of new Set([...sites.constants.keys(), ...passed.keys()])) {
+      const constant = sites.constants.get(element);
+      const literal = constant && JSON.stringify(Object.fromEntries([...constant].sort(([a], [b]) => (a < b ? -1 : 1))));
+      const through = passed.get(element);
+      const value = through && literal ? `${through} ?? ${literal}` : through ?? literal!;
+      edits.push({ start: element, end: element, text: ` ${KEYS_PROP}={${value}}` });
+    }
+    return { edits, lookups };
   }
 
   /** The reads `rewrites(..., true)` checks: those with hoisted arguments that compile to a response key. */
@@ -19643,7 +19826,9 @@ export class ModuleAnalysis {
     // An operation by its name; a fragment with the places of the receiver inside it.
     const sorted = [...read.roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const roots = sorted.map(([name, places]) => (places.size ? [name, ...[...places].sort()] : name));
-    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${JSON.stringify(key)}, ${JSON.stringify(roots)}, ${JSON.stringify(checkedPaths(read, sorted.map(([name]) => name)))}, ${first ? text(first) : 'undefined'})`;
+    const binding = this.lookups.get(keyOf(access));
+    const keyText = binding === undefined ? JSON.stringify(key) : lookupText(binding, key);
+    const check = `${this.binding(VERIFY_BINDING)}(${held}, ${keyText}, ${JSON.stringify(roots)}, ${JSON.stringify(checkedPaths(read, sorted.map(([name]) => name)))}, ${first ? text(first) : 'undefined'})`;
     let index = check;
     if (access.kind === k.ElementAccessExpression) {
       const argument = (access as Ast.ElementAccessExpression).argumentExpression;
