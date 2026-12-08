@@ -2819,7 +2819,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`list.todos`, `query.todos()`) or the feed, not an array made in code |
 | NOGQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
 | NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
-| NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal or context from its module |
+| NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal, context or class (for a static) from its module |
 | NOGQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)` |
 | NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop (a reader of a hook's or a context's data: render it outside the provider) |
 | NOGQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |

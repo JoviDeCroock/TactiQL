@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -473,6 +473,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const feed = await run('moduleValuesDefined.ts', 'Feed');
     expect(feed.value).toEqual([['todo 1', 'avatar-32', 'avatar-99'], ['todo 2', 'avatar-32', 'avatar-99']]);
     expect(feed.sent[0]!.variables).toEqual({ first: 2, after: null, size: 32, size_2: 99 });
+  });
+
+  it('says to export the class whose static a fragment reads where a query of another module cannot import it, and the exported class runs', async () => {
+    const hidden = failures(compile('moduleClassHiddenQuery.ts').diagnostics);
+    expect(hidden.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['moduleClassHidden.ts:9:30 NOGQL1135']);
+    expect(hidden[0]!.message).toContain('which imports "Sizes" from moduleClassHidden.ts for it, but that module does not export it. Export the class: export class Sizes { ... }');
+    const shown = await runLinked('moduleClassShownQuery.ts', ['moduleClassShown.ts'], 'Shown');
+    expect([shown.value, shown.sent[0]!.variables]).toEqual([['avatar-40'], { avatar: 40 }]);
+    expect(typeErrors(['moduleClassHidden.ts', 'moduleClassHiddenQuery.ts', 'moduleClassShown.ts', 'moduleClassShownQuery.ts'])).toEqual([]);
   });
 
   it('says to declare in the class a method put on its prototype that reads data, and the method declared there runs', async () => {

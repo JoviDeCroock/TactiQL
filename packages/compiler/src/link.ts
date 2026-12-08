@@ -1216,7 +1216,8 @@ class OperationLink {
       if (binding.file === undefined || binding.file === operation.file || binding.export !== undefined) continue;
       this.problem(codes.ambientNotExported,
         `"${value.text}" is computed again where ${operation.name} starts (${this.host.position(operation.file, operation.start)}), which imports ` +
-        `"${binding.local}" from ${basename(binding.file)} for it, but that module does not export it. Export it: export const ${binding.local} = ...`,
+        `"${binding.local}" from ${basename(binding.file)} for it, but that module does not export it. ` +
+        (binding.declares === 'class' ? `Export the class: export class ${binding.local} { ... }` : `Export it: export const ${binding.local} = ...`),
         at, [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }]);
       return undefined;
     }

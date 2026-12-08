@@ -10002,7 +10002,7 @@ export class ModuleAnalysis {
       const modifiers = (member as Ast.PropertyDeclaration).modifiers ?? [];
       if (!modifiers.some((modifier) => modifier.kind === k.StaticKeyword) || modifiers.some((modifier) => modifier.kind === k.DeclareKeyword)) return undefined;
       const local = declared.name.text;
-      return [bind({ file: owner.getSourceFile().fileName, export: this.exportedAs(declared), local }), '.', name];
+      return [bind({ file: owner.getSourceFile().fileName, export: this.exportedAs(declared), local, declares: 'class' }), '.', name];
     }
     if (owner.kind === k.ExportAssignment) {
       const exported = owner as Ast.ExportAssignment;
