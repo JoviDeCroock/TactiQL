@@ -1,42 +1,34 @@
 # Countries
 
-The smallest nogql example: one screen against the public
-[Countries API](https://countries.trevorblades.com/graphql) (no key). Pick a continent, search
-its countries by name, click one for its details.
+The smallest nogql example, against the public
+[Countries API](https://countries.trevorblades.com/graphql) (no key): pick a continent, search
+its countries by name, click one for its details. One screen, one hook, one test of each kind.
 
-```sh
-pnpm install
-pnpm --filter nogql-example-countries dev      # http://localhost:5173
-pnpm --filter nogql-example-countries check    # nogql check
-```
+## Read these first
 
-## What it shows
+1. [`src/useCountries.ts`](src/useCountries.ts#L1-L10): a hook that owns a query. It builds the
+   `filter` input object from its arguments, and `keepPrevious` keeps the list on screen while
+   the next one loads. It reads no field itself.
+2. [`src/App.tsx`](src/App.tsx#L23-L27): `Countries` calls the hook and reads `code`; what it
+   reads, and what the rows it renders read, is merged into the hook's query.
+3. [`src/CountryRow.tsx`](src/CountryRow.tsx#L4-L12): a fragment component. It takes a
+   `Country` and reads `code`, `emoji` and `name`; the list's query spreads its fragment.
 
-- **A hook that owns a query, with an input object built from its arguments.**
-  [`useCountries`](src/useCountries.ts#L7-L9) passes `filter: { continent: { eq }, name: { regex } }`;
-  the values become variables. What its caller [`Countries`](src/App.tsx#L23-L27) reads is merged
-  into the hook's query.
-- **A fragment component.** [`CountryRow`](src/CountryRow.tsx) takes a `Country` and reads its
-  emoji, name and code; the list spreads its fragment.
-- **A second query that takes an id.** [`CountryDetails`](src/CountryDetails.tsx) fetches one
-  country by `code` when it is clicked, so the list does not fetch details for every row. The
-  selection is kept as a code in state.
-- **Arguments from state, without flicker.** The hook starts its query with `keepPrevious`
-  ([useCountries.ts](src/useCountries.ts)): the list stays until the next one is in.
-  The search is turned into the regex the API expects in the component and handed to the hook;
-  a hook's parameter may be any value.
+That is the query the compiler wrote from those three files:
 
-`name` takes an optional `lang` argument in this schema; a non-null field whose arguments are all
-optional reads as a plain property (`country.name`), and `country.name({ lang: 'nl' })` passes one.
-The variables are named after what they hold: `$continent`, `$namePattern`.
-
-## The generated queries
-
-`pnpm exec nogql print`, for the list (the hook's query, with the fragment of the row):
-
+<!-- $ nogql print src/useCountries.ts -->
 ```graphql
+# useCountriesQuery (query) in src/useCountries.ts
+# id: f045ae5dbad5908a2d2f157d73c0b0af78dc66b7738d371306cc83893f5cec7e
+# $continent: String = continent
+# $namePattern: String = namePattern
+# typenames: Country
+# merges App_Countries_useCountries from src/App.tsx (Countries, what it reads from useCountries()) into useCountriesQuery
+# includes CountryRow_country from src/CountryRow.tsx (CountryRow)
 query useCountriesQuery($continent: String, $namePattern: String) {
-  countries_65fe0597: countries(filter: {continent: {eq: $continent}, name: {regex: $namePattern}}) {
+  countries_65fe0597: countries(
+    filter: {continent: {eq: $continent}, name: {regex: $namePattern}}
+  ) {
     __typename
     ...CountryRow_country
   }
@@ -48,20 +40,34 @@ fragment CountryRow_country on Country {
   emoji
   name
 }
-
-query App_ContinentsQuery {
-  continents {
-    __typename
-    code
-    name
-  }
-}
+# why each field: nogql print useCountriesQuery --json --fields
 ```
 
-## Files
+`code` is read in a click handler, two components away from the hook; `nogql why` follows it:
 
-- `schema.graphql`: fetched by introspection, `pnpm fetch-schema` refreshes it, then `pnpm codegen`.
-- `src/Root.tsx`: the urql client (`fetchExchange` to the public endpoint) and a `QueryBoundary`
-  with Retry, for when the API cannot be reached.
-- `test/`: renders the app in happy-dom against responses recorded from the live API
-  (`pnpm record` records them again), so tests never touch the network.
+<!-- $ nogql why src/CountryRow.tsx:7 -->
+```text
+src/CountryRow.tsx:7:47: country.code
+  selects Country.code in fragment CountryRow_country (src/CountryRow.tsx) at code
+  in query useCountriesQuery via App_Countries_useCountries → CountryRow_country: data.countries_65fe0597.code
+```
+
+Then [`src/CountryDetails.tsx`](src/CountryDetails.tsx): a second query by `code`, started when
+a row is clicked, so the list does not fetch details for every row.
+
+## Run it, and its tests
+
+```sh
+pnpm install
+pnpm --filter nogql-example-countries dev        # http://localhost:5173
+pnpm --filter nogql-example-countries check      # nogql check
+pnpm --filter nogql-example-countries test       # the screen on the fixture client
+```
+
+- [`test/App.test.tsx`](test/App.test.tsx): the screen on `mockClient()`, no network. The
+  fixture began as `nogql print --fixture App` and was trimmed by hand; `requestLog(client)`
+  says that choosing a continent asks for the list again, naming `continent` as what changed.
+- [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, in happy-dom,
+  against responses recorded from the live API ([`test/recordings.json`](test/recordings.json);
+  `pnpm record` records them again): offline first, Retry, a search, a country, another
+  continent.

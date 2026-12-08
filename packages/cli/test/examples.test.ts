@@ -1,0 +1,56 @@
+/**
+ * The examples' READMEs stay true to their code:
+ * - a fenced block right after `<!-- $ nogql print src/App.tsx -->` is what that command
+ *   prints in the example's directory today (a change to the code or the compiler shows here
+ *   as the new text to paste);
+ * - every link to a file of the example (`[App](src/App.tsx#L10-L20)`) names a file that
+ *   exists, and lines it has.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const bin = join(here, '..', 'bin', 'nogql.js');
+const repo = join(here, '..', '..', '..');
+const examples = join(repo, 'examples');
+const names = readdirSync(examples).filter((name) => existsSync(join(examples, name, 'README.md')));
+
+/** The commands a README pastes the output of, with that output. */
+function pasted(readme: string): { args: string[]; text: string }[] {
+  return [...readme.matchAll(/<!-- \$ nogql ([^\n]*?) -->\n```\w*\n([\s\S]*?)```/g)].map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
+}
+
+/** Links to files, relative to the README: `path`, `path#L3`, `path#L3-L9`; not to the web, not to anchors alone. */
+function links(readme: string): { path: string; from?: number; to?: number }[] {
+  return [...readme.matchAll(/\]\(([^)\s#]+)(?:#L(\d+)(?:-L(\d+))?)?\)/g)]
+    .filter((match) => !/^[a-z]+:/.test(match[1]!))
+    .map((match) => ({ path: match[1]!, ...(match[2] ? { from: Number(match[2]), to: Number(match[3] ?? match[2]) } : {}) }));
+}
+
+function checkLinks(base: string, readme: string) {
+  for (const link of links(readme)) {
+    const file = join(base, link.path);
+    expect(existsSync(file), `${link.path} does not exist`).toBe(true);
+    if (link.from === undefined) continue;
+    const lines = readFileSync(file, 'utf8').split('\n').length;
+    expect(link.from, `${link.path}#L${link.from}-L${link.to}`).toBeLessThanOrEqual(link.to!);
+    expect(link.to!, `${link.path}#L${link.from}-L${link.to}: the file has ${lines} lines`).toBeLessThanOrEqual(lines);
+  }
+}
+
+describe.each(names)('examples/%s/README.md', (name) => {
+  const root = join(examples, name);
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+
+  it('links to files and lines the example has', () => checkLinks(root, readme));
+
+  it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))('pastes what nogql %s prints', (_command, block) => {
+    const result = spawnSync(process.execPath, [bin, ...block.args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    expect(result.stderr).toBe('');
+    expect(result.stdout.trimEnd()).toBe(block.text.trimEnd());
+  });
+});
+
