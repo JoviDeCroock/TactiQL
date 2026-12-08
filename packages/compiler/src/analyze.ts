@@ -3102,7 +3102,7 @@ export class ModuleAnalysis {
       `Later pages of this list are read from ${type} again by its key, and the compiler finds no way to: ${type} does not implement Node ` +
       `with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { ${type}: '${name}' } ` +
       `(a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
-      `{ refetchFrom: (query) => query.${name}(${args}) }.`);
+      `{ refetchFrom: (query) => query.${name}(${args}) }.`, { recipe: 'config-refetch' });
     return undefined;
   }
 
@@ -10649,14 +10649,14 @@ export class ModuleAnalysis {
     if (signal) {
       this.report('error', codes.liveArgument, arg,
         `"${this.text(arg)}" reads the signal once, when the module loads, so the query would never follow it. Pass the signal itself, ` +
-        `api.live(${this.text(use.arg)}, ${this.text(signal)}), or one computed from it: computed(() => ...).`);
+        `api.live(${this.text(use.arg)}, ${this.text(signal)}), or one computed from it: computed(() => ...).`, { recipe: 'pass-signal' });
       return;
     }
     const type = this.typeAt(value);
     if (this.isFunctionLiteral(value) || (this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length && !this.isSignalType(type))) {
       this.report('error', codes.liveArgument, arg,
         `The argument of api.live() is a value or a signal, and "${this.text(arg)}" is a function. To derive it from signals, pass ` +
-        `computed(() => ...) (import computed from @preact/signals): the query runs again when it changes.`);
+        `computed(() => ...) (import computed from @preact/signals): the query runs again when it changes.`, { recipe: 'computed-argument' });
       return;
     }
     // A signal read anywhere in the argument (`{ limit: n.value }`, `` `${sel.value}` ``): read once, too.
@@ -10669,7 +10669,7 @@ export class ModuleAnalysis {
         `"${this.text(arg)}" reads ${this.text(read)} once, when the module loads, so the query would never follow it. Compute the ` +
         `argument in a signal: api.live(${this.text(use.arg)}, ${fixed})${computed ? '' : ' (import computed from @preact/signals)'}, ` +
         'and the query runs again when it changes.',
-        computed ? { fix: { description: 'Compute the argument with computed()', edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: fixed }] } } : undefined);
+        { recipe: 'computed-argument', ...(computed ? { fix: { description: 'Compute the argument with computed()', edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: fixed }] } } : {}) });
     }
   }
 
@@ -10723,7 +10723,7 @@ export class ModuleAnalysis {
       this.report('error', codes.liveHandoff, at.node,
         `${at.what} so the compiler cannot follow what is read from ${site.live.name}, and it would not be fetched. Read it where the ` +
         `compiler can follow it (${site.live.name}.data.value in a component, an effect or a computed), pass ${site.live.name}.data.value or ` +
-        `${site.live.name}.data to a component, or hand on only what is needed: computed(() => ({ text: ${site.live.name}.data.value?.text })).`);
+        `${site.live.name}.data to a component, or hand on only what is needed: computed(() => ({ text: ${site.live.name}.data.value?.text })).`, { recipe: 'read-where-followed' });
     }
   }
 
@@ -16836,7 +16836,7 @@ export class ModuleAnalysis {
       `${entry}() finds what it asks about by the object ${START_QUERY}() returned, and "${this.text(target)}" may be a string, ` +
       `a number or null, which the runtime cannot tell apart from any other. Call ${entry}() on a const declared with the call, ` +
       `where ${START_QUERY}(definition, arg) runs (const name = ${START_QUERY}(definition, arg); ${entry}(name)), or ` +
-      'make the definition return an object: (query) => ({ name: query.viewer.name }).');
+      'make the definition return an object: (query) => ({ name: query.viewer.name }).', { recipe: 'call-on-const' });
   }
 
   /**
@@ -19033,7 +19033,7 @@ export class ModuleAnalysis {
       this.report('error', codes.typedAny, cast,
         `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to any here, so the fields read from it cannot be ` +
           `followed back to the query and are not fetched. Remove the cast; to name its type, use ${shown(this.typeAt(operand))}.`,
-        { fix: { description: 'Remove the cast', edits: [{ file: this.file, start: operand.end, end: cast.end, text: '' }] } });
+        { recipe: 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, start: operand.end, end: cast.end, text: '' }] } });
     }
     const visit = (node: Ast.Node) => {
       if (node.kind === k.VariableDeclaration) {
@@ -19044,7 +19044,7 @@ export class ModuleAnalysis {
           this.report('error', codes.typedAny, declaration.type,
             `"${this.text(declaration.name)}" holds schema data (${type}) typed any here, so the fields read from it cannot be followed ` +
               `back to the query and are not fetched. Remove the annotation, or type it as ${type}.`,
-            { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type.end, text: '' }] } });
+            { recipe: 'remove-any', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type.end, text: '' }] } });
         }
       }
       node.forEachChild(visit);
@@ -19066,7 +19066,7 @@ export class ModuleAnalysis {
         this.report('error', codes.typedAny, parameter.type!,
           `"${this.text(parameter.name)}" gets schema data (${shown(expected)}) and is typed any here, so the fields read from it cannot be ` +
             `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}.`,
-          { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
+          { recipe: 'type-parameter', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
       }
     }
   }
@@ -19099,12 +19099,13 @@ export class ModuleAnalysis {
     const message = `"${this.shortText(expression)}" is schema data (${type}) passed to "${name}" of ${callee}, which is typed any, so the fields ` +
       `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
     if (here) {
-      this.report('error', codes.typedAny, parameter.type, message);
+      this.report('error', codes.typedAny, parameter.type, message, { recipe: 'type-parameter' });
     } else {
       // Reported where the data is passed, with the annotation to change as the related location.
       const annotation = parameter.type;
       const source = annotation.getSourceFile();
       this.report('error', codes.typedAny, expression, message, {
+        recipe: 'type-parameter',
         related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${name}" typed any, which to type as ${type}`)],
       });
     }
@@ -19363,7 +19364,7 @@ export class ModuleAnalysis {
     this.report('warning', codes.nothingRead, meta.call,
       `Nothing is read from this query: no field of what ${START_QUERY}() returns is read, and it is handed to nothing the compiler ` +
       `follows, so ${operation.name} would ask the server for nothing on every render. Read the fields the component shows ` +
-      `(${START_QUERY}().viewer.name), hand the data to a component or hook that reads them, or remove the call.`);
+      `(${START_QUERY}().viewer.name), hand the data to a component or hook that reads them, or remove the call.`, { recipe: 'read-fields' });
   }
 
   /**

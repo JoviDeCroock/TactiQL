@@ -964,7 +964,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       ['.slice(0, 3)', 'array', true],
     ]);
     // `why` looks through every module of the fixture app for the operations that read a fragment.
-  }, 60_000);
+  });
 
   it('rejects the stale arguments of an earlier review whose write it sees', async () => {
     // Before the static fixes these compiled and threw at the read in development

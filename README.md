@@ -2717,7 +2717,8 @@ and `nogql why <file>:<line> --json`.
 ## What is an error, and how to fix it
 
 Each of these would otherwise be a field that is silently missing, or a document the
-server rejects. `nogql explain <code>` prints the reasoning and before/after recipes.
+server rejects. `nogql explain <code>` prints the reasoning and a before/after recipe for
+each cause; `nogql check --json` names the one that fits (`recipe.id`).
 
 | Code | Error | Fix |
 | --- | --- | --- |
@@ -2732,7 +2733,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
 | NOGQL1011 | Required fragment argument is not passed | Pass the prop, or give it a literal default |
-| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; under a definition, make the value part of its argument and read the field there |
+| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; when a helper of the module starts the query, start it in the component; under a definition, make the value part of its argument and read the field there |
 | NOGQL1013 | Computed key on schema data does not name a field | Type the key as the field names it can be (`'text' \| 'done'`), or read the field by name |
 | NOGQL1014 | Two field reads get the same response key | Read one of them from its own query, in a child component |
 | NOGQL1015 | Query argument is guarded by something not known when the query starts | Guard it with values known before `startQuery()`, or pass the value to a child that starts its own query |
@@ -2743,7 +2744,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
 | NOGQL1032 | Spread arguments in a mutation or subscription call | Pass the arguments object and options explicitly |
 | NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
-| NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
+| NOGQL1040 | Component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child that reads it from there |
 | NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name; call the function where its list or object is iterated, or by its key |
 | NOGQL1056 | A callback returns data it does not get through its parameters | Return data from the parameters; read the fields in the callback instead |
 | NOGQL1060 | `startPages()` is not given two inline functions | Write the page function and the next-parameter function inline in the call |
@@ -2808,7 +2809,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
-| NOGQL2005 | Same fragment spread with different arguments | Pass the same values, or move one to its own query |
+| NOGQL2005 | Same fragment spread with different arguments | Read the field in the parent at each place and pass the value, pass the same values, or render one from a component that starts its own query |
 
 ## Not built yet
 

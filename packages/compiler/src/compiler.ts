@@ -1560,7 +1560,7 @@ export class Compiler implements AnalysisHost {
         `${finding.name}() is a hook, and ${subject}: ${via}. Server components have no hooks. ` +
         'In a server component, await the data and pass it on as props: await api.fetch(definition, arg), with an api of ' +
         "React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
-        `${finding.name}() and render it from the server component.`);
+        `${finding.name}() and render it from the server component.`, { recipe: 'await-in-server' });
       if (reach) {
         const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, in a server component`;
         diagnostic.related = [this.locate(reach.file, reach.start, reach.end, label)];

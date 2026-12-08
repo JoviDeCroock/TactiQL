@@ -327,7 +327,7 @@ export function Shared({ id }: { id: string }) {
     } finally {
       compiler.close();
     }
-  }, 60_000);
+  });
 });
 
 describe('README', () => {
