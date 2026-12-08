@@ -230,7 +230,7 @@ the next parameter, or `null`/`undefined` for none. Ask for one more than shown 
 first: 10, after })`, then `(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)`. Not with
 Graphcache's `relayPagination()`. A list of something takes it first, `startPages(author, (author, after:
 string | null = null) => author.todoPages({ first: 10, after }), next)`: page one rides in `author`'s query (and
-its preload), later pages read `author` again by `node(id:)`, config `refetch` or `refetchFrom`. `loadMore()`
+its preload); later pages read `author` by `node(id:)`, config `refetch` or the path your query took to it, else NOGQL1165 shows the `refetchFrom` to write. `loadMore()`
 sets `loading`, resolves when the page is in or failed (never rejects; calls share it). A failed page sets
 `error` until `loadMore()` (retries) or `refetch(feed)`; `pages` and `hasMore` stay. `refetch(feed)` reloads
 from the first page while `pages` stay, and rejects when a page fails. A mutation that returns a `Todo`

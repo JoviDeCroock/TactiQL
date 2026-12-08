@@ -31,7 +31,8 @@ afterAll(() => {
 /**
  * What the samples need beyond the example's schema: the subscription sample in the
  * README subscribes to the todos of one list, and the optimistic samples call a mutation
- * that returns a payload wrapper and one that returns a scalar.
+ * that returns a payload wrapper and one that returns a scalar, and the pagination samples
+ * read the list of a board, which has no id.
  */
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
@@ -42,7 +43,11 @@ function snippetSchema(): string {
       '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n',
     );
   if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo')) throw new Error('The example schema changed: update snippetSchema()');
-  return `${extended}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n`;
+  // A type without an id or a Query field that takes its key: a list of it reads later pages by its parent's path.
+  const boards = extended.replace('  viewer: User!\n', '  viewer: User!\n  board(name: String!): Board\n');
+  if (boards === extended) throw new Error('The example schema changed: update snippetSchema()');
+  return `${boards}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
+    'type Board {\n  name: String!\n  todoPages(first: Int!, after: String): TodoConnection!\n}\n';
 }
 
 interface Snippets {

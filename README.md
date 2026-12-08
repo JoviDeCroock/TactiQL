@@ -1932,10 +1932,27 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   `refetchFrom: (query) => query.repository({ owner, name })`; the config's
   `refetch: { Board: 'board' }` (a Query field that returns the type and takes its key
   fields as arguments, checked against the schema, NOGQL1171); `node(id:)` when the type
-  implements `Node`. Without any of them it is NOGQL1165, which prints the config line and
-  the `refetchFrom` to write. `nogql print` notes both places: `# first page of
-  AuthorTodos_feedPagesQuery` on the parent's field, and `# page one comes with TodoAuthorQuery;
-  User through node(id:)` on the pages operation; `nogql why` lists both.
+  implements `Node`; and last, **the path each parent's query took to it**, replayed with the
+  values that request was sent with. A key reads the same entity whatever happened since; a
+  path reads whatever is there now, so it comes after them. `nogql print` notes both places:
+  `# first page of AuthorTodos_feedPagesQuery` on the parent's field, and `# page one comes
+  with TodoAuthorQuery; User through node(id:)` on the pages operation; `nogql why` lists both.
+- **The parent's path**, for a type nothing reads by its key (the example after this list).
+  Each query that selects page one gets a pages operation of its own, which walks the same
+  fields with the same arguments: `# page one comes with BoardScreenQuery; Board through the
+  path board(name: $name)` (`--json`: `refetch.path`); the feed's own is never sent. A path can be replayed when its fields are not lists, not under `@include`/`@skip`, take
+  literals or the parent's variables, and narrow by a type condition on the entity alone.
+  Otherwise it is NOGQL1165, which names the step and prints the config line and the
+  `refetchFrom` to write. Two places in one query (`left: project(id: $a)`, `right:
+  project(id: $b)`) each get their own. The parent's result notes its entity with the route as
+  it is handed out (a hook, `api.fetch()`, a live query, a preload, a restored server render);
+  an object no query handed out (plain data, a server component's props) has none, and
+  `loadMore()` sets `error` saying so. Other values of the parent's variables are another
+  list: the old pages are let go, late answers too. A later page whose path leads to no entity
+  now, or to one with other key fields than page one's (`viewer.currentProject` moved), is not
+  added: the pages stay and `error` says why until `refetch(feed)` or the parent's refetch.
+  This check runs in production too. A type without key fields cannot be told apart: a new
+  page-one object restarts the pages after it, as below, and nothing more.
 - **What the page function may use**: its first parameter, the page parameter with a
   literal default (NOGQL1168: the default is written into the parent's document), and the
   values a fragment argument may be: props and parameters of the function, literals,
@@ -1966,9 +1983,10 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   is the parent's: what is inserted at its start goes into the parent's list and shows until
   the parent's query has the server's data. A parent without key fields (a `refetchFrom`
   type) is found where the parent's query had it when the mutation was called: that
-  query, its variables and the path to the list.
+  query, its variables and the path to the list (read by the parent's path: where its result noted it).
 - In development, a later page whose entity is not the one page one came with (a
-  `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
+  `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry
+  (read by the parent's path, it is the `error` above instead, in production too).
   The argument check compares page one with what the parent's query was started with (a
   value every query computes, read again where the parent starts) and later pages with
   their own request, so one list is never made of pages fetched with two values.
@@ -1976,6 +1994,40 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   and its later pages are not checked.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
   `useState`), and for top-level lists whose route does not render their parent.
+
+A `Board` has no id and no Query field that takes its key: later pages walk the path
+`BoardScreen`'s query took, `board(name: $name)`, with the `name` its request was sent with.
+
+```tsx
+// src/BoardTodos.tsx
+import { startPages, type Board } from './graphql';
+
+export function BoardTodos({ board }: { board: Board }) {
+  const feed = startPages(
+    board,
+    (board, after: string | null = null) => board.todoPages({ first: 10, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ul>;
+}
+
+// src/BoardScreen.tsx
+import { startQuery } from './graphql';
+import { BoardTodos } from './BoardTodos';
+
+export function BoardScreen({ name }: { name: string }) {
+  const board = startQuery().board({ name });
+  return board && <BoardTodos board={board} />;
+}
+```
+
+```graphql
+query BoardScreen_BoardTodos_feedPagesQuery($after: String, $name: String!) {
+  board_023fdf6d: board(name: $name) {
+    todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } }
+  }
+}
+```
 
 ## Queries outside components
 
@@ -3040,7 +3092,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
 | NOGQL1186 | A client made once for every request of a server (warning) | Make it per request: `const getApi = cache(() => connect({ url }))` |
-| NOGQL1165 | A nested feed's type cannot be read again by its key | Add `refetch: { Type: 'field' }` to the config, or `refetchFrom: (query) => query.field({ ... })` to the call |
+| NOGQL1165 | A nested feed's type cannot be read again by its key, and a parent's query reaches it by a path that cannot be replayed (a list, `@include`/`@skip`, an earlier type condition); the message names the step | Add `refetch: { Type: 'field' }` to the config, or `refetchFrom: (query) => query.field({ ... })` to the call |
 | NOGQL1166 | `refetchFrom` does not return the type the list belongs to | Return that entity from a root field: `refetchFrom: (query) => query.board({ name: board.name })`, written inline |
 | NOGQL1167 | A nested page function captures a value the parent cannot supply | Pass it as a prop or parameter; a list filtered by local state is its own query, `startPages((query, after = null) => …)` |
 | NOGQL1168 | A nested feed's page parameter has no literal default | `(author, after: string \| null = null) => ...`, `= 0` for an offset |
