@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  afterMutation,
+  afterMutationLines,
+  compactPlaces,
   Compiler,
   formatDiagnostic,
   formatExplanation,
@@ -790,14 +793,29 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // Why each field is there: from the reads of the modules the operations are built from.
   const reads = !context.json || withFields ? readIndex(compiler, fieldModules(selected)) : undefined;
   const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
+  // After a mutation: what each query of the project that can hold its types does (see refetch-rule.ts).
+  let queries: readonly LinkedOperation[] | undefined;
+  const afterOf = (operation: LinkedOperation) => {
+    if (operation.kind !== 'mutation') return undefined;
+    queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
+    const rows = afterMutation(operation.entities, operation.typenames, queries);
+    return rows.length ? { rows, others: queries.length - rows.length } : undefined;
+  };
   if (context.json) {
     context.emit({
       ok,
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
-      operations: selected.map((operation) => ({
-        ...context.operation(operation, compiler),
-        ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
-      })),
+      operations: selected.map((operation) => {
+        const after = afterOf(operation);
+        return {
+          ...context.operation(operation, compiler),
+          // A query: the keyed types it can hold, open to other objects or anchored by its arguments.
+          ...(operation.places ? compactPlaces(operation.places) : {}),
+          // A mutation: what urql's document cache asks again after it, per query that can hold its types.
+          ...(after ? { afterMutation: { cache: 'document', queries: after.rows, others: after.others } } : {}),
+          ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
+        };
+      }),
       fragments,
     });
     return ok ? 0 : 1;
@@ -835,7 +853,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const ignored = fields.ignoredGuards
       ? `# ${fields.ignoredGuards} field${fields.ignoredGuards === 1 ? ' is' : 's are'} fetched whatever their guard says\n`
       : '';
-    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n`);
+    const after = afterOf(operation);
+    const asked = after ? `${afterMutationLines(rootFieldsOf(operation.document)[0]?.field ?? operation.name, after.rows, after.others).join('\n')}\n` : '';
+    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}${asked}# why each field: nogql print ${operation.name} --json --fields\n`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
