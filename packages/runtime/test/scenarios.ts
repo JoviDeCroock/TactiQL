@@ -1224,6 +1224,50 @@ export function scenarios(view: View, bindings: Bindings): void {
     }
   }
 
+  // A refresh the feed starts by itself (its pages overlapped) that fails shows in
+  // `feed.error`, and `refetch(feed)` asks again. A `refetch(feed)` that joins it while it
+  // runs makes it its own: the failure rejects that call instead, as for its own refetch.
+  for (const cacheName of ['document cache', 'Graphcache'] as const) {
+    for (const joined of [false, true]) {
+      it(`${cacheName}: the refresh of overlapping pages that fails ${joined ? 'rejects the refetch(feed) that joined it' : 'shows in feed.error, and refetch(feed) asks again'}`, async () => {
+        const server = createServer();
+        let failing = false;
+        server.failIf = (variables) => failing && variables.offset === 0;
+        server.delay = (_number, variables) => (failing && variables.offset === 0 ? 60 : 5);
+        function Errored() {
+          const feed = startPages<Todo[]>(
+            listQuery,
+            (offset = 0) => [{ offset, limit: 2 }, offset],
+            (query) => (query as { todoList: Todo[] }).todoList,
+            (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+          );
+          seen.feed = feed as Pages<unknown>;
+          return h('p', null, `${feed.pages.flat().map((todo) => todo.text).join(',')}${feed.error ? ` ! ${feed.error.message}` : ''}`);
+        }
+        view.render(app(server.client(cacheName === 'Graphcache' ? graphcache() : true), h(Errored, null)));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        // A todo ahead of the list: page two ([t2, t3]) overlaps page one.
+        server.todos.unshift({ id: 't0', text: 't0' });
+        failing = true;
+        await seen.feed!.loadMore();
+        await until(() => expect(isStale(seen.feed)).toBe(true));
+        const refreshed = joined ? refetch(seen.feed).then(() => 'resolved', (error: Error) => `rejected: ${error.message}`) : undefined;
+        await until(() => expect(isStale(seen.feed)).toBe(false), 1000);
+        await sleep(20);
+        if (joined) {
+          expect(await refreshed).toMatch(/^rejected: .*The server is down/);
+          expect(view.text()).toBe('t1,t2,t3');
+        } else {
+          // The list stays, each object once, and says that the refresh failed.
+          expect(view.text()).toMatch(/^t1,t2,t3 ! .*The server is down/);
+        }
+        failing = false;
+        await refetch(seen.feed);
+        await until(() => expect(view.text()).toBe('t0,t1,t2,t3'));
+      });
+    }
+  }
+
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();
     start(server, h(Feed, null));

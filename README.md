@@ -1712,7 +1712,9 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different
   lists, so the feed asks for its loaded pages again, once, showing each object once
-  meanwhile with `isStale(feed)` true; when they still overlap, that list stays. An offset
+  meanwhile with `isStale(feed)` true; when they still overlap, that list stays. When that
+  refresh fails, the list stays and `error` is set (`refetch(feed)` asks again); a
+  `refetch(feed)` called while it runs shares it, and its promise rejects instead. An offset
   feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
   one in both pages by design: no overlap, both keep it. Which those are is read from the
   server's pages, so an optimistic `insert` or `remove` changes neither. Objects of types

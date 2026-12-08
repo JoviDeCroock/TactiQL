@@ -148,6 +148,12 @@ interface Refresh extends Deferred {
   error: CombinedError | undefined;
   /** Started by the feed itself, because its pages overlapped (see `checkOverlap`): `isStale` meanwhile. */
   overlap?: boolean;
+  /**
+   * A `refetch(feed)` waits on it (it started it, or joined one the feed started itself): a
+   * failure rejects that call. Nobody waits on one the feed started itself: its failure
+   * shows in `feed.error`, and `refetch(feed)` asks again.
+   */
+  asked?: boolean;
 }
 
 /** The pages loaded since the first page, for one client, document and set of variables. Replaced when they change. */
@@ -763,7 +769,7 @@ export function createPages(host: PagesHost) {
       page.failed = error;
     }
     if (feed.refresh) feed.refresh.error ??= error;
-    if (!feed.refresh || page.more) feed.error = error;
+    if (!feed.refresh?.asked || page.more) feed.error = error;
   };
 
   const receive = (feed: Feed, page: Page, received: OperationResult) => {
@@ -1274,10 +1280,14 @@ export function createPages(host: PagesHost) {
     const feed = site.feed;
     // A skipped feed sent nothing, and has nothing to refresh.
     if (!feed || feed.skipped) return Promise.resolve();
-    if (feed.refresh) return feed.refresh.promise;
+    if (feed.refresh) {
+      // One the feed started itself (overlapping pages) is this call's from now on.
+      feed.refresh.asked = true;
+      return feed.refresh.promise;
+    }
     // A tick of its own: data already in, even when no result advanced the clock since (a
     // feed whose subscriptions have not opened yet), is from before it.
-    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined };
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined, asked: true };
     feed.refresh = refresh;
     feed.error = NO_ERROR;
     for (const page of feed.pages) page.failed = undefined;
