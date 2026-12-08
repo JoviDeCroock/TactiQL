@@ -5,7 +5,7 @@
  * arrives and sends the answer after a delay the test picks, so a slow fetch carries
  * data from before a mutation that overtakes it.
  */
-import { Client, cacheExchange, fetchExchange, type CombinedError, type Exchange, type RequestPolicy } from '@urql/core';
+import { Client, CombinedError, cacheExchange, fetchExchange, type Exchange, type RequestPolicy } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,6 +36,7 @@ const schema = buildSchema(`
     archive(id: ID!): Boolean!
     deleteTodo(id: ID!): Boolean!
     addTodo(text: String!): Todo!
+    setAll(done: Boolean!): [Todo!]!
   }
   type SavePayload { todo: Todo }
   type Subscription { todoChanged: Todo! }
@@ -67,6 +68,8 @@ export function createServer() {
     locked: new Set<string>(),
     delay: (_request: Request, _number: number): number => 5,
     fail: (_request: Request): boolean => false,
+    /** Answers `{ "data": null }`: neither data nor errors. */
+    empty: (_request: Request): boolean => false,
     /** Holds the answer to a request until the promise it returns resolves. */
     hold: (_request: Request, _number: number): Promise<void> | undefined => undefined,
     /** Holds a request before the server runs it, until the promise it returns resolves. */
@@ -131,6 +134,10 @@ export function createServer() {
       server.todos = server.todos.filter((todo) => todo.id !== id);
       return server.todos.length < before;
     },
+    setAll: ({ done }: { done: boolean }) => {
+      for (const todo of server.todos) todo.done = done;
+      return server.todos;
+    },
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
       server.todos.unshift(todo);
@@ -147,7 +154,9 @@ export function createServer() {
     const hold = server.hold(request, number);
     const failed = server.fail(request);
     // The answer reflects the state on arrival, however long it takes to send.
-    const result = failed
+    const result = server.empty(request)
+      ? { data: null }
+      : failed
       ? { errors: [{ message: 'The server is down' }] }
       : JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables })));
     await new Promise((resolve) => setTimeout(resolve, server.delay(request, number)));
@@ -1052,6 +1061,83 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
     await until(() => expect(plain(client)).toBe(true));
     await until(() => expect(text()).toBe('t1:x t2:o'));
+  });
+
+  // A mutation answered with neither data nor errors (`{ "data": null }`) failed: its
+  // optimistic value is taken back, then the call rejects with a CombinedError. Data with
+  // the field null is an answer.
+  describe('a mutation answered with neither data nor errors', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const archiveMutation: OperationArtifact = {
+      kind: 'mutation',
+      name: 'ArchiveMutation',
+      id: 'ArchiveMutation',
+      document: 'mutation ArchiveMutation($id: ID!) { archive(id: $id) }',
+      typenames: [],
+      optimistic: { typed: { Todo: { keys: { Todo: ['id'] } } }, keys: {} },
+    } as OperationArtifact;
+    const setAllMutation = mutation('SetAllMutation', 'mutation SetAllMutation($done: Boolean!) { setAll(done: $done) { __typename id done } }');
+    const useAction = (bindings as unknown as { useAction(fn: () => Promise<unknown>): [() => Promise<unknown>, boolean, Error | undefined] }).useAction;
+    let act: (() => Promise<unknown>) | undefined;
+    function Action({ run }: { run: (mutate: Mutate) => Promise<unknown> }) {
+      const mutate = startMutation();
+      const [action, pending, error] = useAction(() => run(mutate));
+      act = action;
+      return h('p', null, pending ? 'pending' : error ? `failed: ${error.constructor.name}` : 'idle');
+    }
+
+    const calls = {
+      'an object (startMutation)': (mutate: Mutate) => mutate(toggleMutation, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true }, refetch: false }),
+      'a scalar with a typed patch (connect(client).mutation)': (_mutate: Mutate, client: Client) =>
+        connect(client).mutation(archiveMutation, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false } as never),
+      'a list (startMutation)': (mutate: Mutate) => mutate(setAllMutation, 'setAll', { done: true }, { refetch: false }),
+    } as const;
+    for (const [cacheName, exchange] of caches) {
+      for (const [what, call] of Object.entries(calls)) {
+        it(`${cacheName}: ${what} is taken back, then rejects with a CombinedError`, async () => {
+          const server = createServer();
+          const answer = gate();
+          server.hold = ({ operation }) => (/Mutation$/.test(operation) && operation !== 'TodosQuery' ? answer.promise : undefined);
+          server.empty = ({ operation }) => operation !== 'TodosQuery';
+          const client = start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+          await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+          const queries = server.requests.length;
+          const settled = (call as (mutate: Mutate, client: Client) => Promise<unknown>)(seen.mutate, client).then(
+            (value) => ({ value }),
+            (error: unknown) => ({ error, overlays: overlayCount(client) }),
+          );
+          if (what !== 'a list (startMutation)') await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
+          answer.release();
+          const result = await settled;
+          // Taken back when it rejects; the screen follows at its next render.
+          expect(result).toMatchObject({ overlays: 0 });
+          await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+          expect((result as { error: unknown }).error).toBeInstanceOf(CombinedError);
+          expect(((result as { error: Error }).error).message).toContain('neither data nor errors');
+          await sleep(30);
+          // A failure changed nothing on the server: nothing is asked again.
+          expect(server.requests.length).toBe(queries + 1);
+          expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
+        });
+      }
+
+      it(`${cacheName}: useAction reports it as the action's error, after the value is taken back`, async () => {
+        const server = createServer();
+        server.empty = ({ operation }) => operation === 'ToggleMutation';
+        start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Action, { key: 'action', run: (mutate: Mutate) => mutate(toggleMutation, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true }, refetch: false }) }));
+        await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:oidle'));
+        void act!().catch(() => {});
+        await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:ofailed: CombinedError'));
+      });
+
+      it(`${cacheName}: a nullable object answered null is a success`, async () => {
+        const server = createServer();
+        const client = start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+        expect(await seen.mutate(toggleMutation, 'toggleTodo', { id: 'none' }, { refetch: false })).toBeNull();
+        expect(overlayCount(client)).toBe(0);
+      });
+    }
   });
 
   // What a feed shows, kept pages included (`keepPrevious`, a refresh), is the server's

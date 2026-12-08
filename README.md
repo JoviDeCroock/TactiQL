@@ -1039,7 +1039,7 @@ result patches it there too, see [the cache](#the-cache).)
 | `options.refetch` | `false`, or the types whose queries refetch when it succeeds, instead of those in its result ([the cache](#the-cache)) |
 | `options.context` | urql's operation context for this request (`fetchOptions`, `url`, `additionalTypenames`, ...) |
 | resolves to | The root field's value (`addTodo`'s `Todo`): what the code reads from it is selected |
-| rejects with | urql's `CombinedError`: a network error, or GraphQL errors (also with partial data); an `optimistic` value is taken back first |
+| rejects with | urql's `CombinedError`: a network error, GraphQL errors (also with partial data), or a response with neither data nor errors (`{ "data": null }`; `{ "data": { "field": null } }` is an answer); an `optimistic` value is taken back first |
 
 Calling it starts the request; nothing suspends and nothing re-renders for it. Show that
 it runs with React's `useTransition` or `useActionState`, which keep `pending` true until

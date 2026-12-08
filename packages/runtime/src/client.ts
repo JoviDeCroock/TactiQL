@@ -6,9 +6,9 @@
  * what is kept per client here (the mutation executor, the record of preloads).
  */
 import {
+  CombinedError,
   createRequest,
   type Client,
-  type CombinedError,
   type DocumentInput,
   type GraphQLRequest,
   type Operation,
@@ -549,10 +549,14 @@ export function mutationExecutor(client: Client): Mutate {
     const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, options?.context));
     // The guard compares later reads with what is sent now, not with what the variables hold then.
     const sent = sentVariables(variables);
-    const unwrap = (result: OperationResult) => {
-      if (result.error) throw result.error;
-      return guardData(result.data as Record<string, unknown>, artifact, sent)[field];
-    };
+    /**
+     * Its failure: urql's error, or for a response with neither data nor errors (`{ "data":
+     * null }`) one that says so. `{ "data": { "field": null } }` is a success.
+     */
+    const failureOf = (result: OperationResult): CombinedError | undefined =>
+      result.error ?? (typeof result.data === 'object' && result.data !== null
+        ? undefined
+        : new CombinedError({ networkError: new Error(`${artifact.name}: the response has neither data nor errors.`), response: undefined }));
     const pending = optimism.start(client, artifact, {
       optimistic: artifact.optimistic ? literal : undefined,
       remove: options?.remove,
@@ -563,12 +567,18 @@ export function mutationExecutor(client: Client): Mutate {
       // Settled where the result leaves the exchanges, before any refetch it causes is sent.
       source.subscribe((result) => {
         if (result.hasNext) return;
-        if (result.error) pending.fail();
+        const failure = failureOf(result);
+        if (failure) {
+          // Taken back before the call rejects: what shows when it does is the server's.
+          pending.fail();
+          reject(failure);
+          return;
+        }
         // What it asks for again (its `refetch` option, the lists it changed) is for this mutation.
-        else because({ reason: 'mutation', cause: { name: field }, after: tagOf(result.operation)?.id }, () =>
-          pending.confirm((result.data as Record<string, unknown> | null | undefined)?.[field] ?? null, result.data));
+        because({ reason: 'mutation', cause: { name: field }, after: tagOf(result.operation)?.id }, () =>
+          pending.confirm((result.data as Record<string, unknown>)[field] ?? null, result.data));
         try {
-          resolve(unwrap(result));
+          resolve(guardData(result.data as Record<string, unknown>, artifact, sent)[field]);
         } catch (error) {
           reject(error);
         }
