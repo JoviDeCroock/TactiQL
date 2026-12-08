@@ -1,8 +1,9 @@
 import { startQuery, type User } from '../graphql';
 
-// One child spread twice on one object reads its field under one key, which holds one
-// value: the spreads must pass the same arguments, computed or not (NOGQL2005), and may
-// pass different ones on different objects.
+// One child rendered twice on one object with different arguments, computed or not: the
+// later site reads its field under a key of its own, which the compiler passes it in the
+// hidden prop $nogql. Equal values share a key; a site rendered by a call, which cannot be
+// passed keys, stays NOGQL2005 (computedErrors.tsx).
 function Doubled({ user, n }: { user: User; n: number }) {
   return <i>{user.avatar({ size: n * 2 })}</i>;
 }

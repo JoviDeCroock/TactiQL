@@ -1642,15 +1642,17 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL2005: {
-    title: 'Same fragment spread with different arguments',
+    title: 'One field read with two sets of arguments on one object',
     explanation:
-      'Two renderings of one component in the same place read the same fields; with different argument values they ' +
-      'would need the same response key to hold two different results.',
+      'Two sites put the same field of the same object under one response key with different arguments, and a key holds one ' +
+      'value. A JSX site that renders its component by name gets keys of its own for such fields, passed in a hidden prop; this ' +
+      'site cannot (the message says why: a call, a rest parameter, props passed on whole, a read that is not in a component ' +
+      'the value is passed straight on to), or the read is in the component that starts the query itself.',
     recipes: [
       {
-        title: 'Pass the same values',
-        before: '<Item todo={todo} first={1} />\n<Item todo={todo} first={2} />',
-        after: '<Item todo={todo} first={2} />\n<Item todo={todo} first={2} />',
+        title: 'Read the field where both are rendered, and pass the value',
+        before: '<Avatar user={viewer} size={32} />\n<Avatar user={viewer} size={128} />',
+        after: '<Avatar user={viewer} src={viewer.avatar({ size: 32 })} />\n<Avatar user={viewer} src={viewer.avatar({ size: 128 })} />',
       },
       {
         title: 'Or render one of them from its own query',
