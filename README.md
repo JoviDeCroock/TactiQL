@@ -1701,8 +1701,9 @@ or `'cache-and-network'` too), and its next request (new variables, a remount, a
   urql sends a request each time something subscribes to one. A `'cache-first'` call site
   then holds what its own request brought instead of letting urql's hook subscribe again:
   a mount sends one request, readers of that request mounted meanwhile share it, and
-  `refetch`, polling and later answers reach every one of them. Once none shows it, the
-  next mount asks again, as a client without a cache does. Server-rendered data is read
+  `refetch`, polling and later answers reach every one of them. A feed's page one, which
+  the render's request brought, is held the same way: its first load is one request. Once
+  none shows it, the next mount asks again, as a client without a cache does. Server-rendered data is read
   once, by the render that hydrates. nogql knows a client has a cache exchange from the
   first answer from the network (urql's document cache and Graphcache mark what they pass
   on) or by asking it for a request it cannot have (`cache-only`, which a cache answers at

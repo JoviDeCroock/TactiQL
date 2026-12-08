@@ -1370,8 +1370,8 @@ export function scenarios(view: View, bindings: Bindings): void {
   // `pollInterval` on a feed: every loaded page is asked for again on each tick, as after a
   // mutation, the list kept on screen meanwhile, each object once; never while `loadMore()`
   // or a refresh runs; a failure in `feed.error`, the next tick asking again; only while shown.
-  for (const cacheName of ['document cache', 'Graphcache'] as const) {
-    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : true);
+  for (const cacheName of ['document cache', 'Graphcache', 'without a cache'] as const) {
+    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : cacheName === 'document cache');
     function Polled({ interval }: { interval: number }) {
       const feed = startPages<Todo[]>(
         listQuery,
@@ -1541,9 +1541,9 @@ export function scenarios(view: View, bindings: Bindings): void {
             await sleep(100);
             expect(view.text()).toBe('t1,t2 +'.repeat(count));
             expect(server.requests).toHaveLength(mounted);
-            // The request the feeds suspend on, and without a cache the one the page's
-            // subscription sends when it opens (urql shares it between the feeds).
-            expect(mounted).toBe(cache ? 1 : 2);
+            // The request the feeds suspend on. Without a cache, page one that request brought
+            // is not subscribed to (a subscription would send it again): it hears of its answers.
+            expect(mounted).toBe(1);
           });
         }
       }
@@ -1661,9 +1661,9 @@ export function scenarios(view: View, bindings: Bindings): void {
 
   // A component that suspends on its first load starts its operation more than once (a
   // render that suspends starts over; nogql reads the cache first): the log shows one
-  // request, and marks each other entry for what it was. (Without a cache, React's
-  // StrictMode mounts twice and asks twice, as a client without a cache does.)
-  for (const [cacheName, makeClient] of clients.slice(0, 2)) {
+  // request, and marks each other entry for what it was. Without a cache too: a feed's page
+  // one, which the render's request brought, hears of later answers instead of subscribing.
+  for (const [cacheName, makeClient] of clients) {
     for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
       it(`${cacheName}, ${name}: the request log of a first load under Suspense shows one request`, async () => {
         const server = createServer();
@@ -1673,7 +1673,7 @@ export function scenarios(view: View, bindings: Bindings): void {
           view.render(view.StrictMode ? h(view.StrictMode, null, app(client, h(Component, { limit: 2 }))) : app(client, h(Component, { limit: 2 })));
           await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
           await sleep(30);
-          expect(server.requests.length).toBe(1);
+          expect(server.requests.length, log.lines().join('\n')).toBe(1);
           const kind = name === 'query' ? 'query' : 'page';
           expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`))]);
           // Every other entry says what it was: no entry is left without an outcome.
@@ -1684,6 +1684,33 @@ export function scenarios(view: View, bindings: Bindings): void {
         }
       });
     }
+  }
+
+  // Without a cache, page one the render's request brought is not subscribed to (that would
+  // send it again): what is asked for it later reaches it all the same.
+  for (const strict of view.StrictMode ? [false, true] : [false]) {
+    it(`without a cache${strict ? ', in StrictMode' : ''}: a feed's refetch reaches page one, and a remount asks once`, async () => {
+      const server = createServer();
+      const client = server.client(false);
+      const tree = () => app(client, h(Feed, null));
+      view.render(strict ? h(view.StrictMode, null, tree()) : tree());
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      await sleep(30);
+      expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2']);
+      server.revise('!');
+      await refetch(seen.feed);
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
+      expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2', null, 't2']);
+      view.unmount();
+      server.requests.length = 0;
+      server.revise('?');
+      view.render(strict ? h(view.StrictMode, null, tree()) : tree());
+      await until(() => expect(view.text()).toBe('t1?,t2? +'));
+      await sleep(30);
+      expect(server.requests).toHaveLength(1);
+    });
   }
 
   // An error boundary that is reset, or a remount, is how an app recovers from a failed

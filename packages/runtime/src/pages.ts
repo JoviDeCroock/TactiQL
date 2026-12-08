@@ -8,7 +8,7 @@
  * page ahead of it.
  */
 import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import { answerOf, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
+import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, requestPolicyOf } from './client.ts';
 import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
@@ -111,6 +111,12 @@ interface Page {
    * sent for it until `refetch(feed)` asks for it through the pages operation.
    */
   given: boolean;
+  /**
+   * Without a cache, a page whose data the render brought (page one, see `awaitResult`) is
+   * not subscribed to: urql sends a request each time something subscribes to one. It hears
+   * of the answers to its request instead (`onAnswer`), and its requests are sent as calls.
+   */
+  held?: boolean;
 }
 
 /** A list handed out: it is consistent, and stays on screen until the next consistent one. */
@@ -865,6 +871,16 @@ export function createPages(host: PagesHost) {
     // must not take that request's answer for its own.
     if (!page.good) page.running ??= page.opened;
     page.opened = clock;
+    if (page.good && cachelessFrom(feed.client)) {
+      page.held = true;
+      const stop = onAnswer(feed.client, page.key, (answer) => {
+        if (feed.active && feed.pages.includes(page)) receive(feed, page, answer);
+      });
+      page.subscription = { unsubscribe: stop };
+      // Read: a reader that mounts after this asks again, as a client without a cache does.
+      if (isPageOne(feed, page)) host.release(feed.client, page.key);
+      return;
+    }
     asking(feed, why, () => subscribe(feed, page, feed.failedKeys.delete(page.key) ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context));
   };
 
@@ -894,8 +910,10 @@ export function createPages(host: PagesHost) {
         if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
         return;
       }
-      // The subscription gets the result too; urql shares a request that is in flight.
-      void feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+      // The subscription gets the result too; urql shares a request that is in flight. A held
+      // page hears of it as it reaches the runtime (see `held`).
+      const sent = feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+      if (page.held) void sent.then((result) => void carried(feed.client, result), () => {});
     });
   };
 
