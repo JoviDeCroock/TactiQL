@@ -146,6 +146,31 @@ export interface TransformOptions {
   stripDocuments?: boolean;
 }
 
+/**
+ * The persisted manifest (`{ id: document }`) of these operations, as every tool writes
+ * it: ordered by operation name, two-space indented, with a final newline. Throws when
+ * two operations share a name: servers and tooling tell operations apart by name.
+ */
+export function manifestText(operations: Iterable<LinkedOperation>): string {
+  const named = new Map<string, LinkedOperation>();
+  for (const operation of operations) {
+    const other = named.get(operation.name);
+    if (other && other.id !== operation.id) {
+      throw new Error(`nogql: two operations are named "${operation.name}" (${other.file} and ${operation.file}). Rename one of the functions or modules.`);
+    }
+    named.set(operation.name, operation);
+  }
+  return JSON.stringify(manifestOf(named.values()), null, 2) + '\n';
+}
+
+/** The persisted manifest of these operations as an object, its keys in `manifestText`'s order. */
+export function manifestOf(operations: Iterable<LinkedOperation>): Record<string, string> {
+  const manifest: Record<string, string> = {};
+  const all = [...operations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const operation of all) manifest[operation.id] = operation.persistedDocument;
+  return manifest;
+}
+
 export interface CheckResult {
   diagnostics: Diagnostic[];
   operations: LinkedOperation[];
@@ -155,7 +180,7 @@ export interface CheckResult {
    * problems they have are among `diagnostics`.
    */
   fed: LinkedOperation[];
-  /** Persisted operation manifest: document text by id. */
+  /** Persisted operation manifest: document text by id, in the order every tool writes it (see `manifestText`). */
   manifest: Record<string, string>;
 }
 
@@ -1876,9 +1901,7 @@ export class Compiler implements AnalysisHost {
     const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);
 
-    const manifest: Record<string, string> = {};
-    for (const operation of operations) manifest[operation.id] = operation.persistedDocument;
-    return { diagnostics: unique(diagnostics), operations, fed, manifest };
+    return { diagnostics: unique(diagnostics), operations, fed, manifest: manifestOf(operations) };
   }
 
   /**

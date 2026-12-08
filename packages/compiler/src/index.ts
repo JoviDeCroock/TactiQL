@@ -1,4 +1,4 @@
-export { Compiler, rootFieldsOf, writeSchemaModule } from './compiler.ts';
+export { Compiler, manifestOf, manifestText, rootFieldsOf, writeSchemaModule } from './compiler.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, ModuleDependencies, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';

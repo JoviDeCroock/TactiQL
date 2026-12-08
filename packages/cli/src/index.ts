@@ -7,6 +7,7 @@ import {
   formatExplanation,
   fixturesOf,
   loadConfig,
+  manifestText,
   printFragment,
   registry,
   rootFieldsOf,
@@ -558,7 +559,7 @@ async function run(
         const file = resolve(context.cwd, args[0] ?? config.persisted?.manifest ?? 'persisted-operations.json');
         if (ok) {
           mkdirSync(dirname(file), { recursive: true });
-          writeFileSync(file, JSON.stringify(result.manifest, null, 2) + '\n');
+          writeFileSync(file, manifestText(result.operations));
         }
         if (context.json) {
           context.emit({

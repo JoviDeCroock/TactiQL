@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import { Compiler, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
+import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
 import { loadConfig, reloadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 
@@ -341,22 +341,11 @@ export class BuildSession {
   }
 
   /**
-   * The persisted manifest (`{ id: document }`) of what was compiled. Throws when two
+   * The persisted manifest (see `manifestText`) of what was compiled. Throws when two
    * operations share a name: servers and tooling tell operations apart by name.
    */
   manifest(): string {
-    const manifest: Record<string, string> = {};
-    const named = new Map<string, LinkedOperation>();
-    const all = [...this.operations.values()].flat().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
-    for (const operation of all) {
-      const other = named.get(operation.name);
-      if (other && other.id !== operation.id) {
-        throw new Error(`nogql: two operations are named "${operation.name}" (${other.file} and ${operation.file}). Rename one of the functions or modules.`);
-      }
-      named.set(operation.name, operation);
-      manifest[operation.id] = operation.persistedDocument;
-    }
-    return JSON.stringify(manifest, null, 2) + '\n';
+    return manifestText([...this.operations.values()].flat());
   }
 
   /**

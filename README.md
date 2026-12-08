@@ -2492,7 +2492,10 @@ esbuild's `define` of `process.env.NODE_ENV` or else `NODE_ENV` says so; for
 document, so the runtime throws there, naming `NODE_ENV` and the fix. Prefer
 `'production'`.
 
-The manifest goes to `persisted.manifest`. When that path is inside the build's output
+The manifest is `{ id: document }` ordered by operation name, the same file byte for byte
+whichever tool writes it: `nogql persist`, and each build (Vite, Rollup, Rolldown,
+esbuild, webpack, Rspack, both `next build` bundlers) when it ends without errors. It
+goes to `persisted.manifest`. When that path is inside the build's output
 directory or inside Vite's `public/`, Vite, Rollup and Rolldown emit it into the output as
 an asset instead (at the same path relative to it, in SSR builds too); esbuild and webpack
 write it to the path. To send ids while keeping documents for a normalized cache, use
