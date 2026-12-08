@@ -1394,8 +1394,16 @@ updates them.
   selects only what the code reads.
 - **What refetches.** Each compiled operation lists every object type its response can
   contain; for a query the runtime passes them to urql as `additionalTypenames`. With
-  urql's default document cache, a query refetches after a mutation returns one of its
-  types, even when its list came back empty and so had no `Todo` in it to go by. The
+  urql's default document cache, a mounted query is asked again after a mutation's result
+  only where the patch cannot be the whole answer: the query has a list of a type in the
+  result, or a link to it from an object it is not reached through by key (`list of Todo`,
+  `link to User from Todo`), even when that list came back empty and so had no `Todo` in it
+  to go by; or it holds an object of the result and reads a field of it the result does
+  not carry, or one with arguments; or the result moves a link the query follows to an
+  object the query has fewer fields of. The compiler writes, per query, where it can hold
+  each type (`open` and `reads` in its artifact); when it cannot tell, the query is asked
+  as before. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
+  type as before, and so is every query on a mutation that `insert`s or `remove`s. The
   `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
   of exactly those types. A subscription's events patch and refetch nothing, unless its
@@ -1507,8 +1515,19 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   (its committed variables: a render React has not committed yet, like a pending
   transition, does not count). Call it from an event handler or an effect; while
   rendering it throws in development.
-- You rarely need it after a mutation: lists that can contain what the mutation returns
-  refetch by themselves ([the cache](#the-cache)).
+- You rarely need it after a mutation ([the cache](#the-cache)). A mounted query that
+  has the objects a mutation returns with every field it reads is patched and not asked
+  again; one with a list of their type, or a field the result lacks, is asked again by
+  itself. `nogql print` on a mutation says which, per query, and why
+  (`--json`: `afterMutation`):
+
+  ```
+  # after setStatus, with urql's document cache (mounted queries):
+  #   BellMenuQuery: asked again: link to Ticket from Notification
+  #   TicketPageQuery: patched (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)
+  #   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)
+  #   QueueQuery: asked again: list of Ticket
+  ```
 
 ## Errors
 
@@ -2663,7 +2682,7 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 | `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
 | `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or a subscription | Call it less often, or read the data from a query that has it |
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
-| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why the patch was not enough: `list of Ticket`, `link to Ticket`, `reads Ticket.timeline`). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
@@ -2675,10 +2694,12 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
 how the cache learns about a mutation.
 
-- **Instead of `cache.invalidate` and `updates`**: with urql's document cache
-  (`cacheExchange` from `@urql/core`) every query carries the object types its response
+- **Instead of `cache.invalidate` and `updates`**: what follows is urql's document cache
+  (`cacheExchange` from `@urql/core`). Every query carries the object types its response
   can contain, so a mutation that returns a `Todo` refetches every query and loaded page
-  that can contain one, also a list that was empty. `nogql print` lists each operation's
+  that can contain one in a list, also a list that was empty; a mounted query that only
+  holds that `Todo` by key, with every field it reads in the result, is patched instead
+  ([the cache](#the-cache)). `nogql print` lists each operation's
   `# typenames`. A mutation that returns a scalar (`deleteTodo: Boolean`) names what it
   changed: `{ remove: todo }`, or `{ refetch: ['Todo'] }`; `refetch: false` sends
   nothing more. For anything else, `refetch(query)` where the query starts, and

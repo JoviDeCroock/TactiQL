@@ -62,11 +62,18 @@ it('logs what a click sends, and why, on the mock client', async () => {
   expect(sent()).toEqual(['query queries_todoByIdQuery (mount)']);
   log.clear();
   await act(async () => (container.querySelector('#toggle') as HTMLButtonElement).click());
-  for (let i = 0; i < 50 && sent().length < 2; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-  // The mutation, then the query of the type it returned, asked again by urql's document cache
-  // (ids go on counting after clear(): the mutation is entry 4).
-  expect(sent()).toEqual(['mutation toggleTodo', 'query queries_todoByIdQuery (mutation: toggleTodo) after 4']);
-  expect(log.find((entry) => entry.kind === 'mutation')).toMatchObject({ operation: 'toggleTodo', variables: { id: 't1' }, reason: 'call', outcome: 'network' });
+  const mutation = () => log.find((entry) => entry.kind === 'mutation');
+  for (let i = 0; i < 50 && !mutation()?.skipped; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  // The mutation only: its result has every field the query reads of the todo, so urql's
+  // document cache does not ask the query again, and the mutation's entry says so.
+  expect(sent()).toEqual(['mutation toggleTodo']);
+  expect(mutation()).toMatchObject({
+    operation: 'toggleTodo',
+    variables: { id: 't1' },
+    reason: 'call',
+    outcome: 'network',
+    skipped: [{ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, rule: 'patched' }],
+  });
   expect(container.querySelector('#status')!.textContent).toBe('DONE');
   log.stop();
 });

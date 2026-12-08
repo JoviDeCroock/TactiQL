@@ -244,7 +244,7 @@ const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.s
 export function afterMutation(
   entities: ResultEntities | undefined,
   typenames: readonly string[],
-  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places: QueryPlaces | undefined }[],
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined }[],
 ): AfterMutation[] {
   const returned = Object.entries(entities ?? {}).filter(([type, entity]) => entity.keys.length && countsAsReturned(type, entity));
   // Without a keyed object the rule does not apply: every query of its types is asked again, as before.
@@ -303,7 +303,15 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
       lines.push(`#   ${row.query}: patched${unless}`);
       continue;
     }
-    for (const reason of row.why) lines.push(`#   ${row.query}: asked again${reason.when ? ` ${reason.when}` : ''}: ${reason.rule}`);
+    // One line per query: the reasons that always hold first, then each condition with its reasons.
+    const groups = new Map<string, string[]>();
+    for (const reason of row.why) {
+      const rules = groups.get(reason.when ?? '') ?? [];
+      if (!rules.includes(reason.rule)) rules.push(reason.rule);
+      groups.set(reason.when ?? '', rules);
+    }
+    const parts = [...groups].sort(([a], [b]) => (a ? 1 : 0) - (b ? 1 : 0)).map(([when, rules]) => `${when ? `${when}: ` : ''}${rules.join(', ')}`);
+    lines.push(`#   ${row.query}: asked again${parts[0]!.startsWith('when ') ? ' ' : ': '}${parts.join('; ')}`);
   }
   if (others) lines.push(`#   (${others} other quer${others === 1 ? 'y holds' : 'ies hold'} none of its types: never asked again)`);
   const notes = rows.filter((row) => row.onlyLinked);
