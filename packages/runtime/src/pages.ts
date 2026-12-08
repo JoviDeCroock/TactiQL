@@ -1563,7 +1563,6 @@ export function createPages(host: PagesHost) {
       owners.set(feed, site);
       site.draft = feed;
     }
-    feed.partial = partial;
     const current = feed;
     // What this render made of the feed, committed with it: a render React does not commit
     // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the
@@ -1581,6 +1580,8 @@ export function createPages(host: PagesHost) {
 
     host.useLayoutEffect(() => {
       current.callbacks = rendered.callbacks;
+      // `partial` too is the committed render's: what the pages keep of an answer with errors.
+      current.partial = partial;
       if (rendered.shown) show(current, rendered.shown);
       return () => {};
     }, [current, rendered]);
@@ -1615,7 +1616,7 @@ export function createPages(host: PagesHost) {
     if (feed.skipped) {
       // Every root field of the first page is excluded: nothing is sent, and there are no pages.
       site.previous = undefined;
-      return handOutPages(site, { values: [], hasMore: false, sources: [] }, false, NO_ERROR, false);
+      return handOutPages(site, { values: [], hasMore: false, sources: [] }, false, NO_ERROR, false, partial);
     }
 
     // The first page suspends, like `startQuery()`; later pages arrive through their subscriptions.
@@ -1644,7 +1645,7 @@ export function createPages(host: PagesHost) {
           const kept = repatched(owner, shown, owner.callbacks);
           site.previous = { client, feed: owner, shown: kept, variables: before, error: previous?.error ?? committed?.error };
           void thrown.then(() => site.update());
-          return handOutPages(site, kept, true, site.previous.error, true);
+          return handOutPages(site, kept, true, site.previous.error, true, partial);
         }
         throw thrown;
       }
@@ -1681,7 +1682,7 @@ export function createPages(host: PagesHost) {
     // Its pages overlapped and are being asked for again: what shows may change (see `checkOverlap`).
     // A nested feed's parent shown for its query's previous arguments (`keepPrevious`): so is the feed.
     const parentStale = !!feed.nested && typeof source?.value === 'object' && source.value !== null && host.parentStale(client, unguarded(source.value) as object);
-    return handOutPages(site, shown, loading, feed.error, false, !!feed.refresh?.overlap || parentStale);
+    return handOutPages(site, shown, loading, feed.error, false, partial, !!feed.refresh?.overlap || parentStale);
   };
 
   /**
@@ -1701,7 +1702,7 @@ export function createPages(host: PagesHost) {
   };
 
   /** The `Pages` object for a list: the one handed out last when nothing changed. */
-  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: CombinedError | undefined, previous: boolean, checking = false): Pages<unknown> => {
+  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: CombinedError | undefined, previous: boolean, partial: boolean, checking = false): Pages<unknown> => {
     const last = site.last;
     // Data of earlier arguments: the development check does not check the arguments of reads on it.
     for (const value of shown.values) markStale(value, previous);
@@ -1713,7 +1714,7 @@ export function createPages(host: PagesHost) {
     const pages: Pages<unknown> = { pages: shown.values, hasMore: !previous && shown.hasMore, loading, error, loadMore: site.loadMore };
     const feed = site.feed ?? site.draft;
     // Page one handed over by the parent: its errors as the parent's query has them.
-    const errors = feed?.partial
+    const errors = partial && feed
       ? shown.sources.flatMap((source) => givenErrors.get(source.good) ?? errorEntries(feed.query, source.good.error))
       : [];
     handed.set(pages, { errors: errors.length ? Object.freeze(errors) : NO_ERRORS, stale });

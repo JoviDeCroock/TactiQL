@@ -1653,6 +1653,45 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1!,t2!'));
   });
 
+  // `partial` is the committed render's: a transition that renders the feed with
+  // `partial: true` and does not commit (a sibling suspends) leaves a refetch's answer with
+  // errors a failure (the refetch rejects), the pages on screen kept.
+  if (view.transition) it("a feed's partial option is the committed render's while a transition changing it is pending", async () => {
+    const server = createServer();
+    const client = server.client();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let ready = false;
+    let partialRenders = 0;
+    function Sibling({ partial }: { partial: boolean }) {
+      if (partial && !ready) throw held;
+      return null;
+    }
+    function Partial({ partial }: { partial: boolean }) {
+      if (partial) partialRenders++;
+      return h(Feed, { partial });
+    }
+    const tree = (partial: boolean) => app(client, [h(Partial, { key: 'feed', partial }), h(Sibling, { key: 'sibling', partial })]);
+    view.render(tree(false));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    const committed = seen.feed;
+    view.transition!(() => view.render(tree(true)));
+    await until(() => expect(partialRenders).toBeGreaterThan(0));
+    server.partialFailure = true;
+    try {
+      await expect(refetch(committed)).rejects.toThrow();
+      await sleep(30);
+      expect(view.text()).toBe('t1,t2 +');
+    } finally {
+      ready = true;
+      release();
+    }
+    // Committed, it holds: the answer's data shows with its errors.
+    await until(() => expect(seen.feed).not.toBe(undefined));
+    await refetch(seen.feed);
+    await until(() => expect(view.text()).toBe(',t2 +'));
+  });
+
   const clients = [
     ['document cache', (server: ReturnType<typeof createServer>) => server.client()],
     ['Graphcache', (server: ReturnType<typeof createServer>) => server.client(graphcache())],
