@@ -1,6 +1,7 @@
 /**
  * One manifest: `nogql persist`, a Rollup build, an esbuild build and webpack's hooks write
- * the same bytes for the same sources, ordered by operation name. (Vite: the Vite plugin's
+ * the same bytes for the same sources: every operation of the project (those of modules the
+ * bundle does not import included), ordered by name. (Vite: the Vite plugin's
  * `manifest.test.ts`; both `next build` bundlers: `examples/next`'s end-to-end test.)
  */
 import { spawnSync } from 'node:child_process';
@@ -13,7 +14,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import nogqlEsbuild from '../src/esbuild.ts';
 import { nogql } from '../src/index.ts';
 import nogqlRollup from '../src/rollup.ts';
-import { makeProject, scratch, sources } from '../../vite-plugin/test/served.ts';
+import { makeProject, scratch, sources, write } from '../../vite-plugin/test/served.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '..', '..', 'cli', 'bin', 'nogql.js');
@@ -33,7 +34,10 @@ const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !
 describe('the persisted manifest', () => {
   it('is the same file from nogql persist, Rollup, esbuild and webpack', { timeout: 240_000 }, async () => {
     const root = makeProject('manifest', 'typescript');
+    // A module no bundle imports: its operation is the project's too.
+    write(root, 'src/Unused.tsx', "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n");
     const expected = persisted(root);
+    expect(expected).toContain('query UnusedQuery');
     // Ordered by operation name.
     const names = Object.values(JSON.parse(expected) as Record<string, string>).map((document) => /^\w+ (\w+)/.exec(document)![1]!);
     expect(names).toEqual([...names].sort());

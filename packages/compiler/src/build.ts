@@ -96,6 +96,8 @@ export class BuildSession {
    * compiled once per change. Dropped on any change.
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
+  /** The manifest when the compiler closed (see `close`). */
+  private closedManifest: string | undefined;
   /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
   private missing: string[] = [];
 
@@ -107,6 +109,7 @@ export class BuildSession {
   async start(root: string, mode: BuildMode): Promise<void> {
     this.mode = mode;
     this.failed = false;
+    this.closedManifest = undefined;
     const { config } = this.options;
     // Bundlers name modules by their real path; the project's files must have the same names.
     const real = realpath(root);
@@ -341,11 +344,16 @@ export class BuildSession {
   }
 
   /**
-   * The persisted manifest (see `manifestText`) of what was compiled. Throws when two
-   * operations share a name: servers and tooling tell operations apart by name.
+   * The persisted manifest (see `manifestText`): every operation of the project, those of
+   * modules this build did not bundle too, so every tool and `nogql persist` write the
+   * same file for the same sources.
    */
   manifest(): string {
-    return manifestText([...this.operations.values()].flat());
+    const compiler = this.compiler;
+    if (!compiler && this.closedManifest !== undefined) return this.closedManifest;
+    const operations = [...this.operations.values()].flat();
+    if (compiler) for (const file of compiler.sourceFiles()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
+    return manifestText(operations);
   }
 
   /**
@@ -388,6 +396,15 @@ export class BuildSession {
 
   close(): void {
     this.prepared.clear();
+    // The operations of modules the build did not bundle are the checker's to tell: a
+    // manifest asked for after the build ended (Rollup's generateBundle) has them still.
+    if (this.compiler && this.config?.persisted && !this.failed) {
+      try {
+        this.closedManifest = this.manifest();
+      } catch {
+        // Two operations share a name: asking for the manifest again says so.
+      }
+    }
     this.compiler?.close();
     this.compiler = undefined;
   }

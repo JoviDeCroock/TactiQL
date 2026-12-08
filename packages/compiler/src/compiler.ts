@@ -1597,6 +1597,12 @@ export class Compiler implements AnalysisHost {
     return linked;
   }
 
+  /** The operations of a module, linked, without compiling it (the manifest of a project). */
+  operationsOf(file: string): LinkedOperation[] {
+    const analysis = this.analyze(file);
+    return analysis ? analysis.operations.map((operation) => this.link(operation)) : [];
+  }
+
   /**
    * Compiles one module: `startQuery()` calls receive their operation and variables,
    * executor calls (`mutation.addTodo(args)`) become `mutation(operation, "addTodo",
