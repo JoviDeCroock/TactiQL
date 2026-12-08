@@ -794,6 +794,54 @@ describe('nogql agents', () => {
     expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(378);
   });
 
+  it('check --fix applies every fix, in rounds, says what it changed and exits as the check after it', () => {
+    // Three problems with a fix: a method taken off the api (NOGQL1120), api.live() without signals
+    // (NOGQL1147, a fix of the config file), a client made at the top of a server module (NOGQL1186,
+    // whose fix calls it in every module). The client in held.ts only has a fix once fetch is called on it.
+    const dir = mkdtempSync(join(scratch, 'fix-'));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    const read = (file: string) => readFileSync(join(dir, file), 'utf8');
+    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
+    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
+    write('nogql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false,\n  "serverComponents": true\n}\n');
+    write('src/queries.ts', "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n");
+    write('src/held.ts', "import { connect } from './graphql';\nimport { todoById } from './queries';\n\nconst api = connect({ url: 'http://localhost/graphql' });\n" +
+      "const { fetch } = api;\n\nexport async function load(id: string) {\n  return (await fetch(todoById, id))?.text;\n}\n");
+    write('src/live.ts', "import { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
+      "export const current = connect({ url: 'http://localhost/graphql' }).live(todoById, '1');\n\nexport function Done() {\n  return current.data.value?.done;\n}\n");
+    write('src/app/home/page.tsx', "import { connect } from '../../graphql';\nimport { todoById } from '../../queries';\n\nexport const api = connect({ url: 'http://localhost/graphql' });\n\n" +
+      "export default async function Page() {\n  return <p>{(await api.fetch(todoById, '1'))?.tags.join(', ')}</p>;\n}\n");
+    const cli = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', join(dir, 'nogql.config.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    expect(cli('codegen').status).toBe(0);
+    expect(cli('check').status).toBe(1);
+    const fixed = cli('check', '--fix');
+    expect(fixed.status).toBe(0);
+    expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Applied)/.test(line))).toEqual([
+      'Fixed NOGQL1120 at src/held.ts:5:9: Call fetch() on api (changed src/held.ts)',
+      'Fixed NOGQL1147 at src/live.ts:4:24: Set signals: true in nogql.config.json (changed nogql.config.json)',
+      "Fixed NOGQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
+      "Fixed NOGQL1186 at src/held.ts:4:13: Make a client per request with React's cache() (changed src/held.ts)",
+      'Applied 4 fix(es)',
+    ]);
+    expect(read('src/held.ts')).toBe("import { cache } from 'react';\nimport { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
+      "const api = cache(() => connect({ url: 'http://localhost/graphql' }));\n\nexport async function load(id: string) {\n  return (await api().fetch(todoById, id))?.text;\n}\n");
+    expect(read('src/app/home/page.tsx')).toContain("export const api = cache(() => connect({ url: 'http://localhost/graphql' }));");
+    expect(read('src/app/home/page.tsx')).toContain('(await api().fetch(todoById, \'1\'))?.tags');
+    expect(JSON.parse(read('nogql.config.json'))).toEqual({ signals: true, schema: 'schema.graphql', keyFields: false, serverComponents: true });
+    // The schema module was generated again for signals: true.
+    expect(read('src/graphql.ts')).toContain('@nogql/runtime/signals');
+    // What is left has no fix: the live query's client (a call on connect(), not a const of it).
+    const after = cli('check', '--json');
+    expect(after.status).toBe(0);
+    const left = JSON.parse(after.stdout).diagnostics.map((diagnostic: { code: string; file: string; fix?: unknown }) => `${diagnostic.code} ${diagnostic.file} ${diagnostic.fix ? 'fix' : '-'}`);
+    expect(left).toEqual(['NOGQL1186 src/live.ts -']);
+    // Nothing more to do: --json says what was fixed (nothing).
+    expect(JSON.parse(cli('check', '--fix', '--json').stdout)).toMatchObject({ ok: true, fixed: [] });
+  });
+
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {
     const dir = mkdtempSync(join(scratch, 'agents-'));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');

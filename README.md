@@ -2800,7 +2800,8 @@ nogql init [--agents]            config + codegen; --agents writes the agent gui
 nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
                                  when a generated file is out of date, writing nothing
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
-                                 operations elsewhere their reads are part of (a hook's query)
+                                 operations elsewhere their reads are part of (a hook's query); --fix: apply
+                                 every diagnostic's fix, say what changed, and exit as the check after it
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --json --fields: why each field is there;
                                  --fixture <Component>: a mock() to paste
@@ -2949,7 +2950,7 @@ have a config. It holds the mental model, the argument rules,
 the [patterns](#patterns) above (tested to compile), the costs, the workflow and a
 table of every diagnostic generated from the same registry as `nogql explain`, so it
 cannot drift. The loop it teaches: edit; `nogql check <changed files> --json`; apply
-`fix.edits` or follow `help` until exit code 0; verify with `nogql print <file> --json`
+`fix.edits` (`nogql check --fix` applies them all) or follow `help` until exit code 0; verify with `nogql print <file> --json`
 and `nogql why <file>:<line> --json`.
 
 ## What is an error, and how to fix it
