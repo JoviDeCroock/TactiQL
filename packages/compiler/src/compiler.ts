@@ -1968,6 +1968,16 @@ export class Compiler implements AnalysisHost {
     if (!this.config.serverComponents) return [];
     const out: Diagnostic[] = [];
     for (const finding of this.server().findings(this.sourceFileOf(analysis.file)!)) {
+      if (finding.code === 'visitor') {
+        out.push(analysis.diagnostic('warning', codes.visitorWithoutVisitor, finding.start, finding.end,
+          (finding.top
+            ? "This client says its options are the signed-in visitor's (clientComponentsAsVisitor: true), but it is made once, when the server loads this module, for every request: "
+            : "This client says its options are the signed-in visitor's (clientComponentsAsVisitor: true), but the function that makes it neither reads cookies() or headers() nor takes a request: ") +
+          "<Hydrate> would lend its options to the HTML pass of client components' queries. Make it per request where the visitor is read: " +
+          "export const getApi = cache(async () => connect({ url, fetchOptions: { headers: { authorization: token from (await cookies()) } }, clientComponentsAsVisitor: true })). " +
+          "An api with the server's own token never has the flag."));
+        continue;
+      }
       if (finding.code === 'connect') {
         out.push(analysis.diagnostic('warning', codes.connectPerProcess, finding.start, finding.end,
           'This client is made once, when the server loads this module, and serves every request: its cache would hand one ' +
