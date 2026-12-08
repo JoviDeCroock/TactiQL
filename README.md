@@ -2555,8 +2555,9 @@ tests' }))} />` (`nogql print --fixture` prints it in a signal). For a component
 the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` of
 `@nogql/runtime/testing` puts the fixture in its `data` (`loading` false; a third argument
 `{ loading, error }` sets those) without a client, and nothing is requested until it is
-undone: by the function it returns, `restoreLive()`, or after each test when the runner has
-a global `afterEach` (else `afterEach(restoreLive)`). `nogql print --fixture TodoTitle`
+undone: by the function it returns, `restoreLive()`, or when the test that called it
+finishes (in Vitest with its hooks imported or as globals; in Jest, after each test).
+Called outside a test (a `beforeAll`), it lasts until undone. `nogql print --fixture TodoTitle`
 prints that call, with what the component and the children it hands the data to read.
 
 ### With Vitest

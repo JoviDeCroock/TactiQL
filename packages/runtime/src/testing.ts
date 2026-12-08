@@ -126,15 +126,35 @@ export interface MockLiveState {
 }
 
 const mockedLives = new Set<object>();
-let restoring = false;
+
+/**
+ * Vitest's `onTestFinished`, when the tests run in Vitest: `mockLive()` undoes itself when the
+ * test that called it finishes, whether Vitest's hooks are globals or imported. (A hook added
+ * while a test runs is not run for it: `afterEach` there would be too late.)
+ */
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+const vitest = 'vitest';
+const onTestFinished = env?.VITEST
+  ? ((await import(/* @vite-ignore */ vitest).catch(() => undefined)) as { onTestFinished?: (fn: () => void) => void } | undefined)?.onTestFinished
+  : undefined;
+// Another runner with a global `afterEach` (Jest): `restoreLive` after each test, added once,
+// when the test file loads this module.
+const globalAfterEach = (globalThis as { afterEach?: (fn: () => void) => void }).afterEach;
+if (!onTestFinished && typeof globalAfterEach === 'function') {
+  try {
+    globalAfterEach(restoreLive);
+  } catch {
+    // Loaded where hooks cannot be added: `restoreLive()` by hand.
+  }
+}
 
 /**
  * Puts data in a live query of `api.live()` for a test, without a client:
  * `mockLive(current, mock<Todo>({ text: 'Write tests' }))`. Its `data`, `loading` and `error`
  * show what is given (`loading` false unless given) and nothing is requested until it is
- * undone. Undone by the function it returns, by `restoreLive()`, and after each test where
- * the test runner has a global `afterEach` (Vitest with `globals: true`, Jest); with Vitest's
- * imported `afterEach`, call `afterEach(restoreLive)` once in the test file.
+ * undone. Undone by the function it returns, by `restoreLive()`, and when the test that
+ * called it finishes: in Vitest, with its hooks imported or globals; in another runner with a
+ * global `afterEach` (Jest), after each test.
  * `nogql print --fixture <Component>` prints the call for each live query a component reads.
  */
 export function mockLive<T>(live: Live<T>, data: T | undefined, state: MockLiveState = {}): () => void {
@@ -142,15 +162,16 @@ export function mockLive<T>(live: Live<T>, data: T | undefined, state: MockLiveS
   if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
   set({ data, loading: state.loading ?? false, error: state.error });
   mockedLives.add(live);
-  const hook = (globalThis as { afterEach?: (fn: () => void) => void }).afterEach;
-  if (!restoring && typeof hook === 'function') {
-    restoring = true;
-    hook(restoreLive);
-  }
-  return () => {
+  const undo = () => {
     if (!mockedLives.delete(live)) return;
     set(undefined);
   };
+  try {
+    onTestFinished?.(undo);
+  } catch {
+    // Not in a test (a `beforeAll`, a `describe` body): undone by `restoreLive()` or `undo`.
+  }
+  return undo;
 }
 
 /** Undoes every `mockLive()`: the live queries show what their client answers again. */
