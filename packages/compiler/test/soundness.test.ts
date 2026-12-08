@@ -314,6 +314,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('returnedConst.ts', 'FeedItems', 2)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
   });
 
+  it('follows records read by a key that is also a field name, objects filled by a computed key, lists of objects made inline, tuples a generic helper makes, and functions called where they are written', async () => {
+    expect((await run('flowsThird.ts', 'ByDone')).value).toEqual([['todo 2'], ['2'], ['todo 1', 'todo 3']]);
+    expect((await run('flowsThird.ts', 'ByTags')).value).toEqual(['todo 2']);
+    expect((await run('flowsThird.ts', 'GroupedDone')).value).toEqual(['todo 2']);
+    expect((await run('flowsThird.ts', 'Declared')).value).toEqual([['todo 2'], ['todo 1', 'todo 3']]);
+    expect((await run('flowsThird.ts', 'Filtered')).value).toEqual([[['todo 2'], ['todo 1', 'todo 3']]]);
+    const pairs = [['todo 1', 'user 1'], ['todo 2', 'user 2'], ['todo 3', 'user 3']];
+    expect((await run('flowsThird.ts', 'Zipped')).value).toEqual(pairs);
+    expect((await run('flowsThird.ts', 'ZippedFrom')).value).toEqual(pairs);
+    expect((await run('flowsThird.ts', 'Swapped')).value).toEqual(['user 1', 'todo 1']);
+    expect((await run('flowsThird.ts', 'Picked', true)).value).toBe('todo 1');
+    expect((await run('flowsThird.ts', 'Picked', false)).value).toBe('todo 2');
+    expect((await run('flowsThird.ts', 'PickedBy', false)).value).toBe('todo 2');
+    expect((await run('flowsThird.ts', 'PickedLater')).value).toBe('todo 3');
+  });
+
   it('follows a list an array method makes from schema data to what a hook or helper returns, kept in a const, a let, an object or useMemo', async () => {
     const path = file('returnedCell.ts');
     const original = readFileSync(path, 'utf8');
@@ -1905,7 +1921,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '33:10 NOGQL1001',
       '38:26 NOGQL1085',
       '42:10 NOGQL1085',
+      '51:10 NOGQL1085',
     ]);
+    // Each names what gives the data the type it cannot be.
+    const messages = compile('narrowedTypeErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1085').map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toContain('a check that narrows "todo" gives it a type it cannot be');
+    expect(messages[4]).toContain('the declared type of "props.todo" (Todo & { name: string; })');
+    expect(messages[5]).toContain('the declared return type of "lie" (User)');
   });
 
   it('follows a binding declared again with var', async () => {

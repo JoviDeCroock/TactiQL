@@ -2246,7 +2246,9 @@ export class ModuleAnalysis {
       // A list of objects around the data (`Object.values({ a: { todo } })`) hands its items' data on too.
       const holding = (node: Ast.Node) => carrying(node) || this.heldTypenames(this.typeAt(node)).length > 0;
       // (An array method of a list of objects the code makes, `page`, hands its items on itself: see `resolveParameter`.)
-      const sources = site.receiver && (carrying(site.receiver) || (holding(site.receiver) && !(this.isArrayCallback(fn) && this.resolve(site.receiver).page)))
+      // In a generic function, a list it is given (`a.map((item) => ...)` of `a: readonly A[]`) holds whatever the caller passes.
+      const given = (node: Ast.Node) => this.isArrayCallback(fn) && this.inGeneric(node) && this.mentionsTypeParameter(this.typeAt(node), 0) && !!this.resolve(node).param;
+      const sources = site.receiver && (carrying(site.receiver) || (holding(site.receiver) && !(this.isArrayCallback(fn) && this.resolve(site.receiver).page)) || given(site.receiver))
         ? [site.receiver]
         : [];
       if (fn.parameters.some((parameter) => !parameter.type)) {
@@ -8956,6 +8958,13 @@ export class ModuleAnalysis {
     return passed;
   }
 
+  /** Whether a computed key may be `name`: its type allows it (a literal, a union of them), or any name. */
+  private mayBeKey(key: Ast.Node, name: string): boolean {
+    const literal = this.literalKey(key);
+    if (literal !== undefined) return literal === name;
+    return this.computedNames(key)?.includes(name) ?? true;
+  }
+
   /**
    * The property names a computed key can evaluate to, from its type: one for a
    * literal (`['n']`), several for a union of literals; undefined when it can be any.
@@ -12619,7 +12628,15 @@ export class ModuleAnalysis {
     if (base.computed) {
       return this.mergeLost([...base.computed.map((member) => member.get()), this.memberOf({ ...base, computed: undefined }, name, access, receiver)]);
     }
-    if (base.targets.length && (name === '__typename' || this.schema.isFieldName(name))) {
+    // A box of schema data (`Record<string, Todo[]>`, what `Object.groupBy` returns) has its own keys, whatever fields its items have: `groups.done`.
+    // (`Pick<Todo, 'author'>` is not one: its `author` is the schema's field.)
+    const box = !!receiver && (() => {
+      const type = this.withoutNullish(this.typeAt(receiver));
+      if (this.facts.direct(type).length || this.facts.isList(type) || !this.heldTypenames(type).length) return false;
+      const property = this.checker.getPropertyOfType(type, name);
+      return !property?.declarations.some((handle) => handle.path === this.host.generatedPath);
+    })();
+    if (base.targets.length && !box && (name === '__typename' || this.schema.isFieldName(name))) {
       const typenames = [...new Set(base.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort();
       if (typenames.some((typename) => name === '__typename' || this.schema.field(typename, name)) && !(receiver && this.isListValue(receiver))) {
         return this.fieldValue(this.selectField(base.targets, typenames, name, access), access);
@@ -12689,6 +12706,8 @@ export class ModuleAnalysis {
         if (list.page || list === CYCLE) return list;
         // A feed in a list or tuple (`[feed, remove]`): each element may be it.
         if (list.feed || list.lazy?.has('pages')) return list;
+        // An item of a list the function is given (`b[index]` of `b: readonly B[]`): what the caller passes for it.
+        if (list.param && !list.targets.length && !list.members && !list.lazy) return { targets: EMPTY.targets, param: list.param };
         return list.targets.length || !list.why ? { targets: list.targets } : { targets: EMPTY.targets, why: list.why, lost: list.lost };
       }
       case k.CallExpression:
@@ -12739,8 +12758,22 @@ export class ModuleAnalysis {
         }
         return EMPTY;
       }
-      case k.ArrayLiteralExpression:
-        return this.union((node as Ast.ArrayLiteralExpression).elements);
+      case k.ArrayLiteralExpression: {
+        const elements = (node as Ast.ArrayLiteralExpression).elements;
+        // (A string or a number in it holds no data: `[item.id, item]` is what `item` is.)
+        const data = (element: Ast.Node) => element.kind === k.SpreadElement || !this.primitiveType(this.constraintOf(this.typeAt(element)));
+        const items = this.union(elements.filter(data));
+        // A list of objects the code makes (`[{ open, closed }]`): each item has their members, as for `todos.map((todo) => ({ todo }))`.
+        const made = elements.length > 0 && elements.every((element) => this.skipOuter(element).kind === k.ObjectLiteralExpression);
+        if (made && (items.members || items.lazy) && !items.targets.length) return { ...items, page: true };
+        // A tuple of what a function is given (`[item, b[index]!]` in `zip<A, B>(a, b)`): one value holds one parameter, so
+        // each position is kept as a member of its own, which callers read by position (`([todo, author]) => ...`).
+        if (elements.length > 1 && elements.every((element) => element.kind !== k.SpreadElement) &&
+            this.checker.isTupleType(this.withoutNullish(this.typeAt(node))) && elements.filter((element) => data(element) && this.resolve(element).param).length > 1) {
+          return { targets: items.targets, members: new Map(elements.map((element, index) => [String(index), [element]])) };
+        }
+        return items;
+      }
       case k.ObjectLiteralExpression:
         return this.resolveObjectLiteral(node as Ast.ObjectLiteralExpression);
     }
@@ -12846,12 +12879,92 @@ export class ModuleAnalysis {
     const actual = [...new Set(base.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort();
     if (actual.some((typename) => this.schema.field(typename, name))) return this.memberOf(base, name, access, receiver);
     const said = claimed?.filter((typename) => !actual.includes(typename));
+    const typed = !said ? ', and its type was narrowed to never' : said.length ? `, but its type says it is ${said.join(' | ')}` : ', but its type gives it one';
+    const cause = said ? this.impossibleCause(receiver, 0) : 'a type predicate or a check';
+    if (!cause) {
+      // Nothing in the code says it is of that type: the compiler followed it to the wrong data, which no one can fix by checking __typename.
+      this.report('error', codes.untraceable, access,
+        `Cannot tell where "${this.text(receiver)}" comes from: the compiler followed it to schema data of type ${actual.join(' | ')}, which has no ` +
+        `field "${name}"${typed}, and no cast, assertion or type predicate on the way says so. Pass the value on by itself where it is made ` +
+        '(an object with a property for each value, { todo, author }, rather than a list or tuple a function makes of several), or read the field there.');
+      return { targets: EMPTY.targets, why: REPORTED };
+    }
     this.report('error', codes.impossibleType, access,
-      `"${this.text(receiver)}" is schema data of type ${actual.join(' | ')}, which has no field "${name}"` +
-      (!said ? ', and its type was narrowed to never' : said.length ? `, but its type says it is ${said.join(' | ')}` : ', but its type gives it one') +
-      ': a type predicate, assertion or cast gives it a type it cannot be, so the read would select nothing. ' +
-      'Check __typename on a value that can be several types, or read the field where the schema has it.');
+      `"${this.text(receiver)}" is schema data of type ${actual.join(' | ')}, which has no field "${name}"${typed}: ${cause} gives it a type it ` +
+      'cannot be, so the read would select nothing. Check __typename on a value that can be several types, or read the field where the schema has it.');
     return { targets: EMPTY.targets, why: REPORTED };
+  }
+
+  /**
+   * What gives a value a schema type its data cannot be, for NOGQL1085: a cast or an
+   * assertion on the way to it, a check that narrows it, or the declared return type
+   * of the function it comes from. Undefined when nothing in the code does.
+   */
+  private impossibleCause(node: Ast.Node, depth: number): string | undefined {
+    const k = this.kind;
+    if (depth > 6) return undefined;
+    if ((node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression)) {
+      const type = (node as Ast.AsExpression).type;
+      const constant = type?.kind === k.TypeReference && this.text(type) === 'const';
+      if (!constant) return `the cast "${this.shortText(node)}"`;
+    }
+    if (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.SatisfiesExpression ||
+        node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
+      return this.impossibleCause((node as Ast.ParenthesizedExpression).expression, depth + 1);
+    }
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      if (!declaration) return undefined;
+      const declared = (declaration as Ast.VariableDeclaration).name;
+      // Narrowed where it is read (`if (isUser(value))`, `asserts value is User`).
+      if (declared && declared.kind === k.Identifier && this.typeAt(node).id !== this.typeAt(declared).id) return `a check that narrows "${this.text(node)}"`;
+      if (declaration.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer) {
+        const annotated = (declaration as Ast.VariableDeclaration).type;
+        return this.impossibleCause((declaration as Ast.VariableDeclaration).initializer!, depth + 1) ??
+          (annotated ? `the type annotation of "${this.text(declared)}" (${this.text(annotated)})` : undefined);
+      }
+      if (declaration.kind === k.Parameter) {
+        // A callback's item: what the list it is called on holds, filtered by a type predicate (`(x): x is User => ...`).
+        const fn = declaration.parent as FnNode;
+        const call = fn && this.isArrayCallback(fn) ? this.calleeMember((fn.parent as Ast.CallExpression).expression) : undefined;
+        return call?.receiver ? this.impossibleCause(this.skipOuter(call.receiver), depth + 1) : undefined;
+      }
+      return undefined;
+    }
+    // `props.todo` of `props: { todo: Todo & { name: string } }`: the type the parameter is declared with.
+    if (node.kind === k.PropertyAccessExpression) {
+      const inner = this.impossibleCause(this.skipOuter((node as Ast.PropertyAccessExpression).expression), depth + 1);
+      if (inner) return inner;
+      let base = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+      while (base.kind === k.PropertyAccessExpression) base = this.skipOuter((base as Ast.PropertyAccessExpression).expression);
+      const declaration = base.kind === k.Identifier ? this.declarationOf(base) : undefined;
+      const annotated = declaration && (declaration.kind === k.Parameter || declaration.kind === k.BindingElement) && this.resolve(node).targets.length;
+      return annotated ? `the declared type of "${this.text(node)}" (${this.checker.typeToString(this.typeAt(node))})` : undefined;
+    }
+    if (node.kind === k.CallExpression) {
+      const call = node as Ast.CallExpression;
+      const member = this.calleeMember(call.expression);
+      // `list.filter((x): x is User => ...)`: the predicate; `list.find(...)`, `list.at(0)`: what the list is.
+      if (member && this.isListValue(member.receiver)) {
+        const predicate = call.arguments.find((argument) => this.isFunctionLiteral(this.skipOuter(argument)) &&
+          (this.skipOuter(argument) as FnNode).type?.kind === k.TypePredicate);
+        if (predicate) return `the type predicate "${this.shortText((this.skipOuter(predicate) as FnNode).type!)}"`;
+        return this.impossibleCause(this.skipOuter(member.receiver), depth + 1);
+      }
+      const signature = this.signatureOf(call);
+      const handle = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+      const fn = handle && !isExternalPath(handle.path) ? handle.resolve() : undefined;
+      if (!fn || !this.isFnNode(fn)) return undefined;
+      // The function says what it returns (an overload, an annotation), or a cast in what it returns.
+      const body = fn.body ? fn : this.implementationOf(fn);
+      for (const returned of (body && this.returnsOf(body)) ?? []) {
+        const inner = this.impossibleCause(returned, depth + 1);
+        if (inner) return `${inner} in "${this.text(call.expression)}"`;
+      }
+      if (fn.type) return `the declared return type of "${this.text(call.expression)}" (${this.text(fn.type)})`;
+      return undefined;
+    }
+    return undefined;
   }
 
   /** Reading `props.todo`: either the fragment's data, or a deeper plain object. */
@@ -13452,6 +13565,13 @@ export class ModuleAnalysis {
     const slot = this.callbackSlot(call);
     if (slot) return this.callbackResult(call, slot.param);
 
+
+    // A function written where it is called (`(() => { switch (x) { ... } })()`): what it returns, read where it is.
+    // (Given no schema data: what its parameters get, the call passes; nothing of it is read there.)
+    if (this.isFunctionLiteral(callee) && !(callee as Ast.FunctionExpression).asteriskToken && (callee as FnNode).parameters.every((parameter) =>
+      !this.carriedAt(parameter).length && !this.typeHolds(this.typeAt(parameter)) && !this.heldTypenames(this.typeAt(parameter)).length)) {
+      return this.union(this.returnsOf(callee as FnNode));
+    }
 
     // A project function: what it returns says where the data comes from.
     const signature = this.signatureOf(call);
@@ -14923,6 +15043,8 @@ export class ModuleAnalysis {
         (member || !new RegExp(`=\\s*${escaped}\\s*[;\\n]`).test(text)) &&
         // A list kept in it, filled where it is read by key (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`).
         (member || !new RegExp(`(^|[^\\w$])${escaped}\\s*(\\[|\\.\\s*get\\s*\\()`).test(text)) &&
+        // Its member filled through a key computed where it is filled (`groups[todo.done ? 'a' : 'b'].push(todo)`).
+        !(member && new RegExp(`(^|[^\\w$])${escaped}\\s*\\[[^\\]]*\\]\\s*\\.\\s*(push|unshift|splice|set|add)\\s*\\(`).test(text)) &&
         !elsewhere) return undefined;
     // Without asking the checker: what is put in through the names it has in its scope. Values that are
     // not schema data (`out.push(value * 2)`) leave the binding as it is.
@@ -14965,7 +15087,12 @@ export class ModuleAnalysis {
             if ((access as Ast.PropertyAccessExpression).name.text !== member) continue;
             node = unwrap(access);
           } else if (access?.kind === k.ElementAccessExpression && same((access as Ast.ElementAccessExpression).expression, node)) {
-            escape ??= node;
+            // `groups[todo.done ? 'a' : 'b']` is this member's list when the key may name it, another's when it cannot;
+            // written whole (`groups[key] = list`), it may be any.
+            const outer = unwrap(access).parent;
+            const assigned = !!outer && this.isAssignment(outer) && same(this.skipOuter(outer.left), access);
+            if (assigned) escape ??= node;
+            else if (this.mayBeKey((access as Ast.ElementAccessExpression).argumentExpression, member)) use(unwrap(access), depth);
             continue;
           }
         }
@@ -15331,6 +15458,11 @@ export class ModuleAnalysis {
         return named((inner as Ast.ConditionalExpression).whenTrue) || named((inner as Ast.ConditionalExpression).whenFalse);
       }
       if (member) {
+        // `groups[todo.done ? 'a' : 'b']`: the member, when the key may name it.
+        if (inner.kind === k.ElementAccessExpression) {
+          const base = this.skipOuter((inner as Ast.ElementAccessExpression).expression);
+          return base.kind === k.Identifier && names.has((base as Ast.Identifier).text) && this.mayBeKey((inner as Ast.ElementAccessExpression).argumentExpression, member);
+        }
         return inner.kind === k.PropertyAccessExpression && (inner as Ast.PropertyAccessExpression).name.text === member &&
           this.skipOuter((inner as Ast.PropertyAccessExpression).expression).kind === k.Identifier &&
           names.has((this.skipOuter((inner as Ast.PropertyAccessExpression).expression) as Ast.Identifier).text);
@@ -15481,6 +15613,11 @@ export class ModuleAnalysis {
     // Array patterns and rest elements keep reading from the same selection; the rest
     // of an object is the same object as far as reads go.
     if (pattern.kind === k.ArrayBindingPattern) {
+      // A tuple kept by position (see the array literal in `resolveUncached`): the element at this one.
+      const position = element.dotDotDotToken ? undefined : String((pattern as Ast.ArrayBindingPattern).elements.indexOf(element));
+      if (position && !source.targets.length && (source.members?.has(position) || source.lazy?.has(position))) {
+        return this.memberOf(source, position, element.name ?? element, undefined);
+      }
       // A feed in a tuple (`const [feed, remove] = useFeed(user)`), or a list of pages: each element may be it.
       if (source.page || source.feed || source.lazy?.has('pages')) return source;
       return source.targets.length || !source.why ? { targets: source.targets } : { targets: EMPTY.targets, why: source.why };
@@ -15610,6 +15747,10 @@ export class ModuleAnalysis {
       const cycles = this.cycles;
       const source = this.union([...(callback.sources ?? []), ...accumulated, ...(put ?? [])]);
       const sources = source.targets;
+      // Objects the code made around the data, with no data of their own (tuples kept by position): each item has their members.
+      if (source.page && !sources.length && (source.members || source.lazy) && same(fn.parameters[0], parameter)) return source;
+      // In a generic function, the items of a list it is given (`a.map((item) => ...)` in `zip<A, B>(a: A[], ...)`): whatever the caller passes.
+      if (!sources.length && source.param && !source.members && !source.lazy && !accumulated.length) return { targets: EMPTY.targets, param: source.param };
       if (typenames.length) {
         // A pair or tuple of data and boxes of it (`[author, items]` of a `Map.groupBy`): what the boxes hold too.
         const type = this.typeAt(parameter);
@@ -19896,8 +20037,12 @@ export class ModuleAnalysis {
 
   /** Whether a value is a string, a number, a boolean, a bigint, a symbol, null or undefined: copying it copies all of it. */
   private isPrimitiveValue(node: Ast.Node): boolean {
+    return this.primitiveType(this.typeAt(node));
+  }
+
+  /** Whether values of a type are strings, numbers, booleans, bigints, symbols, enums, null or undefined. */
+  private primitiveType(type: Sync.Type): boolean {
     const { TypeFlags } = this.host.backend.sync;
-    const type = this.typeAt(node);
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     const primitive = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike |
       TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void | TypeFlags.EnumLike;
