@@ -71,7 +71,7 @@ export function sources(root: string): string[] {
       else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name) && path !== join(root, 'src', 'graphql.ts')) out.push(relative(root, path));
     }
   };
-  for (const directory of ['src', 'extra']) visit(join(root, directory));
+  for (const directory of ['src', 'extra', 'shared']) visit(join(root, directory));
   return out.sort();
 }
 
@@ -824,6 +824,91 @@ export const scenarios: Scenario[] = [
       ['DetailPage imports ../todos/todorow (the file is TodoRow.tsx)', (root) => replace(root, 'src/pages/DetailPage.tsx', "'../todos/TodoRow'", "'../todos/todorow'"), DETAIL_ONLY],
       ['TodoRow reads todo.due', (root) => replace(root, 'src/todos/TodoRow.tsx', '<li>{todo.text}', '<li>{todo.text}{todo.due}'), DETAIL_ONLY],
       ['the import is written as on disk', (root) => replace(root, 'src/pages/DetailPage.tsx', "'../todos/todorow'", "'../todos/TodoRow'")],
+    ],
+  },  // AH-3: what a session keeps across edits (what each module's queries select, for what
+  // mutation results select with \`mutationResults: 'shared'\`), and what it keys on.
+  {
+    name: 'a mutation result follows what a query in another module selects',
+    steps: [
+      ['DetailPage reads todo.due instead of todo.note: AddTodo selects due too', (root) => replace(root, 'src/pages/DetailPage.tsx', '{todo.note}', '{todo.due}')],
+      ['and back: no query selects due, so AddTodo does not either', (root) => replace(root, 'src/pages/DetailPage.tsx', '{todo.due}', '{todo.note}')],
+      ['Avatar reads user.email: AddTodo selects it on the author', (root) => write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'))],
+    ],
+  },
+  {
+    name: 'a type changes but no document does',
+    steps: [
+      ['a module reads rows through RowFields from types.ts', (root) => write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n")],
+      ['RowFields names its fields in another order', (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'text' | 'id'"), { same: true }],
+      ['RowFields names note too, which the function does not read', (root) => replace(root, 'src/types.ts', "'text' | 'id'", "'text' | 'id' | 'note'"), { same: true }],
+      ['constants.ts: a constant nothing reads', (root) => write(root, 'src/constants.ts', `${read(root, 'src/constants.ts')}export const UNUSED = 'x';\n`), { same: true }],
+    ],
+  },
+  {
+    name: 'a constant in another module changes which overload resolves',
+    steps: [
+      ['DetailPage shows the todo with describe(todo, LONG): LONG is false', (root) => {
+        write(root, 'src/flags.ts', 'export const LONG = false;\n');
+        write(root, 'src/todos/describe.js', 'export function describe(todo, long) {\n  return long ? `${todo.text} ${todo.due}` : todo.text;\n}\n');
+        write(root, 'src/todos/describe.d.ts', "import type { Todo } from '../graphql';\n\nexport function describe(todo: Pick<Todo, 'text'>, long: false): string;\nexport function describe(todo: Pick<Todo, 'text' | 'due'>, long: true): string;\n");
+        write(root, 'src/pages/DetailPage.tsx', read(root, 'src/pages/DetailPage.tsx')
+          .replace("import { TodoRow }", "import { LONG } from '../flags';\nimport { describe } from '../todos/describe';\nimport { TodoRow }")
+          .replace('{todo.note}', '{todo.note}{describe(todo, LONG)}'));
+      }],
+      ['flags.ts: LONG is true, so the overload that takes due resolves', (root) => write(root, 'src/flags.ts', 'export const LONG = true;\n')],
+      ['and false again', (root) => write(root, 'src/flags.ts', 'export const LONG = false;\n')],
+    ],
+  },
+  {
+    name: 'the function a fragment is named after is renamed',
+    steps: [
+      ['Avatar is written as Picture, exported as Avatar', (root) => write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email')
+        .replace('export function Avatar(', 'function Picture(') + 'export { Picture as Avatar };\n')],
+      ['Picture is renamed Portrait', (root) => write(root, 'src/users/avatar/Avatar.tsx', read(root, 'src/users/avatar/Avatar.tsx').replaceAll('Picture', 'Portrait'))],
+      ['TodoMeta is renamed Meta, its importer follows', (root) => {
+        write(root, 'src/todos/meta/TodoMeta.tsx', read(root, 'src/todos/meta/TodoMeta.tsx').replace('export function TodoMeta(', 'export function Meta('));
+        write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx').replace('import { TodoMeta }', 'import { Meta as TodoMeta }'));
+      }],
+    ],
+  },
+  {
+    name: 'a file outside include becomes a module of the project through an import, and stops',
+    steps: [
+      ['extra/Prio.tsx is written: nothing imports it, include names src only', (root) => write(root, 'extra/Prio.tsx', PRIO.replace("'../graphql'", "'../src/graphql'")), { same: true }],
+      ['TodoRow imports and renders it', (root) => write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx')
+        .replace('import { TodoMeta }', "import { Prio } from '../../extra/Prio';\nimport { TodoMeta }")
+        .replace('<TodoMeta todo={todo} />', '<TodoMeta todo={todo} /><Prio todo={todo} />'))],
+      ['Prio reads todo.due as well', (root) => replace(root, 'extra/Prio.tsx', '{todo.priority}', '{todo.priority}{todo.due}')],
+      ['TodoRow no longer imports it', (root) => write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx')
+        .replace("import { Prio } from '../../extra/Prio';\n", '').replace('<Prio todo={todo} />', ''))],
+    ],
+  },
+  {
+    name: 'two modules saved between two compiles',
+    steps: [
+      ['AuthorBadge reads user.handle and Avatar user.bio, 2 ms apart', async (root) => {
+        replace(root, 'src/users/AuthorBadge.tsx', '{user.name}', '{user.name}{user.handle}');
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.bio ?? ""'));
+      }],
+      ['constants.ts and Avatar in one save each, without a pause', (root) => {
+        replace(root, 'src/constants.ts', 'AVATAR = 24', 'AVATAR = 32');
+        write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'));
+      }],
+    ],
+  },
+  {
+    name: 'a document changes through a project reference',
+    steps: [
+      ['the project references shared/, whose show() takes { text }; DetailPage calls it', (root) => {
+        write(root, 'shared/tsconfig.json', JSON.stringify({ extends: '../tsconfig.base.json', compilerOptions: { composite: true, noEmit: false, emitDeclarationOnly: true, outDir: 'dist' }, include: ['*.ts'] }, null, 2) + '\n');
+        write(root, 'shared/show.ts', 'export function show(todo: { text: string }): string {\n  return todo.text;\n}\n');
+        write(root, 'tsconfig.json', JSON.stringify({ extends: './tsconfig.base.json', include: ['src'], references: [{ path: './shared' }] }, null, 2) + '\n');
+        write(root, 'src/pages/DetailPage.tsx', read(root, 'src/pages/DetailPage.tsx')
+          .replace("import { TodoRow }", "import { show } from '../../shared/show';\nimport { TodoRow }")
+          .replace('{todo.note}', '{todo.note}{show(todo)}'));
+      }],
+      ['shared/show.ts takes and reads due too', (root) => write(root, 'shared/show.ts', 'export function show(todo: { text: string; due?: string | null }): string {\n  return todo.text + (todo.due ?? "");\n}\n')],
     ],
   },
 ];
