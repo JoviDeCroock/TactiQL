@@ -18,3 +18,10 @@ export function PassedOnLast() {
   const cell = passOnLast<(todo: Todo) => unknown>(textOnly, doneOnly);
   return cell(startQuery().todos({ limit: 3 })[0]!);
 }
+
+// A wrapper the project declares without code (as `memo` is typed): what it is given renders.
+declare function keptAsIs<C>(component: C): C;
+const Kept = keptAsIs(DoneWidget);
+export function TagKeptAsIs() {
+  return startQuery().todos({ limit: 4 }).map((todo) => <Kept todo={todo} />);
+}

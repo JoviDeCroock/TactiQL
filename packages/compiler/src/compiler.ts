@@ -1665,6 +1665,11 @@ export class Compiler implements AnalysisHost {
     const contributors = new Set([self, ...operations.flatMap((operation) => [...operation.fragments.map((fragment) => fragment.file), ...operation.dependencies])]);
     const out = new Set<string>();
     for (const contributor of contributors) for (const reached of this.importClosure(contributor)) out.add(reached);
+    // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
+    // another module, a class implementing an interface by its shape), whether or not this module reaches it.
+    if ([...contributors].some((contributor) => this.analysisOf(contributor)?.typeDispatched)) {
+      for (const project of this.callerIndex().projectFiles()) out.add(project);
+    }
     if (this.dependsOnImporters(self)) {
       for (const importer of this.importersOf([self])) {
         out.add(importer);

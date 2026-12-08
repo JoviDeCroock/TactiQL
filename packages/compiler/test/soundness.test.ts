@@ -939,6 +939,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('testOnlyRenderers.ts', 'TestOnly', false)).value).toEqual(['todo 1']);
   });
 
+  it('makes a call that runs every implementation a type admits depend on modules it does not import', () => {
+    // A subclass in a module the caller does not reach can add an override (was: not a dependency, so watch mode kept the old query).
+    const caller = compile('dispatchCaller.ts');
+    expect(caller.diagnostics).toEqual([]);
+    expect(caller.dependencies).toContain(file('dispatchPlain.ts'));
+  });
+
+  it('says nothing of an object of plain helpers handed to several calls that give its functions no schema data', async () => {
+    // As the runtime's refetch rule hands `{ refOf, keyOf }` to `decidable(result)` and `decide(result, ...)` (after the merge with main: was NOGQL1018 at each).
+    expect(compile('helpersPassedTwice.ts').diagnostics).toEqual([]);
+    expect((await run('helpersPassedTwice.ts', 'DecideTodos')).value).toEqual(['a', expect.any(String)]);
+  });
+
   it('runs what a call passes for the parameter a function of another module returns, or names the call', async () => {
     // `passOn(doneOnly)`, `passOnOr(undefined, doneOnly)` (was: NOGQL1007, the higher-order component it cannot see through).
     expect(compile('returnedParameter.ts').diagnostics).toEqual([]);
@@ -948,6 +961,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // and of a function that may return its other argument (was the same; now NOGQL1055 naming the call; a callback, NOGQL1007 as before).
     const tags = compile('returnedParameterTags.tsx');
     expect(tags.operations.find((operation) => operation.name === 'returnedParameterTags_TagPassedOnQuery')!.document).toMatch(/\bdone\b/);
+    // A wrapper declared without code, as `memo` is: what it is given (after the merge with main: was NOGQL1055 for `<Memo>` of `memo(Card)`).
+    expect(tags.operations.find((operation) => operation.name === 'returnedParameterTags_TagKeptAsIsQuery')!.document).toMatch(/\bdone\b/);
     expect(tags.diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
       expect.stringMatching(/^14:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"passOnLast<typeof TextWidget>\(TextWidget, DoneWidget\)" is a component that call returns/),
       expect.stringMatching(/^19:15 NOGQL1007 .*passOnLast/),

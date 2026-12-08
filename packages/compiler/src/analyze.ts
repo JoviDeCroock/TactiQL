@@ -1254,6 +1254,8 @@ export class ModuleAnalysis {
   /** Helper arguments already compiled against a handle. */
   private readonly handledHelpers = new Set<string>();
   readonly diagnostics: Diagnostic[] = [];
+  /** Whether a call of this module runs what every implementation of the project a type admits does (see `memberImplementations`). */
+  typeDispatched = false;
 
   private readonly host: AnalysisHost;
   private readonly sourceFile: Ast.SourceFile;
@@ -2366,11 +2368,14 @@ export class ModuleAnalysis {
     // A list or object of functions passed several times (`renderTable(todos, columns)` twice): its functions are called
     // at each with what is passed alongside there, so they read the data of every one.
     if (found.uses) {
-      const each: (Callback | undefined)[] = [];
+      // (A call that gives it no schema data, `decide(result, ...)` of an object of plain helpers, says nothing, as for one use.)
+      const each: Callback[] = [];
       for (let which = 0; which < found.uses; which++) {
         const site = which ? this.callbackSite(fn, which) : found;
-        each.push(site && this.callbackAt(fn, site));
+        const callback = site && this.callbackAt(fn, site);
+        if (callback) each.push(callback);
       }
+      if (!each.length) return undefined;
       if (each.every((callback) => callback?.sources?.length)) {
         const sources: Ast.Node[] = [];
         for (const callback of each) for (const source of callback!.sources!) if (!sources.some((other) => same(other, source))) sources.push(source);
@@ -18790,12 +18795,14 @@ export class ModuleAnalysis {
       if (!fns.length || (declared && same(declared, fns[0]!))) return undefined;
     }
     // A higher-order component of the project that does not render what it wraps with the same props: its own error (see `unseen`).
-    // (Unless the checker names a component of the project the wrapper does not make for the tag, which would be taken for
-    // the one that renders: `passOnLast<typeof TextWidget>(TextWidget, DoneWidget)` of a function that may return another argument.)
+    // (Unless the wrapper's code is in sight and the checker names a component of the project it does not make, which would be
+    // taken for the one that renders: `passOnLast<typeof TextWidget>(TextWidget, DoneWidget)` of a function that may return another
+    // argument. `memo(Card)`, `forwardRef(...)`, a wrapper declared without code: what renders is what it is given, as before.)
     if (unknown && this.wrapperOf(node.tagName)) {
       const wrapper = this.skipOuter((this.declarationOf(tag) as Ast.VariableDeclaration).initializer!) as Ast.CallExpression;
-      const declared = this.calleeFunction(node);
-      const made = declared && this.calleeBodies(wrapper).some((fn) =>
+      const bodies = this.isExternalCall(wrapper) ? [] : this.calleeBodies(wrapper);
+      const declared = bodies.length ? this.calleeFunction(node) : undefined;
+      const made = declared && bodies.some((fn) =>
         fn.getSourceFile().fileName === declared.getSourceFile().fileName && fn.pos <= declared.pos && declared.end <= fn.end);
       if (!declared || made || this.transparentlyWrapped(wrapper)) return undefined;
     }
@@ -18962,6 +18969,8 @@ export class ModuleAnalysis {
     if (!typed.length) return undefined;
     const receiver = this.constraintOf(this.withoutNullish(this.typeAt(member.receiver)));
     if (this.isLoose(receiver)) return undefined;
+    // Any module may add or drop an implementation, also one this module does not reach through imports (see `Compiler.dependenciesOf`).
+    this.typeDispatched = true;
     const key = `${keyOf(callee)}`;
     if (this.implementations.has(key)) return this.implementations.get(key);
     // Once per member and receiver type in the project: every call of `render` on a `Cell` shares the answer.
