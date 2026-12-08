@@ -785,11 +785,12 @@ describe('nogql agents', () => {
     // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
     // filter, rows that run a mutation) with the Pages contract. Then queries outside
     // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
+    // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true).
     // Keep the hand-written part near this size; the table below it has one row per code,
     // and grows with the codes.
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(378);
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(381);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {

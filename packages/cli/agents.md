@@ -316,6 +316,12 @@ function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148
 data: NOGQL1149); tests: `mockLive(todo, fixture)`. **Server components** (`serverComponents: true`; `withNogql()`): `await
 getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks in what
 the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
+**Signed-in apps**: the visitor's api per request, where the session is read: `cache(async () => connect({ url, fetchOptions: { headers:
+{ authorization: token from (await cookies()) } }, clientComponentsAsVisitor: true }))`; the flag lets the HTML pass send client components'
+queries as the visitor (else anonymously, with a development note; or `void api.preload(def, arg)`). Never on an api with the server's own
+token, at module level, or without `cookies()`/`headers()`/a request (NOGQL1270; `<Hydrate>` refuses it in a prerender or a second request).
+Prerendered pages: a service api, no flag. Public data made once: `shared: true`. The GraphQL route checks the session (cookie or bearer),
+persisted ids too; sign out: a server action deletes the cookie, then `window.location.assign()`.
 
 ## Costs to know
 

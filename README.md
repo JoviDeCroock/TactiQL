@@ -2391,6 +2391,137 @@ export async function toggle(id: string) {
 // <button onClick={async () => api.accept(await toggle(id))}>Toggle</button>
 ```
 
+### Signed-in apps
+
+Data that depends on who is signed in comes from an api made per request from the
+visitor's session, flagged as theirs. Pages that are the same for everyone come from an
+api with the server's own credentials, never flagged. Keep the two apart:
+
+```ts fragment
+// src/api.ts
+import { cache } from 'react';
+import { cookies } from 'next/headers';
+import { connect } from './graphql';
+
+/** The visitor's: their session becomes the token of every request the server makes for them. */
+export const getApi = cache(async () => {
+  const token = (await cookies()).get('session')?.value;
+  return connect({
+    url: process.env.API_URL!,
+    preferGetMethod: false,
+    fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },
+    clientComponentsAsVisitor: true,
+  });
+});
+
+// src/service-api.ts: the server's own, for pages that are the same for every visitor (no flag, no cookies()).
+export const getServiceApi = cache(() =>
+  connect({ url: process.env.API_URL!, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),
+);
+```
+
+- **Credentials stay on the server.** `connect(options)` hands every urql client option to
+  the server's client (`url`, `fetch`, `fetchOptions`, an object or a function called per
+  request, `preferGetMethod`, `requestPolicy`, `exchanges`, ...). The browser's client is
+  made from `url` (or `<Hydrate url>`), `preferGetMethod` and `requestPolicy` only:
+  `fetchOptions`, `fetch` and `exchanges`, and even their names, are in no page (the
+  example's end-to-end test looks for the token in the HTML and the Flight payload of
+  every page). Reading `cookies()` makes the route dynamic.
+- **What the browser sends.** The tab's client requests the `url` with the browser's own
+  cookies and nothing else of yours, so the GraphQL route reads the session from the
+  cookie as well as from a bearer token (the example's `src/app/graphql/route.ts`). With
+  persisted operations the browser sends ids only: an id is no credential, and the route
+  checks the session of every request, refusing an anonymous one. Headers of the
+  browser's own go in a client of your own, in a urql `Provider` above `<Hydrate>`.
+- **The HTML pass.** Next.js renders client components on the server too, and a query no
+  server component fetched (a client component's `startQuery()`) is sent from there. With
+  `clientComponentsAsVisitor: true` it goes out with the api's options, as the visitor:
+  `<Hydrate>` files them (never the client) in the server's memory under a random 128-bit
+  handle, the page carries only the handle, the HTML pass makes its client from them, and
+  the entry is gone when the response ended (Next.js's `after()`; at the latest some
+  minutes after it was filed). Two visitors at once never see each other's options or
+  data, also when one of them waits long. A handle that finds nothing (a request that
+  was aborted) gives the anonymous client, silently. The browser never looks a handle up.
+  Without the flag the HTML pass is an anonymous visitor, as before: what the API refuses
+  it renders as the `Suspense` fallback and the browser asks again. In development nogql
+  says so, once per query, naming the flag. Or leave the flag out and fetch it in the
+  server component, where the api has its options: `void api.preload(definition, arg)`.
+- **Never the flag on an api with the server's own token**: what client components fetch
+  with it would be rendered into a page every visitor gets. `<Hydrate>` refuses a flagged
+  api, with an error in the server's log, where there is no visitor (a prerender: at build
+  time, for revalidation, a static shell, a `'use cache'` scope) and when it is given the
+  same one in two requests; `nogql check` warns (NOGQL1270) of a flagged `connect()` at a
+  module's top level, or in a function that neither reads `cookies()` or `headers()` nor
+  takes a request.
+- **A mutation as the member** is a server action whose api is made the same way:
+  `await getApi()` there reads the action's request's cookie.
+- **Signing out**: a server action deletes the cookie, then the page loads again in full
+  (`window.location.assign('/login')`), so the tab's client starts again, empty, and asks
+  as an anonymous visitor: until then it holds the member's results. (An api that ends
+  with the session, `connect(signal)`, is a separate change, not in this release.)
+- **One api for every request.** An api made once (at module level) and given to
+  `<Hydrate>` in two requests serves both from one cache: the second request's preload is
+  answered with the first one's data, and its `<Hydrate>` sends nothing the first one
+  sent. In development `<Hydrate>` says so once, naming the fix,
+  `cache(() => connect({ url }))`. An api of public data made once on purpose says so:
+  `connect({ url, shared: true })` (no warning, no NOGQL1186). It is an explicit word, not
+  inferred from an api without `fetchOptions`: no options does not mean public data.
+  `shared` and `clientComponentsAsVisitor` together throw.
+
+**Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
+static shell and `'use cache'`) are the same for every visitor: their api is the
+server's own, without the flag and without `cookies()` (which would make the route
+dynamic). What client components under it ask for is sent by the HTML pass as an
+anonymous visitor: what the API refuses is the `Suspense` fallback in the built HTML,
+and the browser asks again with its own cookie. Who is signed in can be left to the
+browser altogether, with React's own hook, as the help desk example's `<Me>` does:
+
+```tsx fragment
+// src/Me.tsx
+'use client';
+import { useSyncExternalStore } from 'react';
+import { QueryBoundary, startQuery } from './graphql';
+import { me } from './queries';
+
+const subscribe = () => () => {};
+
+export function Me() {
+  const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
+  if (!hydrated) return <span />;
+  return <QueryBoundary pending={<span />} fallback={<span />}><Name /></QueryBoundary>;
+}
+
+function Name() {
+  return <span>{startQuery(me).name}</span>;
+}
+```
+
+While `next build` prerenders, no GraphQL server may be listening. An api for the build
+can answer in the same process, with a `fetch` that runs the schema (the help desk
+example uses it only when `process.env.NEXT_PHASE === 'phase-production-build'`):
+
+```ts fragment
+// src/build-api.ts
+import { connect } from './graphql';
+import { execute } from './server/schema';
+
+export const buildApi = connect({
+  url: 'http://in-process.invalid/graphql',
+  fetch: async (_url, init) => Response.json(await execute(JSON.parse(String(init?.body)), `Bearer ${process.env.SERVICE_TOKEN}`)),
+  shared: true,
+});
+```
+
+With Cache Components (`cacheComponents: true`, Next.js 16):
+
+| On a prerendered page | What happens |
+| --- | --- |
+| A definition fetched in a `'use cache'` function, `<Hydrate>` outside it | Not sent: the function runs in a cache scope of its own, where `cache()` makes another api. A client component reading it asks again: in the HTML pass, which Cache Components only allow inside `<Suspense>` (else the build stops), and in the browser. |
+| A `'use cache'` component that fetches and renders its own `<Hydrate>` | Sent with the cached output: the built HTML holds the data, the browser asks nothing. |
+| Two `<Hydrate>`s with two apis | Each sends its own; the browser asks nothing. |
+| The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor. |
+| A flagged api in the static shell | Refused at build time (an error in the build's log); the shell holds the fallback. |
+
 ## Fragment arguments
 
 Props of a component that aren't schema data can drive its fragment. A prop used in a
