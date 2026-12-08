@@ -202,9 +202,11 @@ export interface RequestEntry {
   /** The `id` of the entry whose answer caused this one; none when that one came before the log started. */
   readonly after?: number | undefined;
   /**
-   * `network`, `cache` (the cache answered, also a `cache-only` read that missed) or
-   * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
-   * answer (a render that suspended and started over, an unmount): a request it sent was aborted.
+   * `network` once its request went out (also when urql lets go of it before the answer:
+   * the server saw it), `cache` once the cache answered (also a `cache-only` read that
+   * missed, and the answer to another operation's request that Graphcache hands to the
+   * newest of the key), `failed` once the answer is an error without data; `cancelled` when
+   * urql let go of it before any of that (a render that suspended and started over, an unmount).
    */
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
   /** For people: free to change between versions. */
@@ -253,20 +255,44 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
    * exchanges, before the log hears of the operation.
    */
   const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
+  /** Operations answered (`context.nogql.id`): their first answer is their outcome. */
+  const answered = new Set<number>();
+  /**
+   * Operations whose request went out (their `fetch` was called), once the client's
+   * transport is known to call it (`reported`): an answer to another operation is one
+   * Graphcache handed over from another operation's request (the newest of the key gets it).
+   */
+  const sent = new Set<number>();
+  let reported = false;
   let next = 0;
   const stopListening = listen(client, {
+    // A request that went out is one, answered or not (yet): urql may let go of it, the
+    // server saw it. Its answer may still make it `failed`.
+    sent(operation) {
+      const tag = tagOf(operation);
+      if (!tag) return;
+      reported = true;
+      sent.add(tag.id);
+      const entry = byId.get(tag.id);
+      if (!entry) {
+        if (!early.has(tag.id)) early.set(tag.id, 'network');
+      } else if (!entry.outcome || entry.outcome === 'cancelled') entry.outcome = 'network';
+    },
     result(result) {
       const tag = tagOf(result.operation);
       if (!tag || result.stale) return;
       const outcome = result.error && result.data == null ? 'failed'
         : result.operation.context.requestPolicy === 'cache-only' || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache'
-          : 'network';
+          // A transport without fetch (a WebSocket) tells no request: its answers do.
+          : reported && !sent.has(tag.id) && result.operation.kind !== 'subscription' ? 'cache'
+            : 'network';
+      if (answered.has(tag.id)) return;
+      answered.add(tag.id);
       const entry = byId.get(tag.id);
       // An answer that still comes for an operation urql let go of (it carries that operation)
       // makes it a request after all.
-      if (!entry) {
-        if (!early.has(tag.id)) early.set(tag.id, outcome);
-      } else if (!entry.outcome || entry.outcome === 'cancelled') entry.outcome = outcome;
+      if (!entry) early.set(tag.id, outcome);
+      else entry.outcome = outcome;
     },
   });
   const subscription = subscribe((operation: Operation) => {

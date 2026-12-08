@@ -27,6 +27,8 @@ export interface View {
   h(type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): unknown;
   Suspense: unknown;
   StrictMode?: unknown;
+  /** React (where a test tells what differs). */
+  react?: boolean;
   transition?(update: () => void): void;
   /** An error boundary that renders `error: <message>` in a button that resets it. */
   Boundary: unknown;

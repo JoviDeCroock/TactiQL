@@ -1526,13 +1526,21 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             await until(() => expect(text()).toBe('t6:o t1:o'));
             await sleep(30);
             expect(text()).toBe('t6:o t1:o');
-            // Asked again once, and only where Graphcache lost the answer. A query's hook asks
-            // for the same request at that moment too, and urql sends one of the two (the
-            // later replaces the earlier in its queue): the log names whichever went.
-            const again = log.filter((entry) => entry.outcome === 'network' && entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty');
-            if (cacheName !== 'Graphcache') expect(again.length).toBe(0);
-            else if (shape === 'a feed') expect(again.map(lineOf)).toEqual([expect.stringMatching(/^page Feed_feedPagesQuery \(stale: empty\) after \d+$/)]);
-            else expect(again.length).toBeLessThanOrEqual(1);
+            // Asked again once at most, and only where Graphcache lost the answer. Graphcache
+            // asks for the same request at that moment too, and urql sends one of the two (the
+            // later replaces the earlier in its queue): the request that goes out keeps the
+            // reason it was asked again for, whichever operation carries it (request-tags.test.ts
+            // pins that). Under React's Suspense the remounted hook sends the query's request
+            // again too: sent before the one asked again, urql drops that one (one is in
+            // flight), which depends on when React renders.
+            const lines = log.lines().join('\n');
+            const sent = log.filter((entry) => entry.outcome === 'network' && entry.kind !== 'mutation');
+            expect(sent.length, lines).toBe(server.requests.filter((request) => request.operation !== 'AddTodoMutation').length);
+            const again = sent.filter((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty');
+            if (cacheName !== 'Graphcache') expect(again.length, lines).toBe(0);
+            else if (shape === 'a feed') expect(again.map(lineOf), lines).toEqual([expect.stringMatching(/^page Feed_feedPagesQuery \(stale: empty\) after \d+$/)]);
+            else if (view.react) expect(again.map(lineOf), lines).toEqual(again.length ? [expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/)] : []);
+            else expect(again.map(lineOf), lines).toEqual([expect.stringMatching(/^query TodosQuery \(stale: empty\) after \d+$/)]);
           } finally {
             log.stop();
             answer.release();

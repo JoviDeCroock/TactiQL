@@ -1106,8 +1106,11 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
     }
 
     // Why did it fetch? The chains of the app port (edit a draft, approve one, with later pages loaded).
-    for (const action of ['edit', 'approve'] as const) {
-      it(`${cacheName}: the request log tells why each request of ${action === 'edit' ? 'an edit' : 'an approval'} was sent`, async () => {
+    // `late`: the refetch of page two is still on its way when page one's answer moves page
+    // two (it starts after 1c3 now): urql lets go of it and drops its answer, and the server
+    // saw it.
+    for (const [action, late] of [['edit', false], ['approve', false], ['approve', true]] as const) {
+      it(`${cacheName}: the request log tells why each request of ${action === 'edit' ? 'an edit' : 'an approval'} was sent${late ? ', page two answered after page one moved it' : ''}`, async () => {
         const server = createServer();
         const client = server.client(exchange());
         let mutate!: ReturnType<typeof startMutation>;
@@ -1123,6 +1126,13 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         await sleep(20);
         const log = requestLog(client);
         const sentBefore = server.requests.length;
+        if (late) server.hold = (operation, variables) => operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
+        if (late) {
+          void until(() => expect(server.requests.some((request) => request.operation === 'IssueComments_feedPagesQuery' && request.variables.after === '1c3')).toBe(true), 1500).then(() => {
+            server.hold = () => false;
+            for (const entry of server.held.splice(0)) entry.go();
+          });
+        }
         if (action === 'edit') await mutate(editComment, 'editComment', { id: '1c3', body: 'edited' }, { optimistic: { id: '1c3', body: 'edited' } });
         else await mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: '1c1' } }, refetch: ['Comment'] });
         await until(() => expect(view.text()).toBe(action === 'edit' ? '1c1,1c2,edited,1c4,1c5,1c6' : '1c2,1c3,1c4,1c5,1c6'));
@@ -1130,9 +1140,13 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         log.stop();
         // What reached the server, and why: the entries the network answered (a cache may answer others).
         const sent = log.filter((entry) => entry.outcome === 'network');
-        expect(sent.length).toBe(server.requests.length - sentBefore);
-        const [one, two] = cacheName === 'Graphcache' ? [8, 11] : [4, 5];
-        expect(sent.map(lineOf)).toEqual(action === 'edit'
+        const lines = log.lines().join('\n');
+        expect(server.held, lines).toEqual([]);
+        expect(sent.length, lines).toBe(server.requests.length - sentBefore);
+        // Late, which answers came first differs: the requests they follow are checked below.
+        const consistency = sent.filter((entry) => entry.reason === 'consistency').map((entry) => entry.after);
+        const [one, two] = late ? consistency : cacheName === 'Graphcache' ? [8, 11] : [4, 5];
+        expect(sent.map(lineOf), lines).toEqual(action === 'edit'
           ? [
               'mutation editComment',
               // The document cache asks again for every list of the type the mutation returned; Graphcache patches the comment.
@@ -1156,8 +1170,8 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         expect([mutation.kind, mutation.operation, mutation.reason, mutation.cause?.name]).toEqual(['mutation', action === 'edit' ? 'editComment' : 'deleteComment', 'call', action === 'edit' ? 'editComment' : 'deleteComment']);
         // The consistency requests follow the answers that changed the page before them.
         if (action === 'approve') {
-          expect(log.find((entry) => entry.id === one)!.operation).toBe('IssueQuery');
-          expect(log.find((entry) => entry.id === two)!.variables).toEqual({ id: '1', after: '1c3' });
+          expect(log.find((entry) => entry.id === one)?.operation, lines).toBe('IssueQuery');
+          expect(log.find((entry) => entry.id === two)?.variables, lines).toEqual({ id: '1', after: '1c3' });
         }
       });
     }

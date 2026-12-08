@@ -2640,9 +2640,15 @@ after?, outcome?, detail? }`, where:
 
 An entry means nogql started an operation, not that an HTTP request was sent. A cache may
 answer it, and a component that suspends starts its operation again as the render starts
-over. `outcome` is `network`, `cache` (also nogql's own read of the cache) or `failed` once
-its answer arrives, and `cancelled` when urql let go of it before any answer (a request it
-sent was aborted), so a test that counts requests filters on `network`. `log.lines()` gives
+over. `outcome` is `network` once its request went out (with urql's `fetch`; urql may let go
+of it before the answer, the server saw it), `cache` when the cache answered (also nogql's
+own read of the cache, and Graphcache handing one request's answer to another operation of
+the same query), `failed` when the answer is an error without data, and `cancelled` when
+urql let go of it before any of that. A test that counts requests filters on `network`: one
+entry per request the server saw. A transport without `fetch` (a WebSocket) tells no request,
+and its answers mark entries `network`. A request nogql asks again (`stale`, `consistency`)
+keeps that reason when the operation that goes out is another one of the same query (urql's
+queue keeps one per query, the last asked). `log.lines()` gives
 each entry as one line in a stable form, with `[cache]` or `[cancelled]` at the end of one
 that was no request; `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.

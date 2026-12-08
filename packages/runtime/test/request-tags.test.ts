@@ -2,10 +2,11 @@
  * Every operation nogql starts carries `operation.context.nogql` (why it was started), in
  * a production build too: an exchange can read it (a header for server logs, devtools).
  */
-import { cacheExchange, composeExchanges, mapExchange, type Operation } from '@urql/core';
+import { Client, cacheExchange, composeExchanges, createRequest, fetchExchange, gql, mapExchange, type Operation } from '@urql/core';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { REQUEST_REASONS } from '../src/testing.ts';
+import { because } from '../src/reasons.ts';
+import { REQUEST_REASONS, requestLog } from '../src/testing.ts';
 import { cleanUp, project, type Project } from './live-build.ts';
 
 const FILES: Record<string, string> = {
@@ -50,6 +51,89 @@ describe('why an operation was started', () => {
     const query = seen.find((operation) => operation.kind === 'query')!;
     expect(query.context.nogql).toEqual({ id: expect.any(Number), reason: 'call', cause: { name: 'queries_todoQueryQuery' } });
     expect(JSON.stringify(query.context.nogql)).not.toContain('"1"');
+  });
+});
+
+describe('the request log names the requests that went out', () => {
+  const document = gql('query TodoQuery { todo { __typename id } }');
+  /** A client without a cache whose server holds each answer until `release()`. */
+  function setup() {
+    const sent: number[] = [];
+    const held: (() => void)[] = [];
+    const fetch = (async () => {
+      sent.push(sent.length + 1);
+      await new Promise<void>((resolve) => held.push(resolve));
+      return new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [fetchExchange], fetch });
+    const log = requestLog(client);
+    const release = () => held.splice(0).forEach((resolve) => resolve());
+    return { client, log, sent, release };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // urql's queue keeps one operation per key: the cache asking again in the same tick
+  // replaces the request nogql asked again, and that operation is the one that goes out.
+  it('a request asked again keeps its reason when another operation of its key replaces it in the queue', async () => {
+    const { client, log, sent, release } = setup();
+    const request = createRequest(document, {});
+    const operation = client.createRequestOperation('query', request);
+    const subscription = client.executeRequestOperation(operation).subscribe(() => {});
+    await settle();
+    release();
+    await settle();
+    const current = log[0]!;
+    expect(current.outcome).toBe('network');
+    const asked = client.createRequestOperation('query', request, { requestPolicy: 'network-only' });
+    because({ reason: 'stale', cause: { name: 'empty' }, after: 1 }, () => client.reexecuteOperation(asked));
+    client.reexecuteOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' }));
+    await settle();
+    release();
+    await settle();
+    expect(sent).toHaveLength(2);
+    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (stale: empty) after 1']);
+    subscription.unsubscribe();
+    log.stop();
+  });
+
+  // urql drops what it queued for a key torn down: the reason goes with it.
+  it('a request asked again and dropped with its key gives its reason to no later request', async () => {
+    const { client, log, release } = setup();
+    const request = createRequest(document, {});
+    const operation = client.createRequestOperation('query', request);
+    const first = client.executeRequestOperation(operation).subscribe(() => {});
+    await settle();
+    release();
+    await settle();
+    because({ reason: 'stale', cause: { name: 'empty' }, after: 1 }, () =>
+      client.reexecuteOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })));
+    first.unsubscribe();
+    await settle();
+    const second = client.executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })).subscribe(() => {});
+    await settle();
+    release();
+    await settle();
+    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (mount)']);
+    second.unsubscribe();
+    log.stop();
+  });
+
+  // A teardown after the fetch started drops the answer, not the request: the server saw it.
+  it('a request urql lets go of after it went out is a request; one let go of before is cancelled', async () => {
+    const { client, log, sent, release } = setup();
+    const operation = client.createRequestOperation('query', createRequest(document, {}));
+    const before = client.executeRequestOperation(operation).subscribe(() => {});
+    before.unsubscribe();
+    await settle();
+    expect(sent).toHaveLength(0);
+    const after = client.executeRequestOperation(operation).subscribe(() => {});
+    await settle();
+    expect(sent).toHaveLength(1);
+    after.unsubscribe();
+    release();
+    await settle();
+    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount)']);
+    log.stop();
   });
 });
 
