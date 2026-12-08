@@ -108,7 +108,7 @@ const timings = ['handler', 'layout effect', 'before the first result'] as const
  * asked for again behind it. Before the first result of a new argument the list shown is
  * the previous one, stale, with `hasMore` false: `loadMore()` has nothing to load.
  */
-const expected: Record<string, { sent: string[] | { react: string[]; preact: string[] }; screen: string }> = {
+const expected: Record<string, { sent: string[] | { react: string[]; preact: string[] }; or?: string[]; screen: string }> = {
   'handler|refetch, then loadMore': { sent: ['0+1', '1+1'], screen: 't1!,t2!' },
   'handler|loadMore, then refetch': { sent: ['1+1', '0+1', '1+1'], screen: 't1!,t2!' },
   'handler|refetch and loadMore in one tick': { sent: ['0+1', '1+1'], screen: 't1!,t2!' },
@@ -123,9 +123,11 @@ const expected: Record<string, { sent: string[] | { react: string[]; preact: str
   'layout effect|refetch twice': { sent: ['0+1'], screen: 't1!' },
   'layout effect|loadMore twice': { sent: ['1+1'], screen: 't1,t2' },
   'layout effect|the argument changes during refetch': { sent: ['0+1', '0+2'], screen: 't1!,t2!' },
-  // Preact opens the feed's subscriptions after paint: the argument changed before the page
-  // `loadMore()` asked for went out, and a feed no longer shown starts nothing.
-  'layout effect|the argument changes during loadMore': { sent: { react: ['1+1', '0+2'], preact: ['0+2'] }, screen: 't1,t2' },
+  // Preact opens the feed's subscriptions after paint, on a timer of its own: when the
+  // argument changes first, the page `loadMore()` asked for never goes out (a feed no
+  // longer shown starts nothing); when the paint comes first, it went out before. Both
+  // are right, and which comes first is Preact's timing, not the runtime's.
+  'layout effect|the argument changes during loadMore': { sent: { react: ['1+1', '0+2'], preact: ['0+2'] }, or: ['1+1', '0+2'], screen: 't1,t2' },
   'before the first result|refetch, then loadMore': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|loadMore, then refetch': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|refetch and loadMore in one tick': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
@@ -217,11 +219,14 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await sleep(10);
         const outcome = await Promise.all([settled(first), settled(second!())]);
         await sleep(150);
-        const sent = server.requests.slice(1).map(({ variables }) => `${String(variables.offset)}+${String(variables.limit)}`);
-        const mixed = seen.filter(({ text, stale }) => !stale && text.includes('!') && text.split(',').some((item) => !item.endsWith('!')));
+        const requested = server.requests.slice(1).map(({ variables }) => `${String(variables.offset)}+${String(variables.limit)}`);
         const cell = expected[`${timing}|${name}`]!;
+        const want = Array.isArray(cell.sent) ? cell.sent : cell.sent[framework];
+        // A cell whose order is the framework's own timing names the other outcome it allows.
+        const sent = cell.or && JSON.stringify(requested) === JSON.stringify(cell.or) ? want : requested;
+        const mixed = seen.filter(({ text, stale }) => !stale && text.includes('!') && text.split(',').some((item) => !item.endsWith('!')));
         expect({ sent, outcome, screen: container.textContent, mixed }).toEqual({
-          sent: Array.isArray(cell.sent) ? cell.sent : cell.sent[framework],
+          sent: want,
           outcome: name.startsWith('the argument changes') ? ['resolved', undefined] : ['resolved', 'resolved'],
           screen: cell.screen,
           mixed: [],
