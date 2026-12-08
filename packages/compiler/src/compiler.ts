@@ -28,7 +28,7 @@ import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import { walkSelectionSets, type AmbientWrite, type FragmentIR, type OperationIR, type OperationType, type SelectionSet, type SpreadNode, type VariableDef } from './ir.ts';
 import { asSent, Linker, type LinkResult } from './link.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
-import { ServerGraph } from './server.ts';
+import { ServerGraph, type ServerOrigin } from './server.ts';
 import { verifyInfo } from './verify.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
@@ -248,6 +248,24 @@ function mergeEntities(
   const out: Record<string, { keys: readonly string[]; fields: readonly string[] }> = { ...result };
   for (const [name, entry] of Object.entries(options)) out[name] ??= entry;
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
+}
+
+/** Whether what starts the server running code is a React component (a page, a layout, a route of another framework). */
+function isComponentOrigin(origin: ServerOrigin): boolean {
+  if (origin.kind === 'module') return true;
+  if (origin.kind === 'route handler' || origin.kind === 'server action' || origin.kind === 'proxy' || origin.kind === 'instrumentation' || origin.kind === 'metadata') return false;
+  return origin.name === 'default' || origin.name === 'top-level code';
+}
+
+/** What starts the server running code, as the place to fetch data in instead of a hook. */
+function originNoun(origin: ServerOrigin): string {
+  switch (origin.kind) {
+    case 'route handler': return 'a route handler';
+    case 'server action': return 'a server action';
+    case 'proxy': return 'the proxy';
+    case 'instrumentation': return 'instrumentation';
+    default: return `a function ${origin.kind === 'entry' || origin.kind === 'unimported' ? 'the framework' : 'Next.js'} calls on the server`;
+  }
 }
 
 export class Compiler implements AnalysisHost {
@@ -1479,6 +1497,30 @@ export class Compiler implements AnalysisHost {
     return `${relative(this.config.root, at.file)}:${line}:${column}`;
   }
 
+  /** What runs code on the server, for NOGQL1185: `the route handler GET of src/app/api/route.ts`. */
+  private describeOrigin(origin: ServerOrigin): string {
+    const file = relative(this.config.root, origin.file);
+    const name = origin.name;
+    switch (origin.kind) {
+      case 'route handler': return `the route handler ${name} of ${file}`;
+      case 'server action': return `the server action ${name} of ${file}`;
+      case 'proxy': return `the proxy (middleware) ${file}`;
+      case 'instrumentation': return `${name} of ${file}, which Next.js runs when the server starts`;
+      case 'metadata': return `the metadata file ${file}, which Next.js runs on the server`;
+      case 'module': return `the top-level code of ${file}, a server module`;
+      case 'entry':
+      case 'unimported': {
+        const what = origin.kind === 'entry' ? 'one of the files serverComponents.entries names' : 'a route of its own (nothing in the project imports it)';
+        return `${name === 'default' ? 'the default export of' : name === 'top-level code' ? 'the top-level code of' : `the export ${name} of`} ${file}, ${what}`;
+      }
+      default:
+        // A route file of the app router: its default export (or the module itself) is a server component; other exports Next.js calls.
+        return name === 'default' || name === 'top-level code'
+          ? `the ${origin.kind} ${file}, a server component`
+          : `${name} of the ${origin.kind} ${file}, which Next.js calls on the server`;
+    }
+  }
+
   private server(): ServerGraph {
     return (this.serverGraph ??= new ServerGraph(this));
   }
@@ -1495,29 +1537,32 @@ export class Compiler implements AnalysisHost {
           "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'."));
         continue;
       }
-      const reach = finding.reach;
-      const subject = finding.unit ? `${finding.unit} runs as a server component` : 'this module is a server component';
-      // What makes the module a root (see ServerGraph.rootsOf): of the module itself, or of the module exporting the function.
-      const subjectOf = finding.unit ? 'its module' : 'it';
-      const root = finding.root === 'entry'
-        ? `${subjectOf} is one of the files serverComponents.entries names, which the framework runs on the server`
-        : finding.root === 'server action'
-          ? `${subjectOf} is a server action ('use server'), which runs on the server when it is invoked`
-        : finding.root && finding.root !== 'unimported'
-          ? `${subjectOf} is a Next.js route file (${finding.root}), which runs on the server`
-          : `nothing in the project imports ${finding.unit ? 'its module' : 'it'}, so it is a route of its own (a page or a layout)`;
-      const via = !reach
-        ? finding.unit ? `${root}, and exports it` : root
-        : reach.how === 'imported'
-          ? `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`
-          : `it is ${reach.how} at ${this.where(reach)}, in a server component, with no 'use client' module on the way`;
+      const { reach } = finding;
+      const subject = finding.unit ? `${finding.unit} runs on the server` : 'this module runs on the server';
+      const origin = finding.origin ?? reach?.origin;
+      const component = !origin || isComponentOrigin(origin);
+      let via: string;
+      if (!reach) {
+        via = `it is ${this.describeOrigin(origin!)}`;
+      } else if (reach.how === 'imported') {
+        via = `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`;
+      } else {
+        // `by the route handler GET of route.ts` when it is in the export itself; else the function it is in, and what runs that.
+        via = `it is ${reach.how} at ${this.where(reach)}, ` + (reach.direct || !origin
+          ? `by ${origin ? this.describeOrigin(origin) : 'a server component'}`
+          : `${reach.by && reach.by !== 'a function' ? `in ${reach.by}, ` : ''}which runs for ${this.describeOrigin(origin)}`) +
+          (component ? ", with no 'use client' module on the way" : '');
+      }
+      const fix = component
+        ? 'Server components have no hooks. In a server component, await the data and pass it on as props: await api.fetch(definition, arg), ' +
+          "with an api of React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
+          `${finding.name}() and render it from the server component.`
+        : `Hooks run in client components only. In ${originNoun(origin!)}, await the data instead: await api.fetch(definition, arg), ` +
+          "with an api of React's cache(() => connect({ url })).";
       const diagnostic = analysis.diagnostic('error', codes.hookInServerComponent, finding.start, finding.end,
-        `${finding.name}() is a hook, and ${subject}: ${via}. Server components have no hooks. ` +
-        'In a server component, await the data and pass it on as props: await api.fetch(definition, arg), with an api of ' +
-        "React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
-        `${finding.name}() and render it from the server component.`);
+        `${finding.name}() is a hook, and ${subject}: ${via}. ${fix}`);
       if (reach) {
-        const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, in a server component`;
+        const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, ${component ? 'in a server component' : 'on the server'}`;
         diagnostic.related = [this.locate(reach.file, reach.start, reach.end, label)];
       }
       out.push(diagnostic);

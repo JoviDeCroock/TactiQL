@@ -68,6 +68,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a Next.js server runs, 
     expect(flaggedByCase(diagnostics)).toEqual(expected);
   });
 
+  it('says what runs each hook: a server component, a route handler, a server action, the proxy, instrumentation', () => {
+    const messages = new Map<string, string>();
+    for (const diagnostic of compiler.check().diagnostics) {
+      const shape = shapes.find((candidate) => Object.keys(candidate.files).some((name) => join(root, 'src', name) === diagnostic.file));
+      if (shape) messages.set(shape.id, diagnostic.message);
+    }
+    const expected: Record<string, string[]> = {
+      c01: ['Hook01 runs on the server: it is rendered at src/app/c01/page.tsx:2:', ', by the page src/app/c01/page.tsx, a server component', 'Server components have no hooks'],
+      c06: ['Hook06 runs on the server: it is rendered at src/app/c06/page.tsx:2:', ', by the page src/app/c06/page.tsx, a server component'],
+      c24: ['Page24 runs on the server: it is the page src/app/c24/page.tsx, a server component.', 'Server components have no hooks'],
+      c07: ['Hook07 runs on the server: it is rendered at src/app/c07/Shell.tsx:2:', ', in Shell, which runs for the page src/app/c07/page.tsx, a server component'],
+      c18: ['useTitles18 runs on the server: it is called at src/app/c18/page.tsx:2:', ', by generateMetadata of the page src/app/c18/page.tsx, which Next.js calls on the server.', 'Hooks run in client components only'],
+      c20: ['useTitles20 runs on the server: it is called at src/proxy.ts:2:', ', by the proxy (middleware) src/proxy.ts.', 'Hooks run in client components only. In the proxy,'],
+      c21: ['useTitles21 runs on the server: it is called at src/instrumentation.ts:2:', ', by register of src/instrumentation.ts, which Next.js runs when the server starts.'],
+      c22: ['useTitles22 runs on the server: it is called at src/app/c22/route.ts:2:', ', by the route handler GET of src/app/c22/route.ts.', 'In a route handler, await the data'],
+      c03: ['GET runs on the server: it is the route handler GET of src/app/c03/route.ts.'],
+      c42: ['useTitles42 runs on the server: it is called at src/app/c42/actions.ts:3:', ', by the server action save of src/app/c42/actions.ts.', 'In a server action, await the data'],
+      c42b: ['save runs on the server: it is the server action save of src/app/c42b/actions.ts.'],
+      c41: [', by the server action save of src/app/c41/page.tsx.'],
+      c75: [', by the metadata file src/app/c75/opengraph-image.tsx, which Next.js runs on the server.'],
+    };
+    for (const [id, parts] of Object.entries(expected)) {
+      for (const part of parts) expect(messages.get(id), id).toContain(part);
+      // A route handler, an action, the proxy are no components: the message does not call them one.
+      if (!['c01', 'c06', 'c24', 'c07'].includes(id)) expect(messages.get(id), id).not.toContain('server component');
+    }
+  });
+
   it('agrees with the runtime: what it reports, the server runs', () => {
     // A case the server runs is flagged; code only the browser runs, or nothing runs, is not.
     for (const shape of shapes) expect({ id: shape.id, flagged: shape.flagged.length > 0 }).toEqual({ id: shape.id, flagged: shape.runtime === 'error' });
@@ -101,11 +129,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the server runs outside
   });
   afterAll(() => rmSync(other, { recursive: true, force: true }));
 
+  const messages: string[] = [];
   const flagged = async (serverComponents: true | { entries: string[] }) => {
     const compiler = await Compiler.create(resolveConfig({ root: other, schema: 'schema.graphql', backend, keyFields: false, serverComponents }, other));
     try {
       expect(compiler.config.next).toBeUndefined();
-      return compiler.check().diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(other.length + 5)}:${diagnostic.line}`).sort();
+      const { diagnostics } = compiler.check();
+      messages.push(...diagnostics.map((diagnostic) => diagnostic.message));
+      return diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(other.length + 5)}:${diagnostic.line}`).sort();
     } finally {
       compiler.close();
     }
@@ -114,5 +145,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the server runs outside
   it('starts at the modules nothing imports but tests, and at the files entries names', async () => {
     expect(await flagged(true)).toEqual(['NOGQL1185 routes/home.tsx:4']);
     expect(await flagged({ entries: ['src/routes/*.tsx'] })).toEqual(['NOGQL1185 routes/about.tsx:4', 'NOGQL1185 routes/home.tsx:4']);
+    expect(messages.find((message) => message.includes('About runs'))).toContain(
+      'About runs on the server: it is the export About of src/routes/about.tsx, one of the files serverComponents.entries names.');
+    expect(messages.find((message) => message.includes('Home runs'))).toContain(
+      'Home runs on the server: it is the export Home of src/routes/home.tsx, a route of its own (nothing in the project imports it).');
   });
 });

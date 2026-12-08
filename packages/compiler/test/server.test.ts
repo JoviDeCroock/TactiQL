@@ -135,8 +135,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     ]);
     const hook = diagnostics.find((diagnostic) => diagnostic.file.endsWith('LiveTitle.tsx'))!;
     expect(hook.message).toBe(
-      "startQuery() is a hook, and LiveTitle runs as a server component: it is rendered at src/app/bad/page.tsx:10:17, in a server " +
-        "component, with no 'use client' module on the way. Server components have no hooks. In a server component, await the data and pass it on " +
+      "startQuery() is a hook, and LiveTitle runs on the server: it is rendered at src/app/bad/page.tsx:10:17, by the page " +
+        "src/app/bad/page.tsx, a server component, with no 'use client' module on the way. Server components have no hooks. In a server component, await the data and pass it on " +
         "as props: await api.fetch(definition, arg), with an api of React's cache(() => connect({ url })); for live data, put 'use client' " +
         'at the top of the module that calls startQuery() and render it from the server component.',
     );
@@ -144,8 +144,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     // Reported by the function the server runs, not by the module: the server calls label(),
     // renders Deep (through section()) and Passed (views[view], of a constant object), never ClientPanel.
     const [deep, passed] = diagnostics.filter((diagnostic) => diagnostic.file.endsWith('mixed/Shared.tsx')).sort((a, b) => a.line - b.line);
-    expect(deep!.message).toContain('and Deep runs as a server component: it is rendered at src/app/mixed/section.tsx:5:16, in a server component');
-    expect(passed!.message).toContain('and Passed runs as a server component: it is rendered at src/app/mixed/page.tsx:9:66');
+    expect(deep!.message).toContain('and Deep runs on the server: it is rendered at src/app/mixed/section.tsx:5:16, in section, which runs for the page src/app/mixed/page.tsx, a server component');
+    expect(passed!.message).toContain('and Passed runs on the server: it is rendered at src/app/mixed/page.tsx:9:66, by the page src/app/mixed/page.tsx');
     // Shared.tsx imports it under another name; Island and Inner are client components; the test file is no route.
     expect(compiler.transform(file('app/island/Inner.tsx'))!.diagnostics).toEqual([]);
     expect(compiler.transform(file('app/island/Island.test.tsx'))!.diagnostics).toEqual([]);
