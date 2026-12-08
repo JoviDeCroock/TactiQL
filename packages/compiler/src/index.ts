@@ -44,6 +44,7 @@ export {
   answerFromProject,
   answersFromProject,
   inProjectOrder,
+  mayNameOperation,
   modulesNamingFunction,
   modulesNamingOperations,
   noteProjectScope,

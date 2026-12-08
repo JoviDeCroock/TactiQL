@@ -245,41 +245,44 @@ function nameable(name: string, module: string, tokens: Tokens, exact: boolean):
   return false;
 }
 
+/** Per compiler: the schema's mutation and subscription fields as GraphQL names (a field of an executor call need not be in the module's text). */
+const executorFields = new WeakMap<Compiler, readonly string[]>();
+
 /**
- * The modules that may start an operation whose name contains one of `names` (is one of
- * them, with `exact`), in the order of the program's files: a superset, decided on their
- * text (see the top of this file).
+ * Whether a module may start an operation whose name contains one of `names` (is one of
+ * them, with `exact`): a superset, decided on its text (see the top of this file).
  */
-export function modulesNamingOperations(compiler: Compiler, names: readonly string[], exact = false): string[] {
-  const schemaFields = [compiler.schema.mutationType, compiler.schema.subscriptionType].flatMap((type) => {
-    const fields = type ? compiler.schema.schema.getType(type) : undefined;
-    return fields && 'getFields' in fields ? Object.keys((fields as { getFields(): Record<string, unknown> }).getFields()).map(graphqlName) : [];
-  });
-  const index = compiler.callerIndexOfProgram();
-  const out: string[] = [];
-  for (const file of compiler.sourceFiles()) {
-    const indexed = index.textOf(file);
-    const text = indexed?.text ?? compiler.sourceFileOf(file)?.text;
-    if (text === undefined) continue;
-    if (computesNames(text)) {
-      out.push(file);
-      continue;
-    }
-    const module = moduleNameOf(file);
-    // Names are made of the module's names, each character GraphQL does not allow written `_`.
-    const own = indexed?.tokens ?? tokenize(text);
-    const renamed = new Set(schemaFields);
-    for (const token of own) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(token)) renamed.add(graphqlName(token).replace(/^_(?=\d)/, ''));
-    const tokens: Tokens = {
-      has: (token) => own.has(token) || renamed.has(token),
-      *[Symbol.iterator]() {
-        yield* own;
-        yield* renamed;
-      },
-    };
-    if (names.some((name) => nameable(name, module, tokens, exact))) out.push(file);
+export function mayNameOperation(compiler: Compiler, file: string, names: readonly string[], exact = false): boolean {
+  let fields = executorFields.get(compiler);
+  if (!fields) {
+    fields = [compiler.schema.mutationType, compiler.schema.subscriptionType].flatMap((type) => {
+      const found = type ? compiler.schema.schema.getType(type) : undefined;
+      return found && 'getFields' in found ? Object.keys((found as { getFields(): Record<string, unknown> }).getFields()).map(graphqlName) : [];
+    });
+    executorFields.set(compiler, fields);
   }
-  return out;
+  const indexed = compiler.callerIndexOfProgram().textOf(file);
+  const text = indexed?.text ?? compiler.sourceFileOf(file)?.text;
+  if (text === undefined) return true;
+  if (computesNames(text)) return true;
+  const module = moduleNameOf(file);
+  // Names are made of the module's names, each character GraphQL does not allow written `_`.
+  const own = indexed?.tokens ?? tokenize(text);
+  const renamed = new Set(fields);
+  for (const token of own) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(token)) renamed.add(graphqlName(token).replace(/^_(?=\d)/, ''));
+  const tokens: Tokens = {
+    has: (token) => own.has(token) || renamed.has(token),
+    *[Symbol.iterator]() {
+      yield* own;
+      yield* renamed;
+    },
+  };
+  return names.some((name) => nameable(name, module, tokens, exact));
+}
+
+/** The modules that may start an operation whose name contains one of `names` (see `mayNameOperation`), in the order of the program's files. */
+export function modulesNamingOperations(compiler: Compiler, names: readonly string[], exact = false): string[] {
+  return compiler.sourceFiles().filter((file) => mayNameOperation(compiler, file, names, exact));
 }
 
 /**
@@ -308,7 +311,8 @@ export function operationsNamed(compiler: Compiler, names: readonly string[], ex
  */
 export function modulesNamingFunction(compiler: Compiler, name: string): string[] {
   const sources = compiler.sourceFiles();
-  if (answersFromProject(compiler)) return sources;
+  // A function without a name is named so in every module that has one.
+  if (answersFromProject(compiler) || name === '(anonymous)') return sources;
   const index = compiler.callerIndexOfProgram();
   const found = new Set<string>(index.filesContaining(name));
   // `Class_method`: a class name and a member name, each in the text.
