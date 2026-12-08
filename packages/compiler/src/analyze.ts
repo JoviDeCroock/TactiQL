@@ -9852,6 +9852,8 @@ export class ModuleAnalysis {
       case k.PropertyAccessExpression: {
         const access = node as Ast.PropertyAccessExpression;
         if (access.name.kind !== k.Identifier) return undefined;
+        const member = this.ambientModuleMember(access, bind);
+        if (member) return member;
         const base = sub(access.expression);
         return base && [...base, access.questionDotToken ? '?.' : '.', (access.name as Ast.Identifier).text];
       }
@@ -9940,6 +9942,50 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /**
+   * A member of a module every query can read as the reader does: a module-level `const`
+   * read through a namespace import (`settings.AVATAR`), a static property of a module-level
+   * class (`Config.size`, not an accessor, which runs code), or a member of an object a
+   * module exports as its default (`defaults.size` of `export default { size: 99 }`).
+   */
+  private ambientModuleMember(
+    access: Ast.PropertyAccessExpression,
+    bind: (binding: AmbientBinding, declaration?: Ast.VariableDeclaration) => number,
+  ): (string | number)[] | undefined {
+    const k = this.kind;
+    const base = this.skipOuter(access.expression);
+    if (base.kind !== k.Identifier || access.questionDotToken) return undefined;
+    const owner = this.declarationOf(base);
+    if (!owner) return undefined;
+    const name = (access.name as Ast.Identifier).text;
+    if (owner.kind === k.SourceFile) {
+      const member = this.declarationOf(access.name);
+      if (member?.kind !== k.VariableDeclaration) return undefined;
+      const variable = member as Ast.VariableDeclaration;
+      if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name)) return undefined;
+      if (!this.isModuleLevel(variable) && !isExternalPath(variable.getSourceFile().fileName)) return undefined;
+      const binding = this.moduleBinding(access, variable);
+      return binding ? [bind(binding, variable)] : undefined;
+    }
+    if (isExternalPath(owner.getSourceFile().fileName) || owner.parent?.kind !== k.SourceFile) return undefined;
+    if (owner.kind === k.ClassDeclaration) {
+      const declared = owner as Ast.ClassDeclaration;
+      const member = this.declarationOf(access.name);
+      if (!declared.name || member?.kind !== k.PropertyDeclaration || !same(member.parent, declared)) return undefined;
+      const modifiers = (member as Ast.PropertyDeclaration).modifiers ?? [];
+      if (!modifiers.some((modifier) => modifier.kind === k.StaticKeyword) || modifiers.some((modifier) => modifier.kind === k.DeclareKeyword)) return undefined;
+      const local = declared.name.text;
+      return [bind({ file: owner.getSourceFile().fileName, export: this.exportedAs(declared), local }), '.', name];
+    }
+    if (owner.kind === k.ExportAssignment) {
+      const exported = owner as Ast.ExportAssignment;
+      if (exported.isExportEquals || this.skipOuter(exported.expression).kind !== k.ObjectLiteralExpression) return undefined;
+      // Named "default", which no declaration can be: the module declaring it imports itself to read it.
+      return [bind({ file: owner.getSourceFile().fileName, export: 'default', local: 'default' }), '.', name];
+    }
+    return undefined;
+  }
+
   /** A name in an ambient value: a module-level binding, or a `const` local holding an ambient value (inlined). */
   private ambientName(
     name: Ast.Identifier,
@@ -9987,7 +10033,7 @@ export class ModuleAnalysis {
    * declaring it and the name it exports it under, or by the library module the reader
    * imports it from.
    */
-  private moduleBinding(name: Ast.Identifier, variable: Ast.VariableDeclaration): AmbientBinding | undefined {
+  private moduleBinding(name: Ast.Node, variable: Ast.VariableDeclaration): AmbientBinding | undefined {
     const file = variable.getSourceFile().fileName;
     const local = (variable.name as Ast.Identifier).text;
     if (!isExternalPath(file)) return { file, export: this.exportedAs(variable), local };
@@ -9995,11 +10041,15 @@ export class ModuleAnalysis {
     return imported && { module: imported.module, export: imported.name, local };
   }
 
-  /** The name a module exports a top-level `const` under (`export const`, `export { x as y }`, `export default x`). */
-  private exportedAs(variable: Ast.VariableDeclaration): string | undefined {
+  /** The name a module exports a top-level `const` or class under (`export const`, `export { x as y }`, `export default x`). */
+  private exportedAs(variable: Ast.VariableDeclaration | Ast.ClassDeclaration): string | undefined {
     const k = this.kind;
     const local = (variable.name as Ast.Identifier).text;
-    const statement = variable.parent?.parent;
+    if (variable.kind === k.ClassDeclaration) {
+      const modifiers = (variable as Ast.ClassDeclaration).modifiers ?? [];
+      if (modifiers.some((modifier) => modifier.kind === k.ExportKeyword)) return modifiers.some((modifier) => modifier.kind === k.DefaultKeyword) ? 'default' : local;
+    }
+    const statement = variable.kind === k.VariableDeclaration ? variable.parent?.parent : undefined;
     if (statement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return local;
     for (const other of variable.getSourceFile().statements) {
       if (other.kind === k.ExportAssignment) {
@@ -13134,6 +13184,78 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Why data read from a parameter of a function assigned to a prototype
+   * (`Box.prototype.extra = function (todo) { ... }`) is lost: the compiler follows a method
+   * call to the methods a class declares, not to functions put on its prototype later.
+   */
+  private prototypeMethodWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const parameter = this.originNodeOf(node);
+    if (parameter.kind !== k.Parameter || (parameter as Ast.ParameterDeclaration).name.kind !== k.Identifier) return undefined;
+    const fn = parameter.parent;
+    if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    let assignment: Ast.Node = fn;
+    while (assignment.parent && this.isWrapper(assignment.parent)) assignment = assignment.parent;
+    const binary = assignment.parent as Ast.BinaryExpression | undefined;
+    if (binary?.kind !== k.BinaryExpression || binary.operatorToken.kind !== k.EqualsToken || !same(binary.right, assignment)) return undefined;
+    const target = this.skipOuter(binary.left);
+    if (target.kind !== k.PropertyAccessExpression && target.kind !== k.ElementAccessExpression) return undefined;
+    const name = target.kind === k.PropertyAccessExpression
+      ? ((target as Ast.PropertyAccessExpression).name as Ast.Identifier).text
+      : this.literalKey((target as Ast.ElementAccessExpression).argumentExpression);
+    const prototype = this.skipOuter((target as Ast.PropertyAccessExpression).expression);
+    if (name === undefined || prototype.kind !== k.PropertyAccessExpression || (prototype as Ast.PropertyAccessExpression).name.text !== 'prototype') return undefined;
+    const owner = this.skipOuter((prototype as Ast.PropertyAccessExpression).expression);
+    // A class of the project, where the method can be declared instead.
+    const declared = this.declarationOf(owner);
+    if (declared?.kind !== k.ClassDeclaration || isExternalPath(declared.getSourceFile().fileName)) return undefined;
+    const parameters = (fn as FnNode).parameters.map((each) => this.text(each)).join(', ');
+    const method = `${/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)}(${parameters}) { ... }`;
+    return `"${this.text((parameter as Ast.ParameterDeclaration).name)}" is a parameter of the function assigned to ${this.text(target)}, and a call of ` +
+      `${this.text(owner)}'s "${name}" is followed to the methods the class declares, not to a function put on its prototype. ` +
+      `Declare it in the class instead: class ${this.text(owner)} { ${method} }`;
+  }
+
+  /**
+   * Why data read from a parameter of a function a `const` holds as one branch of `?:`
+   * (`const run = flag ? a.remove : (t) => rename(t)`) is lost: a call of the `const` is
+   * not followed into the functions it chooses between. Named, each is called where it is
+   * chosen.
+   */
+  private chosenFunctionWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const parameter = this.originNodeOf(node);
+    if (parameter.kind !== k.Parameter || (parameter as Ast.ParameterDeclaration).name.kind !== k.Identifier) return undefined;
+    const fn = parameter.parent;
+    if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    let branch: Ast.Node = fn;
+    while (branch.parent && this.isWrapper(branch.parent)) branch = branch.parent;
+    const conditional = branch.parent as Ast.ConditionalExpression | undefined;
+    if (conditional?.kind !== k.ConditionalExpression || same(conditional.condition, branch)) return undefined;
+    let held: Ast.Node = conditional;
+    while (held.parent && this.isWrapper(held.parent)) held = held.parent;
+    const declaration = held.parent as Ast.VariableDeclaration | undefined;
+    if (declaration?.kind !== k.VariableDeclaration || !same(declaration.initializer, held) || declaration.name.kind !== k.Identifier) return undefined;
+    const holder = (declaration.name as Ast.Identifier).text;
+    const calls = this.usesOf(declaration.name as Ast.Identifier).filter((use) =>
+      use.parent?.kind === k.CallExpression && same((use.parent as Ast.CallExpression).expression, use));
+    if (calls.length !== 1) return undefined;
+    const args = (calls[0]!.parent as Ast.CallExpression).arguments.map((argument) => this.text(argument)).join(', ');
+    const named: string[] = [];
+    const callOf = (option: Ast.Node, suffix: string): string => {
+      const inner = this.skipOuter(option);
+      if (!this.isFunctionLiteral(inner)) return `${this.text(option)}(${args})`;
+      const name = `${holder}${suffix}`;
+      named.push(`const ${name} = ${this.text(inner)};`);
+      return `${name}(${args})`;
+    };
+    const chosen = `${this.text(conditional.condition)} ? ${callOf(conditional.whenTrue, 'A')} : ${callOf(conditional.whenFalse, 'B')}`;
+    return `"${this.text((parameter as Ast.ParameterDeclaration).name)}" is a parameter of one of the two functions "${holder}" chooses between with ` +
+      `"${this.text(conditional.condition)} ? ... : ...", and a call of "${holder}" is not followed into a function chosen that way. Give each function a name and call the one chosen where it is chosen: ` +
+      `${named.join(' ')} then ${chosen} in place of ${holder}(${args})`;
+  }
+
+  /**
    * NOGQL1001 once per origin (see `originOf`): the first read in the module says why, and
    * the others are listed with it, so one lost value is one diagnostic however often it
    * is read.
@@ -13159,6 +13281,7 @@ export class ModuleAnalysis {
   }
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
+    why ??= this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node);
     const reason = why ? `: ${why}.` : '.';
     const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.';
@@ -16865,7 +16988,18 @@ export class ModuleAnalysis {
       const slotAt = (index: number, path: readonly string[]) =>
         entry?.slots.find((slot) => slot.index === index && slot.path.length === path.length && slot.path.every((segment, at) => segment === path[at]));
       const context: SinkContext = { node, fn, entry };
+      // A copy of schema data passed where the callee takes the whole parameter (`done({ ...todo, text: 'x' })`
+      // for `done(t: Todo)`, see `dataCopyFor`): the other members of that argument are part of the copy.
+      const copied = new Set<number>();
       for (const input of relevant) {
+        if (!input.spread || copied.has(input.index)) continue;
+        const copy = this.dataCopyFor(node, input, slotAt(input.index, []), fn);
+        if (!copy) continue;
+        copied.add(input.index);
+        if (copy !== REPORTED) this.addSpread(copy.targets, copy.slot, entry!, copy.literal, node);
+      }
+      for (const input of relevant) {
+        if (copied.has(input.index)) continue;
         if (input.spread) {
           // Properties written after a spread override what it passes.
           const later = new Set(inputs.slice(inputs.indexOf(input) + 1).filter((other) => other.index === input.index).map((other) => other.name));
@@ -18406,6 +18540,43 @@ export class ModuleAnalysis {
     }
   }
 
+  /**
+   * An object literal written as an argument that copies schema data (`{ ...todo }`,
+   * `{ ...todo, text: 'x' }`), where the callee takes the whole parameter: the data it
+   * copies, which the callee's fragment is spread on, as when the data itself is passed.
+   * Not when it spreads more than one object, or a property it writes holds schema data,
+   * which the fragment spread on the copied data would not select.
+   */
+  private dataCopyFor(
+    node: CallLike, input: Input, slot: Slot | undefined, fn: FnNode | undefined,
+  ): { literal: Ast.Node; targets: readonly Target[]; slot: Slot } | typeof REPORTED | undefined {
+    const k = this.kind;
+    if (!slot || !this.isCallLike(node) || !this.carriedAt(input.expression).length) return undefined;
+    const argument = node.arguments?.[input.index];
+    const literal = argument && this.skipOuter(argument);
+    if (literal?.kind !== k.ObjectLiteralExpression) return undefined;
+    const properties = (literal as Ast.ObjectLiteralExpression).properties;
+    // Another member that holds, or may hold, schema data: a spread, or a property written over the copy.
+    const other = properties.find((property) => {
+      if (same(property, input.expression.parent)) return false;
+      const value = property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression
+        : property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+      return !value || this.carriedAt(value).length > 0 || this.mayHoldSchema(value);
+    });
+    const targets = this.resolve(input.expression).targets;
+    if (!other) return targets.length ? { literal, targets, slot } : undefined;
+    const callee = this.text(node.expression);
+    const parameter = fn?.parameters[input.index];
+    const name = parameter?.name.kind === k.Identifier ? `"${this.text(parameter.name)}"` : 'its parameter';
+    const what = other.kind === k.SpreadAssignment ? `also spreads "${this.text((other as Ast.SpreadAssignment).expression)}"` : `also holds "${this.text(other).split('\n')[0]}"`;
+    this.report('error', codes.slotNotTraceable, literal,
+      `"${callee}" takes ${name} whole, so what it reads of a copy is selected on the data copied, "${this.text(input.expression)}", and the copy ${what}, ` +
+      `which may hold other schema data that would not be selected. Pass the data itself, ${callee}(${this.text(input.expression)}), and give "${callee}" ` +
+      'what you would write over it as a parameter of its own.');
+    return REPORTED;
+  }
+
   /** The type a callee declares for what an input is passed as, before type arguments are inferred. */
   private expectedAt(context: SinkContext, index: number, name: string | undefined, expression: Ast.Node): Sync.Type | undefined {
     const { node, fn } = context;
@@ -19660,7 +19831,8 @@ export class ModuleAnalysis {
 
   /** The name a binding of an ambient value has here: its own in its module, a global's, or an import's. */
   private ambientLocal(binding: AmbientBinding): string {
-    if (binding.file === this.file || (binding.file === undefined && binding.module === undefined)) return binding.local;
+    // An object a module exports as its default has no name there: that module imports itself.
+    if ((binding.file === this.file && binding.local !== 'default') || (binding.file === undefined && binding.module === undefined)) return binding.local;
     const key = ambientBindingKey(binding);
     const known = this.ambientImported.get(key);
     // `this.binding` reserves a name per base: two bindings named alike get their own.

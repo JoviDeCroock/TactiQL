@@ -107,6 +107,38 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
 };
 
+/**
+ * Imports of helper modules a module reads as an object (`import * as settings`, a default
+ * import, or what compiled code imports under its own names: `{ AVATAR as $nogql_AVATAR }`),
+ * each helper run once as a module whose exports the imports name.
+ */
+const objectImports = (code: string): string => {
+  const helpers = new Set<string>();
+  for (const match of code.matchAll(/import\s+(?:\*\s+as\s+[\w$]+|[\w$]+\s*,[^;]*|[\w$]+|\{[^}]*\bas\b[^}]*\})\s+from\s*['"]\.\/(\w+)['"];?/g)) if (existsSync(file(`${match[1]!}.ts`))) helpers.add(match[1]!);
+  let out = code;
+  for (const helper of helpers) {
+    const exports: string[] = [];
+    const body = readFileSync(file(`${helper}.ts`), 'utf8')
+      .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+      .replace(/\bexport\s+default\s+/, () => (exports.push('default: $default'), 'const $default = '))
+      .replace(/\bexport\s+((?:async\s+)?function\s*\*?|const|let|class)\s+([\w$]+)/g, (_, kind: string, name: string) => (exports.push(name), `${kind} ${name}`));
+    const object = `$module_${helper}`;
+    let first = true;
+    out = out.replace(new RegExp(`import\\s+([^;]*?)\\s+from\\s*['"]\\.\\/${helper}['"];?`, 'g'), (_, clause: string) => {
+      const parts: string[] = [];
+      if (first) parts.push(`const ${object} = (() => { ${body}\nreturn { ${exports.join(', ')} }; })();`);
+      first = false;
+      const namespace = /^\*\s+as\s+([\w$]+)$/.exec(clause.trim());
+      if (namespace) return [...parts, `const ${namespace[1]} = ${object};`].join('\n');
+      const [, name, named] = /^([\w$]+)?\s*,?\s*(?:\{([^}]*)\})?$/.exec(clause.trim())!;
+      if (name) parts.push(`const ${name} = ${object}.default;`);
+      if (named?.trim()) parts.push(`const { ${named.split(',').filter((each) => each.trim()).map((each) => each.trim().replace(/\s+as\s+/, ': ')).join(', ')} } = ${object};`);
+      return parts.join('\n');
+    });
+  }
+  return out;
+};
+
 /** The hooks of `hooks.d.ts` while a component renders once: what they run then, they run. */
 const hooks = {
   useMemo: <T>(compute: () => T) => compute(),
@@ -232,7 +264,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
     const inlined = new Set<string>();
     const source = stripTypeScriptTypes(
-      code!
+      objectImports(code!)
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
         // A helper module next to it is inlined, and the helpers it imports, once each: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
@@ -373,6 +405,73 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       const first = { first: 1, ...more }.first;
       expect([more, (await run('spreadFormAdvised.ts', 'Fragment', { more })).value]).toEqual([more, [Array.from({ length: first ?? 2 }, (_, index) => `c${index}`)]]);
     }
+  });
+
+  it('passes module values read through a namespace import, a static of a class or a default export as fragment arguments, and reads them in a fragment', async () => {
+    expect(errors('moduleValueArgs.ts')).toEqual([]);
+    for (const [fn, size] of [['Named', 32], ['Namespace', 32], ['Fixed', 24], ['Static', 48], ['DefaultExport', 99]] as const) {
+      expect([fn, (await run('moduleValueArgs.ts', fn)).value]).toEqual([fn, [`avatar-${size}`]]);
+    }
+    // Read in the fragment: the query computes them where it starts, from the module that holds them.
+    const read = await run('moduleValueArgs.ts', 'Read');
+    expect(read.value).toEqual([['avatar-32', 'avatar-48', 'avatar-99']]);
+    expect(read.sent[0]!.variables).toEqual({ size: 32, size_2: 48, size_3: 99 });
+    // As props a child's field argument takes: computed where the query starts.
+    const props = compile('moduleValueProps.tsx');
+    expect(failures(props.diagnostics)).toEqual([]);
+    expect(props.operations.map((operation) => operation.variables.map((variable) => variable.expr))).toEqual([
+      ['(settings.AVATAR.size === undefined ? 32 : settings.AVATAR.size)'],
+      ['(Config.size === undefined ? 32 : Config.size)'],
+      ['(defaults.size === undefined ? 32 : defaults.size)'],
+    ]);
+    // A query started in the module whose default export it reads imports that module itself, the export having no name there.
+    const self = compile('moduleSelf.ts', true);
+    expect(failures(self.diagnostics)).toEqual([]);
+    expect(self.code).toContain('import { default as $nogql_default } from "./moduleSelf";');
+    expect(self.code).toContain('{ size: $nogql_default.size }');
+  });
+
+  it('says to declare in the class a method put on its prototype that reads data, and the method declared there runs', async () => {
+    expect(errors('prototypeMethod.ts')).toEqual(['13:10 NOGQL1001']);
+    expect(compile('prototypeMethod.ts').diagnostics[0]!.message).toContain(
+      '"todo" is a parameter of the function assigned to Box.prototype.extra, and a call of Box\'s "extra" is followed to the methods the class declares, ' +
+        'not to a function put on its prototype. Declare it in the class instead: class Box { extra(todo: Todo) { ... } }.',
+    );
+    expect((await run('prototypeMethodAdvised.ts', 'Extra')).value).toEqual(['todo 1', false]);
+    expect(typeErrors(['prototypeMethod.ts', 'prototypeMethodAdvised.ts'])).toEqual([]);
+  });
+
+  it('selects what a function taking a whole parameter reads of a copy of schema data on the data copied, and says what to pass when the copy holds other data', async () => {
+    expect((await run('dataCopy.ts', 'Copy')).value).toEqual([true, 'todo 2']);
+    expect((await run('dataCopy.ts', 'Override')).value).toEqual([true, 'x']);
+    expect((await run('dataCopy.ts', 'Nested')).value).toBe('user 2');
+    const action = await run('dataCopy.ts', 'Action');
+    expect([action.value, action.sent.at(-1)]).toEqual([true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
+    // One error, at the copy: not one for each property it copies.
+    expect(errors('dataCopyErrors.ts')).toEqual(['9:21 NOGQL1007', '13:21 NOGQL1007']);
+    const messages = compile('dataCopyErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toBe(
+      '"authorName" takes "t" whole, so what it reads of a copy is selected on the data copied, "first!", and the copy also holds "author: second!.author", ' +
+        'which may hold other schema data that would not be selected. Pass the data itself, authorName(first!), and give "authorName" what you would write over it as a parameter of its own.',
+    );
+    expect(messages[1]).toContain('and the copy also spreads "second!"');
+    expect(compile('dataCopyAdvised.ts').diagnostics).toEqual([]);
+    expect((await run('dataCopyAdvised.ts', 'Other')).value).toBe('user 2');
+    expect(typeErrors(['dataCopy.ts', 'dataCopyErrors.ts', 'dataCopyAdvised.ts'])).toEqual([]);
+  });
+
+  it('says to call a function chosen by ?: where it is chosen, and the advice runs', async () => {
+    expect(errors('chosenFunction.ts')).toEqual(['9:43 NOGQL1001']);
+    expect(compile('chosenFunction.ts').diagnostics[0]!.message).toContain(
+      '"t" is a parameter of one of the two functions "pick" chooses between with "flag ? ... : ...", and a call of "pick" is not followed into a function chosen that way. ' +
+        'Give each function a name and call the one chosen where it is chosen: const pickB = (t: Todo) => t.done; then flag ? text(todo) : pickB(todo) in place of pick(todo).',
+    );
+    expect((await run('chosenFunctionAdvised.ts', 'Chosen', true)).value).toBe('todo 1');
+    expect((await run('chosenFunctionAdvised.ts', 'Chosen', false)).value).toBe(false);
+    expect(typeErrors(['chosenFunction.ts', 'chosenFunctionAdvised.ts'])).toEqual([]);
+    // Through an action of another module: one error, in the module with the code to change, and none where the action is.
+    expect(errors('chosenAction.ts')).toEqual(['11:50 NOGQL1001']);
+    expect(errors('chosenActionHook.ts')).toEqual([]);
   });
 
   it('follows records read by a key that is also a field name, objects filled by a computed key, lists of objects made inline, tuples a generic helper makes, and functions called where they are written', async () => {
