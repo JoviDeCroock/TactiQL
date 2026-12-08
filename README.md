@@ -2097,7 +2097,9 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
   answer is in and rejects when it fails. What it learns shows in the signals whether or
   not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
-  with `partial`), until an answer without errors. Its request goes with the live query: one
+  with `partial`), until an answer without errors. One request is one result: every live
+  query of the same request on the client shows that failure too, watched or not, as does a
+  first load that failed elsewhere (`api.fetch()`, a component). Its request goes with the live query: one
   made while something subscribes is let go of when the last subscriber leaves, one made
   while nothing does by `dispose()` (which lets go of both); the promise then rejects with an
   `AbortError`, and urql aborts the fetch when nothing else reads it. `refetch`, `errorsOf` and `isStale` also take
@@ -2124,6 +2126,62 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 - Costs: as for any definition, every run fetches what every reader reads. A live query
   lives as long as its module; what it has fetched stays in urql's cache.
 
+### Sign-in and sign-out: `connect(signal)`
+
+A browser session's client changes: none before sign-in, one per account after. Make the
+client a signal of the token and give `connect()` the signal itself; the api follows it.
+
+```tsx
+// src/session.ts
+import { computed, signal } from '@preact/signals-core';
+import { Client, cacheExchange, fetchExchange } from 'urql';
+import { connect, defineQuery } from './graphql';
+
+export const token = signal<string | null>(null);
+/** A client per token: a new account starts with an empty cache. */
+export const session = computed(() =>
+  token.value ? new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }) : null,
+);
+export const api = connect(session);
+export const viewer = defineQuery((query) => query.viewer);
+export const me = api.live(viewer);
+
+// src/App.tsx
+import { Provider } from '@nogql/runtime/react';
+import { me, session } from './session';
+
+function Profile() {
+  return <p>{me.data.value?.name}</p>;
+}
+
+/** Components run on the same client: the Provider gets the signal's value. */
+export function App() {
+  const client = session.value;
+  return client ? <Provider value={client}><Profile /></Provider> : <p>Signed out</p>;
+}
+```
+
+- A change of the signal shows nothing of the last client, in the same `batch` and before
+  anything reads it: `data` and `error` are `undefined`, not stale, with no optimistic
+  value of the last client; `loading` is `true` when there is a client and something reads
+  the live query, `false` for `null` (nothing is sent). Not with `keepPrevious`, not through
+  `.peek()` or a `computed` read in that batch, and not from a late answer for the old client.
+  A live query nobody observes stays lazy and reads the new client's cache.
+- `live` and `watch` follow the client (a watch's listener hears `{ data: undefined, loading }`).
+  `fetch`, `query`, `preload`, mutations and subscriptions use the client current when called;
+  while it is `null`, `preload` resolves without sending and the others reject: nothing waits
+  for the next client. A `fetch` or `query` on its way at a change rejects with an
+  `AbortError`, and a subscription ends with it. A mutation on its way settles on its own
+  client: code after `await` may run in the next session.
+- `api.client` is the client now, or `null`. The request log says `client` for the first
+  request of the new one ([Why did it fetch?](#why-did-it-fetch)).
+- `connect(session.value)` at the top of a module holds the client of that moment for good
+  (NOGQL1245). In development, a component that starts a query on another client of the
+  same endpoint than the signal's value warns once; two `connect(signal)`s for two
+  endpoints do not.
+- A server does not use this: a module the server runs makes a client per request
+  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session.
+
 Feeds (`startPages()`) as signals come next.
 
 ## Server components
@@ -2133,6 +2191,14 @@ definition and passes the data on as props; a client component that needs live d
 the same definition with `startQuery()`, and `<Hydrate>` hands it what the server fetched.
 Set `serverComponents: true` in the config, and in Next.js wrap the config in `withNogql()`
 ([Next.js](#nextjs)). See [`examples/next`](examples/next).
+
+Preact has no server components and no `<Hydrate>` yet. A Preact app renders on the server
+with urql's `ssrExchange`: render with `renderToStringAsync` of `preact-render-to-string`
+(it waits for every `startQuery()`), send `ssr.extractData()` with the HTML, and `hydrate()`
+in the browser with a client whose `ssrExchange({ isClient: true, initialState })` restores it.
+The first render uses the restored data without a request, whatever the policy says
+(`packages/runtime/test/query-edges.test.ts`, "preact server rendering"). Live queries read
+it too: `await api.preload(definition, arg)` before rendering on the server.
 
 ```tsx
 // src/api.ts
@@ -2850,6 +2916,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).
+- **`<Hydrate>` for Preact**: streaming what a server fetched into a Preact app (it renders
+  on the server with urql's `ssrExchange`, see [Server components](#server-components)).
 
 ## Examples
 
