@@ -5,11 +5,11 @@
  * arrives and sends the answer after a delay the test picks, so a slow fetch carries
  * data from before a mutation that overtakes it.
  */
-import { Client, cacheExchange, fetchExchange, type CombinedError, type Exchange, type RequestPolicy } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, subscriptionExchange, type CombinedError, type Exchange, type ExecutionResult, type RequestPolicy } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { temporaryId, toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { connect } from '../src/client.ts';
@@ -266,6 +266,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
   const { h, Suspense, Boundary } = view;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => { todos: Todo[]; todo: Todo | null };
   const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;
+  const startPagesWith = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options: object) => Pages<T>;
   const startMutation = bindings.startMutation as () => Mutate;
   const { refetch } = bindings;
 
@@ -351,6 +352,81 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
   const plain = (client: Client) => overlayCount(client) === 0;
   const todosAfter = (server: ReturnType<typeof createServer>, answered: number) =>
     server.requests.filter((request) => request.operation === 'TodosQuery' && request.after >= answered);
+
+  /** `startQuery(kept, { limit }, { keepPrevious: true })`: the previous limit's data stays, stale, while another loads. */
+  const keptQuery = query('KeptQuery', 'query KeptQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
+  function Kept({ limit }: { limit: number }) {
+    const data = (bindings.startQuery as (artifact: OperationArtifact, variables: object, options: object) => { todos: Todo[] })(keptQuery, { limit }, { keepPrevious: true });
+    return h('p', null, `${show(data.todos.slice(0, 2))}${(bindings.isStale as (target: unknown) => boolean)(data) ? ' stale' : ''}`);
+  }
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  for (const outcome of ['fails', 'succeeds'] as const) {
+    for (const [cacheName, cache] of caches) {
+      it(`keepPrevious: the previous variables' data kept on screen shows the overlays pending now when a mutation ${outcome} (${cacheName})`, async () => {
+        const server = createServer();
+        const answer = gate();
+        const settle = gate();
+        const first = run + 1;
+        const second = run + 1000;
+        server.hold = ({ operation, variables }) => (operation === 'ToggleMutation' ? settle.promise : variables.limit === second ? answer.promise : undefined);
+        server.fail = ({ operation }) => operation === 'ToggleMutation' && outcome === 'fails';
+        const client = start(server.client(cache()), h(Kept, { key: 'kept', limit: first }), h(Mutator, { key: 'mutator' }));
+        try {
+          await until(() => expect(text()).toBe('t1:o t2:o'));
+          const done = toggle('t1', true).then(() => 'confirmed', () => 'failed');
+          await until(() => expect(text()).toBe('t1:x t2:o'));
+          view.render(app(client, [h(Kept, { key: 'kept', limit: second }), h(Mutator, { key: 'mutator' })]));
+          await until(() => expect(text()).toBe('t1:x t2:o stale'));
+          settle.release();
+          expect(await done).toBe(outcome === 'fails' ? 'failed' : 'confirmed');
+          await until(() => expect(text()).toBe(`${outcome === 'fails' ? 't1:o' : 't1:x'} t2:o stale`));
+          if (outcome === 'fails') expect(plain(client)).toBe(true);
+          answer.release();
+          await until(() => expect(text()).toBe(`${outcome === 'fails' ? 't1:o' : 't1:x'} t2:o`));
+          await until(() => expect(plain(client)).toBe(true));
+        } finally {
+          answer.release();
+          settle.release();
+        }
+      });
+    }
+  }
+
+  for (const [cacheName, cache] of caches) {
+    it(`keepPrevious: a subscription event patches the previous variables' data kept on screen (${cacheName})`, async () => {
+      const server = createServer();
+      const answer = gate();
+      const first = run + 1;
+      const second = run + 1000;
+      server.hold = ({ variables }) => (variables.limit === second ? answer.promise : undefined);
+      let sink: { next(result: ExecutionResult): void } | undefined;
+      const events = subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }) });
+      const client = start(server.client(cache(), events), h(Kept, { key: 'kept', limit: first }));
+      const changed: OperationArtifact = {
+        kind: 'subscription',
+        name: 'KeptChangedSubscription',
+        id: 'kept-changed',
+        document: 'subscription KeptChangedSubscription { todoChanged { __typename id done } }',
+        typenames: ['Todo'],
+        entities: { Todo: { keys: ['id'], fields: ['done'] } },
+      };
+      const iterator = (connect(client).subscription(changed, 'todoChanged') as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+      try {
+        await until(() => expect(text()).toBe('t1:o t2:o'));
+        const event = iterator.next();
+        view.render(app(client, [h(Kept, { key: 'kept', limit: second })]));
+        await until(() => expect(text()).toBe('t1:o t2:o stale'));
+        await until(() => expect(sink).toBeDefined());
+        sink!.next({ data: { todoChanged: { __typename: 'Todo', id: 't1', done: true } } });
+        await event;
+        await until(() => expect(text()).toBe('t1:x t2:o stale'));
+      } finally {
+        answer.release();
+        void iterator.return?.();
+      }
+    });
+  }
 
   it('hands out the very data urql gave when no overlay is in use', async () => {
     const server = createServer();
@@ -1051,5 +1127,232 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
     await until(() => expect(plain(client)).toBe(true));
     await until(() => expect(text()).toBe('t1:x t2:o'));
+  });
+
+  // What a feed shows, kept pages included (`keepPrevious`, a refresh), is the server's
+  // pages with the overlays pending now: one that is taken back leaves them too.
+  describe('a feed keeping its pages on screen', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
+    const addTodo: OperationArtifact = {
+      ...mutation('AddTodoMutation', 'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    const deleteTodo: OperationArtifact = {
+      ...mutation('DeleteTodoMutation', 'mutation DeleteTodoMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { Todo: { keys: ['id'], fields: [] } },
+    };
+    const ids = (feed: Pages<Connection>) => feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.id));
+    const isStale = bindings.isStale as (target: unknown) => boolean;
+
+    let kept: Pages<Connection> | undefined;
+    function Kept({ first }: { first: number }) {
+      const feed = startPagesWith<Connection>(
+        feedQuery,
+        (after = null) => [{ first, after }, after],
+        (data) => (data as { todoPages: Connection }).todoPages,
+        (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
+        { keepPrevious: true },
+      );
+      kept = feed;
+      return h('p', null, `${ids(feed).join(',')}${isStale(feed) ? ' (stale)' : ''}`);
+    }
+    const keptApp = (client: Client, first: number) => strict(app(client, [h(Kept, { key: 'kept', first }), h(Mutator, { key: 'mutator' })]));
+
+    for (const [cacheName, exchange] of caches) {
+      for (const outcome of ['fails', 'succeeds'] as const) {
+        it(`${cacheName}: an insert that ${outcome} while new arguments load shows in the kept pages as it is now`, async () => {
+          const server = createServer();
+          const answer = gate();
+          const next = gate();
+          server.hold = ({ operation, variables }) => (operation === 'AddTodoMutation' ? answer.promise : variables.first === 2 ? next.promise : undefined);
+          server.fail = ({ operation }) => outcome === 'fails' && operation === 'AddTodoMutation';
+          const client = server.client(exchange());
+          const id = temporaryId();
+          try {
+            view.render(keptApp(client, 1));
+            await until(() => expect(text()).toBe('t1'));
+            const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: kept, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id, done: false } } })
+              .then(() => 'resolved', () => 'rejected');
+            await until(() => expect(text()).toBe(`${id},t1`));
+            view.render(keptApp(client, 2));
+            await until(() => expect(text()).toBe(`${id},t1 (stale)`));
+            answer.release();
+            expect(await added).toBe(outcome === 'fails' ? 'rejected' : 'resolved');
+            // Failed: gone from the kept pages. Confirmed: the server's object in its place.
+            await until(() => expect(text()).toBe(outcome === 'fails' ? 't1 (stale)' : 't6,t1 (stale)'));
+            if (outcome === 'fails') expect(overlayCount(client)).toBe(0);
+            // Graphcache reads a query answered after a mutation that was in flight when the
+            // query was sent as null data (urql's own client does too): not this test's subject.
+            if (cacheName === 'Graphcache' && outcome === 'succeeds') return;
+            next.release();
+            await until(() => expect(text()).toBe(outcome === 'fails' ? 't1,t2' : 't6,t1'));
+          } finally {
+            answer.release();
+            next.release();
+          }
+        });
+      }
+
+      it(`${cacheName}: a remove that fails while new arguments load is taken back in the kept pages`, async () => {
+        const server = createServer();
+        const answer = gate();
+        const next = gate();
+        server.hold = ({ operation, variables }) => (operation === 'DeleteTodoMutation' ? answer.promise : variables.first === 3 ? next.promise : undefined);
+        server.fail = ({ operation }) => operation === 'DeleteTodoMutation';
+        const client = server.client(exchange());
+        try {
+          view.render(keptApp(client, 2));
+          await until(() => expect(text()).toBe('t1,t2'));
+          const removed = seen.mutate(deleteTodo, 'deleteTodo', { id: 't1' }, { remove: { __typename: 'Todo', id: 't1' } }).then(() => 'resolved', () => 'rejected');
+          await until(() => expect(text()).toBe('t2'));
+          view.render(keptApp(client, 3));
+          await until(() => expect(text()).toBe('t2 (stale)'));
+          answer.release();
+          expect(await removed).toBe('rejected');
+          await until(() => expect(text()).toBe('t1,t2 (stale)'));
+          expect(overlayCount(client)).toBe(0);
+          next.release();
+          await until(() => expect(text()).toBe('t1,t2,t3'));
+        } finally {
+          answer.release();
+          next.release();
+        }
+      });
+    }
+  });
+
+  // Pages that overlap (the list moved between their requests) show each object once,
+  // judged on the server's pages: an insert does not make the overlap look like a page
+  // asked for with one more item than it shows.
+  describe('an insert into pages that overlap', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
+    const listQuery: OperationArtifact = {
+      ...query('OverlapListQuery', 'query OverlapListQuery($offset: Int!) { todoList(offset: $offset, limit: 2) { __typename id done } }'),
+      keys: { Todo: ['id'] },
+    };
+    const addTodo: OperationArtifact = {
+      ...mutation('OverlapAddMutation', 'mutation OverlapAddMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    let list: Pages<Todo[]> | undefined;
+    function List() {
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset }, offset],
+        (data) => (data as { todoList: Todo[] }).todoList,
+        (_page, offset) => (offset === 0 ? 2 : null),
+      );
+      list = feed;
+      return h('p', null, feed.pages.flat().map((todo) => todo.id).join(','));
+    }
+
+    for (const [cacheName, exchange] of caches) {
+      for (const at of ['start', 'end'] as const) {
+        it(`${cacheName}: an insert at the ${at} shows with each server object once while the overlap is asked for again`, async () => {
+          const answer = gate();
+          const refreshing = gate();
+          let requests = 0;
+          // A row moved between the two pages: [t1, t2] then [t2, t3]. Neither asks for one more than it shows.
+          const fetch = async (_url: unknown, init?: { body?: unknown }) => {
+            const { operationName, variables } = JSON.parse(String(init?.body)) as { operationName: string; variables: { offset: number } };
+            if (operationName === addTodo.name) {
+              await answer.promise;
+              return Response.json({ errors: [{ message: 'Rejected' }] });
+            }
+            if (++requests > 2) await refreshing.promise;
+            const ids = variables.offset === 0 ? ['t1', 't2'] : ['t2', 't3'];
+            return Response.json({ data: { todoList: ids.map((id) => ({ __typename: 'Todo', id, done: false })) } });
+          };
+          const client = new Client({ url: 'http://localhost/graphql', exchanges: [exchange(), fetchExchange], fetch, preferGetMethod: false });
+          const id = temporaryId();
+          let added: Promise<unknown> | undefined;
+          try {
+            view.render(strict(app(client, [h(List, { key: 'list' }), h(Mutator, { key: 'mutator' })])));
+            await until(() => expect(text()).toBe('t1,t2'));
+            void list!.loadMore();
+            await until(() => expect(text()).toBe('t1,t2,t3'));
+            added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+              insert: { into: { feed: list, type: 'Todo' }, value: { __typename: 'Todo', id, done: false }, ...(at === 'end' ? { at } : {}) },
+            }).catch((error: unknown) => error);
+            const during = at === 'start' ? `${id},t1,t2,t3` : `t1,t2,t3,${id}`;
+            await until(() => expect(text()).toBe(during));
+            await sleep(20);
+            expect(text()).toBe(during);
+          } finally {
+            answer.release();
+            refreshing.release();
+            await added;
+          }
+        });
+      }
+    }
+  });
+
+  // The list an insert or a remove goes to is the one picked when the mutation is called:
+  // the caller's feed changing its arguments meanwhile leaves it in the other readers of that list.
+  describe('the list a mutation was called for', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
+    const addTodo: OperationArtifact = {
+      ...mutation('AddTodoMutation', 'mutation AddTodoMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    const deleteTodo: OperationArtifact = {
+      ...mutation('DeleteTodoMutation', 'mutation DeleteTodoMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { Todo: { keys: ['id'], fields: [] } },
+    };
+    const feeds: Record<string, Pages<Connection>> = {};
+    function Reader({ name, first }: { name: string; first: number }) {
+      const feed = startPages<Connection>(
+        feedQuery,
+        (after = null) => [{ first, after }, after],
+        (data) => (data as { todoPages: Connection }).todoPages,
+        (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
+      );
+      feeds[name] = feed;
+      return h('p', null, `${name}: ${feed.pages.flatMap((page) => page.edges.map((edge) => edge.node.id)).join(',')}; `);
+    }
+    const readers = (client: Client, first: number) =>
+      strict(app(client, [h(Reader, { key: 'other', name: 'other', first: 2 }), h(Reader, { key: 'caller', name: 'caller', first }), h(Mutator, { key: 'mutator' })]));
+
+    for (const [cacheName, exchange] of caches) {
+      for (const change of ['an insert at the end', 'an insert at the start', 'a remove'] as const) {
+        it(`${cacheName}: ${change} stays in the list it was called for when the caller's feed changes arguments`, async () => {
+          const server = createServer();
+          server.todos.splice(3);
+          const answer = gate();
+          server.arrive = ({ operation }) => (operation === 'AddTodoMutation' || operation === 'DeleteTodoMutation' ? answer.promise : undefined);
+          const client = server.client(exchange());
+          const id = temporaryId();
+          let changed: Promise<unknown> | undefined;
+          try {
+            view.render(readers(client, 2));
+            await until(() => expect(text()).toBe('other: t1,t2; caller: t1,t2; '));
+            await Promise.all([feeds.caller!.loadMore(), feeds.other!.loadMore()]);
+            await until(() => expect(text()).toBe('other: t1,t2,t3; caller: t1,t2,t3; '));
+            const into = { feed: feeds.caller, type: 'Todo', edge: 'TodoEdge' };
+            const value = { __typename: 'Todo', id, done: false };
+            changed = (change === 'a remove'
+              ? seen.mutate(deleteTodo, 'deleteTodo', { id: 't3' }, { remove: { from: into, value: { __typename: 'Todo', id: 't3' } } })
+              : seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value, ...(change === 'an insert at the end' ? { at: 'end' } : {}) } })
+            ).catch((error: unknown) => error);
+            const during = change === 'a remove' ? 't1,t2' : change === 'an insert at the end' ? `t1,t2,t3,${id}` : `${id},t1,t2,t3`;
+            await until(() => expect(text()).toBe(`other: ${during}; caller: ${during}; `));
+            view.render(readers(client, 1));
+            await until(() => expect(text()).toMatch(/caller: (?!t1,t2)/));
+            await sleep(30);
+            // The other reader still shows the list the mutation was called for, with the change.
+            expect(text()).toMatch(new RegExp(`^other: ${during}; `));
+          } finally {
+            answer.release();
+            await changed;
+          }
+        });
+      }
+    }
   });
 }

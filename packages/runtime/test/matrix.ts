@@ -177,6 +177,29 @@ export function matrixScenarios(view: View, bindings: any) {
       expect(view.text()).toBe('A:ok::false');
     });
 
+    it('a response with neither data nor errors fails: a first load reaches the boundary, a refresh rejects and keeps data', async () => {
+      const { client, responses, requests } = server();
+      responses.A = () => ({ data: null });
+      view.render(bounded(client, h(Screen, { id: 'A' })));
+      await until(() => expect(view.text()).toBe('QueryError ReviewQuery failed: The response has neither data nor errors.'));
+      responses.A = healthy;
+      retry!();
+      await until(() => expect(view.text()).toBe('A:ok::false'));
+      responses.A = () => ({ data: null });
+      await expect(bindings.refetch(last)).rejects.toThrow('neither data nor errors');
+      expect(view.text()).toBe('A:ok::false');
+      expect(requests).toEqual(['A', 'A', 'A']);
+    });
+
+    it('a feed whose refresh answers neither data nor errors rejects and keeps its pages', async () => {
+      const { client, responses } = server();
+      view.render(bounded(client, h(Feed, { id: 'A' })));
+      await until(() => expect(view.text()).toBe('A:ok::false'));
+      responses.A = () => ({ data: null });
+      await expect(bindings.refetch(last)).rejects.toThrow('neither data nor errors');
+      expect(view.text()).toBe('A:ok::false');
+    });
+
     it('two queries and nested boundaries do not retry an unrelated failure', async () => {
       const { client, responses, requests } = server();
       responses.A = networkError;

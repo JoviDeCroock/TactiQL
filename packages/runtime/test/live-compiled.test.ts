@@ -45,7 +45,11 @@ export const size = signal(5);
 export const more = computed(() => details.value && size.value > 2);
 export const config = { locale: 'en' };
 
+export const label = signal('first');
+export const labelQuery = defineQuery((query, label: string) => (label === 'all' ? query.todos().map((todo) => todo.text).join(',') : \`No todos for \${label}\`));
+
 export const included = api.live(includeQuery, selected);
+export const labelled = api.live(labelQuery, label);
 export const loadingTodo = api.live(loadingQuery, selected);
 export const argued = api.live(argumentQuery, selected);
 export const propped = api.live(propsQuery, selected);
@@ -127,6 +131,8 @@ interface Queries {
   loadingTodo: Live;
   argued: Live;
   propped: Live;
+  label: { value: string };
+  labelled: Live;
   api: { preload(definition: unknown, arg: unknown): Promise<void> };
   includeQuery: unknown;
 }
@@ -182,6 +188,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
         { id: '1', details: true, not_details: false, more: false },
       ]);
       expect(seen.every((each) => each === null || Array.isArray(each))).toBe(true);
+      stop();
+    });
+
+    it('an argument that sends nothing, changed to another that sends nothing: the callback reads the new one, and subscribers are told', async () => {
+      const { queries } = await load<unknown>('queries.ts');
+      const seen: unknown[] = [];
+      const stop = effect(() => void seen.push(queries.labelled.data.value));
+      expect(queries.labelled.data.peek()).toBe('No todos for first');
+      queries.label.value = 'second';
+      expect(queries.labelled.data.peek()).toBe('No todos for second');
+      expect(seen).toEqual(['No todos for first', 'No todos for second']);
+      expect(compiled.sent).toEqual([]);
+      queries.label.value = 'all';
+      await until(() => expect(queries.labelled.data.peek()).toBe('todo 1,todo 2,todo 3'));
+      queries.label.value = 'third';
+      expect(queries.labelled.data.peek()).toBe('No todos for third');
+      expect(compiled.sent.length).toBe(1);
       stop();
     });
 

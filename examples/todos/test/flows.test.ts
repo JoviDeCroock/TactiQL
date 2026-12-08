@@ -21,11 +21,9 @@ const REJECTED: Record<string, string[]> = {
   fill3a: ['NOGQL1001'],
   // A field of a class instance.
   fill3d: ['NOGQL1001', 'NOGQL1001'],
-  // Handed to a project component or function, or into another list, after or before it is filled.
+  // Handed to a project component, into another list or kept, after or before it is filled (a function of the module
+  // that reads it, or puts in only what it is given, is followed: fill_E, fill_F, fill_H).
   fill4_A: ['NOGQL1001'],
-  fill_E: ['NOGQL1001'],
-  fill_F: ['NOGQL1001'],
-  fill_H: ['NOGQL1001'],
   fill_K: ['NOGQL1001'],
   fill_Q: ['NOGQL1001'],
   fill_R: ['NOGQL1001'],

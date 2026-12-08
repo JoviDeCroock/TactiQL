@@ -58,6 +58,8 @@
 import { makeOperation, stringifyVariables, type Client, type Operation } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 
+import { because, currentReason, tagRequests, type RequestTag } from './reasons.ts';
+
 declare const process: { env: { NODE_ENV?: string } };
 
 /**
@@ -132,6 +134,8 @@ interface Inserted {
    * nested feed the list of its parent's object.
    */
   readonly feed: unknown;
+  /** The client of the mutation: the feeds of its list are looked for on it. */
+  readonly client: Client;
   /**
    * `into: feed`: the list the feed showed when the mutation was called, which is where the
    * item goes whatever the call site shows later (another issue, other arguments): its first
@@ -155,6 +159,22 @@ interface Inserted {
   missing?: string;
 }
 
+/** An object `remove: { from: feed }` hides from that feed while its overlay applies. */
+interface Scoped {
+  readonly seq: number;
+  readonly entity: string;
+  readonly typename: string;
+  readonly keys: Record<string, unknown>;
+  /** What `startPages()` handed out. */
+  readonly feed: unknown;
+  readonly client: Client;
+  /** The list the feed showed when the mutation was called, and its page keys then: where the object is hidden whatever the call site shows later. */
+  readonly origin: FeedOrigin;
+  readonly pages: readonly number[];
+  /** The key fields of the type a nested feed belongs to (its page one is its parent's). */
+  readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
+}
+
 interface Overlay {
   /** Order of the mutation's start: later overlays win per field. */
   readonly seq: number;
@@ -164,6 +184,10 @@ interface Overlay {
   entities: Map<string, Entity>;
   /** Objects hidden from every list while the overlay applies (`remove`). */
   readonly removed: Map<string, Entity>;
+  /** Objects hidden from one feed's lists while the overlay applies (`remove: { from: feed, value }`). */
+  scoped: Scoped[];
+  /** Why it asks for a key again once confirmed (see reasons.ts): its mutation, as that result settled. */
+  why?: Omit<RequestTag, 'id'> | undefined;
   /** Objects shown in a list while the overlay applies (`insert`): the server's object in place of the value once it returned one. */
   inserts: Inserted[];
   /**
@@ -373,6 +397,8 @@ let sequence = 0;
 function storeOf(client: Client): Store {
   let store = stores.get(client);
   if (!store) {
+    // Before `instrument` wraps the client's entry points: the tags go under its wrappers.
+    tagRequests(client);
     store = {
       client,
       overlays: [],
@@ -616,6 +642,11 @@ function rebuildTypenames(store: Store): void {
   for (const overlay of store.overlays) {
     for (const entity of overlay.entities.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
     for (const entity of overlay.removed.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
+    for (const scoped of overlay.scoped) {
+      store.typenames.set(scoped.typename, Object.keys(scoped.keys));
+      const owner = scoped.owner;
+      if (owner && !store.typenames.has(owner.typename)) store.typenames.set(owner.typename, owner.keys);
+    }
     for (const inserted of overlay.inserts) {
       if (inserted.parentType) store.typenames.set(inserted.parentType.typename, inserted.parentType.keys);
       if (inserted.owner && !store.typenames.has(inserted.owner.typename)) store.typenames.set(inserted.owner.typename, inserted.owner.keys);
@@ -635,6 +666,8 @@ interface Merged {
   removed: Map<string, number>;
   /** Objects lists show, in the order the mutations started. */
   inserts: Inserted[];
+  /** Objects hidden from one feed. */
+  scoped: Scoped[];
 }
 
 /** The overlays' fields per object, later overlays winning per field. */
@@ -643,6 +676,7 @@ function merge(overlays: readonly Overlay[]): Merged {
   const entities = new Map<string, Entity>();
   const removed = new Map<string, number>();
   const inserts: Inserted[] = [];
+  const scoped: Scoped[] = [];
   for (const overlay of overlays) {
     for (const [key, entity] of overlay.entities) {
       entities.set(key, entity);
@@ -652,8 +686,9 @@ function merge(overlays: readonly Overlay[]): Merged {
     }
     for (const key of overlay.removed.keys()) removed.set(key, Math.max(removed.get(key) ?? -1, overlay.seq));
     inserts.push(...overlay.inserts);
+    scoped.push(...overlay.scoped);
   }
-  return { fields, entities, removed, inserts };
+  return { fields, entities, removed, inserts, scoped };
 }
 
 /** Equality by value, for JSON data, overlay values and `Ref`s. */
@@ -714,7 +749,7 @@ function apply(
   };
 
   // Where in the data a pass is, for an insert into a list known by its place (see `placeOf`).
-  const placed = merged.inserts.some((inserted) => inserted.feed !== undefined);
+  const placed = merged.scoped.length > 0 || merged.inserts.some((inserted) => inserted.feed !== undefined);
   const visit = (value: unknown, path: string, trail: readonly (string | number)[] | undefined = undefined): unknown => {
     if (Array.isArray(value)) {
       let out: unknown[] | undefined;
@@ -754,12 +789,69 @@ function apply(
       out[name] = next;
     }
     if (merged.inserts.length) out = insertInto(out, own, path, trail);
+    if (merged.scoped.length) out = removeFrom(out, own, path, trail);
     if (out !== value) originals.set(out, value);
     return out;
   };
 
   /** Where each insert into a feed shows, looked up once per pass. */
   const targets = new Map<Inserted, FeedTarget | undefined>();
+
+  /** The list of this object a feed's target is, when it is one (see `FeedTarget`). */
+  const listIn = (target: FeedTarget, object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined): string | undefined => {
+    if ('page' in target) {
+      if (path !== (target.within ?? '') || key === undefined || target.page !== key) return undefined;
+      // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
+      const lists = target.list !== undefined ? [target.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
+        const value = object[field];
+        return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
+      });
+      return lists.length === 1 ? lists[0] : undefined;
+    }
+    if ('place' in target) {
+      // Page one of a nested feed whose parent has no key fields: the list at its place in the parent's query.
+      if (key !== target.place.key || !trail || trail.length !== target.place.path.length || trail.some((step, index) => step !== target.place.path[index])) return undefined;
+      return target.key;
+    }
+    // Page one of a nested feed: the list of its parent's object, where the parent's query shows it.
+    if (!(target.parent === null ? !path : own !== undefined && own === target.parent)) return undefined;
+    if (key !== undefined && target.except(key)) return undefined;
+    return target.key;
+  };
+
+  /** Where each `remove: { from: feed }` hides its object: every page of the feed, looked up once per pass. */
+  const scopedTargets = new Map<Scoped, FeedTarget[]>();
+
+  /** The lists of this object that are a feed's a `remove: { from }` hides its object from. */
+  const removeFrom = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined): Record<string, unknown> => {
+    let out = object;
+    for (const scoped of merged.scoped) {
+      let found = scopedTargets.get(scoped);
+      if (!found) scopedTargets.set(scoped, (found = scopedTargetsOf(scoped.client, scoped)));
+      for (const target of found) {
+        const name = listIn(target, out, own, path, trail);
+        if (name === undefined) continue;
+        const list = out[name];
+        const other = (item: unknown) => {
+          const object = isObject(item) && isObject(item.node) ? item.node : item;
+          return !isObject(object) || entityOf(object, typenames) !== scoped.entity;
+        };
+        let next: unknown;
+        if (Array.isArray(list)) {
+          const kept = list.filter(other);
+          next = kept.length === list.length ? list : kept;
+        } else if (isObject(list) && Array.isArray(list.edges)) {
+          const kept = list.edges.filter(other);
+          next = kept.length === list.edges.length ? list : { ...list, edges: kept };
+        } else continue;
+        if (next === list) continue;
+        used.push('removed', at(path, name), scoped.entity);
+        if (out === object) out = { ...object };
+        out[name] = next;
+      }
+    }
+    return out;
+  };
 
   /** The lists of this object (or of the root, or of a feed's page) that inserts add to. */
   const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined): Record<string, unknown> => {
@@ -770,25 +862,8 @@ function apply(
         if (!targets.has(inserted)) targets.set(inserted, feedTargetOf(inserted, pageOf(inserted)));
         const target = targets.get(inserted);
         if (!target) continue;
-        if ('page' in target) {
-          if (path !== (target.within ?? '') || key === undefined || target.page !== key) continue;
-          // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
-          const lists = target.list !== undefined ? [target.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
-            const value = object[field];
-            return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
-          });
-          if (lists.length !== 1) continue;
-          name = lists[0]!;
-        } else if ('place' in target) {
-          // Page one of a nested feed whose parent has no key fields: the list at its place in the parent's query.
-          if (key !== target.place.key || !trail || trail.length !== target.place.path.length || trail.some((step, index) => step !== target.place.path[index])) continue;
-          name = target.key;
-        } else {
-          // Page one of a nested feed: the list of its parent's object, where the parent's query shows it.
-          if (!(target.parent === null ? !path : own !== undefined && own === target.parent)) continue;
-          if (key !== undefined && target.except(key)) continue;
-          name = target.key;
-        }
+        name = listIn(target, object, own, path, trail);
+        if (name === undefined) continue;
       } else if ((inserted.parent === null ? !path : own !== undefined && own === inserted.parent) && sameVariables(inserted, variables)) {
         name = inserted.key!;
       } else continue;
@@ -949,11 +1024,11 @@ function apply(
 
 /**
  * The page of a feed an insert shows in, by its key: the first page, or with `at: 'end'`
- * the last one once every page is loaded (while there are more, the end is not on screen).
- * Looked up when the overlay applies, so the item appears when the last page loads.
+ * the last one once every page of its list is loaded (while there are more, the end is not
+ * on screen). Looked up when the overlay applies, so the item appears when the last page loads.
  */
 function pageOf(inserted: Inserted): number | undefined {
-  const feed = feedNow(inserted);
+  const feed = destinationOf(inserted.client, inserted.feed, inserted.origin);
   if (!feed) return inserted.at === 'end' ? undefined : inserted.origin?.first;
   return inserted.at === 'end' ? (feed.hasMore ? undefined : feed.keys.at(-1)) : feed.keys[0];
 }
@@ -965,6 +1040,20 @@ function pageOf(inserted: Inserted): number | undefined {
 function feedNow(inserted: Inserted): FeedInfo | undefined {
   const feed = feedOf(inserted.feed);
   return feed && (!inserted.origin || feed.keys[0] === inserted.origin.first) ? feed : undefined;
+}
+
+/**
+ * The list a mutation was called for, as a feed shows it now: the feed it named while that
+ * still shows the list, else another mounted feed that does (another reader of the same
+ * arguments), the one with the most pages loaded. Undefined when none shows it.
+ */
+function destinationOf(client: Client, feed: unknown, origin: FeedOrigin | undefined): FeedInfo | undefined {
+  const named = feedOf(feed);
+  if (named && (!origin || named.keys[0] === origin.first)) return named;
+  if (!origin) return undefined;
+  let best: FeedInfo | undefined;
+  for (const other of feedsShowing(client, origin.first)) if (!best || other.keys.length > best.keys.length) best = other;
+  return best;
 }
 
 /** What an insert into a feed keeps of the list the feed showed when the mutation was called. */
@@ -1010,6 +1099,18 @@ function feedTargetOf(inserted: Inserted, page: number | undefined): FeedTarget 
   if (!origin) return undefined;
   if (origin.given && page === origin.first) return origin.given;
   return { page, within: origin.within, list: origin.list };
+}
+
+/**
+ * Every list of a feed a `remove: { from: feed }` hides its object from: the pages of the
+ * list the feed showed when the mutation was called (the pages it has loaded since, while it
+ * still shows that list), page one of a nested feed in its parent's object.
+ */
+function scopedTargetsOf(client: Client, scoped: Scoped): FeedTarget[] {
+  const feed = destinationOf(client, scoped.feed, scoped.origin);
+  const pages = feed ? feed.keys : scoped.pages;
+  const { origin } = scoped;
+  return pages.map((page) => (origin.given && page === origin.first ? origin.given : { page, within: origin.within, list: origin.list }));
 }
 
 /**
@@ -1170,7 +1271,7 @@ export function patch<T>(client: Client, key: number, data: T, shapes?: Shapes):
 function feedsMoved(store: Store, key: number): void {
   if (store.movingFeeds) return;
   const feeds = store.overlays.flatMap((overlay) => overlay.inserts).filter((inserted) => inserted.feed !== undefined);
-  if (!feeds.length || feeds.every((inserted) => feedOf(inserted.feed)?.keys.includes(key))) return;
+  if (!feeds.length || feeds.every((inserted) => destinationOf(inserted.client, inserted.feed, inserted.origin)?.keys.includes(key))) return;
   store.movingFeeds = true;
   setTimeout(() => {
     store.movingFeeds = false;
@@ -1219,6 +1320,20 @@ export function watch(client: Client, view: View): () => void {
     // A view that goes away and comes straight back (a remount) keeps its overlays.
     if (store.overlays.length) setTimeout(() => sweep(store), 0);
   };
+}
+
+/**
+ * Whether the data a result of this key brought (recorded by `fetched`) is older than the
+ * latest patch of a type its query can contain: the staleness rule, for a caller that is no view.
+ */
+export function outdated(client: Client, key: number, typenames: readonly string[] | undefined): boolean {
+  const store = stores.get(client);
+  return !!store && stale(store, key, typenames);
+}
+
+/** How many patches the client's queries saw so far: a caller compares it before and after a request. */
+export function patches(client: Client): number {
+  return stores.get(client)?.tick ?? 0;
 }
 
 /** Whether a key's data is older than the latest patch of a type its query can contain. */
@@ -1574,10 +1689,14 @@ const covering = (store: Store, overlay: Overlay): boolean =>
   store.overlays.some((other) => other.seq < overlay.seq && !other.confirmed && overlaps(other, overlay));
 
 function reexecute(store: Store, key: number): void {
-  if (!store.reexecuting.has(key)) return;
+  const overlays = store.reexecuting.get(key);
+  if (!overlays) return;
+  // Asked again for one mutation: that is why; for several, the cache's rule asks.
+  const why = overlays.length === 1 ? overlays[0]!.why : undefined;
+  const ask = (view: View) => (why ? because(why, () => view.reexecute(key)) : view.reexecute(key));
   for (const view of store.views) {
     for (const [shown] of view.shown()) {
-      if (shown === key && view.reexecute(key)) return;
+      if (shown === key && ask(view)) return;
     }
   }
   // No view could ask: the next review asks again.
@@ -1726,8 +1845,10 @@ export interface FeedInfo {
   readonly given?: GivenPage;
 }
 let feedOf: (pages: unknown) => FeedInfo | undefined = () => undefined;
-export function setFeedLookup(lookup: typeof feedOf): void {
+let feedsShowing: (client: Client, first: number) => FeedInfo[] = () => [];
+export function setFeedLookup(lookup: typeof feedOf, showing: typeof feedsShowing): void {
   feedOf = lookup;
+  feedsShowing = showing;
 }
 
 const asArray = (value: unknown): readonly unknown[] => (value === undefined ? [] : Array.isArray(value) ? value : [value]);
@@ -1779,9 +1900,21 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     collect(request.optimistic, request.optimistic, shape, entities);
   }
   const removed = new Map<string, Entity>();
-  for (const item of asArray(request.remove)) {
-    const found = keyOf(item, artifact.entities);
-    if (found) removed.set(found.key, { typename: found.typename, keys: found.keys, fields: new Map() });
+  const scoped: Scoped[] = [];
+  const remove = request.remove;
+  // `remove: { from: feed, value }`: the compiler wrote the feed as `{ feed, type, edge }`.
+  const from = isObject(remove) && 'from' in remove && 'value' in remove && !('__typename' in remove) && isObject(remove.from) ? remove.from : undefined;
+  if (from) {
+    const shows = 'feed' in from ? feedOf(from.feed) : undefined;
+    for (const item of shows?.keys.length ? asArray((remove as Record<string, unknown>).value) : []) {
+      const found = keyOf(item, artifact.entities);
+      if (found) scoped.push({ seq, entity: found.key, typename: found.typename, keys: found.keys, feed: from.feed, client: store.client, origin: originOf(shows!), pages: shows!.keys, owner: shows!.given?.owner });
+    }
+  } else {
+    for (const item of asArray(remove)) {
+      const found = keyOf(item, artifact.entities);
+      if (found) removed.set(found.key, { typename: found.typename, keys: found.keys, fields: new Map() });
+    }
   }
   const inserts: Inserted[] = [];
   const insert = request.insert;
@@ -1802,6 +1935,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         variables: variablesOf(into),
         argumentValues: argumentValuesOf(into),
         feed,
+        client: store.client,
         origin: shows && originOf(shows),
         owner: shows?.given?.owner,
         edge: typeof into.edge === 'string' ? into.edge : undefined,
@@ -1816,6 +1950,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   // A temporary key the server has returned an object for: that object too.
   for (const [from, alias] of store.aliases) {
     if (removed.has(from) && !removed.has(alias.key)) removed.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: new Map() });
+    for (const each of scoped) if (each.entity === from) scoped.push({ ...each, entity: alias.key, typename: alias.typename, keys: alias.keys });
     const entity = entities.get(from);
     if (entity && !entities.has(alias.key)) entities.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: entity.fields });
   }
@@ -1827,6 +1962,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     literal: request.optimistic,
     entities,
     removed,
+    scoped,
     inserts,
     lists: new Set(),
     // Rule 4 asks again what the cache would refetch: by default everything, with a
@@ -1851,7 +1987,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   return overlay;
 }
 
-const changes = (overlay: Overlay) => overlay.entities.size > 0 || overlay.removed.size > 0 || overlay.inserts.length > 0;
+const changes = (overlay: Overlay) => overlay.entities.size > 0 || overlay.removed.size > 0 || overlay.scoped.length > 0 || overlay.inserts.length > 0;
 
 /**
  * Starts a mutation that is about to be sent: an overlay for what its `optimistic`,
@@ -1943,6 +2079,7 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   else if (overlay.shape && overlay.literal !== undefined) collect(overlay.literal, value, overlay.shape, entities);
   overlay.entities = entities;
   overlay.confirmed = true;
+  overlay.why ??= currentReason();
   if (pending && overlay.inserts.length) {
     overlay.inserts = overlay.inserts.map((inserted) => {
       const next = reconciled(inserted, value, artifact.entities);
@@ -1950,7 +2087,7 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
       return next;
     });
   }
-  const types = new Set([...entities.values(), ...overlay.removed.values()].map((entity) => entity.typename));
+  const types = new Set([...entities.values(), ...overlay.removed.values(), ...overlay.scoped].map((entity) => entity.typename));
   for (const inserted of overlay.inserts) types.add(inserted.type);
   if (types.size) patched(store, types);
   if (!changes(overlay)) {
@@ -2047,6 +2184,11 @@ function aliased(overlay: Overlay, from: string, alias: Alias): void {
   if (overlay.removed.has(from) && !overlay.removed.has(alias.key)) {
     overlay.removed.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: new Map() });
   }
+  for (const each of overlay.scoped) {
+    if (each.entity === from && !overlay.scoped.some((other) => other.entity === alias.key && other.feed === each.feed)) {
+      overlay.scoped = [...overlay.scoped, { ...each, entity: alias.key, typename: alias.typename, keys: alias.keys }];
+    }
+  }
   const entity = overlay.entities.get(from);
   if (entity && !overlay.entities.has(alias.key)) {
     overlay.entities.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: entity.fields });
@@ -2071,7 +2213,7 @@ function over(base: Record<string, unknown>, top: Record<string, unknown>): Reco
  */
 function shadow(store: Store, overlay: Overlay): void {
   const kept = store.overlays.filter((older) => {
-    if (older === overlay || !older.confirmed || older.seq > overlay.seq || older.removed.size || older.inserts.length) return true;
+    if (older === overlay || !older.confirmed || older.seq > overlay.seq || older.removed.size || older.scoped.length || older.inserts.length) return true;
     for (const [key, entity] of older.entities) {
       const newer = overlay.entities.get(key);
       if (!newer || [...entity.fields.keys()].some((name) => !newer.fields.has(name))) return true;
