@@ -699,6 +699,10 @@ export function TodoPicker() {
 query TodoPickerQuery { todos_eae30699: todos(limit: 20) { id status text } }
 ```
 
+A worked example: the team in [examples/pokedex](examples/pokedex/README.md#read-these-first) is
+a list of ids in state; the grid finds membership in its own data, and the team's own query
+finds the members whatever the grid shows.
+
 **4. A mutation that shows its result at once, and makes lists refresh.**
 
 ```tsx

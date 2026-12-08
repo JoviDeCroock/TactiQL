@@ -3,7 +3,7 @@
  * Graphcache (`src/graphql.cache.ts`): the fixture began as what `nogql print --fixture App`
  * prints and was trimmed by hand; `pokemon` is a function of its arguments (`limit`,
  * `offset`, `where`), as Hasura's field is. requestLog(client) says what scrolling to the end
- * and picking a type send, and why.
+ * and picking a type send, and why; the team is kept as ids in state and found by its own query.
  */
 import { Provider } from '@nogql/runtime/react';
 import { lineOf, requestLog } from '@nogql/runtime/testing';
@@ -78,6 +78,37 @@ describe.each([
     expect(sent().map((entry) => [lineOf(entry), entry.cause?.variables, entry.variables])).toEqual([
       ['page usePokedexPagesQuery (arguments)', ['ofType'], { offset: 0, pattern: '%%', ofType: { type: { name: { _eq: 'fire' } } } }],
     ]);
+    log.stop();
+  });
+
+  it('keeps the team as ids in state: its own query finds them, whatever the grid shows', async () => {
+    const mock = client();
+    const log = requestLog(mock);
+    const sent = () => log.filter((entry) => entry.outcome === 'network');
+    const container = document.createElement('div');
+    await act(async () => createRoot(container).render(<Provider value={mock}><Suspense fallback="loading"><App /></Suspense></Provider>));
+    const grid = () => [...container.querySelectorAll('main > ul.grid > li')];
+    const team = () => [...container.querySelectorAll('aside li')].map((card) => card.querySelector('.open')!.textContent);
+    await until(() => grid().length === 24 && container.querySelectorAll('option').length === 3);
+    log.clear();
+
+    // mon2 is grass: in the team, by id; TeamQuery asks for that id.
+    await act(async () => [...grid()[1]!.querySelectorAll('button')].find((button) => button.textContent === 'Add to team')!.click());
+    await until(() => team().length === 1);
+    expect(team()).toEqual(['#2 mon2']);
+    expect(sent().map((entry) => [lineOf(entry), entry.variables])).toEqual([['query TeamQuery (mount)', { ids: [2] }]]);
+    log.clear();
+
+    // Only fire in the grid now: the team still shows mon2, and is not asked for again.
+    const select = container.querySelector('select')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'fire');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await until(() => grid().length === 10);
+    expect(grid().map((card) => card.querySelector('.open')!.textContent)).not.toContain('#2 mon2');
+    expect(team()).toEqual(['#2 mon2']);
+    expect(sent().map(lineOf)).toEqual(['page usePokedexPagesQuery (arguments)']);
     log.stop();
   });
 });
