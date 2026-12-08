@@ -759,6 +759,45 @@ export function scenarios(view: View, bindings: Bindings): void {
     });
   }
 
+  // Only page one's new members make the pages after it older (see `moved` in pages.ts):
+  // a later page whose members a cache update changed, with the same next parameter, leads
+  // to the same pages, and nothing is asked for again.
+  it('a root feed whose page two Graphcache updates with an item removed by the cache asks for no page', async () => {
+    const server = createServer();
+    const client = server.client(graphcache({
+      keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
+      updates: {
+        Mutation: {
+          // The app's own update: the removed todo leaves every loaded page (its pageInfo stays).
+          removeTodo(_result, args, cache) {
+            for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+              const connection = cache.resolve('Query', field.fieldKey) as string;
+              const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
+              cache.link(connection, 'edges', edges);
+            }
+          },
+        },
+      },
+    }));
+    let mutate!: () => Promise<unknown>;
+    function Mutator() {
+      const mutation = startMutation();
+      mutate = () => mutation(removeMutation, 'removeTodo', { id: 't3' });
+      return null;
+    }
+    view.render(app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })]));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4,t5,t6 +'));
+    const requests = server.requests.length;
+    await mutate();
+    await until(() => expect(view.text()).toBe('t1,t2,t4,t5,t6 +'));
+    await sleep(40);
+    expect(view.text()).toBe('t1,t2,t4,t5,t6 +');
+    expect(server.requests.slice(requests).map(({ operation }) => operation)).toEqual(['RemoveMutation']);
+  });
+
   it('keeps offset pages consistent through a removal', async () => {
     const server = createServer();
     let remove!: (id: string) => Promise<unknown>;
