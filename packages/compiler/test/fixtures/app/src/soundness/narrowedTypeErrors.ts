@@ -41,3 +41,12 @@ export function Structural() {
 export function Intersection(props: { todo: Todo & { name: string } }) {
   return props.todo.name;
 }
+
+// An overload that says it returns what its implementation does not.
+function lie(a: Todo): User;
+function lie(a: Todo): Todo | User {
+  return a;
+}
+export function Overload() {
+  return lie(startQuery().todos({ limit: 1 })[0]!).name;
+}

@@ -32,7 +32,10 @@ child that takes the id), and bindings reassigned later. Arguments and the condi
 where the query starts: keep them stable and free of effects, and do not change what they read before the read
 (change a copy); in development and tests nogql checks every argument at the read and throws if it changed (Vitest
 with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
-literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8). When an argument changes,
+literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8).
+Two JSX sites passing different values onto one object (`<Chip size={24} />`, `<Card size={96} />`) compile: the later one
+reads under keys of its own, passed in a hidden prop `$nogql`, so destructure props or read them by property and do not hand
+them on whole; a call, `createElement` or helper function reading the field stays NOGQL2005. When an argument changes,
 the query starts again: the component suspends and a `startPages()` list starts over; the option `keepPrevious:
 true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 
@@ -313,7 +316,7 @@ repeating one; `defineQuery()` in a function (NOGQL1090); state read in the call
 `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` (NOGQL1096); `const { fetch } = api` (NOGQL1120).
 **Signals** (`signals: true`): module-level `const todo = api.live(def, selected)`, read anywhere (`todo.data.value?.text`); not in a
 function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). A signal in a reader's argument reruns it (its own
-data: NOGQL1149); tests: `mockLive(todo, fixture)`. **Server components** (`serverComponents: true`; `withNogql()`): `await
+data: NOGQL1149); tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
 getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks in what
 the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
 **Signed-in apps**: the visitor's api per request, where the session is read: `cache(async () => connect({ url, fetchOptions: { headers:
@@ -343,8 +346,8 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
    app, not its root). Exit code 0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or
    config is wrong (`--config`, `--cwd`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
-3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
-   (`# merges X ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields`.
+3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
+   ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled).
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or

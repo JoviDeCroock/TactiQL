@@ -22,7 +22,7 @@ function Authors({ feed }: { feed: Pages<TodoConnection> }) {
 
 function Add({ feed }: { feed: Feed }) {
   const mutation = startMutation();
-  return () => mutation.addTodo({ text: 'new' }, { insert: { into: feed, value: { id: temporaryId(), text: 'new', done: false }, at: 'end' } });
+  return () => mutation.addTodo({ text: 'new' }, { insert: { into: feed, value: { id: temporaryId(), text: 'new', done: false, author: null }, at: 'end' } });
 }
 
 export function FeedAsProp() {

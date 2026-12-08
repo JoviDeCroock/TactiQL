@@ -35,3 +35,9 @@ export function AssignedAfter(more: boolean) {
   const q = startQuery();
   return q.todos(args).map((todo) => todo.id);
 }
+
+// A spread that may or may not hold a member written before it: it wins where it holds it.
+export function SpreadUnder(base: Paging) {
+  const q = startQuery();
+  return q.todos({ offset: 1, ...base }).map((todo) => todo.id);
+}

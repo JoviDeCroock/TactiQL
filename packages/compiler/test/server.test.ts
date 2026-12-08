@@ -69,6 +69,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     expect(documentOf('queries_commentsOfQuery')).toContain('comments_6b375b7f: comments(first: 5) {\n      __typename\n      body\n      id');
   });
 
+  it('passes a site keys of its own across the use client boundary, as a plain object', () => {
+    // A server component renders one client component twice on one user with two sizes.
+    expect(documentOf('avatars_page_profileQuery')).toMatch(/avatar_8958ccf1: avatar\(size: 24\)[\s\S]*(avatar_[0-9a-f]{8}): avatar\(size: 96\)/);
+    const own = /(avatar_[0-9a-f]{8}): avatar\(size: 96\)/.exec(documentOf('avatars_page_profileQuery'))![1];
+    const page = compiler.transform(file('app/avatars/page.tsx'))!;
+    expect(page.diagnostics).toEqual([]);
+    expect(page.code).toContain(`<Avatar user={me} size={24} /><Avatar user={me} size={96} $nogql={{"avatar_8958ccf1":"${own}"}} />`);
+    // The client component takes the prop next to the snapshot it is handed, and reads its key through it.
+    const avatar = compiler.transform(file('app/avatars/Avatar.tsx'), undefined, { verify: true })!;
+    expect(avatar.diagnostics).toEqual([]);
+    expect(avatar.code).toContain('export function Avatar({ user, size, $nogql: $nogqlKeys }');
+    expect(avatar.code).toContain('user = $nogqlSnapshot(user, "Avatar_user");');
+    expect(avatar.code).toContain('$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"');
+  });
+
   it('follows a promise a server component started and did not await: use(promise), await, .then()', () => {
     expect(documentOf('queries_promisedQuery')).toMatchInlineSnapshot(`
       "query queries_promisedQuery {
@@ -142,9 +157,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       'NOGQL1185 app/mixed/Shared.tsx:14:14 error',
       'NOGQL1185 app/mixed/Shared.tsx:19:14 error',
       'NOGQL1186 app/bad/page.tsx:7:20 warning',
+      'NOGQL1186 app/session/page.tsx:13:20 warning',
       'NOGQL1270 app/visitor/api.ts:15:3 warning',
       'NOGQL1270 app/visitor/api.ts:8:25 warning',
     ]);
+    // connect(signal) is a browser session's: what a server does instead.
+    const session = diagnostics.find((diagnostic) => diagnostic.file.endsWith('session/page.tsx'))!;
+    expect(session.message).toContain('connect(signal) is for a browser session');
+    expect(session.message).toContain('cache(() => connect({ ... }))');
+    expect(session.message).toContain('<Hydrate>');
+    expect(diagnostics.find((diagnostic) => diagnostic.file.endsWith('bad/page.tsx'))!.message).not.toContain('connect(signal)');
     const hook = diagnostics.find((diagnostic) => diagnostic.file.endsWith('LiveTitle.tsx'))!;
     expect(hook.message).toBe(
       "startQuery() is a hook, and LiveTitle runs on the server: it is rendered at src/app/bad/page.tsx:10:17, by the page " +
