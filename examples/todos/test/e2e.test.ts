@@ -143,6 +143,7 @@ describe('example app, compiled by the vite plugin', () => {
     expect(Object.values(documents.manifest).map((document) => /^\w+ \w+/.exec(document)![0]).sort()).toEqual([
       'mutation TodoItem_toggleTodoMutation',
       'mutation TodoList_deleteTodoMutation',
+      'mutation TodoList_markDoneMutation',
       'mutation TodoList_onSubmit_addTodoMutation',
       'query AllTodos_feedPagesQuery',
       'query SearchQuery',

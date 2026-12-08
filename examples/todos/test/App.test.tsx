@@ -1,0 +1,135 @@
+/**
+ * Screens on the fixture client, no server: "Mark all done" (a typed patch of many objects,
+ * shown at once), a toggle (a value between two literals), and the feed of every todo, which
+ * polls. The fixture began as `nogql print --fixture TodoList` (and AllTodos), trimmed by hand;
+ * its fields are functions over one list of todos, so a mutation changes what a refetch reads.
+ * requestLog(client) says what each step sends and why.
+ */
+import { Provider } from '@nogql/runtime/react';
+import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { act, Suspense, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { AllTodos } from '../src/AllTodos';
+import type { Status } from '../src/graphql';
+import { mockClient, type ClientFixture } from '../src/graphql.testing';
+import { TodoList } from '../src/TodoList';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const viewer = { id: 'u1', name: 'Ada', avatar: 'ada.png' };
+
+function setup() {
+  const todos = ['Write the compiler', 'Wire up urql', 'Take a nap'].map((text, index) => ({
+    id: `t${index + 1}`, text, status: (index === 1 ? 'DONE' : 'OPEN') as Status, author: viewer, comments: [] as never[],
+  }));
+  /** Released by the test: a mutation in flight until then. */
+  let release = () => {};
+  const held = () => new Promise<void>((resolve) => (release = resolve));
+  const fixture = {
+    query: {
+      viewer,
+      todos: ({ limit }) => todos.slice(0, limit ?? todos.length),
+      todoPages: ({ first, after }) => {
+        const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
+        const page = todos.slice(start, start + first);
+        return { edges: page.map((node) => ({ cursor: node.id, node })), pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: start + first < todos.length } };
+      },
+    },
+    mutation: {
+      markDone: async ({ ids }) => {
+        await held();
+        const open = todos.filter((todo) => ids.includes(todo.id) && todo.status === 'OPEN');
+        for (const todo of open) todo.status = 'DONE';
+        return open.length > 0;
+      },
+      toggleTodo: async ({ id }) => {
+        await held();
+        const todo = todos.find((each) => each.id === id)!;
+        todo.status = todo.status === 'DONE' ? 'OPEN' : 'DONE';
+        return todo;
+      },
+    },
+  } satisfies ClientFixture;
+  const client = mockClient(fixture);
+  const log = requestLog(client);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  return {
+    todos, client, log, container,
+    release: () => act(async () => release()),
+    // An entry is an operation started, a cache's answer included: the requests are `network`.
+    sent: () => log.filter((entry) => entry.outcome === 'network').map(lineOf),
+    checked: () => [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].map((box) => box.checked),
+    render: (screen: ReactNode) => act(async () => root.render(<Provider value={client}><Suspense fallback="loading">{screen}</Suspense></Provider>)),
+    unmount: () => act(async () => root.unmount()),
+  };
+}
+
+async function until(done: () => boolean) {
+  for (let i = 0; i < 100 && !done(); i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+}
+
+afterEach(() => void vi.useRealTimers());
+
+it('marks every open todo done at once, then asks the list again', async () => {
+  const screen = setup();
+  await screen.render(<TodoList limit={3} showComments={false} />);
+  await until(() => screen.checked().length === 3);
+  expect(screen.checked()).toEqual([false, true, false]);
+  screen.log.clear();
+
+  const button = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Mark all done')!;
+  await act(async () => button.click());
+  // The patch shows while the mutation runs: both open todos, checked.
+  expect(screen.checked()).toEqual([true, true, true]);
+  expect(screen.log.filter((entry) => entry.kind === 'mutation').map((entry) => entry.variables)).toEqual([{ ids: ['t1', 't3'] }]);
+  await screen.release();
+  await until(() => screen.sent().length === 2);
+  // markDone returns a Boolean: the queries the patch matched are asked again, after it.
+  expect(screen.sent()).toEqual(['mutation markDone', 'query TodoListQuery (mutation: markDone) after 4']);
+  expect(screen.checked()).toEqual([true, true, true]);
+  screen.log.stop();
+  await screen.unmount();
+});
+
+it('toggles a todo with the arm of the value the call has', async () => {
+  const screen = setup();
+  await screen.render(<TodoList limit={3} showComments={false} />);
+  await until(() => screen.checked().length === 3);
+  screen.log.clear();
+  const boxes = () => [...screen.container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+  await act(async () => boxes()[1]!.click());
+  expect(screen.checked()).toEqual([false, false, false]);
+  await screen.release();
+  await until(() => screen.sent().length === 2);
+  expect(screen.sent()).toEqual(['mutation toggleTodo', 'query TodoListQuery (mutation: toggleTodo) after 4']);
+  expect(screen.todos[1]!.status).toBe('OPEN');
+  screen.log.stop();
+  await screen.unmount();
+});
+
+it('polls the feed: every 30 seconds each loaded page again', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] });
+  const screen = setup();
+  await screen.render(<AllTodos />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(screen.checked()).toHaveLength(2);
+  const more = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Load more')!;
+  await act(async () => more.click());
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(screen.checked()).toHaveLength(3);
+  screen.log.clear();
+
+  // Another client changes a todo: the next tick shows it.
+  screen.todos[0]!.text = 'Write the compiler again';
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  // One tick: both loaded pages again, each tagged as the poll's.
+  expect(screen.log.filter((entry) => entry.outcome === 'network').map((entry) => [lineOf(entry).replace(/ after \d+$/, ''), entry.variables.after])).toEqual([
+    ['page AllTodos_feedPagesQuery (refetch: poll)', null],
+    ['page AllTodos_feedPagesQuery (refetch: poll)', 't2'],
+  ]);
+  expect(screen.container.textContent).toContain('Write the compiler again');
+  screen.log.stop();
+  await screen.unmount();
+});

@@ -7,7 +7,7 @@ const table: SchemaTable = {
   roots: { query: 'Query', mutation: 'Mutation', subscription: 'Subscription' },
   types: {
     Comment: { id: 'ID!', body: 'String!', author: 'User!' },
-    Mutation: { addTodo: 'Todo!', toggleTodo: 'Todo!', deleteTodo: 'Boolean!' },
+    Mutation: { addTodo: 'Todo!', toggleTodo: 'Todo!', markDone: 'Boolean!', deleteTodo: 'Boolean!' },
     PageInfo: { hasNextPage: 'Boolean!', endCursor: 'String' },
     Query: { todos: '[Todo!]!', todoPages: 'TodoConnection!', search: '[SearchResult!]!', todo: 'Todo', node: 'Node', viewer: 'User!' },
     Subscription: { todoAdded: 'Todo!' },
