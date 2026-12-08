@@ -7,13 +7,14 @@
  * page before it, and no page comes from a request sent before the request of a
  * page ahead of it.
  */
-import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
+import { CombinedError, createRequest, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, requestPolicyOf } from './client.ts';
 import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
+import { noteOf, type RouteNote } from './routes.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -199,6 +200,13 @@ interface Feed {
   overlapped: boolean;
   /** Development: the merged-pages warning was given (see `warnMergedPages`). */
   warnedMerged?: boolean;
+  /**
+   * A nested feed read again by the path its parent's query took (`via: 'path'`) whose page
+   * one carries no note of that query (see routes.ts): what `loadMore()` and `refetch(feed)` fail with.
+   */
+  lost?: CombinedError | undefined;
+  /** Its route led a later page to no entity, or to another one: `feed.error` says so until a refetch. */
+  strayed?: boolean;
 }
 
 /** A feed whose first page is part of its parent's data; later pages are read through the pages operation. */
@@ -216,6 +224,8 @@ interface Nested {
   shown: WeakMap<OperationResult, unknown>;
   /** The data above the entity for each object the parent showed, so that it is the same object every time. */
   wrapped: WeakMap<object, unknown>;
+  /** `via: 'path'`: what the parent's result noted on page one's object (see routes.ts). */
+  note?: RouteNote | undefined;
 }
 
 /** State a `startPages()` call site keeps across renders. */
@@ -265,10 +275,13 @@ const keyText = (nested: Nested, entity: unknown): string =>
     : '';
 
 const viaText = (nested: Nested): string =>
-  nested.via === 'node' ? 'through node(id:)' : nested.via === 'refetchFrom' ? 'through its refetchFrom' : `through Query.${nested.via.slice('config:'.length)}`;
+  nested.via === 'node' ? 'through node(id:)' : nested.via === 'refetchFrom' ? 'through its refetchFrom'
+    : nested.via === 'path' ? `through the path ${nested.note?.parent ?? 'its parent\'s query'} took to it` : `through Query.${nested.via.slice('config:'.length)}`;
 
 const viaFix = (nested: Nested): string =>
-  nested.via === 'refetchFrom'
+  nested.via === 'path'
+    ? `The path now leads elsewhere (another ${nested.type}, or none): refetch(feed) or a refetch of ${nested.note?.parent ?? 'the parent\'s query'} reads the list again from page one.`
+    : nested.via === 'refetchFrom'
     ? `Make refetchFrom lead to the ${nested.type} the list belongs to: the one startPages() is given.`
     : nested.via === 'node'
       ? `The server's node(id:) must return the ${nested.type} with the id it is given.`
@@ -463,9 +476,10 @@ export function createPages(host: PagesHost) {
     if (nested.via === 'root') return { parent: null, key: list, except };
     const entity = entityAt(nested, first.good.data);
     if (typeof entity !== 'object' || entity === null) return undefined;
-    // Without key fields the parent's object is known only by where the parent's query has it.
+    // Without key fields the parent's object is known only by where the parent's query has it:
+    // for a derived route, where its result noted it (see routes.ts); otherwise, found where a view shows it.
     if (!nested.keys.length) {
-      let place = places.get(entity);
+      let place = nested.note ? { key: nested.note.key, path: nested.note.route.path } : places.get(entity);
       if (!place) {
         place = optimism.placeOf(feed.client, entity);
         if (place) places.set(entity, place);
@@ -552,7 +566,9 @@ export function createPages(host: PagesHost) {
   /** The entity a nested feed's page is read from; in development, checked to be the one the parent handed over. */
   const entityOf = (feed: Feed, nested: Nested, page: Page, data: unknown): unknown => {
     const value = entityAt(nested, data);
-    if (page.given) return value;
+    // Through a derived route, each answer was checked as it came (see `strayed`): page one read
+    // through the path is the entity the path leads to now, and the pages after it are its.
+    if (page.given || nested.via === 'path') return value;
     const fix = viaFix(nested);
     if (value == null) {
       throw new Error(`nogql: ${feed.artifact.name} found no ${nested.type} ${keyText(nested, nested.source)} ${viaText(nested)} for a later page ` +
@@ -968,7 +984,13 @@ export function createPages(host: PagesHost) {
     if (answers) page.running = undefined;
     clock++;
     if (isPageOne(feed, page)) host.release(feed.client, page.key);
-    if (result.error && feed.partial && result.data != null) {
+    // Through a derived route: the path may lead to no entity now, or to another one.
+    const astray = result.data != null && (!result.error || feed.partial) ? strayed(feed, page, result.data) : undefined;
+    if (astray) {
+      // The pages stay; the error says why until a refetch of the feed or of the parent.
+      feed.strayed = true;
+      fail(feed, page, astray);
+    } else if (result.error && feed.partial && result.data != null) {
       // `partial`: data that came with errors is what the page shows.
       if (page.good?.data !== result.data) {
         page.good = result;
@@ -996,6 +1018,38 @@ export function createPages(host: PagesHost) {
     optimism.received(feed.client, page.key, result);
     settleOutside(feed);
     site(feed)?.update();
+  };
+
+  /**
+   * A page's answer through a derived route (`via: 'path'`) that does not lead to page one's
+   * entity: no entity at the path now (a nullable step came back null), or, for a later page,
+   * one whose key fields differ from page one's (`viewer.currentProject` is another project
+   * now). Checked in production too: nothing else tells a moved relation from the same one.
+   * Page one read through the path (`refetch(feed)`) is the entity the path leads to now. An
+   * entity without key fields cannot be told apart: a new page-one object restarts the pages
+   * after it, as for any feed.
+   */
+  const strayed = (feed: Feed, page: Page, data: unknown): CombinedError | undefined => {
+    const nested = feed.nested;
+    if (nested?.via !== 'path') return undefined;
+    const entity = entityAt(nested, data, true);
+    const parent = nested.note?.parent ?? "the parent's query";
+    const fix = `The pages it has stay; refetch(feed) or a refetch of ${parent} reads the list again from page one.`;
+    if (typeof entity !== 'object' || entity === null) {
+      return new CombinedError({ networkError: new Error(
+        `nogql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
+          `to no ${nested.type} now. ${fix}`) });
+    }
+    const first = feed.pages[0]!;
+    const source = isPageOne(feed, page) || !first.good ? undefined : (entityAt(nested, first.good.data, true) as Record<string, unknown> | null);
+    const read = (object: unknown, key: string) => (object as Record<string, unknown>)[key];
+    if (nested.keys.length && source && nested.keys.some((key) => !Object.is(read(entity, key), read(source, key)))) {
+      return new CombinedError({ networkError: new Error(
+        `nogql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
+          `to ${nested.type} ${keyText(nested, entity)} now, not to ${keyText(nested, source)}, whose list's first page it has: its pages would ` +
+          `be another ${nested.type}'s. ${fix}`) });
+    }
+    return undefined;
   };
 
   /**
@@ -1251,6 +1305,16 @@ export function createPages(host: PagesHost) {
     const nested = feed.nested;
     if (!nested || nested.source === source) return;
     nested.source = source;
+    if (feed.strayed) {
+      // The parent read its entity again: the pages its route failed to reach are asked again.
+      feed.strayed = false;
+      feed.error = NO_ERROR;
+      for (const later of feed.pages) {
+        if (!later.failed) continue;
+        later.failed = undefined;
+        later.sent = -1;
+      }
+    }
     const page = feed.pages[0]!;
     const fresh = resultFor(feed, nested, source);
     // The same response data with the parent's overlays as they are now: the render showed it.
@@ -1418,6 +1482,14 @@ export function createPages(host: PagesHost) {
   const loadMore = (site: Site): Promise<void> => {
     const feed = site.feed;
     if (!feed) return Promise.resolve();
+    if (feed.lost) {
+      // No route to read later pages by (see `routeOf`): the feed says so, and sends nothing.
+      if (feed.shown?.hasMore && feed.error !== feed.lost) {
+        feed.error = feed.lost;
+        site.update();
+      }
+      return Promise.resolve();
+    }
     const pending = feed.wanted ?? feed.pages.find((page) => page.more)?.more;
     if (pending) return pending.promise;
     const wanted = deferred();
@@ -1450,6 +1522,11 @@ export function createPages(host: PagesHost) {
     const feed = site.feed;
     // A skipped feed sent nothing, and has nothing to refresh.
     if (!feed || feed.skipped) return Promise.resolve();
+    if (feed.lost) {
+      feed.error = feed.lost;
+      site.update();
+      return Promise.reject(feed.lost);
+    }
     if (feed.refresh) {
       // One the feed started itself (overlapping pages) is this call's from now on.
       feed.refresh.asked = true;
@@ -1460,6 +1537,7 @@ export function createPages(host: PagesHost) {
     const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined, asked: true };
     feed.refresh = refresh;
     feed.error = NO_ERROR;
+    feed.strayed = false;
     for (const page of feed.pages) page.failed = undefined;
     settleOutside(feed);
     return refresh.promise;
@@ -1491,7 +1569,7 @@ export function createPages(host: PagesHost) {
       if (stopped || !visible()) return;
       last = Date.now();
       const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
-      if (site.feed !== feed || !feed.active || feed.skipped || feed.thrown || running) return schedule(interval);
+      if (site.feed !== feed || !feed.active || feed.skipped || feed.lost || feed.thrown || running) return schedule(interval);
       const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, poll: true };
       feed.refresh = refresh;
       for (const page of feed.pages) page.failed = undefined;
@@ -1525,6 +1603,37 @@ export function createPages(host: PagesHost) {
     };
   };
 
+  /**
+   * The route a parent's result noted on the object a feed read again by its path starts
+   * from (see routes.ts), or why there is none: the object did not come from a result of a
+   * query that selects page one (data made in code, `mock()`, a copy, a server component's
+   * props), and the feed cannot read later pages. Never a search for another way.
+   */
+  const routeOf = (artifact: OperationArtifact, value: unknown): { note: RouteNote } | { lost: CombinedError } => {
+    const original = optimism.unpatched(unguarded(value));
+    const note = noteOf(original, artifact.name);
+    if (note) return { note };
+    const type = artifact.feed!.type;
+    return {
+      lost: new CombinedError({
+        networkError: new Error(
+          `nogql: ${artifact.name} cannot read later pages: they read the ${type} again by the path the parent's query took to it, and ` +
+            `the ${type} it was given was not handed out by a query that selects its first page (data made in code or with mock(), ` +
+            `a copy such as { ...object }, or a server component's props), so there is no path to take. Pass the object a query ` +
+            `handed out, or give the call a way to read the ${type} by its key: refetchFrom, or refetch in nogql.config.ts.`,
+        ),
+      }),
+    };
+  };
+
+  /** The document of a feed whose route is lost (see `routeOf`): nothing is ever sent with it. */
+  const lostDocuments = new WeakMap<OperationArtifact, DocumentInput>();
+  const lostDocument = (artifact: OperationArtifact): DocumentInput => {
+    let document = lostDocuments.get(artifact);
+    if (!document) lostDocuments.set(artifact, (document = { kind: 'Document', definitions: [], documentId: artifact.name } as unknown as DocumentInput));
+    return document;
+  };
+
   const startPages = (
     artifact: OperationArtifact,
     variables: PageVariables,
@@ -1553,13 +1662,21 @@ export function createPages(host: PagesHost) {
     const crashed = site.feed?.thrown ?? site.draft?.thrown;
     if (crashed) throw crashed.error;
     const partial = !!options?.partial;
-    const query = host.toDocument(artifact);
-    const callbacks: Callbacks = { variables, page, next };
+    // A feed read again by the path its parent's query took: the route that query noted on page one's object.
+    const routed = artifact.feed?.via === 'path' && source ? routeOf(artifact, source.value) : undefined;
+    const note = routed && 'note' in routed ? routed.note : undefined;
+    if (note) artifact = note.route.pages;
+    const query = routed && !note ? lostDocument(artifact) : host.toDocument(artifact);
+    // Later pages are sent with the values the parent's request was sent with, never computed again.
+    const own = variables;
+    const callbacks: Callbacks = { variables: note ? (param) => { const [values, resolved] = own(param); return [{ ...note.variables, ...values }, resolved]; } : variables, page, next };
     // The committed feed, or the one a render for these variables already started;
     // a feed for other variables starts over. Nothing committed changes while rendering.
     let feed = matches(site.feed, client, query, callbacks) ? site.feed : matches(site.draft, client, query, callbacks) ? site.draft : undefined;
     if (!feed) {
       feed = startFeed(client, artifact, query, callbacks, partial, source);
+      if (feed.nested) feed.nested.note = note;
+      if (routed && 'lost' in routed) feed.lost = routed.lost;
       owners.set(feed, site);
       site.draft = feed;
     }
@@ -1595,8 +1712,9 @@ export function createPages(host: PagesHost) {
       site.mounted = true;
       activate(current);
       // Preact runs effects after paint: an overlay that changed what the pages show since
-      // the render (a mutation's result) could not re-render a site that was not mounted.
-      if (patchedAnew(current)) site.update();
+      // the render (a mutation's result), or an error `loadMore()` set meanwhile (see `routeOf`),
+      // could not re-render a site that was not mounted.
+      if (patchedAnew(current) || (current.lost && site.last?.error !== current.error)) site.update();
       return () => {
         site.mounted = false;
         deactivate(current);

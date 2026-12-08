@@ -15,6 +15,7 @@
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
 import { filter, onEnd, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+import { noteRoutes } from './routes.ts';
 
 /**
  * Why nogql started an operation, named for what happened in the app:
@@ -251,6 +252,8 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
   const report = (result: OperationResult) => {
     if (seen.has(result)) return;
     seen.add(result);
+    // Every result passes here before it is handed out: the entities of nested feeds read again by their path are noted.
+    noteRoutes(operation, result);
     const answering = tagOf(result.operation);
     if (answering && !result.stale) state.answered.add(answering);
     if (result.data != null && !result.stale) state.carried.delete(result.operation.key);

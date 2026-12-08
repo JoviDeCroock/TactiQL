@@ -85,6 +85,22 @@ export interface OperationArtifact {
    * are the lists the feed shows each object of once.
    */
   lists?: readonly (readonly string[])[];
+  /**
+   * Set on a query that selects page one of nested feeds whose entity has no key lookup
+   * (`feed.via` `path`): for each place, the response keys to the entity, the feed's own
+   * pages operation (by name), the pages operation that walks the same path, and the
+   * variables of that operation the path reads, by the query's variable whose value they
+   * take. Each result notes the entity at the path with them (see routes.ts).
+   */
+  routes?: readonly FeedRoute[];
+}
+
+/** A route of a nested feed whose entity has no key lookup (see `OperationArtifact.routes`). */
+export interface FeedRoute {
+  readonly feed: string;
+  readonly path: readonly string[];
+  readonly bind: Readonly<Record<string, string>>;
+  readonly pages: OperationArtifact;
 }
 
 export type { NullableShape, OptimisticShape };
@@ -101,6 +117,12 @@ export { guardSnapshot } from './snapshot.ts';
 declare const process: { env: { NODE_ENV?: string } };
 
 const documents = new WeakMap<OperationArtifact, DocumentInput>();
+const artifacts = new WeakMap<object, OperationArtifact>();
+
+/** The artifact a document was made of by `toDocument`. */
+export function artifactOf(document: unknown): OperationArtifact | undefined {
+  return typeof document === 'object' && document !== null ? artifacts.get(document) : undefined;
+}
 
 /**
  * Turns an artifact into a document urql understands. The persisted id rides along as
@@ -125,6 +147,7 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
       ? Object.assign(gql(artifact.document), { documentId: artifact.id })
       : ({ kind: 'Document', definitions: [], documentId: artifact.id } as unknown as DocumentInput);
     documents.set(artifact, document);
+    artifacts.set(document as object, artifact);
   }
   return document as DocumentInput<Data, Variables>;
 }
