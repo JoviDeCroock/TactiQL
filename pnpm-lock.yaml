@@ -265,6 +265,9 @@ importers:
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(terser@5.51.4))
 
   examples/next:
     dependencies:
