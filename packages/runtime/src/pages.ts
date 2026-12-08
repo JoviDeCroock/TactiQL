@@ -852,6 +852,12 @@ export function createPages(host: PagesHost) {
   const receive = (feed: Feed, page: Page, received: OperationResult) => {
     // Under `cache-only`, what a cache has of the page in part is not in the cache.
     // A response with neither data nor errors failed: asked again only when someone asks.
+    // An empty answer the overlays ask again (a normalized cache lost a response that came
+    // after a mutation's): the page waits for that request, as for a stale result.
+    if (optimism.reasking(received)) {
+      page.running ??= clock;
+      return;
+    }
     const result = emptyFailure(feed.partial ? received : answerOf(received));
     // What a cache has of the page in part is not its answer, unless the feed shows partial
     // data (see `cachePartial`): the request for the rest is on its way, as for a stale result.

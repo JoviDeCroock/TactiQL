@@ -174,19 +174,24 @@ export function emptyFailure<R extends OperationResult>(result: R): R {
   return { ...result, error: new CombinedError({ networkError: new Error('The response has neither data nor errors.'), response: undefined }) };
 }
 
-/** Whether a result is a query's final answer: not stale, nothing more to come, not a cache's partial result (see `cachePartial`). */
+/**
+ * Whether a result is a query's final answer: not stale, not an empty answer asked again
+ * (see `reasking` in optimistic.ts), nothing more to come, not a cache's partial result (see `cachePartial`).
+ */
 export const finalAnswer = (result: OperationResult): boolean =>
-  !result.stale && !result.hasNext && (!cachePartial(result) || result.operation.context.requestPolicy === 'cache-only');
+  !result.stale && !optimism.reasking(result) && !result.hasNext && (!cachePartial(result) || result.operation.context.requestPolicy === 'cache-only');
 
 type ResultSource = { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void } };
 
 /**
  * The first final answer of a query (see `finalAnswer`), or undefined when its source ends
  * without one (another reader tore the request down). urql's `toPromise()` would take a
- * cache's partial result for it.
+ * cache's partial result for it. Given the policy it asked with, a `cache-only` read of the
+ * same request that missed meanwhile is not its answer (see `missedElsewhere`).
  */
-export function completeResult(source: ResultSource): Promise<OperationResult | undefined> {
-  return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(finalAnswer), map(answerOf), take(1)));
+export function completeResult(source: ResultSource, asked?: RequestPolicy): Promise<OperationResult | undefined> {
+  const answers = (result: OperationResult) => finalAnswer(result) && (asked === undefined || !missedElsewhere(result, asked));
+  return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(answers), map(answerOf), take(1)));
 }
 
 /**

@@ -2454,7 +2454,7 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
-| `stale` | Data older than an optimistic patch, or `cache-and-network` asking the network after the cache answered (`patch`, `cache-and-network`) | Use `cache-first` where data shown from the cache is fine |
+| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, or an answer Graphcache lost to a mutation asked again (`patch`, `cache-and-network`, `empty`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
 ## Coming from urql and Graphcache
@@ -2501,6 +2501,12 @@ how the cache learns about a mutation.
   With the schema Graphcache also answers a query it has only in part (a nullable field
   it lacks is `null`); nogql shows that only to a query with `partial: true` (see
   [The cache](#the-cache)).
+- **A query sent while a mutation runs**: Graphcache (9.0.3) answers it with `null` data
+  and no error when the response comes after the mutation's, the mutation returns an
+  object and the cache has the same field with other arguments; it keeps nothing of the
+  response and does not ask again. nogql shows such an answer as loading, not as a
+  failure, and asks the network once more when no mutation runs (reason `stale`, cause
+  `empty`); an answer to that request without data fails.
 
 ## Coming from Relay
 

@@ -55,10 +55,10 @@
  * A patch also makes the cached results of its types older than it: a query or feed that
  * mounts later with such a result asks the network once (see `watch`).
  */
-import { makeOperation, stringifyVariables, type Client, type Operation } from '@urql/core';
+import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 
-import { because, currentReason, tagRequests, type RequestTag } from './reasons.ts';
+import { because, currentReason, listen, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -334,6 +334,13 @@ interface Store {
   wrapped: Wrapped | undefined;
   /** Temporary keys of inserted objects the server returned an object for, while the insert's overlay lives (see `follow`). */
   readonly aliases: Map<string, Alias>;
+  /** Mutations started and not settled, and what waits until none is (see `emptyAnswer`). */
+  mutations: number;
+  idle: (() => void)[];
+  /** Query keys a request went to the network for while a mutation ran, until an answer with data (see `emptyAnswer`). */
+  readonly during: Set<number>;
+  /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
+  readonly reasked: Map<number, 'waiting' | 'sent'>;
 }
 
 type DocumentNode = Operation['query'];
@@ -428,6 +435,10 @@ function storeOf(client: Client): Store {
       tracking: false,
       wrapped: undefined,
       aliases: new Map(),
+      mutations: 0,
+      idle: [],
+      during: new Set(),
+      reasked: new Map(),
     };
     stores.set(client, store);
   }
@@ -489,6 +500,7 @@ function mark(store: Store, operation: Operation): Operation {
     const key = operation.key;
     context.fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
       sent.at = store.tick;
+      if (store.mutations) store.during.add(key);
       let wire = store.wire.get(key);
       if (!wire) store.wire.set(key, (wire = new Set()));
       wire.add(sent);
@@ -1363,6 +1375,57 @@ function track(store: Store): void {
   if (store.tracking) return;
   store.tracking = true;
   instrument(store);
+  listen(store.client, { result: (result) => emptyAnswer(store, result) });
+}
+
+/**
+ * Graphcache (9.0.3) answers a query whose request went to the network while a mutation
+ * that returns an object ran, and whose response came after that mutation's, with
+ * `data: null`, no error and `cacheOutcome: 'miss'`, when it had another query of the same
+ * field (another page size) already: the response's data is not in its cache, and it does
+ * not ask again. Such an answer is not one: the query is asked again once, from the
+ * network, when no mutation runs any more (tagged `stale`, cause `empty`). Bindings that
+ * see it meanwhile treat it as no answer (see `reasking`).
+ */
+function emptyAnswer(store: Store, result: OperationResult): void {
+  const operation = result.operation;
+  // A `cache-only` read of the same request (see `readCached`) answers nothing of its request.
+  if (operation.kind !== 'query' || result.stale || operation.context.requestPolicy === 'cache-only') return;
+  const key = operation.key;
+  if (result.data != null || result.error) {
+    store.during.delete(key);
+    store.reasked.delete(key);
+    return;
+  }
+  // The answer to the request asked again is empty too: that is the answer.
+  if (store.reasked.get(key) === 'sent') return void store.reasked.delete(key);
+  // Each reader of the request sees the answer pass (another source of the same request).
+  if (store.reasked.get(key) === 'waiting') return void unanswered.add(result);
+  if (!store.during.delete(key)) return;
+  unanswered.add(result);
+  store.reasked.set(key, 'waiting');
+  const ask = () => {
+    // An answer with data came meanwhile (the cache asked again by itself).
+    if (store.reasked.get(key) !== 'waiting') return;
+    store.reasked.set(key, 'sent');
+    const tag = tagOf(operation);
+    because({ reason: 'stale', cause: { name: 'empty' }, after: tag?.id, page: tag?.page }, () =>
+      store.client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' })));
+  };
+  if (store.mutations) store.idle.push(ask);
+  else setTimeout(ask, 0);
+}
+
+/** Empty answers asked again (see `emptyAnswer`). */
+const unanswered = new WeakSet<object>();
+
+/**
+ * Whether an answer without data or an error is asked again (see `emptyAnswer`): it is not
+ * the query's answer, and a reader waits for the next one as for a stale result. It is known
+ * before any reader sees it (the client's listeners see a result first, see reasons.ts).
+ */
+export function reasking(result: object): boolean {
+  return unanswered.has(result);
 }
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
@@ -2004,6 +2067,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   // The requests a mutation's result causes are sent while it passes the exchanges: from now on they are tracked.
   track(store);
   const overlay = overlayFor(store, artifact, request);
+  store.mutations++;
   const filtering = request.refetch !== undefined;
   if (filtering) {
     store.filtering++;
@@ -2024,6 +2088,11 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   let done = false;
   const settle = () => {
     done = true;
+    if (!--store.mutations && store.idle.length) {
+      // After the result passed the exchanges: what waited for it asks now.
+      const waiting = store.idle.splice(0);
+      setTimeout(() => waiting.forEach((ask) => ask()), 0);
+    }
     if (!filtering) return;
     store.filtering--;
     // The cache's refetches this result asked for wait in the buffer, until the next microtask.

@@ -576,7 +576,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!entry) {
       const started: Awaited = { result: undefined, promise: undefined! };
       // The query's answer: not a cache's partial result (see `cachePartial`).
-      started.promise = completeResult(client.query(query, variables, context))
+      started.promise = completeResult(client.query(query, variables, context), requestPolicyOf(client, createRequest(query, variables), context.requestPolicy))
         .then((result: OperationResult | undefined) => {
           // Ended without a result: another reader of the request (urql's hook, unmounting or
           // suspending) tore it down, which ends every source of it. The next render asks again.
