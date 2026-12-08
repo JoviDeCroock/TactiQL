@@ -505,13 +505,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   });
 
   it('says to call a function chosen by ?: where it is chosen, and the advice runs', async () => {
-    expect(errors('chosenFunction.ts')).toEqual(['9:43 NOGQL1001']);
     expect(compile('chosenFunction.ts').diagnostics[0]!.message).toContain(
       '"t" is a parameter of one of the two functions "pick" chooses between with "flag ? ... : ...", and a call of "pick" is not followed into a function chosen that way. ' +
         'Give each function a name and call the one chosen where it is chosen: const pickB = (t: Todo) => t.done; then flag ? text(todo) : pickB(todo) in place of pick(todo).',
     );
     expect((await run('chosenFunctionAdvised.ts', 'Chosen', true)).value).toBe('todo 1');
     expect((await run('chosenFunctionAdvised.ts', 'Chosen', false)).value).toBe(false);
+    // Both functions written in the ?:: one error, whose advice names both, with the other read as related.
+    const both = failures(compile('chosenFunction.ts').diagnostics).find((diagnostic) => diagnostic.line === 15)!;
+    expect(errors('chosenFunction.ts')).toEqual(['9:43 NOGQL1001', '15:38 NOGQL1001']);
+    expect(both.message).toContain('const chooseA = (t: Todo) => t.text; const chooseB = (t: Todo) => t.done; then flag ? chooseA(todo) : chooseB(todo) in place of choose(todo).');
+    expect(both.message).toContain('The other function chosen reads it too (listed as related): this fixes both.');
+    expect(both.related?.map((related) => `${related.line}:${related.column}`)).toEqual(['15:60']);
+    expect((await run('chosenFunctionAdvised.ts', 'Both', true)).value).toBe('todo 1');
+    expect((await run('chosenFunctionAdvised.ts', 'Both', false)).value).toBe(false);
     expect(typeErrors(['chosenFunction.ts', 'chosenFunctionAdvised.ts'])).toEqual([]);
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
     expect(errors('chosenAction.ts')).toEqual(['11:50 NOGQL1001']);

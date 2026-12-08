@@ -13124,7 +13124,11 @@ export class ModuleAnalysis {
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
-    if (this.diagnostics.length > count) this.untracedOrigins.set(this.diagnostics[count]!, this.originOf(node));
+    if (this.diagnostics.length > count) {
+      // Both functions a `?:` chooses between: one cause, whose advice names both.
+      const chosen = this.chosenFunctionOf(node)?.conditional;
+      this.untracedOrigins.set(this.diagnostics[count]!, chosen ? `chosen:${chosen.getStart(this.sourceFile)}:${chosen.end}` : this.originOf(node));
+    }
   }
 
   /**
@@ -13243,16 +13247,11 @@ export class ModuleAnalysis {
       `Declare it in the class instead: class ${this.text(owner)} { ${method} }`;
   }
 
-  /**
-   * Why data read from a parameter of a function a `const` holds as one branch of `?:`
-   * (`const run = flag ? a.remove : (t) => rename(t)`) is lost: a call of the `const` is
-   * not followed into the functions it chooses between. Named, each is called where it is
-   * chosen.
-   */
-  private chosenFunctionWhy(node: Ast.Node): string | undefined {
+  /** The `?:` a `const` holds whose branch is the function `node`'s data is a parameter of (see `chosenFunctionWhy`). */
+  private chosenFunctionOf(node: Ast.Node): { parameter: Ast.ParameterDeclaration; conditional: Ast.ConditionalExpression; declaration: Ast.VariableDeclaration } | undefined {
     const k = this.kind;
-    const parameter = this.originNodeOf(node);
-    if (parameter.kind !== k.Parameter || (parameter as Ast.ParameterDeclaration).name.kind !== k.Identifier) return undefined;
+    const parameter = this.originNodeOf(node) as Ast.ParameterDeclaration;
+    if (parameter.kind !== k.Parameter || parameter.name.kind !== k.Identifier) return undefined;
     const fn = parameter.parent;
     if (!fn || !this.isFunctionLiteral(fn)) return undefined;
     let branch: Ast.Node = fn;
@@ -13263,6 +13262,20 @@ export class ModuleAnalysis {
     while (held.parent && this.isWrapper(held.parent)) held = held.parent;
     const declaration = held.parent as Ast.VariableDeclaration | undefined;
     if (declaration?.kind !== k.VariableDeclaration || !same(declaration.initializer, held) || declaration.name.kind !== k.Identifier) return undefined;
+    return { parameter, conditional, declaration };
+  }
+
+  /**
+   * Why data read from a parameter of a function a `const` holds as one branch of `?:`
+   * (`const run = flag ? a.remove : (t) => rename(t)`) is lost: a call of the `const` is
+   * not followed into the functions it chooses between. Named, each is called where it is
+   * chosen.
+   */
+  private chosenFunctionWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const found = this.chosenFunctionOf(node);
+    if (!found) return undefined;
+    const { parameter, conditional, declaration } = found;
     const holder = (declaration.name as Ast.Identifier).text;
     const calls = this.usesOf(declaration.name as Ast.Identifier).filter((use) =>
       use.parent?.kind === k.CallExpression && same((use.parent as Ast.CallExpression).expression, use));
@@ -13333,15 +13346,20 @@ export class ModuleAnalysis {
     const groups = new Map<string, Diagnostic[]>();
     for (const [diagnostic, origin] of this.untracedOrigins) groups.set(origin, [...(groups.get(origin) ?? []), diagnostic]);
     const dropped = new Set<Diagnostic>();
-    for (const group of groups.values()) {
+    for (const [origin, group] of groups) {
       if (group.length < 2) continue;
       const [first, ...rest] = [...group].sort((a, b) => a.start - b.start || a.end - b.end);
+      const chosen = origin.startsWith('chosen:');
       const also = rest.map((other) => ({
         file: this.file, start: other.start, end: other.end, line: other.line, column: other.column,
-        message: `also read here, from the same data: "${this.sourceFile.text.slice(other.start, other.end)}"`,
+        message: chosen
+          ? `also read here, in the other function chosen: "${this.sourceFile.text.slice(other.start, other.end)}"`
+          : `also read here, from the same data: "${this.sourceFile.text.slice(other.start, other.end)}"`,
       }));
       first!.related = [...(first!.related ?? []), ...also];
-      first!.message += ` The same data is read in ${rest.length} other place${rest.length > 1 ? 's' : ''} (listed as related), which this fixes too.`;
+      first!.message += chosen
+        ? ' The other function chosen reads it too (listed as related): this fixes both.'
+        : ` The same data is read in ${rest.length} other place${rest.length > 1 ? 's' : ''} (listed as related), which this fixes too.`;
       for (const other of rest) dropped.add(other);
     }
     if (!dropped.size) return;
