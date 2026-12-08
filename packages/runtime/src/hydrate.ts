@@ -40,7 +40,7 @@ function tell(client: Client, say: (message: string) => void, message: string): 
  * options (`clientComponentsAsVisitor`), or in development the names of the options the
  * HTML pass goes without. Refuses to file an api that cannot be the visitor's.
  */
-function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?: string; withheld?: string[] } {
+function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?: string; withheld?: boolean } {
   if (scope) {
     const first = firstRender.get(client);
     if (first === undefined) firstRender.set(client, scope.id);
@@ -77,8 +77,7 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
     return handle === undefined ? {} : { visitor: handle };
   }
   if (process.env.NODE_ENV === 'production') return {};
-  const withheld = serverOnlyOptions(client);
-  return withheld.length ? { withheld } : {};
+  return serverOnlyOptions(client).length ? { withheld: true } : {};
 }
 
 /**

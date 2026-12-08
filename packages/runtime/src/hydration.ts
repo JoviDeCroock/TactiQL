@@ -174,7 +174,7 @@ interface Hydration {
   /** Which of its options stay on the server (`fetchOptions`, `fetch`, `exchanges`): what the HTML pass goes without. */
   serverOnly: string[];
   /** On the HTML pass's url-only client: the options of the api above that it went without, for the development note. */
-  withheld: string[] | undefined;
+  withheld: boolean;
 }
 
 const hydrations = new WeakMap<Client, Hydration>();
@@ -265,7 +265,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
           filter((decided) => decided.sent === undefined),
           map((decided) => decided.operation),
           onPush((operation) => {
-            if (hydration.withheld && operation.kind === 'query') noteWithheld(operation, hydration.withheld);
+            if (hydration.withheld && operation.kind === 'query') noteWithheld(operation);
           }),
         ),
       ),
@@ -327,7 +327,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     visitor: clientComponentsAsVisitor ? options : undefined,
     shared: !!shared,
     serverOnly: (['fetchOptions', 'fetch', 'exchanges'] as const).filter((key) => options[key] !== undefined),
-    withheld: undefined,
+    withheld: false,
   };
   const exchanges: Exchange[] = [tracking(hydration), ...(options.exchanges ?? [cacheExchange, fetchExchange])];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
@@ -606,26 +606,26 @@ export const serverOnlyOptions = (client: Client): string[] => hydrations.get(cl
  * under `handle` when there are some (the visitor's), else from the browser's config, as
  * the browser's would be. In the browser it is always the tab's client.
  */
-export function htmlPassClient(config: BrowserClientConfig, handle: string | undefined, withheld: string[] | undefined): Client {
+export function htmlPassClient(config: BrowserClientConfig, handle: string | undefined, withheld: boolean | undefined): Client {
   if (!onServer()) return tabClient(config);
   const filed = handle === undefined ? undefined : visitors().get(handle);
   if (filed) return (filed.client ??= createClient(filed.options, tabId(config)));
   const client = tabClient(config);
   const hydration = hydrations.get(client);
-  if (hydration && withheld?.length && process.env.NODE_ENV !== 'production') hydration.withheld = withheld;
+  if (hydration && withheld && process.env.NODE_ENV !== 'production') hydration.withheld = true;
   return client;
 }
 
 const noted = new Set<string>();
 
 /** Development: a client component's query the HTML pass sent without the options of the api above it. */
-function noteWithheld(operation: Operation, withheld: string[]): void {
+function noteWithheld(operation: Operation): void {
   const name = getOperationName(operation.query) ?? 'a query';
   if (noted.has(name)) return;
   noted.add(name);
   console.warn(
     `nogql: ${name} was sent by the server's HTML pass (a client component's query) without the options of the api given to ` +
-      `<Hydrate> (${withheld.join(', ')}): the server rendered it as an anonymous visitor. If that api is the signed-in visitor's, ` +
+      "<Hydrate> (its fetchOptions, fetch or exchanges): the server rendered it as an anonymous visitor. If that api is the signed-in visitor's, " +
       'add clientComponentsAsVisitor: true to its connect(); never for an api that holds the server\'s own token. Or fetch it ' +
       'in a server component, where the api has its options: void api.preload(definition, arg).',
   );

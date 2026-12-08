@@ -156,11 +156,13 @@ describe('the HTML pass of a signed-in page', () => {
     expect(first.errors.join()).toContain('Not signed in');
     expect(server.requests).toEqual([{ operation: 'Me_viewerQuery', authorization: null, cookie: null }]);
     expect(first.props.visitor).toBeUndefined();
+    // Only that the api has options the HTML pass goes without: not their names (they would be in the page).
+    expect(first.props.withheld).toBe(true);
     expect(visitorsFiled()).toBe(0);
     const notes = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('HTML pass'));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('Me_viewerQuery was sent by the server\'s HTML pass');
-    expect(notes[0]).toContain('(fetchOptions, fetch)');
+    expect(notes[0]).toContain('(its fetchOptions, fetch or exchanges)');
     expect(notes[0]).toContain('clientComponentsAsVisitor: true');
     expect(notes[0]).toContain('never for an api that holds the server\'s own token');
     expect(notes[0]).toContain('void api.preload(definition, arg)');
@@ -193,6 +195,24 @@ describe('the HTML pass of a signed-in page', () => {
     one.end();
     two.end();
     expect(visitorsFiled()).toBe(0);
+  });
+
+  it("connect() hands urql's options to the client (fetchOptions as a function too, called per request, in the HTML pass as well); the browser's config has url, preferGetMethod and requestPolicy only", async () => {
+    const server = membersApi();
+    let calls = 0;
+    const api = connect({
+      url: 'http://localhost/api/graphql',
+      fetch: server.fetch,
+      preferGetMethod: false,
+      requestPolicy: 'cache-and-network',
+      fetchOptions: () => (calls++, { headers: { authorization: 'Bearer tok-grace' } }),
+      clientComponentsAsVisitor: true,
+    });
+    const { html, props, end } = await request(api);
+    expect(html).toContain('<p id="me">Grace</p>');
+    expect(calls).toBeGreaterThan(0);
+    expect(props.config).toEqual({ url: '/api/graphql', serverUrl: 'http://localhost/api/graphql', preferGetMethod: false, requestPolicy: 'cache-and-network' });
+    end();
   });
 
   it('ten thousand requests leave the registry empty', async () => {

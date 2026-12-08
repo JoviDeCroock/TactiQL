@@ -20,8 +20,12 @@ export interface HydrateClientProps extends HydrationPayload {
    * browser never looks it up.
    */
   visitor?: string;
-  /** Development: the options of the api above that the HTML pass goes without (see the note in `hydration.ts`). */
-  withheld?: string[];
+  /**
+   * Development: the api above has options the HTML pass goes without (`fetchOptions`,
+   * `fetch`, `exchanges`; see the note in `hydration.ts`). Only that it has some: the page
+   * holds nothing of the server's options, not even their names.
+   */
+  withheld?: boolean;
   children?: ReactNode;
 }
 
