@@ -1371,6 +1371,12 @@ export class ModuleAnalysis {
   private wholeResults = new Set<FragmentIR>();
   /** Modules whose queries spread this module's consumer fragments. */
   readonly feeds = new Set<string>();
+  /**
+   * Of `feeds`, the modules this one passes functions to that they call with schema data
+   * (`<Row onSelect={pick} />`): their fragments spread what those functions read, whatever
+   * this module's own fragments hold (see scope.ts).
+   */
+  readonly callbackFeeds = new Set<string>();
   private summarizing = new Set<string>();
   private callbacks = new Map<string, Callback | null>();
   private collected:
@@ -17828,6 +17834,70 @@ export class ModuleAnalysis {
     return { fns: [...found.fns], params: [...found.params], unknown: found.unknown };
   }
 
+  /** Records a module this one passes functions to that it calls with schema data (see `callbackFeeds`). */
+  private feedCallbacks(target: FnNode): void {
+    const file = target.getSourceFile().fileName;
+    this.feeds.add(file);
+    this.callbackFeeds.add(file);
+  }
+
+  /**
+   * The names of the members this module writes (see `membersNamed`) that may hold a
+   * function: a call of a member of that name elsewhere may run it (`memberImplementations`),
+   * in a module that need not import this one. For questions about one part of the project
+   * (see scope.ts).
+   */
+  functionMemberNames(): string[] {
+    this.membersNamed('');
+    const entries = [...this.members!.values()].flat();
+    this.prefetchTypes(entries.flatMap((entry) => (entry.value ? [entry.value] : [])));
+    const names: string[] = [];
+    for (const [name, list] of this.members!) {
+      if (list.some((entry) => {
+        const found = this.memberFunctions(entry);
+        return found.fns.length > 0 || found.params.length > 0 || !!found.unknown;
+      })) names.push(name);
+    }
+    return names;
+  }
+
+  /**
+   * The contexts this module provides (`<Ctx value={...}>`, `<Ctx.Provider value={...}>`) whose
+   * value may hold a function that takes schema data: a reader that calls it runs what this
+   * module puts there (`contextFunctionsOf`), wherever the reader is. For questions about one
+   * part of the project (see scope.ts).
+   */
+  providedFunctionContexts(): Ast.VariableDeclaration[] {
+    const k = this.kind;
+    const { ObjectFlags, TypeFlags } = this.host.backend.sync;
+    const out: Ast.VariableDeclaration[] = [];
+    // Whether a value of a type may be or hold a function called with schema data, a few levels down.
+    const holds = (type: Sync.Type, depth: number): boolean => {
+      const value = this.withoutNullish(type);
+      if (this.isLoose(value)) return true;
+      if (value.flags & TypeFlags.Union) return (value as Sync.UnionOrIntersectionType).getTypes().some((member) => holds(member, depth));
+      if (this.callSignaturesOf(value).length) return this.fixedDataParameters(value).length > 0;
+      if (!(value.flags & TypeFlags.Object) || this.facts.carried(value).length) return false;
+      if (depth > 3) return true;
+      return this.checker.getPropertiesOfType(value).some((property) => {
+        const held = this.checker.getTypeOfPropertyOfType(value, property.name);
+        return !!held && holds(held, depth + 1);
+      });
+    };
+    for (const node of this.prepare().calls) {
+      const named = this.providerNamed(node);
+      const declaration = named && this.declarationOf(named);
+      if (declaration?.kind !== k.VariableDeclaration || out.some((other) => same(other, declaration))) continue;
+      const variable = declaration as Ast.VariableDeclaration;
+      if (!this.isContextCreation(variable.initializer)) continue;
+      const type = this.typeAt(variable.name);
+      const reference = type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference;
+      const [value] = reference ? this.checker.getTypeArguments(type as Sync.TypeReference) : [];
+      if (!value || holds(value, 0)) out.push(variable);
+    }
+    return out;
+  }
+
   /** A call of a callback parameter with schema data of fixed types: `onSelect(todo)`, `props.renderItem(item)`. */
   private callbackSlot(node: CallLike): { param: ParamPath; fixed: readonly number[] } | undefined {
     const k = this.kind;
@@ -17974,7 +18044,7 @@ export class ModuleAnalysis {
       if (target === null) target = this.calleeFunction(node);
       const declared = this.expectedAt({ node, fn: target, entry: undefined }, input.index, input.name, input.expression);
       if (target && declared && this.fixedDataParameters(declared).length) {
-        this.feeds.add(target.getSourceFile().fileName);
+        this.feedCallbacks(target);
         continue;
       }
       // `useCallback(onSelect, [onSelect])` is the callback itself (see `paramPathOf`).
@@ -18057,7 +18127,7 @@ export class ModuleAnalysis {
         if (target === null) target = this.calleeFunction(node);
         if (!target) return;
         if (param) {
-          this.feeds.add(target.getSourceFile().fileName);
+          this.feedCallbacks(target);
           continue;
         }
         // A spread the compiler cannot follow must not hand over a callback of fixed data.
@@ -18078,7 +18148,7 @@ export class ModuleAnalysis {
       const declared = this.expectedAt({ node, fn: target, entry: undefined }, input.index, input.name, input.expression);
       if (!declared || !this.fixedDataParameters(declared).length) continue;
       const passed = this.callbacksIn(input.expression);
-      if (passed.fns.length || passed.params.length) this.feeds.add(target.getSourceFile().fileName);
+      if (passed.fns.length || passed.params.length) this.feedCallbacks(target);
       const callee = this.calleeText(node);
       const label = input.name === undefined ? `argument ${input.index + 1}` : `"${input.name}"`;
       if (passed.unknown) {
@@ -18120,7 +18190,7 @@ export class ModuleAnalysis {
         const held = this.checker.getTypeOfPropertyOfType(type, property.name);
         if (!held || !this.fixedDataParameters(this.withoutNullish(held)).length) continue;
         const found = this.propertyValues(arg, property.name);
-        if (found.values.length || found.params.length) this.feeds.add(target.getSourceFile().fileName);
+        if (found.values.length || found.params.length) this.feedCallbacks(target);
         const unknown = found.unknown ?? found.values.map((value) => this.callbacksIn(value).unknown).find((node) => !!node);
         if (!unknown) continue;
         this.report('error', codes.callbackUnbound, unknown,
@@ -18151,7 +18221,7 @@ export class ModuleAnalysis {
       paths = this.heldCallbackPaths(instantiated, 0);
       if (!paths.length) return;
     }
-    this.feeds.add(target.getSourceFile().fileName);
+    this.feedCallbacks(target);
     for (const path of paths) {
       let values: Ast.Node[] = [input.expression];
       let unknown: Ast.Node | undefined;
