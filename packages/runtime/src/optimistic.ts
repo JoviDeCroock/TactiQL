@@ -811,7 +811,7 @@ function apply(
       // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
       const lists = target.list !== undefined ? [target.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
         const value = object[field];
-        return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
+        return Array.isArray(value) || (isObject(value) && (Array.isArray(value.edges) || Array.isArray(value.nodes)));
       });
       return lists.length === 1 ? lists[0] : undefined;
     }
@@ -847,9 +847,16 @@ function apply(
         if (Array.isArray(list)) {
           const kept = list.filter(other);
           next = kept.length === list.length ? list : kept;
-        } else if (isObject(list) && Array.isArray(list.edges)) {
-          const kept = list.edges.filter(other);
-          next = kept.length === list.edges.length ? list : { ...list, edges: kept };
+        } else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
+          // A connection: its edges and its nodes, whichever the query reads.
+          let connection = list;
+          for (const field of ['edges', 'nodes'] as const) {
+            const items = connection[field];
+            if (!Array.isArray(items)) continue;
+            const kept = items.filter(other);
+            if (kept.length !== items.length) connection = { ...connection, [field]: kept };
+          }
+          next = connection;
         } else continue;
         if (next === list) continue;
         used.push('removed', at(path, name), scoped.entity);
@@ -878,9 +885,18 @@ function apply(
       const where = at(path, name);
       let next: unknown;
       if (Array.isArray(list)) next = add(list, where, inserted, false);
-      else if (isObject(list) && Array.isArray(list.edges)) {
-        const edges = add(list.edges, at(where, 'edges'), inserted, true);
-        next = edges === list.edges ? list : { ...list, edges };
+      else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
+        // A connection: its edges and its nodes, whichever the query reads, each gain the object.
+        let connection = list;
+        if (Array.isArray(list.edges)) {
+          const edges = add(list.edges, at(where, 'edges'), inserted, true);
+          if (edges !== list.edges) connection = { ...connection, edges };
+        }
+        if (Array.isArray(list.nodes)) {
+          const nodes = add(list.nodes, at(where, 'nodes'), inserted, false);
+          if (nodes !== list.nodes) connection = { ...connection, nodes };
+        }
+        next = connection;
       } else continue;
       if (next === list) continue;
       if (out === object) out = { ...object };
@@ -971,9 +987,17 @@ function apply(
       search(data);
       return match;
     };
-    const itemForm = edges ? (isObject(form.node) ? form.node : shapes?.[at(path, 'node')]) : form;
+    // An edge's node: the sample's, what the query selects on a node of this type (a connection of an
+    // interface or union has one per type), or the node of another edge only when it is of this type.
+    const node = at(path, 'node');
+    const nodeTyped = `${node}|${typename}`;
+    const edgeNode = isObject(sample) ? sample.node : undefined;
+    const itemForm = edges
+      ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (form.node.__typename === undefined || form.node.__typename === typename) ? form.node : shapes?.[node])
+      : form;
+    const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : path;
     let item: Record<string, unknown> | undefined;
-    if (itemForm) item = build(inserted.value, itemForm, edges ? at(path, 'node') : !isObject(sample) && shapes?.[typed] ? typed : path, typename);
+    if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename);
     if (item && edges) {
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {

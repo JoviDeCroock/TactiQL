@@ -39,7 +39,10 @@ type Ticket {
   subject: String!
   assignee: Member
   timeline(first: Int): [TimelineItem!]!
+  activity(first: Int): ActivityConnection!
 }
+type ActivityConnection { edges: [ActivityEdge!]! nodes: [TimelineItem!]! }
+type ActivityEdge { cursor: String! node: TimelineItem! }
 union TimelineItem = CustomerMessage | AgentReply | SystemEvent
 type CustomerMessage { id: ID! body: String! author: Customer! attachments: [Attachment!]! }
 type AgentReply { id: ID! body: String! author: Member! attachments: [Attachment!]! }
@@ -118,7 +121,14 @@ async function server(state: ReturnType<typeof serverState>) {
   const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
   const held: { release: () => void; fail: boolean }[] = [];
   const rootValue = {
-    ticket: ({ id }: { id: string }) => (id === state.ticket.id ? { ...state.ticket, timeline: ({ first }: { first?: number | null }) => state.ticket.timeline.slice(0, first ?? undefined) } : null),
+    ticket: ({ id }: { id: string }) => (id === state.ticket.id ? {
+      ...state.ticket,
+      timeline: ({ first }: { first?: number | null }) => state.ticket.timeline.slice(0, first ?? undefined),
+      activity: ({ first }: { first?: number | null }) => {
+        const nodes = state.ticket.timeline.slice(0, first ?? undefined);
+        return { edges: nodes.map((node) => ({ cursor: node.id, node })), nodes };
+      },
+    } : null),
     viewer: () => state.members[0],
     notifications: () => state.notifications,
     reply: ({ body, attachments }: { body: string; attachments?: { filename: string; size: number }[] | null }) => {
@@ -270,6 +280,37 @@ export function Count({ id }: { id: string }) {
 `,
 };
 
+// A connection whose nodes are a union, read by its edges and by its nodes: no reply is on screen
+// before one is inserted, so what a reply shows is what the query selects on AgentReply.
+for (const [file, list, items] of [['Edges', 'edges', '.edges.map((edge) => edge.node)'], ['Nodes', 'nodes', '.nodes']] as const) {
+  FILES[`${file}.tsx`] = `import { startMutation, startQuery, temporaryId, type TimelineItem } from './graphql';
+
+function Entry({ item }: { item: TimelineItem }) {
+  if (item.__typename === 'SystemEvent') return <li>event {item.text}</li>;
+  if (item.__typename === 'AgentReply') return <li>{item.author.name} replied: {item.body} ({item.attachments.length})</li>;
+  return <li>{item.author.name}: {item.body}</li>;
+}
+
+export function ${file}({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  const viewer = query.viewer;
+  const send = () =>
+    mutation.reply({ ticketId: id, body: 'On it' }, {
+      insert: { into: ticket!.activity({ first: 20 }), at: 'end', value: { __typename: 'AgentReply', id: temporaryId(), body: 'On it', author: viewer, attachments: [] } },
+    }).catch(() => undefined);
+  return ticket ? (
+    <section>
+      <p id="me">{viewer.name}</p>
+      <ul id="${list}">{ticket.activity({ first: 20 })${items}.map((item) => <Entry key={item.id} item={item} />)}</ul>
+      <button id="send" onClick={send}>send</button>
+    </section>
+  ) : null;
+}
+`;
+}
+
 const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
 const setup = (backend: BackendName) => {
   let built = setups.get(backend);
@@ -341,7 +382,7 @@ export function Wrong() {
     await view.api.answer();
     await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
     await view.unmount();
-  });
+  }, 240_000); // it compiles a project of its own
 
   it('adds an entry to a list whose items nothing reads but its length, while the mutation runs', async () => {
     const view = await mount('Count.js', 'Count', { id: 't1' });
@@ -355,6 +396,22 @@ export function Wrong() {
     await view.api.answer();
     await until(() => expect(view.state.replies).toBe(1));
     await until(() => expect(view.text('count')).toBe('3 entries'));
+    await view.unmount();
+  });
+
+  it.each(['Edges', 'Nodes'])('shows a reply inserted into a connection whose nodes are a union, read by its %s, with no reply on screen yet', async (file) => {
+    const list = file.toLowerCase();
+    const view = await mount(`${file}.js`, file, { id: 't1' });
+    await until(() => expect(view.text(list)).toBe('Kim: Helpevent opened'));
+    await view.click('send');
+    await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
+    await view.api.answer(true);
+    await until(() => expect(view.text(list)).toBe('Kim: Helpevent opened'));
+    await view.click('send');
+    await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
+    await view.api.answer();
+    await until(() => expect(view.state.replies).toBe(1));
+    await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
     await view.unmount();
   });
 

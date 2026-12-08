@@ -575,13 +575,16 @@ export class Compiler implements AnalysisHost {
       for (const source of sources) visit(source.set, source.root, source.path, new Set(source.root.kind === 'fragment' ? [source.root.name] : []));
       return out;
     };
-    /** Through a connection to its nodes: `edges { node { ... } }`. */
+    /** Through a connection to its nodes: `edges { node { ... } }` and `nodes { ... }`, whichever its readers read. */
     const nodesOf = (sources: readonly Source[], type: string): Source[] => {
+      const fields = itemFields(sources, type);
       const edges = this.schema.field(type, 'edges');
-      if (!edges) return [];
-      const edge = getNamedType(edges.type).name;
-      const edgeSources = itemFields(sources, type).get('edges')?.nested ?? [];
-      return itemFields(edgeSources, edge).get('node')?.nested ?? [];
+      const edgeSources = edges ? [...fields.values()].filter((field) => field.name === 'edges').flatMap((field) => field.nested) : [];
+      const edgeFields = edges ? [...itemFields(edgeSources, getNamedType(edges.type).name).values()] : [];
+      return [
+        ...[...fields.values()].filter((field) => field.name === 'nodes').flatMap((field) => field.nested),
+        ...edgeFields.filter((field) => field.name === 'node').flatMap((field) => field.nested),
+      ];
     };
     const describe = (source: Source) => {
       const owner = this.analysisOf(source.root.file);
@@ -830,7 +833,10 @@ export class Compiler implements AnalysisHost {
 
   private isConnectionOf(connection: string, node: string): boolean {
     const edges = this.schema.field(connection, 'edges');
-    if (!edges || !String(edges.type).startsWith('[')) return false;
+    if (!edges || !String(edges.type).startsWith('[')) {
+      const nodes = this.schema.field(connection, 'nodes');
+      return !!nodes && String(nodes.type).startsWith('[') && getNamedType(nodes.type).name === node;
+    }
     const edge = getNamedType(edges.type).name;
     const nodeField = this.schema.field(edge, 'node');
     return !!nodeField && getNamedType(nodeField.type).name === node;

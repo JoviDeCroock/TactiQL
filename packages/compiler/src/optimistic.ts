@@ -628,12 +628,14 @@ export function nullableShapes(
     for (const set of sets) visit(set, new Set());
     return fields;
   };
-  const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[]): NullableShape | undefined => {
+  /** `abstract`: an object of an interface or union is 0 (an edge's node, whose shapes are by type), not a shape that cannot be. */
+  const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[], abstract = false): NullableShape | undefined => {
     const shape: Record<string, 0 | NullableShape> = {};
     for (const [key, fields] of collect(type, nodes.map((node) => node.selectionSet))) {
       const definition = type.getFields()[fields[0]!.name.value];
       const named = definition && getNamedType(definition.type);
       if (!named || !isCompositeType(named) || isListType(getNullableType(definition.type))) shape[key] = 0;
+      else if (!isObjectType(named) && abstract) shape[key] = 0;
       else if (!isObjectType(named)) return undefined;
       else {
         const nested = shapeOf(named, fields);
@@ -652,10 +654,13 @@ export function nullableShapes(
       const named = definition && getNamedType(definition.type);
       if (!named || !isCompositeType(named)) continue;
       const at = path ? `${path}.${key}` : key;
+      const list = isListType(getNullableType(definition.type));
+      // A connection's items: its `nodes`, or the `node` of each of its `edges`.
+      const items = (list && key === 'nodes') || (!list && key === 'node' && /(^|\.)edges$/.test(path));
       if (!isObjectType(named)) {
         // A list of an interface or union insert can add to: what its items select per type they
-        // can be (`timeline|AgentReply`), and the lists below, by those paths.
-        if (isListType(getNullableType(definition.type)) && (keyed || !path)) {
+        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those paths.
+        if ((list && (keyed || !path)) || items) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
             if (!isObjectType(object)) continue;
@@ -671,10 +676,9 @@ export function nullableShapes(
         if (shape) shapes[at] = shape;
       }
       // The items of a list `insert` can add to (one of the root or of a keyed object, or a
-      // connection's edges): what a new item has to have where the list is still empty.
-      const list = isListType(getNullableType(definition.type));
-      if (list && (keyed || !path || (key === 'edges' && named.getFields().node))) {
-        const shape = shapeOf(named, fields);
+      // connection's edges or nodes): what a new item has to have where the list is still empty.
+      if (list && (keyed || !path || items || (key === 'edges' && named.getFields().node))) {
+        const shape = shapeOf(named, fields, key === 'edges');
         if (shape) shapes[at] = shape;
       }
       walk(named, fields.map((field) => field.selectionSet), at);
@@ -815,16 +819,20 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
 }
 
 /** The connection type a list type is the `edges` of: `{ edges: [Edge] }` whose edges have a `node`. */
-function connectionOf(host: OptimisticHost, type: string): { edge: string; node: string } | undefined {
+/** A connection: its `edges { node }` (the edge's typename too), or only its `nodes`; the type of the nodes. */
+function connectionOf(host: OptimisticHost, type: string): { edge: string | undefined; node: string } | undefined {
   const object = host.schema.schema.getType(type);
   if (!isObjectType(object)) return undefined;
-  const edges = object.getFields().edges;
-  if (!edges || !isListType(getNullableType(edges.type))) return undefined;
-  const edge = getNamedType(edges.type);
-  if (!isObjectType(edge)) return undefined;
-  const node = edge.getFields().node;
-  const named = node && getNamedType(node.type);
-  return named && isCompositeType(named) && !isListType(getNullableType(node.type)) ? { edge: edge.name, node: named.name } : undefined;
+  const { edges, nodes } = object.getFields();
+  if (edges && isListType(getNullableType(edges.type))) {
+    const edge = getNamedType(edges.type);
+    if (!isObjectType(edge)) return undefined;
+    const node = edge.getFields().node;
+    const named = node && getNamedType(node.type);
+    return named && isCompositeType(named) && !isListType(getNullableType(node.type)) ? { edge: edge.name, node: named.name } : undefined;
+  }
+  const named = nodes && isListType(getNullableType(nodes.type)) ? getNamedType(nodes.type) : undefined;
+  return named && isCompositeType(named) ? { edge: undefined, node: named.name } : undefined;
 }
 
 const LIST_HELP =
@@ -857,7 +865,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   }
   host.notRead(target);
   host.edit(host.start(target), host.start(target), '{ feed: ');
-  host.edit(target.end, target.end, `, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''} }`);
+  host.edit(target.end, target.end, `, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''} }`);
   return element;
 }
 
@@ -942,7 +950,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     }
     const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[]) => {
       check!.key = key;
-      const fields = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''}`;
+      const fields = `, key: ${json(key)}, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''}`;
       const argument = (paths || argumentPaths) && call?.arguments[0];
       // The runtime reads the values of the variables at `paths` from the argument, or for a
       // list a fragment reads, the values at `fields`, which it compares with the field's
