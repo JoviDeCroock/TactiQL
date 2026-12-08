@@ -1163,10 +1163,11 @@ What a value may be, in one place (`optimistic`, `insert.value` and everything i
 | a condition between those, `c ? { ... } : { ... }`, `c ? { ... } : null`, `c && { ... }`, `a ?? b` | everywhere | each arm alone; the fields of all arms are selected |
 | `null` | a nested object; an arm | clears the object, or shows nothing for the whole value |
 | a list: `[]`, `[{ ... }, { ... }]`, `xs.map((x) => ({ ... }))` (`flatMap`, after `filter`) | a scalar result's typed patch; a list field of an inserted value | each item like an object literal; an empty list is nothing |
-| query data, `author: query.viewer` | a nested object of an inserted value | its own query selects what the list's items read of it |
+| a list of objects written from the list itself, `todo.labels.filter((label) => label.id !== id)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)` | a list field of a patched object | references to objects already in the list: each query shows it from its own objects (one that lacks one of them shows its list until the mutation returns) |
+| query data, `author: query.viewer` | a nested object of an inserted value | its own query selects what the list's items read of it, not under a condition (`show && viewer.name` selects it only when `show` is); data a component receives is checked against the component's own reads of it, which every query that renders it selects |
 
 Not taken: a variable, a spread, a function that builds the object (`xs.map(toPatch)`), a list
-field of a patched object (NOGQL1074), a field with arguments in a patch (NOGQL1073; an inserted
+field of a patched object written any other way (NOGQL1074: a new object in it is an insert), a field with arguments in a patch (NOGQL1073; an inserted
 value writes it once). An insert shows at once when its `value` has the key fields and every
 field the items of the list `into` names read, in any query or feed of the project (`null` or
 `[]` for what it has none of yet); one that lacks a field is NOGQL1129 naming the component
@@ -1350,6 +1351,10 @@ export function TodoLines({ limit }: { limit: number }) {
   issue's comments): other readers of that list keep showing it, at the end too, and the
   call site shows it again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
+  A feed is followed to its `startPages()` wherever it comes from: the same module, a
+  hook that returns it, a prop it is handed down as (through every component that renders
+  the one inserting); where it cannot be (kept in a context, a prop of a component nothing
+  in the project renders), the insert is not checked and NOGQL1276 says so.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and every field the items of the list `into` names read, in any
   query or feed of the project that shows that list: a field left out is NOGQL1129 naming
@@ -3167,7 +3172,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1071 | An object in the optimistic value has no key fields | Write its `id`; write a payload wrapper only as the path to the keyed objects inside it; show a created object with `insert: { into, value }` |
 | NOGQL1072 | The optimistic value does not say which type its object is | Write `__typename: 'Todo'`, a string literal of a type the field can return |
 | NOGQL1073 | A field with arguments is in the optimistic value | Leave it out; it updates when the mutation returns |
-| NOGQL1074 | The optimistic value writes a list of objects | Leave it out, or add and remove items with `insert` and `remove` (a list of scalars can be written) |
+| NOGQL1074 | The optimistic value writes a list of objects | Write it from the list itself to remove or reorder (`todo.labels.filter(...)`), insert a new object with `insert`, or leave it out (a list of scalars can be written) |
 | NOGQL1075 | The optimistic value names a field the result does not have | Write fields of the object the mutation returns |
 | NOGQL1085 | A field is read on schema data that cannot have it | Check `__typename` on a value that can be several types; read the field where the schema has it |
 | NOGQL1090 | A definition is not a module-level const with an inline callback | `export const todo = defineQuery((query, id: string) => query.todo({ id }))` at the top of a module; pass what changes as the argument |
@@ -3213,6 +3218,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
+| NOGQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |

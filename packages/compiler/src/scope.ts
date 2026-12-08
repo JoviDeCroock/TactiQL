@@ -320,6 +320,17 @@ export function modulesNamingFunction(compiler: Compiler, name: string): string[
     const both = new Set(index.filesContaining(name.slice(0, at)));
     for (const file of index.filesContaining(name.slice(at + 1))) if (both.has(file)) found.add(file);
   }
+  // `Component_Context_value` and its `_2` (a function written as the value of a context
+  // provider, named after the component providing it): each part in the text, but for a count.
+  const parts = name.split('_').filter((part) => part && !/^\d+$/.test(part));
+  if (parts.length > 1) {
+    let every: Set<string> | undefined;
+    for (const part of parts) {
+      const files = new Set(index.filesContaining(part));
+      every = every ? new Set([...every].filter((file) => files.has(file))) : files;
+    }
+    for (const file of every ?? []) found.add(file);
+  }
   // A number names a property (`{ 0x1: fn }` is "1") the text need not spell.
   const numeric = /^\d+$/.test(name);
   return sources.filter((file) => {

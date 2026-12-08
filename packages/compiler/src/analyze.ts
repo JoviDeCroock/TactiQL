@@ -41,6 +41,7 @@ import {
   type Condition,
   type FragmentIR,
   type JsLiteral,
+  type FeedOrigin,
   type OperationIR,
   type PassedValue,
   type PassedValues,
@@ -1302,6 +1303,8 @@ export class ModuleAnalysis {
   private functions: FnNode[] = [];
   /** Field reads that name a list for `insert.into` (see `listOptions`): not reads, nothing is selected for them. */
   private notReads = new Set<string>();
+  /** The nodes of `insert.into` and `remove.from`: places, never data handed on (see `checkSerialized`). */
+  private placeOptions = new Set<string>();
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
   private keyReads: Ast.Node[] = [];
   /** Lists `insert.into` names with arguments known at runtime: read as usual, and named by the response key that gives. */
@@ -3865,18 +3868,11 @@ export class ModuleAnalysis {
       start: (node) => node.getStart(this.sourceFile),
       edit: (start, end, text) => void this.edits.push({ start, end, text }),
       notRead: (access) => void this.notReads.add(keyOf(access)),
+      place: (node) => void this.placeOptions.add(keyOf(this.skipOuter(node))),
       readsKeys: (node) => void this.keyReads.push(node),
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
-      pagesOf: (node) => {
-        const declaration = this.skipOuter(node).kind === this.kind.Identifier ? this.declarationOf(node) : undefined;
-        if (declaration?.kind !== this.kind.VariableDeclaration) return undefined;
-        const initializer = (declaration as Ast.VariableDeclaration).initializer;
-        const call = initializer && this.skipOuter(initializer);
-        if (call?.kind !== this.kind.CallExpression) return undefined;
-        const source = declaration.getSourceFile();
-        return { file: source.fileName, start: call.getStart(source) };
-      },
+      feedOrigin: (node) => memo(() => this.feedOriginOf(node)),
       insertCheck: (check) => void (operation.inserts ??= []).push(check),
       dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
         const path = responsePath(target.root.set, target.set);
@@ -3934,6 +3930,7 @@ export class ModuleAnalysis {
       skipOuter: (node) => this.skipOuter(node),
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
+      carriedAt: (node) => this.facts.carried(this.typeAt(node)),
       report: (code, node, message, cause) => this.report('error', code, node, message, { help: helpFor(code, cause) }),
     };
   }
@@ -18899,6 +18896,165 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Where the feed an expression holds comes from: the `startPages()` calls it is what was
+   * returned by (through variables and hooks, as its reads are followed), or the parameter
+   * of the function it is in that it is handed in as (`{ feed }: { feed: Feed }`, `props.feed`),
+   * which the compiler follows through the function's callers once the project is linked.
+   */
+  feedOriginOf(node: Ast.Node): FeedOrigin {
+    const expression = this.skipOuter(node);
+    const calls = this.feedCalls(expression, 0);
+    if (calls?.length) return { pages: calls.map((call) => ({ file: call.getSourceFile().fileName, start: call.getStart(call.getSourceFile()) })), params: [] };
+    const value = this.resolve(expression);
+    if (value !== CYCLE && value.feed) return { pages: [{ file: value.feed.file, start: value.feed.start }], params: [] };
+    const param = this.parameterPathOf(expression);
+    return param ? { pages: [], params: [param] } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) };
+  }
+
+  /** What a `const` an expression names was given (`useContext(FeedContext)` for `feed`), through other consts. */
+  private heldIn(expression: Ast.Node): Ast.Node {
+    let node = this.skipOuter(expression);
+    for (let depth = 0; depth < 8 && node.kind === this.kind.Identifier; depth++) {
+      const declaration = this.declarationOf(node);
+      const variable = declaration?.kind === this.kind.VariableDeclaration ? declaration as Ast.VariableDeclaration : undefined;
+      if (!variable?.initializer || variable.name.kind !== this.kind.Identifier || !this.isConstName(variable.name)) break;
+      node = this.skipOuter(variable.initializer);
+    }
+    return node;
+  }
+
+  /**
+   * The `startPages()` calls an expression is what was returned by: the call, a `const`
+   * holding it, a choice between them, or the call of a hook that returns one (in any module).
+   */
+  private feedCalls(expression: Ast.Node, depth: number): Ast.CallExpression[] | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (depth > 8) return undefined;
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind !== k.VariableDeclaration) return undefined;
+      const variable = declaration as Ast.VariableDeclaration;
+      return variable.initializer && this.isConstName(variable.name) ? this.feedCalls(variable.initializer, depth + 1) : undefined;
+    }
+    if (node.kind === k.ConditionalExpression) {
+      const conditional = node as Ast.ConditionalExpression;
+      const [a, b] = [this.feedCalls(conditional.whenTrue, depth + 1), this.feedCalls(conditional.whenFalse, depth + 1)];
+      return a && b ? [...a, ...b] : undefined;
+    }
+    if (node.kind !== k.CallExpression) return undefined;
+    const call = node as Ast.CallExpression;
+    if (this.schema.queryType && this.generatedEntry(call) === START_PAGES) return [call];
+    const fn = this.calleeFunction(call);
+    const returned = fn?.body ? this.returnsOf(fn) : [];
+    if (!returned.length) return undefined;
+    const out: Ast.CallExpression[] = [];
+    for (const expression of returned) {
+      const found = this.feedCalls(expression, depth + 1);
+      if (!found) return undefined;
+      out.push(...found);
+    }
+    return out;
+  }
+
+  /** `feed`, `props.feed` or `{ feed }` of a function's parameter: the function, the parameter and the property path into it. */
+  private parameterPathOf(expression: Ast.Node): { fn: FnNode; index: number; path: readonly string[] } | undefined {
+    const k = this.kind;
+    const names: string[] = [];
+    let node = this.skipOuter(expression);
+    while (node.kind === k.PropertyAccessExpression) {
+      names.unshift((node as Ast.PropertyAccessExpression).name.text);
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    let declaration: Ast.Node | undefined = this.declarationOf(node);
+    // A `const { feed } = props` in the function: what `props` is.
+    while (declaration?.kind === k.BindingElement || declaration?.kind === k.VariableDeclaration) {
+      if (declaration.kind === k.VariableDeclaration) {
+        const variable = declaration as Ast.VariableDeclaration;
+        if (variable.name.kind !== k.Identifier || !variable.initializer || !this.isConstName(variable.name)) return undefined;
+        const inner = this.parameterPathOf(variable.initializer);
+        return inner && { ...inner, path: [...inner.path, ...names] };
+      }
+      const element = declaration as Ast.BindingElement;
+      if (element.parent.kind !== k.ObjectBindingPattern || element.dotDotDotToken) return undefined;
+      const name = this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName);
+      if (name === undefined) return undefined;
+      names.unshift(name);
+      const pattern = element.parent.parent;
+      if (pattern.kind === k.VariableDeclaration) {
+        const variable = pattern as Ast.VariableDeclaration;
+        if (!variable.initializer || !(variable.parent.flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+        const inner = this.parameterPathOf(variable.initializer);
+        return inner && { ...inner, path: [...inner.path, ...names] };
+      }
+      declaration = pattern;
+    }
+    if (declaration?.kind !== k.Parameter) return undefined;
+    const fn = declaration.parent;
+    if (!this.isFnNode(fn)) return undefined;
+    const index = fn.parameters.findIndex((parameter) => same(parameter, declaration));
+    return index < 0 || (declaration as Ast.ParameterDeclaration).dotDotDotToken ? undefined : { fn, index, path: names };
+  }
+
+  /**
+   * Where the feed a call or JSX element of this module passes for a parameter of the
+   * function it calls comes from (argument `index`, then `path` into it): for
+   * `Compiler.feedsOf`, which follows a feed handed down as a prop to its `startPages()`.
+   */
+  feedsPassed(node: CallLike, index: number, path: readonly string[]): FeedOrigin {
+    const k = this.kind;
+    const origins: FeedOrigin[] = [];
+    const descend = (expression: Ast.Node, rest: readonly string[]): void => {
+      const inner = this.skipOuter(expression);
+      if (!rest.length) {
+        origins.push(this.feedOriginOf(inner));
+        return;
+      }
+      if (inner.kind === k.ObjectLiteralExpression) {
+        for (const property of [...(inner as Ast.ObjectLiteralExpression).properties].reverse()) {
+          if (property.kind === k.SpreadAssignment) return descend((property as Ast.SpreadAssignment).expression, rest);
+          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          if (name !== rest[0]) continue;
+          if (property.kind === k.PropertyAssignment) return descend((property as Ast.PropertyAssignment).initializer, rest.slice(1));
+          if (property.kind === k.ShorthandPropertyAssignment) return descend((property as Ast.ShorthandPropertyAssignment).name, rest.slice(1));
+          break;
+        }
+        origins.push({ pages: [], params: [], lost: this.text(expression) });
+        return;
+      }
+      const param = this.parameterPathOf(inner);
+      origins.push(param ? { pages: [], params: [{ ...param, path: [...param.path, ...rest] }] } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) });
+    };
+    if (this.isCallLike(node)) {
+      const arg = node.arguments?.[index];
+      if (arg && arg.kind !== k.SpreadElement) descend(arg, path);
+      else origins.push({ pages: [], params: [], lost: arg ? this.text(arg) : this.text(node) });
+    } else {
+      const [name, ...rest] = path;
+      if (index === 0 && name !== undefined) {
+        // The last attribute that gives the prop wins, as in JSX.
+        for (const attribute of [...node.attributes.properties].reverse()) {
+          if (attribute.kind === k.JsxSpreadAttribute) {
+            descend((attribute as Ast.JsxSpreadAttribute).expression, path);
+            break;
+          }
+          const { name: attributeName, initializer } = attribute as Ast.JsxAttribute;
+          if (attributeName.kind !== k.Identifier || (attributeName as Ast.Identifier).text !== name) continue;
+          const expression = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
+          if (expression) descend(expression, rest);
+          break;
+        }
+      }
+    }
+    return {
+      pages: origins.flatMap((origin) => origin.pages),
+      params: origins.flatMap((origin) => origin.params),
+      lost: origins.find((origin) => origin.lost !== undefined)?.lost,
+    };
+  }
+
+  /**
    * What a call or JSX element of this module passes for a callback parameter of the
    * function it calls (argument `index`, then `path` into it): for `bindersOf`, which
    * collects the functions bound to a callback across the project.
@@ -19261,6 +19417,7 @@ export class ModuleAnalysis {
    */
   private checkSerialized(): void {
     for (const { expression, targets } of this.serialized) {
+      if (this.placeOptions.has(keyOf(this.skipOuter(expression)))) continue;
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
       if (!empty) continue;
       const call = this.callAround(expression);

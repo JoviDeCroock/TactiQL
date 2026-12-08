@@ -4,6 +4,8 @@
  * that receives schema data).
  */
 
+import type { FnNode } from './analyze.ts';
+
 /**
  * When a selection is needed. `null` means always. Otherwise it is a set of guards,
  * any of which being true requires the selection. In an operation the guards are
@@ -467,10 +469,24 @@ export interface InsertCheck {
   readonly type: string;
   readonly parents: readonly string[];
   key?: string | undefined;
-  /** `into: feed`: the start of the `startPages()` call whose pages hold the list. */
-  readonly pages?: { readonly file: string; readonly start: number } | undefined;
+  /** `into: feed`: where the feed comes from, asked once the module is resolved. */
+  readonly feed?: (() => FeedOrigin) | undefined;
+  /** Where `insert.into` is written, for a note when the feed cannot be followed. */
+  readonly at?: { readonly start: number; readonly end: number } | undefined;
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
+}
+
+/**
+ * Where a feed comes from: the `startPages()` calls whose pages hold its list, and the
+ * parameters it is handed in as (`{ feed }: { feed: Feed }`), followed through the callers
+ * of their function once the project is linked (see `Compiler.feedsOf`).
+ */
+export interface FeedOrigin {
+  readonly pages: readonly { readonly file: string; readonly start: number }[];
+  readonly params: readonly { readonly fn: FnNode; readonly index: number; readonly path: readonly string[] }[];
+  /** Something it may come from that the compiler cannot follow (a context, a value it cannot see made), as written. */
+  readonly lost?: string | undefined;
 }
 
 /**
@@ -483,6 +499,8 @@ export interface OptimisticShape {
   keys: Record<string, readonly string[]>;
   fields?: Record<string, OptimisticShape>;
   typed?: Record<string, OptimisticShape>;
+  /** Lists of objects written from the list itself (`todo.labels.filter(...)`): references, with their items' key fields by typename. */
+  lists?: Record<string, Record<string, readonly string[]>>;
 }
 
 /** What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an object. */

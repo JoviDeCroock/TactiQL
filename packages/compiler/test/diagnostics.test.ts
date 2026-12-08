@@ -8,6 +8,8 @@ import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumente
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
+/** The optimistic values' own fixtures, in a project of their own (see lists.test.ts). */
+const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimistic');
 
 describe('diagnostics registry', () => {
   it('documents every code', () => {
@@ -205,9 +207,11 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     expect(compiler.check([path]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
   });
 
-  it('reports a mutation call whose arguments and options are not where they go, one diagnostic each, with help for its cause', () => {
-    expect(compiler.check([file('calls/Calls.tsx')]).diagnostics).toEqual([]);
-    const { diagnostics } = compiler.check([file('calls/CallErrors.tsx')]);
+  it('reports a mutation call whose arguments and options are not where they go, one diagnostic each, with help for its cause', async () => {
+    const values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
+    expect(values.check([join(small, 'src', 'calls/Calls.tsx')]).diagnostics).toEqual([]);
+    const { diagnostics } = values.check([join(small, 'src', 'calls/CallErrors.tsx')]);
+    values.close();
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.title}: ${diagnostic.help!.split('\n')[0]}`)).toEqual([
       '7:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
       '8:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
@@ -218,7 +222,7 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     ]);
     expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
     expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
-  });
+  }, 240_000); // it starts a compiler of its own
 
   it('names every option that options of type any may hide', () => {
     const [diagnostic] = compiler.transform(file('executors/review/Diagnostic19.tsx'))!.diagnostics;
