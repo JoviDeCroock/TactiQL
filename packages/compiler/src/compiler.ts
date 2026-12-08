@@ -278,6 +278,7 @@ export class Compiler implements AnalysisHost {
   private consumers = new Map<string, readonly Consumer[]>();
   /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
   private providers = new Map<string, readonly string[]>();
+  private contextFunctions = new Map<string, Passed>();
   private listWriters = new Map<string, Ast.Node | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   private memberIndex = new Map<string, readonly Member[]>();
@@ -376,6 +377,7 @@ export class Compiler implements AnalysisHost {
     this.links.clear();
     this.selectedByQueries = undefined;
     this.binders.clear();
+    this.contextFunctions.clear();
     this.callSites.clear();
     this.consumers.clear();
     this.providers.clear();
@@ -729,6 +731,24 @@ export class Compiler implements AnalysisHost {
     const providers = [...files].sort();
     this.providers.set(key, providers);
     return providers;
+  }
+
+  contextFunctionsOf(declaration: Ast.VariableDeclaration, path: readonly string[]): Passed {
+    const key = `${declaration.getSourceFile().fileName}:${declaration.pos}:${declaration.end}:${path.join('.')}`;
+    const cached = this.contextFunctions.get(key);
+    if (cached) return cached;
+    // (Asked again while it is worked out, through a provider reading the context it provides: nothing more.)
+    this.contextFunctions.set(key, { fns: [], params: [] });
+    const out: Passed = { fns: [], params: [] };
+    for (const file of this.contextProvidersOf(declaration)) {
+      const passed = this.analysisOf(file)?.contextFunctions(declaration, path);
+      if (!passed) continue;
+      for (const fn of passed.fns) if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
+      out.params.push(...passed.params);
+      out.unknown ??= passed.unknown;
+    }
+    this.contextFunctions.set(key, out);
+    return out;
   }
 
   /**

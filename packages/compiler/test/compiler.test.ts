@@ -3243,6 +3243,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const pasted = compiler.transform(file('testing/pastedFixtures.tsx'))!;
     expect(pasted.diagnostics).toEqual([]);
     expect(pasted.operations).toEqual([]);
+    // Given to a component that groups them and reads them through a registry, an action and a value every query computes.
+    const grouped = compiler.transform(file('testing/pastedSweep.tsx'))!;
+    expect(grouped.diagnostics).toEqual([]);
+    expect(grouped.operations.map((operation) => operation.document.split(' ')[0])).toEqual(['mutation']);
     // Directly, and through the fragment of a child the component renders.
     const { diagnostics } = compiler.transform(file('testing/fixtureErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 NOGQL1110', '9:16 NOGQL1110']);
@@ -4701,6 +4705,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'pagesErrors_RefetchDataQuery',
       'pagesErrors_StartsInside_feedPagesQuery',
       'pagesErrors_feedQuery',
+      'pastedSweep_PastedGrouped_deleteTodoMutation',
       'policy_AlwaysQuery',
       'policy_EitherQuery',
       'policy_Feed_feedPagesQuery',
@@ -4775,7 +4780,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([218, 16, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([218, 17, 6]);
   });
 });
 
