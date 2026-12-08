@@ -8,3 +8,12 @@ export declare function useEffect(effect: () => void, deps?: readonly unknown[])
 export declare function useCallback<T extends (...args: never[]) => unknown>(callback: T, deps: readonly unknown[]): T;
 // A library hook that runs what it is given.
 export declare function useThing<T>(compute: () => T): T;
+// A library's functions: what it is given, it may call.
+export declare function iter(f: () => void): Iterable<number>;
+export declare function sub<T>(base: new () => T, f: () => void): T;
+export declare function each(handlers: { onItem: () => void }): void;
+export declare function all(fns: readonly (() => void)[]): void;
+export declare function adopt(runner: { go(): void }): void;
+export declare class Thing {
+  constructor(options: { render: () => void });
+}

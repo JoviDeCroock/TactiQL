@@ -5,8 +5,8 @@
  */
 import { Client, cacheExchange, fetchExchange, mapExchange, type CombinedError, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
-import { buildSchema, execute, parse } from 'graphql';
-import { afterEach, expect, it } from 'vitest';
+import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { holdFailures } from '../src/bindings.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
@@ -49,7 +49,7 @@ const schema = buildSchema(`
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
-  type Mutation { removeTodo(id: ID!): Todo }
+  type Mutation { removeTodo(id: ID!): Todo renameTodo(id: ID!, text: String!): Todo }
 `);
 
 /** An in-process server behind `fetch`, whose answers the test can slow down or fail. */
@@ -97,6 +97,11 @@ export function createServer(count = 7) {
       };
     },
     todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit),
+    renameTodo: ({ id, text }: { id: string; text: string }) => {
+      const todo = server.todos.find((candidate) => candidate.id === id);
+      if (todo) todo.text = text;
+      return todo;
+    },
     removeTodo: ({ id }: { id: string }) => {
       const removed = server.todos.find((todo) => todo.id === id);
       server.todos = server.todos.filter((todo) => todo !== removed);
@@ -146,6 +151,12 @@ export function createServer(count = 7) {
 const artifact = (name: string, document: string): OperationArtifact =>
   ({ kind: 'query', name, id: name, document, typenames: ['Todo'], ...(name.endsWith('PagesQuery') ? { keys: { Todo: ['id'] } } : {}) });
 
+/** A Graphcache that knows the schema: it hands out what it has of a query, marked `partial`, where the missing fields may be null. */
+export const schemaGraphcache = () => graphcache({ schema: introspectionFromSchema(schema) });
+
+/** `startQuery().todos({ limit })` reading `text` and `price({ currency: 'EUR' })`: a query a warm cache has only in part. */
+const pricesQuery = artifact('PricesQuery', 'query PricesQuery($limit: Int) { todos(limit: $limit) { __typename id text price(currency: "EUR") } }');
+
 /** What the compiler makes of `startQuery().todos({ limit })`, reading `text`. */
 const todosQuery = artifact('TodosQuery', 'query TodosQuery($limit: Int) { todos(limit: $limit) { __typename id text } }');
 
@@ -167,6 +178,13 @@ const removeMutation: OperationArtifact = {
   name: 'RemoveMutation',
   id: 'remove',
   document: 'mutation RemoveMutation($id: ID!) { removeTodo(id: $id) { __typename id } }',
+};
+
+const renameMutation: OperationArtifact = {
+  kind: 'mutation',
+  name: 'RenameMutation',
+  id: 'rename',
+  document: 'mutation RenameMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text } }',
 };
 
 interface Todo {
@@ -241,6 +259,18 @@ export function scenarios(view: View, bindings: Bindings): void {
     return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`);
   }
 
+  function PolicyFeed(props: { policy: string }) {
+    const feed = startPages<Connection>(
+      feedQuery,
+      (after = null) => [{ first: 2, after }, after],
+      (query) => (query as { todoPages: Connection }).todoPages,
+      (page) => (page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined,
+      { requestPolicy: props.policy },
+    );
+    const ids = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.text);
+    return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}`);
+  }
+
   function List() {
     const feed = startPages<Todo[]>(
       listQuery,
@@ -265,6 +295,126 @@ export function scenarios(view: View, bindings: Bindings): void {
     view.render(app(client, child));
     return client;
   };
+
+  function Prices(props: { limit: number; partial?: boolean; policy?: string }) {
+    const query = startQuery(pricesQuery, { limit: props.limit }, props.partial || props.policy ? { partial: props.partial, requestPolicy: props.policy } : undefined) as unknown as { todos: (Todo & { price: string | null })[] };
+    seen.query = query;
+    const text = query.todos.map((todo) => `${todo.text}=${todo.price ?? '-'}`).join(',');
+    seen.renders.push([text]);
+    return h('p', null, text);
+  }
+
+  for (const policy of [undefined, 'cache-first', 'cache-and-network', 'network-only'] as const) {
+    describe(`a query a schema-aware Graphcache has only in part (${policy ?? 'default policy'})`, () => {
+      const warm = async (server: ReturnType<typeof createServer>) => {
+        const client = server.client(schemaGraphcache());
+        view.render(app(client, h(Todos, { limit: 2 })));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        seen.renders = [];
+        return client;
+      };
+
+      it('goes to the error boundary when its request fails, showing nothing of the cache', async () => {
+        const server = createServer();
+        const client = await warm(server);
+        server.fail = 1;
+        view.render(app(client, h(Prices, { limit: 2, policy })));
+        await until(() => expect(view.text()).toBe('error: PricesQuery failed: The server is down'));
+        expect(seen.renders).toEqual([]);
+      });
+
+      it('stays pending until the whole result is in', async () => {
+        const server = createServer();
+        const client = await warm(server);
+        server.delay = () => 60;
+        const before = fallbacks;
+        view.render(app(client, h(Prices, { limit: 2, policy })));
+        await until(() => expect(view.text()).toBe('t1=1 EUR,t2=2 EUR'));
+        expect(fallbacks).toBeGreaterThan(before);
+        expect(seen.renders.flat()).toEqual(seen.renders.flat().map(() => 't1=1 EUR,t2=2 EUR'));
+      });
+    });
+  }
+
+  /** `List` reading `price({ currency: 'EUR' })` too: pages a warm cache has only in part. */
+  const pricedList = artifact(
+    'PricedList_listPagesQuery',
+    'query PricedList_listPagesQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text price(currency: "EUR") } }',
+  );
+  function PricedList() {
+    const feed = startPages<(Todo & { price: string | null })[]>(
+      pricedList,
+      (offset = 0) => [{ offset, limit: 2 }, offset],
+      (query) => (query as { todoList: (Todo & { price: string | null })[] }).todoList,
+      (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+    );
+    seen.feed = feed as Pages<unknown>;
+    const ids = feed.pages.flat().map((todo) => `${todo.text}=${todo.price ?? '-'}`);
+    seen.renders.push(ids);
+    return h('p', null, `${ids.join(',')}${feed.hasMore ? ' +' : ''}${feed.loading ? ' …' : ''}${feed.error ? ' !' : ''}`);
+  }
+  const warmList = async (server: ReturnType<typeof createServer>) => {
+    const client = server.client(schemaGraphcache());
+    view.render(app(client, h(List, null)));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    view.render(app(client, h('p', null, 'away')));
+    seen.renders = [];
+    return client;
+  };
+
+  it("a feed's first page a schema-aware Graphcache has only in part goes to the error boundary when its request fails", async () => {
+    const server = createServer();
+    const client = await warmList(server);
+    server.fail = 1;
+    view.render(app(client, h(PricedList, null)));
+    await until(() => expect(view.text()).toBe('error: PricedList_listPagesQuery failed: The server is down'));
+    expect(seen.renders).toEqual([]);
+  });
+
+  it("a feed's pages a schema-aware Graphcache has only in part show once the whole page is in, and a failed one is a failed page", async () => {
+    const server = createServer();
+    const client = await warmList(server);
+    server.delay = () => 40;
+    view.render(app(client, h(PricedList, null)));
+    await until(() => expect(view.text()).toBe('t1=1 EUR,t2=2 EUR +'));
+    server.fail = 1;
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1=1 EUR,t2=2 EUR + !'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1=1 EUR,t2=2 EUR,t3=3 EUR,t4=4 EUR +'));
+    expect(seen.renders.flat().some((text) => text.endsWith('=-'))).toBe(false);
+  });
+
+  it('a query a schema-aware Graphcache has only in part shows that part first with partial: true', async () => {
+    const server = createServer();
+    const client = server.client(schemaGraphcache());
+    view.render(app(client, h(Todos, { limit: 2 })));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    seen.renders = [];
+    server.delay = () => 60;
+    view.render(app(client, h(Prices, { limit: 2, partial: true })));
+    await until(() => expect(view.text()).toBe('t1=1 EUR,t2=2 EUR'));
+    expect(seen.renders.flat()[0]).toBe('t1=-,t2=-');
+  });
+
+  it('under cache-only, a query a schema-aware Graphcache has only in part is not in the cache, like one it lacks', async () => {
+    const server = createServer();
+    const client = server.client(schemaGraphcache());
+    view.render(app(client, h(Todos, { limit: 2 })));
+    await until(() => expect(view.text()).toBe('t1,t2'));
+    seen.renders = [];
+    const requests = server.requests.length;
+    view.render(app(client, h(Prices, { limit: 2, policy: 'cache-only' })));
+    await sleep(50);
+    const partly = view.text();
+    view.render(app(client, h(Prices, { limit: 3, policy: 'cache-only' })));
+    await sleep(50);
+    expect(partly).toBe(view.text());
+    expect(seen.renders).toEqual([]);
+    expect(server.requests.length).toBe(requests);
+  });
 
   it('refetch keeps the data on screen, shows the fresh data, and resolves once it is in', async () => {
     const server = createServer();
@@ -552,6 +702,49 @@ export function scenarios(view: View, bindings: Bindings): void {
     for (const ids of seen.renders) expect(new Set(ids).size).toBe(ids.length);
     view.unmount();
   });
+
+  // A root feed whose page one changes under a cache update (Graphcache): the later pages
+  // are asked for again when its members changed, not when only a field of an item did.
+  for (const change of ['a renamed item', 'an item removed by the cache'] as const) {
+    it(`a root feed whose page one Graphcache updates with ${change} ${change === 'a renamed item' ? 'asks for no page' : 'asks for the later pages again'}`, async () => {
+      const server = createServer();
+      const client = server.client(graphcache({
+        keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null },
+        updates: {
+          Mutation: {
+            // The app's own update: the removed todo leaves every loaded page.
+            removeTodo(_result, args, cache) {
+              for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+                const connection = cache.resolve('Query', field.fieldKey) as string;
+                const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
+                cache.link(connection, 'edges', edges);
+              }
+            },
+          },
+        },
+      }));
+      let mutate!: () => Promise<unknown>;
+      function Mutator() {
+        const mutation = startMutation();
+        mutate = () => (change === 'a renamed item' ? mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' }) : mutation(removeMutation, 'removeTodo', { id: 't1' }));
+        return null;
+      }
+      view.render(app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })]));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4,t5,t6 +'));
+      const requests = server.requests.length;
+      await mutate();
+      const expected = change === 'a renamed item' ? 'renamed,t2,t3,t4,t5,t6 +' : 't2,t3,t4,t5,t6 +';
+      await until(() => expect(view.text()).toBe(expected));
+      await sleep(40);
+      expect(view.text()).toBe(expected);
+      const sent = server.requests.slice(requests).map(({ operation, variables }) => `${operation}${variables.after ? `(${variables.after as string})` : ''}`);
+      if (change === 'a renamed item') expect(sent).toEqual(['RenameMutation']);
+      else expect(sent).toEqual(['RemoveMutation', 'Feed_feedPagesQuery(t2)', 'Feed_feedPagesQuery(t4)']);
+    });
+  }
 
   it('keeps offset pages consistent through a removal', async () => {
     const server = createServer();
@@ -1260,6 +1453,104 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1t1,t2'));
     expect(limits()).toHaveLength(2);
   });
+
+  // Two boundaries: a cold navbar query, and a route query that fails while siblings commit
+  // (the navbar's Suspense resolving, a ticking clock). A failed first load is held until
+  // the user acts (a reset, a retry): no other component's render or commit asks again.
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) for (const kind of ['hand-written', 'QueryBoundary'] as const) {
+    for (const navbarDelay of [1, 9, 40]) {
+      it(`${cacheName}: a failed first load is asked again only after a ${kind} reset while siblings commit (navbar answers in ${navbarDelay} ms)`, async () => {
+        const server = createServer();
+        const client = makeClient(server);
+        holdFailures(60_000);
+        server.failIf = (variables) => variables.limit === 2;
+        server.delay = (_, variables) => (variables.limit === 1 ? navbarDelay : 8);
+        let tick: ((value: number) => void) | undefined;
+        function Clock() {
+          const [now, setNow] = view.hooks!.useState(0);
+          tick = setNow;
+          return h('i', null, now < 0 ? 'never' : '');
+        }
+        let ticks = 0;
+        const clock = setInterval(() => tick?.(++ticks), 1);
+        const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
+        const boundary = (child: unknown) =>
+          kind === 'QueryBoundary'
+            ? h(QueryBoundary, { pending: h('span', null, 'loading'), fallback: (error: Error, retry: () => void) => h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)) }, child)
+            : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
+        try {
+          view.render(h(bindings.Provider, { value: client }, h(Suspense, { fallback: h('span', null, 'app') }, h('div', null, h(Clock, null), boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 }))))));
+          await until(() => expect(view.text()).toContain('The server is down'));
+          await until(() => expect(view.text()).toContain('t1'));
+          await sleep(60);
+          const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
+          expect(route()).toHaveLength(1);
+          expect(view.text()).toContain('The server is down');
+          server.failIf = () => false;
+          view.reset();
+          await until(() => expect(view.text()).toBe('t1t1,t2'));
+          expect(route()).toHaveLength(2);
+        } finally {
+          clearInterval(clock);
+        }
+      });
+    }
+  }
+
+  // Two readers of one failing request under two boundaries: the first boundary showing the
+  // failure (a commit) does not let it go for the second reader rendering after it.
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) for (const kind of ['hand-written', 'QueryBoundary'] as const) {
+    it(`${cacheName}: a failed first load read under two ${kind} boundaries is asked once, and again only after a reset`, async () => {
+      const server = createServer();
+      const client = makeClient(server);
+      holdFailures(60_000);
+      server.failIf = (variables) => variables.limit === 2;
+      const QueryBoundary = (bindings as unknown as { QueryBoundary: unknown }).QueryBoundary;
+      const boundary = (child: unknown) =>
+        kind === 'QueryBoundary'
+          ? h(QueryBoundary, { pending: h('span', null, 'loading'), fallback: (error: Error, retry: () => void) => h('p', null, h('button', { 'data-reset': '', onClick: retry }, `error: ${error.message}`)) }, child)
+          : h(Boundary, null, h(Suspense, { fallback: h('span', null, 'loading') }, child));
+      view.render(h(bindings.Provider, { value: client }, h('div', null, boundary(h(Todos, { limit: 1 })), boundary(h(Todos, { limit: 2 })), boundary(h(Todos, { limit: 2 })))));
+      await until(() => expect(view.text()).toBe('t1error: TodosQuery failed: The server is downerror: TodosQuery failed: The server is down'));
+      await sleep(50);
+      const route = () => server.requests.filter(({ variables }) => variables.limit === 2);
+      expect(route()).toHaveLength(1);
+      server.failIf = () => false;
+      view.reset();
+      await until(() => expect(view.text()).toBe('t1t1,t2error: TodosQuery failed: The server is down'));
+      expect(route()).toHaveLength(2);
+    });
+  }
+
+  // A mount with a network policy (after another query committed on the client: before, the
+  // first render reads the cache, see Hydration) sends its request once: the mount uses the
+  // result the suspended render waited for.
+  for (const [cacheName, makeClient] of clients.slice(0, 2)) {
+    for (const policy of ['network-only', 'cache-and-network'] as const) {
+      for (const strict of view.StrictMode ? [false, true] : [false]) {
+        it(`${cacheName}: a ${policy} query and feed mount with one request each${strict ? ', in StrictMode' : ''}`, async () => {
+          const server = createServer();
+          const client = makeClient(server);
+          const wrap = (tree: unknown) => (strict ? h(view.StrictMode, null, tree) : tree);
+          view.render(wrap(app(client, h(Todos, { limit: 1 }))));
+          await until(() => expect(view.text()).toBe('t1'));
+          view.render(wrap(app(client, h('div', null, h(Todos, { limit: 3, policy }), h(PolicyFeed, { policy })))));
+          await until(() => expect(view.text()).toBe('t1,t2,t3t1,t2 +'));
+          await sleep(60);
+          expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(1);
+          expect(server.requests.filter(({ operation }) => operation === 'Feed_feedPagesQuery')).toHaveLength(1);
+          expect(view.text()).toBe('t1,t2,t3t1,t2 +');
+          // A remount follows the policy: it asks again.
+          view.render(wrap(app(client, h(Todos, { limit: 1 }))));
+          await until(() => expect(view.text()).toBe('t1'));
+          view.render(wrap(app(client, h(Todos, { limit: 3, policy }))));
+          await until(() => expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(2));
+          await sleep(30);
+          expect(server.requests.filter(({ variables }) => variables.limit === 3)).toHaveLength(2);
+        });
+      }
+    }
+  }
 
   it('a loadMore queued behind a replacement page that fails settles, and the next loadMore asks again', async () => {
     const server = createServer();

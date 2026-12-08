@@ -25,6 +25,7 @@ import {
   createSelectionSet,
   mergeCondition,
   passedValueKey,
+  mixedArgumentAdvice,
   atomicText,
   computedKey,
   defaultsKey,
@@ -210,7 +211,11 @@ export interface AnalysisHost {
    * Where any module of the project may change what a `const` list or object holds (see
    * `ModuleAnalysis.writesList`), searched in the modules that can name it; undefined when none does.
    */
-  listWriter(variable: Ast.VariableDeclaration): Ast.Node | undefined;
+  listWriter(variable: Ast.VariableDeclaration, elsewhere?: boolean): Ast.Node | undefined;
+  /** Every member named `name` the project writes (see `ModuleAnalysis.membersNamed`), in the modules that mention the name. */
+  membersNamed(name: string): readonly Member[];
+  /** The functions a member of the index holds (see `ModuleAnalysis.memberFunctions`). */
+  memberFunctions(member: Member): Passed;
   /** `file:line:column` of a node anywhere in the project, for messages. */
   position(node: Ast.Node): string;
   /** The fields that find an object of a type on screen, for optimistic values. */
@@ -219,6 +224,18 @@ export interface AnalysisHost {
   keyFieldsOf(type: string): readonly string[];
   /** The `Query` field the config's `refetch` names for a type, which reads one of it again by its key. */
   refetchFieldOf(type: string): string | undefined;
+}
+
+/**
+ * A member some module of the project writes under a name: a class's method or field
+ * (`holder` the class), an object literal's (`holder` the literal), or an assignment
+ * `x.name = value` (`holder` the object written to).
+ */
+export interface Member {
+  member: Ast.Node;
+  holder: Ast.Node;
+  value?: Ast.Node;
+  isStatic?: boolean;
 }
 
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */
@@ -1341,6 +1358,12 @@ export class ModuleAnalysis {
   /** `reassigned`, by declaration. */
   private reassignments = new Map<string, Ast.Node[] | 'unknown'>();
   private propertyWrites: Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> | undefined;
+  /** Getters and setters defined on objects of this module, by the object's declaration (see `definedAccessorsOf`). */
+  private definedAccessors: Map<string, FnNode[] | 'unknown'> | undefined;
+  /** Members this module writes, by name (see `membersNamed`). */
+  private members: Map<string, Member[]> | undefined;
+  /** What `memberImplementations` found for a callee. */
+  private implementations = new Map<string, Passed | undefined>();
   private coercing: Set<number> | undefined;
   private actionNames: Map<string, string> | undefined;
   /** `actionOf`, by expression and path. */
@@ -4988,6 +5011,12 @@ export class ModuleAnalysis {
         for (const other of fns) if (!out.some((known) => same(known, other))) out.push(other);
       }
     }
+    // `base.render()`: an override in a subclass may run instead.
+    const implemented = this.classMethodCall(call.expression) ? this.memberImplementations(call.expression) : undefined;
+    if (implemented) {
+      if (implemented.unknown || implemented.params.length) return [];
+      for (const fn of implemented.fns) if (!out.some((known) => same(known, fn))) out.push(fn);
+    }
     if (out.length) return out;
     // A property or parameter that holds a function: the signature knows which.
     const signature = this.signatureOf(call);
@@ -5014,7 +5043,13 @@ export class ModuleAnalysis {
         declaration.parent?.kind === k.ObjectLiteralExpression) {
       name = (declaration as Ast.PropertyAssignment).name;
     }
-    if (!name || declaration.getSourceFile().fileName !== this.file) return undefined;
+    if (!name) return undefined;
+    // An object of the project another module may change (`hooks.run = f` where it is imported, `Object.assign`, `import()`): not followed there.
+    const holder = declaration.kind !== k.VariableDeclaration ? declaration.parent?.parent : undefined;
+    const home = declaration.getSourceFile().fileName === this.file;
+    if (holder?.kind === k.VariableDeclaration && (holder as Ast.VariableDeclaration).name.kind === k.Identifier &&
+        this.host.listWriter(holder as Ast.VariableDeclaration, home)) return 'unknown';
+    if (!home) return undefined;
     const key = keyOf(declaration);
     const known = this.reassignments.get(key);
     if (known !== undefined) return known;
@@ -5418,6 +5453,8 @@ export class ModuleAnalysis {
     for (const access of accesses) {
       const symbol = this.symbolAt((access.call as Ast.PropertyAccessExpression).name);
       if (symbol && symbol.flags & SymbolFlags.Accessor && symbol.declarations.some((handle) => !isExternalPath(handle.path))) out.push(access);
+      // A getter or setter `Object.defineProperty` put on the object (`definedAccessors`).
+      else if (this.definedAccessorsOf((access.call as Ast.PropertyAccessExpression).expression)) out.push(access);
     }
     out.sort((a, b) => a.call.pos - b.call.pos);
     this.windowCalls.set(key, out);
@@ -5697,7 +5734,11 @@ export class ModuleAnalysis {
       const value = this.skipOuter(arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg);
       if (this.isFunctionLiteral(value)) continue;
       const type = this.withoutNullish(this.typeAt(value));
-      if (!this.callSignaturesOf(type).length) continue;
+      if (!this.callSignaturesOf(type).length) {
+        // An object, list or instance holding functions (`lib.run({ onItem: f })`, `[f, g]`, `new Runner(f)`) the library may call.
+        if (this.takesHolderAt(call, arg.kind === k.SpreadElement ? undefined : index) && this.holdsHidden(value, owner, depth, pending, 0)) return true;
+        continue;
+      }
       if (!this.takesFunctionAt(call, arg.kind === k.SpreadElement ? undefined : index)) continue;
       const own = owner ? this.ownParamPath(value, owner) : undefined;
       if (own && callsNow.some((entry) => entry.index === own.index && entry.path.join('\0') === own.path.join('\0'))) continue;
@@ -5708,16 +5749,187 @@ export class ModuleAnalysis {
   }
 
   /**
+   * The getters and setters `Object.defineProperty`, `Object.defineProperties` or
+   * `Reflect.defineProperty` put anywhere in this module on the object a name of this
+   * module holds (`Object.defineProperty(o, 'b', { get() { ... } })`), which reading any
+   * property of it may run; `unknown` when a descriptor is not written there or holds a
+   * function the compiler does not find. Undefined when nothing defines one on it.
+   */
+  private definedAccessorsOf(receiver: Ast.Node): FnNode[] | 'unknown' | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(receiver);
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    if (!this.definedAccessors) {
+      const all = new Map<string, FnNode[] | 'unknown'>();
+      const add = (target: Ast.Node, found: FnNode[] | 'unknown') => {
+        const name = this.skipOuter(target);
+        const owner = name.kind === k.Identifier ? this.declarationOf(name) : undefined;
+        if (!owner) return;
+        const key = keyOf(owner);
+        const known = all.get(key);
+        all.set(key, known === 'unknown' || found === 'unknown' ? 'unknown' : [...(known ?? []), ...found]);
+      };
+      // The functions of a descriptor's `get` and `set`; `value` too, which a call of the property runs.
+      const accessorsIn = (descriptor: Ast.Node | undefined): FnNode[] | 'unknown' => {
+        const literal = descriptor && this.skipOuter(descriptor);
+        if (!literal || literal.kind !== k.ObjectLiteralExpression) return 'unknown';
+        const out: FnNode[] = [];
+        for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+          if (property.kind === k.SpreadAssignment) return 'unknown';
+          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          if (name !== 'get' && name !== 'set' && name !== 'value') continue;
+          if (property.kind === k.MethodDeclaration || property.kind === k.GetAccessor || property.kind === k.SetAccessor) {
+            if (name !== 'value') out.push(property as FnNode);
+            continue;
+          }
+          const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+            : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+          if (!value || !this.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length) continue;
+          if (name === 'value') continue;
+          const fns = this.functionsOf(value);
+          if (!fns.length) return 'unknown';
+          out.push(...fns);
+        }
+        return out;
+      };
+      const visit = (child: Ast.Node): void => {
+        if (child.kind === k.CallExpression) {
+          const call = child as Ast.CallExpression;
+          const member = this.calleeMember(call.expression);
+          const owner = member && this.skipOuter(member.receiver);
+          const builtin = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
+          const [target, second, third] = call.arguments;
+          if (target && member?.name === 'defineProperty' && (builtin === 'Object' || builtin === 'Reflect')) add(target, accessorsIn(third));
+          else if (target && member?.name === 'defineProperties' && builtin === 'Object') {
+            const descriptors = second && this.skipOuter(second);
+            if (descriptors?.kind !== k.ObjectLiteralExpression) add(target, 'unknown');
+            else {
+              for (const property of (descriptors as Ast.ObjectLiteralExpression).properties) {
+                add(target, property.kind === k.PropertyAssignment ? accessorsIn((property as Ast.PropertyAssignment).initializer) : 'unknown');
+              }
+            }
+          }
+        }
+        child.forEachChild(visit);
+      };
+      this.sourceFile.forEachChild(visit);
+      this.definedAccessors = all;
+    }
+    return this.definedAccessors.get(keyOf(declaration));
+  }
+
+  /**
+   * Whether a value handed to code out of sight holds a function that may run code out
+   * of sight: one written there whose code does (`followedOpaque`), one the compiler
+   * cannot find (a parameter, a property of state), a method of a project class it is an
+   * instance of that does. Objects and lists written there are looked into; a value of a
+   * type with function members from anywhere else may hold any.
+   */
+  private holdsHidden(value: Ast.Node, owner: FnNode | undefined, depth: number, pending: Set<string> | undefined, level: number): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(value);
+    if (level > 4) return this.typeHoldsFunction(this.withoutNullish(this.typeAt(node)), 0);
+    if (this.isFunctionLiteral(node) || (this.isFnNode(node) && node.body)) return this.followedOpaque([node], undefined, owner, depth, pending);
+    if (this.callSignaturesOf(this.withoutNullish(this.typeAt(node))).length) {
+      const fns = this.functionsOf(node);
+      return !fns.length || this.followedOpaque(fns, undefined, owner, depth, pending);
+    }
+    if (node.kind === k.ObjectLiteralExpression) {
+      return (node as Ast.ObjectLiteralExpression).properties.some((property) => {
+        if (property.kind === k.MethodDeclaration || property.kind === k.GetAccessor || property.kind === k.SetAccessor) {
+          return this.followedOpaque([property as FnNode], undefined, owner, depth, pending);
+        }
+        const inner = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+          : property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression : undefined;
+        return !!inner && this.holdsHidden(inner, owner, depth, pending, level + 1);
+      });
+    }
+    if (node.kind === k.ArrayLiteralExpression) {
+      return (node as Ast.ArrayLiteralExpression).elements.some((element) =>
+        this.holdsHidden(element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element, owner, depth, pending, level + 1));
+    }
+    if (node.kind === k.NewExpression) {
+      const chain = this.classesOf(this.skipOuter((node as Ast.NewExpression).expression));
+      // An instance of a library class: what made it was looked at where it was made.
+      if (!chain.length) return false;
+      const methods = chain.flatMap((cls) => (cls.members as readonly Ast.Node[]).filter((member) =>
+        (member.kind === k.MethodDeclaration || member.kind === k.GetAccessor || member.kind === k.SetAccessor) && !!(member as FnNode).body) as FnNode[]);
+      return this.followedOpaque(methods, undefined, owner, depth, pending);
+    }
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (initializer && declaration!.getSourceFile().fileName === this.file) return this.holdsHidden(initializer, owner, depth, pending, level + 1);
+    }
+    return this.typeHoldsFunction(this.withoutNullish(this.typeAt(node)), 0);
+  }
+
+  /** Whether values of a type may hold a function: one with function-typed properties, or a list of such values. */
+  private typeHoldsFunction(type: Sync.Type, level: number): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (level > 2) return false;
+    if (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return false;
+    if (this.callSignaturesOf(type).length) return true;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHoldsFunction(member, level + 1));
+    if (this.facts.isList(type)) return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.typeHoldsFunction(argument, level + 1));
+    if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection))) return false;
+    // A type of the language (a `Date`, a `Map`) holds methods of its own, which run code of the language.
+    const symbol = type.getSymbol();
+    if (symbol?.declarations.some((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return false;
+    const properties = this.checker.getPropertiesOfType(type);
+    if (!properties.length || properties.length > 64) return false;
+    const types = this.checker.getTypeOfSymbol(properties);
+    return types.some((member) => !!member && this.callSignaturesOf(this.withoutNullish(member)).length > 0);
+  }
+
+  /**
+   * Whether the callee of a call declares, for its parameter `index` (any, for undefined),
+   * a type that may hold functions it can call: an object type with function members, a
+   * list of them, `any`, `unknown` or `object`. A type parameter (`push(...items: T[])`)
+   * keeps what it is given.
+   */
+  private takesHolderAt(call: Ast.CallExpression | Ast.NewExpression, index: number | undefined): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const declared = this.declaredSignatures(call);
+    return declared.some((fn) => fn.parameters.some((parameter, position) => {
+      const last = position === fn.parameters.length - 1;
+      if (index !== undefined && position !== index && !(last && parameter.dotDotDotToken && index > position)) return false;
+      let typeNode = parameter.type;
+      if (!typeNode) return true;
+      if (parameter.dotDotDotToken && typeNode.kind === k.ArrayType) typeNode = (typeNode as Ast.ArrayTypeNode).elementType;
+      const type = this.withoutNullish(this.typeAt(typeNode));
+      if (type.flags & TypeFlags.TypeParameter) return false;
+      if (type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.NonPrimitive)) return true;
+      return this.typeHoldsFunction(type, 0);
+    }));
+  }
+
+  /** The declarations of what a call runs that list its parameters: functions and methods, and a class's constructors for `new`. */
+  private declaredSignatures(call: Ast.CallExpression | Ast.NewExpression): FnNode[] {
+    const k = this.kind;
+    return (this.calleeTarget(call.expression)?.symbol?.declarations ?? []).flatMap((handle) => {
+      const node = handle.resolve();
+      if (!node) return [];
+      if (node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) {
+        return ((node as Ast.ClassLikeDeclaration).members as readonly Ast.Node[]).filter((member) => member.kind === k.Constructor) as FnNode[];
+      }
+      return Array.isArray((node as FnNode).parameters) ? [node as FnNode] : [];
+    });
+  }
+
+  /**
    * Whether the callee of a call declares a function for its parameter `index` (any
    * parameter, for undefined): a callback it may call. As declared, before the call's
    * type arguments: `push(...items: T[])` takes values, whatever they are.
    */
   private takesFunctionAt(call: Ast.CallExpression | Ast.NewExpression, index: number | undefined): boolean {
     const k = this.kind;
-    const declared = (this.calleeTarget(call.expression)?.symbol?.declarations ?? []).flatMap((handle) => {
-      const node = handle.resolve();
-      return node && Array.isArray((node as FnNode).parameters) ? [node as FnNode] : [];
-    });
+    const declared = this.declaredSignatures(call);
     if (declared.length) {
       return declared.some((fn) => fn.parameters.some((parameter, position) => {
         const last = position === fn.parameters.length - 1;
@@ -5864,6 +6076,9 @@ export class ModuleAnalysis {
         const accessor = handle.resolve() as FnNode | undefined;
         return accessor?.body ? [accessor] : [];
       });
+    const defined = this.definedAccessorsOf(access.expression);
+    if (defined === 'unknown') return 'opaque';
+    if (defined) bodies.push(...defined);
     return this.followedOpaque(bodies, assigned ? [assigned.right] : [], owner, depth, pending, roots, handed) ? 'opaque' : 'leaves';
   }
 
@@ -7175,6 +7390,51 @@ export class ModuleAnalysis {
       node = (heritage?.types[0] as Ast.ExpressionWithTypeArguments | undefined)?.expression;
     }
     return out;
+  }
+
+  /**
+   * What an instance of the first of `chain` (a class, then those it extends: `classesOf`)
+   * holds under a member name: the method, or a field's initializer, of the nearest class
+   * that declares it. `unknown` for a getter, a parameter property, a field a constructor
+   * or method assigns, or a class that extends one out of sight without declaring it;
+   * undefined for no class of the project.
+   */
+  private classMember(chain: readonly Ast.ClassLikeDeclaration[], name: string): Ast.Node | 'unknown' | undefined {
+    const k = this.kind;
+    if (!chain.length) return undefined;
+    const isStatic = (member: Ast.Node) => !!(member as { modifiers?: readonly Ast.Node[] }).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword);
+    for (const cls of chain) {
+      // `this.render = ...` anywhere in the class: what it holds depends on when.
+      let assigned = false;
+      const visit = (node: Ast.Node): void => {
+        if (assigned) return;
+        if (this.isAssignment(node)) {
+          const left = this.calleeMember(this.skipOuter(node.left));
+          if (left?.receiver.kind === k.ThisKeyword && left.name === name) assigned = true;
+        }
+        node.forEachChild(visit);
+      };
+      cls.forEachChild(visit);
+      if (assigned) return 'unknown';
+      for (const member of cls.members) {
+        if (member.kind === k.Constructor) {
+          const property = (member as Ast.ConstructorDeclaration).parameters.find((parameter) =>
+            (parameter as { modifiers?: readonly Ast.Node[] }).modifiers?.length && parameter.name.kind === k.Identifier && (parameter.name as Ast.Identifier).text === name);
+          if (property) return 'unknown';
+          continue;
+        }
+        if (isStatic(member) || this.nameOfProperty((member as Ast.MethodDeclaration).name) !== name) continue;
+        if (member.kind === k.MethodDeclaration) {
+          const fn = this.implementationOf(member as FnNode);
+          return fn?.body ? fn : 'unknown';
+        }
+        if (member.kind === k.PropertyDeclaration) return (member as Ast.PropertyDeclaration).initializer ?? 'unknown';
+        return 'unknown';
+      }
+    }
+    // Not declared by the classes of the project it extends: one out of sight may.
+    const last = chain.at(-1)!;
+    return last.heritageClauses?.some((clause) => clause.token === k.ExtendsKeyword) ? 'unknown' : undefined;
   }
 
   /** Whether a value may be a `Map` or `Set`, whose `size` its methods change. */
@@ -8646,6 +8906,9 @@ export class ModuleAnalysis {
         this.ambientWritten(node, root as FragmentIR);
         return { kind: 'ambient', value: this.ambientSource(root as FragmentIR, ambient, node, this.variableHint(node, [])) };
       }
+      // An object literal written here (`options={{ size: CFG.size }}`): each member, followed into the child's destructuring.
+      const object = this.passedObject(node, root, timely, context);
+      if (object) return object;
       // Read from what a definition returns: its query starts with the definition's argument and nothing else.
       if (definition !== undefined) return { ...this.unknownPassed('definition', node), definition };
       // Computed from this function's own props (`n={count + 1}`): computed again by whoever spreads it.
@@ -8656,6 +8919,33 @@ export class ModuleAnalysis {
     }
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
+  }
+
+  /**
+   * An object literal passed in a fragment root, as its members (see `PassedValue`), when
+   * each has a plain name and none is a spread, a method or an accessor.
+   */
+  private passedObject(
+    node: Ast.Node,
+    root: RootIR,
+    timely: boolean,
+    context: Parameters<ModuleAnalysis['classifyPassed']>[3],
+  ): PassedValue | undefined {
+    const k = this.kind;
+    if (node.kind !== k.ObjectLiteralExpression) return undefined;
+    const members: [string, PassedValue][] = [];
+    for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return undefined;
+      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      if (name === undefined) return undefined;
+      const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name;
+      const passed = this.classifyPassed(value, root, timely, context);
+      const at = members.findIndex(([other]) => other === name);
+      if (at >= 0) members.splice(at, 1);
+      // `undefined`: as if the member were left out.
+      if (passed) members.push([name, passed]);
+    }
+    return { kind: 'object', members, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
 
   /**
@@ -8985,8 +9275,7 @@ export class ModuleAnalysis {
         const call = failed.kind === this.kind.CallExpression || failed.kind === this.kind.NewExpression
           ? `the call ${this.text((failed as Ast.CallExpression).expression)}()` : undefined;
         const why = computed.ambient
-          ? `"${part}", a value every query computes for itself: a field argument in a fragment is computed from props and literals, or ` +
-            `from such values, not from both. Pass "${part}" in as a prop of ${owner} too, or compute the value in the parent and pass the result as a prop.`
+          ? `"${part}", a value every query computes for itself: ` + mixedArgumentAdvice(part, computed.prop)
           : `${isProp ? `"${part}", a prop holding an object or with a default that is not a literal` : call ?? `"${part}"`}, which the query cannot ` +
             'compute where the fragment is spread: a value computed from props may use primitive props (with literal defaults, if any), ' +
             'literals, constants, and the operators that run no code of the program (arithmetic, comparison, logical, ?:, ??, template ' +
@@ -10686,6 +10975,25 @@ export class ModuleAnalysis {
     return this.checker.getTypeOfSymbol(properties).some((member) => this.holdsDeep(member, depth + 1));
   }
 
+  /** The members object types share, each where it holds schema data in any of them (see `contextShape`). */
+  private sharedShape(types: readonly Sync.Type[], depth: number): Returned[] {
+    const names = this.checker.getPropertiesOfType(types[0]!).map((property) => property.name)
+      .filter((name) => types.every((type) => this.checker.getPropertiesOfType(type).some((property) => property.name === name)));
+    if (!names.length || names.length > 64) return [];
+    const members = new Map<string, readonly Returned[]>();
+    for (const name of names) {
+      const shape: Returned[] = [];
+      for (const type of types) {
+        const member = this.checker.getTypeOfPropertyOfType(type, name);
+        for (const item of member ? this.contextShape(member, depth + 1) : []) {
+          if (!shape.some((other) => JSON.stringify(other, (_, value) => (value instanceof Map ? [...value] : value)) === JSON.stringify(item, (_, value) => (value instanceof Map ? [...value] : value)))) shape.push(item);
+        }
+      }
+      if (shape.length) members.set(name, shape);
+    }
+    return members.size ? [{ kind: 'object', members }] : [];
+  }
+
   /** Where a context's value holds schema data: the value itself, or members of an object, a few levels down. */
   private contextShape(type: Sync.Type, depth: number): Returned[] {
     const base = this.checker.getNonNullableType(type);
@@ -10702,8 +11010,20 @@ export class ModuleAnalysis {
       : candidate.flags & TypeFlags.Intersection ? (candidate as Sync.UnionOrIntersectionType).getTypes().some(objects)
       : candidate.flags & TypeFlags.Union ? (candidate as Sync.UnionOrIntersectionType).getTypes().every(objects)
       : false;
-    if (depth >= 3 || !objects(base) || this.facts.isList(base) || !this.isObjectish(base)) return [];
-    const properties = this.checker.getPropertiesOfType(base);
+    // An object or a primitive (`{ viewer } | string`): readers narrow it before they read a member (the checker
+    // sees to that), so the members are the object's; a provider of a primitive gives them nothing to read.
+    const primitive = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike;
+    let object = base;
+    if (base.flags & TypeFlags.Union) {
+      const members = (base as Sync.UnionOrIntersectionType).getTypes();
+      const rest = members.filter((member) => !(member.flags & primitive));
+      if (rest.length && rest.length < members.length) {
+        if (rest.length > 1) return depth < 3 && rest.every(objects) ? this.sharedShape(rest, depth) : [];
+        object = rest[0]!;
+      }
+    }
+    if (depth >= 3 || !objects(object) || this.facts.isList(object) || !this.isObjectish(object)) return [];
+    const properties = this.checker.getPropertiesOfType(object);
     if (!properties.length || properties.length > 64) return [];
     const types = this.checker.getTypeOfSymbol(properties);
     const members = new Map<string, readonly Returned[]>();
@@ -10853,7 +11173,7 @@ export class ModuleAnalysis {
         targets: EMPTY.targets,
         why: `the value of ${name} is typed ${this.checker.typeToString(this.typeAt(node))}, which the compiler does not follow from ` +
           `${name}'s providers to its readers. It follows schema data provided as the value itself, a list of it, or members of an ` +
-          `object type up to three levels down (also an intersection, a union of object types, Partial<>, Readonly<> or Pick<>). ` +
+          `object type up to three levels down (also an intersection, a union of object types, one with a primitive, Partial<>, Readonly<> or Pick<>). ` +
           `Change the type of ${name} to one of those, createContext<{ viewer: User | null } | null>(null), or pass the data as a prop`,
       };
     }
@@ -10957,8 +11277,8 @@ export class ModuleAnalysis {
       const start = element.getStart(this.sourceFile);
       let inside: { provider: ProviderSite; fns: FnNode[] }[] | undefined;
       const walk = (items: readonly Returned[], value: Value, syntax: Ast.Node | undefined, path: readonly string[]) => {
-        // `null`, `[]`: nothing for the readers to read.
-        if (syntax && (this.isNullish(syntax) || this.isEmptyArray(syntax))) return;
+        // `null`, `[]`, a string or a number (of a context typed `{ ... } | string`): nothing for the readers to read.
+        if (syntax && (this.isNullish(syntax) || this.isEmptyArray(syntax) || this.primitiveOnly(this.skipOuter(syntax)))) return;
         for (const item of items) {
           if (item.kind === 'query') {
             if (!value.targets.length) {
@@ -11001,30 +11321,70 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The providers written inside a provider's element (`<Data value={x}><Size value={2}>
-   * <Reader /></Size></Data>`), each with the components whose elements it holds: a
-   * reader of `Data` rendered there reads `Size` from it, not from where the query starts.
+   * The providers inside a provider's element (`<Data value={x}><Size value={2}><Reader />
+   * </Size></Data>`), each with the components rendered under it: a reader of `Data`
+   * rendered there reads `Size` from it, not from where the query starts. Followed down
+   * what renders: components written inside, what they render themselves (in any module),
+   * and the providers a component puts around its `children` or an element handed to it
+   * as a prop (`<FrenchLocale><Reader /></FrenchLocale>`), a few components deep.
    */
   private providersInside(element: Ast.Node): { provider: ProviderSite; fns: FnNode[] }[] {
     const k = this.kind;
-    const out: { provider: ProviderSite; fns: FnNode[] }[] = [];
-    const open: { provider: ProviderSite; fns: FnNode[] }[] = [];
-    const visit = (node: Ast.Node): void => {
+    type Entry = { provider: ProviderSite; fns: FnNode[] };
+    const out: Entry[] = [];
+    const seen = new Set<string>();
+    let budget = 64;
+    const enter = (provider: ProviderSite): Entry => {
+      const known = out.find((each) => each.provider.start === provider.start && each.provider.file === provider.file);
+      if (known) return known;
+      const entry = { provider, fns: [] };
+      out.push(entry);
+      return entry;
+    };
+    const visit = (node: Ast.Node, open: readonly Entry[], depth: number): void => {
       if (node.kind === k.FunctionDeclaration || node.kind === k.ClassDeclaration) return;
-      let entered: { provider: ProviderSite; fns: FnNode[] } | undefined;
-      if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement) {
-        const opening = node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node as Ast.JsxSelfClosingElement;
-        const provider = this.providedBy(opening);
-        const fn = provider ? undefined : open.length ? this.componentOf(opening) : undefined;
-        if (fn) for (const each of open) if (!each.fns.some((other) => same(other, fn))) each.fns.push(fn);
-        if (provider && node.kind === k.JsxElement) out.push((entered = { provider, fns: [] }));
+      if (node.kind !== k.JsxElement && node.kind !== k.JsxSelfClosingElement) {
+        node.forEachChild((child) => visit(child, open, depth));
+        return;
       }
-      if (entered) open.push(entered);
-      node.forEachChild(visit);
-      if (entered) open.pop();
+      const opening = node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node as Ast.JsxSelfClosingElement;
+      const children = node.kind === k.JsxElement ? (node as Ast.JsxElement).children : [];
+      const provider = this.providedBy(opening);
+      if (provider) {
+        for (const attribute of opening.attributes.properties) visit(attribute, open, depth);
+        const inner = node.kind === k.JsxElement ? [...open, enter(provider)] : open;
+        for (const child of children) visit(child, inner, depth);
+        return;
+      }
+      const fn = this.componentOf(opening);
+      if (!fn) {
+        opening.forEachChild((child) => visit(child, open, depth));
+        for (const child of children) visit(child, open, depth);
+        return;
+      }
+      for (const each of open) if (!each.fns.some((other) => same(other, fn))) each.fns.push(fn);
+      const deeper = depth < 4 && budget > 0;
+      // What it renders itself, under the same providers and any of its own.
+      const key = `${keyOf(fn)}@${open.map((each) => `${each.provider.file ?? ''}:${each.provider.start}`).join(',')}`;
+      if (deeper && fn.body && !seen.has(key)) {
+        seen.add(key);
+        budget--;
+        visit(fn.body, open, depth + 1);
+      }
+      // What it is handed to render: inside the providers it puts around that prop.
+      const around = (prop: string) => (deeper ? this.providersOfParameter(fn, 0, prop, depth + 1, []).map(enter) : []);
+      for (const attribute of opening.attributes.properties) {
+        const name = attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier
+          ? ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text : undefined;
+        visit(attribute, name === undefined || name === 'key' || name === 'ref' ? open : [...open, ...around(name)], depth);
+      }
+      if (children.length) {
+        const inner = [...open, ...around('children')];
+        for (const child of children) visit(child, inner, depth);
+      }
     };
     const parent = element.parent;
-    if (parent?.kind === k.JsxElement) for (const child of (parent as Ast.JsxElement).children) visit(child);
+    if (parent?.kind === k.JsxElement) for (const child of (parent as Ast.JsxElement).children) visit(child, [], 0);
     return out.filter((each) => each.fns.length);
   }
 
@@ -11410,8 +11770,8 @@ export class ModuleAnalysis {
     const value = call.arguments[0];
     if (!value) return;
     const offending = (items: readonly Returned[], node: Ast.Node, path: readonly string[]): { node: Ast.Node; path: readonly string[] } | undefined => {
-      // Judged by what is written: `[]`, `{}`, `new Map()` hold nothing, whatever their type says.
-      if (this.isNullish(node) || this.isEmptyLiteral(node) || this.isEmptyCollection(node)) return undefined;
+      // Judged by what is written: `[]`, `{}`, `new Map()`, a string or a number hold nothing, whatever their type says.
+      if (this.isNullish(node) || this.isEmptyLiteral(node) || this.isEmptyCollection(node) || this.primitiveOnly(this.skipOuter(node))) return undefined;
       for (const item of items) {
         if (item.kind === 'query') return { node, path };
         if (item.kind !== 'object') continue;
@@ -13011,10 +13371,16 @@ export class ModuleAnalysis {
         const declared = name && this.declarationOf(name);
         // A function passed in (a prop, a parameter): any caller may pass any function.
         const passed = declared && (declared.kind === k.Parameter || declared.kind === k.BindingElement || declared.kind === k.PropertySignature);
+        // A method an interface or type declares (`getter.get()` of `Getter<Todo>`): which object's runs is not followed to what it returns.
+        const member = !body && !passed && (fn?.kind === k.MethodSignature || fn?.kind === k.PropertySignature) ? fn : undefined;
         return {
           targets: EMPTY.targets,
           why: body
             ? `"${callee}" returns schema data from somewhere the compiler cannot follow`
+            : member
+              ? `"${callee}" is a method of a type of the project (${this.foreignText(member)}), and the compiler does not follow which object's ` +
+                'method runs to what it returns. Pass the data itself (a parameter typed with it) instead of an object whose method returns it, ' +
+                'or call a function of the project by its name'
             : passed
               ? `"${callee}" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. ` +
                 'Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead'
@@ -13434,7 +13800,7 @@ export class ModuleAnalysis {
         const name = this.functionName(fn) ?? 'the function';
         return {
           targets: EMPTY.targets,
-          why: `"${this.text(call.expression)}" runs "${name}", which returns data of its own query, and only calls the compiler can follow ` +
+          why: `"${this.text(call.expression)}" may run "${name}" (or any function of its type), which returns data of its own query, and only calls the compiler can follow ` +
             `to it get their reads added to that query: call it by name (${name}(...)), through a const, a property of a const object, or a conditional`,
         };
       }
@@ -15323,6 +15689,11 @@ export class ModuleAnalysis {
       const b = this.propertyValues(conditional.whenFalse, name, depth + 1);
       return merge(a, b, a.definite && b.definite);
     }
+    if (node.kind === k.NewExpression) {
+      // `new Circle()`: the member of that name of the class, or of the nearest class of the project it extends.
+      const found = this.classMember(this.classesOf(this.skipOuter((node as Ast.NewExpression).expression)), name);
+      if (found) return found === 'unknown' ? { ...none, unknown: node } : { ...none, values: [found], definite: true };
+    }
     if (node.kind === k.CallExpression) {
       // `makeOptions()`: what the objects a visible function of this module returns hold.
       // Its own parameters mean nothing here.
@@ -15593,6 +15964,29 @@ export class ModuleAnalysis {
     return this.listWrite(variable);
   }
 
+  /** The first `import()` or `require()` call of this module that loads `file`, for `Host.listWriter`. */
+  dynamicLoadOf(file: string): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const callee = this.skipOuter(call.expression);
+        const loads = callee.kind === k.ImportKeyword || (callee.kind === k.Identifier && (callee as Ast.Identifier).text === 'require');
+        const specifier = loads ? call.arguments[0] : undefined;
+        if (specifier) {
+          const target = this.symbolAt(specifier)?.declarations.some((handle) => handle.resolve()?.getSourceFile().fileName === file);
+          // A specifier the checker does not resolve (computed, `require` of a variable): it may be this module.
+          if (target || (specifier.kind !== k.StringLiteral && specifier.kind !== k.NoSubstitutionTemplateLiteral)) found = call;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    return found;
+  }
+
   /** Whether a `const` list may get other elements in this module (see `listWrite`). */
   private mutatedList(variable: Ast.VariableDeclaration): boolean {
     return !!this.listWrite(variable);
@@ -15827,8 +16221,11 @@ export class ModuleAnalysis {
     if (registry) this.spreadRegistry(node as Ast.CallExpression, registry);
     // A callback parameter called with schema data: what the functions bound to it read.
     const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression);
+    // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
+    const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
     const slot: { param?: ParamPath; fixed: readonly number[] } | undefined =
-      registry ? { fixed: registry.fixed } : this.callbackSlot(node) ?? (inputs.some(handsData) ? this.spreadCallees(node) : undefined);
+      registry ? { fixed: registry.fixed } : byType ? (inputs.some(handsData) ? this.spreadCallees(node) : undefined)
+        : this.callbackSlot(node) ?? (inputs.some(handsData) ? this.spreadCallees(node) : undefined);
     if (slot?.param) this.spreadBinders(node as Ast.CallExpression, slot.param, slot.fixed);
     // Only calls that are handed schema data, or objects that may hold some, can need a fragment.
     const relevant = inputs.filter((input) => !(slot && !input.spread && slot.fixed.includes(input.index)) && handsData(input));
@@ -15854,6 +16251,15 @@ export class ModuleAnalysis {
         const slot = slotAt(input.index, input.name === undefined ? [] : [input.name]);
         if (slot) {
           this.spreadOn(input.expression, slot, entry!, node);
+          continue;
+        }
+        // An object written there for a parameter that holds the data in a property
+        // (`holderText({ value: todo })` with `holder: Holder<Todo>`): the holder's fragment reads what it holds.
+        const box = input.name !== undefined && fn ? slotAt(input.index, []) : undefined;
+        const parameter = box && fn!.parameters[input.index];
+        if (box && parameter && !parameter.dotDotDotToken && !this.facts.direct(this.withoutNullish(this.typeAt(parameter))).length &&
+            this.carriedAt(input.expression).length) {
+          this.spreadOn(input.expression, box, entry!, node);
           continue;
         }
         // A whole object passed where the callee takes it apart: `f(view)`, `f(props)`.
@@ -16059,6 +16465,13 @@ export class ModuleAnalysis {
           return !expected || !this.isGenericData(expected);
         });
         if (fixed && target) continue;
+        if (fixed && node.kind === k.NewExpression && this.symbolAt((node as Ast.NewExpression).expression)?.declarations.some((d) => !isExternalPath(d.path))) {
+          // A class of the project keeps what it is given, and its methods call it later.
+          this.report('error', codes.callbackData, expression,
+            `"new ${callee}()" keeps "${label}", and the compiler does not follow what the instance calls it with later, so it cannot tell ` +
+            `which query to add the fields "${label}" reads to. Call "${label}" where the data is, or hand the data to the same call.`);
+          return;
+        }
         if (fixed) {
           this.report('error', codes.callbackData, expression,
             `"${callee}" may call "${label}" with ${slot.on} data from anywhere, and its code is out of sight, so the compiler cannot tell ` +
@@ -16501,7 +16914,11 @@ export class ModuleAnalysis {
     }
     const fixed = this.fixedDataParameters(this.typeAt(call.expression));
     if (!fixed.length) return undefined;
-    const found = this.functionsCalled(call.expression);
+    // `base.render(todo)` of a parameter: the method of every class of the project its receiver may be.
+    // Otherwise what the receiver is followed to holds, and where that cannot be told
+    // (`const r: Renderer = make()`), what every implementation of its type does.
+    let found = this.dispatchesByType(call.expression) ? this.memberImplementations(call.expression)! : this.functionsCalled(call.expression);
+    if (found.unknown || (!found.fns.length && !found.params.length)) found = this.memberImplementations(call.expression) ?? found;
     const fns = [...found.fns];
     let unknown = found.unknown;
     for (const param of found.params) {
@@ -16534,13 +16951,186 @@ export class ModuleAnalysis {
     const callee = this.text(call.expression);
     const local = unknown.getSourceFile().fileName === this.file;
     const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"${local ? '' : ` (${this.host.position(unknown)})`}`;
+    const returned = this.skipOuter(unknown);
+    // An object of the project some module changes (`cells.text = other` where it is imported, `Object.assign`, `import()`).
+    let writer: Ast.Node | undefined;
+    let holder: Ast.Node | undefined = returned;
+    for (let depth = 0; holder && !writer && depth < 8; depth++) {
+      const k = this.kind;
+      const name = holder.kind === k.Identifier ? holder : holder.kind === k.PropertyAccessExpression ? (holder as Ast.PropertyAccessExpression).name : undefined;
+      const declared = name && this.declarationOf(name);
+      if (declared?.kind === k.VariableDeclaration && (declared as Ast.VariableDeclaration).name.kind === k.Identifier &&
+          this.exportedAs(declared as Ast.VariableDeclaration) !== undefined) writer = this.host.listWriter(declared as Ast.VariableDeclaration);
+      if (writer) break;
+      holder = holder.kind === k.PropertyAccessExpression || holder.kind === k.ElementAccessExpression
+        ? this.skipOuter((holder as Ast.PropertyAccessExpression).expression) : undefined;
+    }
+    if (writer && holder) {
+      const name = this.text(holder);
+      this.report('error', codes.callbackUnbound, call.expression,
+        `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
+        `query, but "${name}" is changed at ${this.host.position(writer)} (\`${this.foreignText(writer)}\`), so the functions it holds are not all ` +
+        `written where it is declared. Write every function where "${name}" is declared and have no module change it ` +
+        `(\`{ ...${name}, key: other }\` makes another object instead).`);
+      return;
+    }
     const why = this.isFunctionLiteral(unknown)
       ? `the function ${what} gets it from the call it is handed to, which the compiler does not follow back to what is passed`
-      : `${what} may be any function`;
+      : returned.kind === this.kind.CallExpression || returned.kind === this.kind.NewExpression
+        ? `${what} is a function that call returns, which the compiler does not follow to every function it may return`
+        : `${what} may be any function`;
     this.report('error', codes.callbackUnbound, call.expression,
       `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
       `query, but ${why}. Call each function by its name, or where the list or object of the project that holds them is iterated: ` +
       '`columns.map((column) => column.cell(todo))`, `Object.values(cells).map((cell) => cell(todo))`, `cells[key](todo)`.');
+  }
+
+  /**
+   * The functions a call of a member of a class, interface or object type of the project
+   * may run (`base.render(todo)`, `this.draw(todo)`): the one the checker resolves, and
+   * the member of that name of every class, object literal or assignment of the project
+   * whose holder is of the receiver's type (an override in a subclass, a class or object
+   * implementing an interface). Something it cannot tell (a getter, a parameter property,
+   * a function out of sight), or an interface's or abstract member nothing implements, is
+   * `unknown`. Undefined for any other callee.
+   */
+  private memberImplementations(callee: Ast.Node): Passed | undefined {
+    const k = this.kind;
+    const member = this.calleeMember(callee);
+    if (member?.name === undefined || member.receiver.kind === k.SuperKeyword) return undefined;
+    const declarations: (Ast.Node | undefined)[] = (this.symbolAt(member.nameNode)?.declarations ?? []).map((handle) => !isExternalPath(handle.path) ? handle.resolve() : undefined);
+    const typed = declarations.filter((declaration): declaration is Ast.Node => {
+      const parent = declaration?.parent;
+      return !!parent && (parent.kind === k.ClassDeclaration || parent.kind === k.ClassExpression || parent.kind === k.InterfaceDeclaration || parent.kind === k.TypeLiteral);
+    });
+    if (!typed.length) return undefined;
+    const receiver = this.constraintOf(this.withoutNullish(this.typeAt(member.receiver)));
+    if (this.isLoose(receiver)) return undefined;
+    const key = `${keyOf(callee)}`;
+    if (this.implementations.has(key)) return this.implementations.get(key);
+    const out: Passed = { fns: [], params: [] };
+    const add = (fn: FnNode) => {
+      if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
+    };
+    for (const declaration of typed) {
+      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : undefined;
+      if (fn?.body) add(fn);
+    }
+    for (const candidate of this.host.membersNamed(member.name)) {
+      if (typed.some((declaration) => same(declaration, candidate.member))) continue;
+      const holder = this.holderType(candidate);
+      if (!holder || !this.checker.isTypeAssignableTo(holder, receiver)) continue;
+      const found = this.host.memberFunctions(candidate);
+      for (const fn of found.fns) add(fn);
+      out.params.push(...found.params);
+      out.unknown ??= found.unknown;
+    }
+    // Nothing of the project implements it: what runs is out of sight. (An interface of props
+    // nothing implements in an object or class is followed where elements pass them.)
+    if (!out.fns.length && !out.params.length) {
+      if (!typed.some((declaration) => declaration.parent?.kind === k.ClassDeclaration || declaration.parent?.kind === k.ClassExpression)) {
+        this.implementations.set(key, undefined);
+        return undefined;
+      }
+      out.unknown ??= typed[0];
+    }
+    this.implementations.set(key, out);
+    return out;
+  }
+
+  /**
+   * Whether a call of a member is one of every implementation of the receiver's type
+   * (`memberImplementations`) rather than of what callers pass for a parameter: a method or
+   * field of a class, called on a parameter (`base.render(todo)`), which an exported
+   * function may be given by a caller out of sight.
+   */
+  private dispatchesByType(callee: Ast.Node): boolean {
+    const k = this.kind;
+    return this.classMethodCall(callee) && !!this.paramPathOf(callee) && !!this.memberImplementations(callee);
+  }
+
+  /** Whether a callee is a member declared by a class of the project (`base.render`, `this.draw`). */
+  private classMethodCall(callee: Ast.Node): boolean {
+    const k = this.kind;
+    const member = this.calleeMember(callee);
+    if (member?.name === undefined || member.receiver.kind === k.SuperKeyword) return false;
+    return (this.symbolAt(member.nameNode)?.declarations ?? []).some((handle) => {
+      if (isExternalPath(handle.path)) return false;
+      const parent = handle.resolve()?.parent;
+      return !!parent && (parent.kind === k.ClassDeclaration || parent.kind === k.ClassExpression);
+    });
+  }
+
+  /** The type of what holds a member of the index: a class's instances (its constructor, for a static member), an object literal, the object an assignment writes to. */
+  private holderType(candidate: Member): Sync.Type | undefined {
+    const k = this.kind;
+    const holder = candidate.holder;
+    if (holder.kind === k.ClassDeclaration || holder.kind === k.ClassExpression) {
+      const name = (holder as Ast.ClassDeclaration).name;
+      if (candidate.isStatic) return name ? this.typeAt(name) : undefined;
+      return this.typeAt(holder);
+    }
+    return this.withoutNullish(this.typeAt(holder));
+  }
+
+  /**
+   * Every member this module writes under a name, for the project's index (`Host.membersNamed`):
+   * methods, fields, accessors and parameter properties of classes; properties and methods of
+   * object literals; assignments to a property (`registry.cell = fn`, `registry['cell'] = fn`).
+   */
+  membersNamed(name: string): readonly Member[] {
+    if (!this.members) {
+      const k = this.kind;
+      const all = new Map<string, Member[]>();
+      const add = (named: string | undefined, entry: Member) => {
+        if (named === undefined) return;
+        const list = all.get(named) ?? [];
+        list.push(entry);
+        all.set(named, list);
+      };
+      const isStatic = (node: Ast.Node) => !!(node as { modifiers?: readonly Ast.Node[] }).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword);
+      const visit = (node: Ast.Node): void => {
+        const parent = node.parent;
+        if ((node.kind === k.MethodDeclaration || node.kind === k.PropertyDeclaration || node.kind === k.GetAccessor || node.kind === k.SetAccessor ||
+            node.kind === k.PropertyAssignment || node.kind === k.ShorthandPropertyAssignment) && parent &&
+            (parent.kind === k.ClassDeclaration || parent.kind === k.ClassExpression || parent.kind === k.ObjectLiteralExpression)) {
+          const named = this.nameOfProperty((node as Ast.MethodDeclaration).name);
+          const value = node.kind === k.PropertyDeclaration ? (node as Ast.PropertyDeclaration).initializer
+            : node.kind === k.PropertyAssignment ? (node as Ast.PropertyAssignment).initializer
+            : node.kind === k.ShorthandPropertyAssignment ? (node as Ast.ShorthandPropertyAssignment).name : undefined;
+          add(named, { member: node, holder: parent, value, isStatic: isStatic(node) });
+        } else if (node.kind === k.Parameter && parent?.kind === k.Constructor && (node as { modifiers?: readonly Ast.Node[] }).modifiers?.length &&
+            (node as Ast.ParameterDeclaration).name.kind === k.Identifier) {
+          // `constructor(private cell: Cell)`: a field set to whatever is passed.
+          add(((node as Ast.ParameterDeclaration).name as Ast.Identifier).text, { member: node, holder: parent.parent });
+        } else if (this.isAssignment(node)) {
+          const left = this.skipOuter(node.left);
+          const access = this.calleeMember(left);
+          if (access) add(access.name, { member: left, holder: access.receiver, value: node.right });
+        }
+        node.forEachChild(visit);
+      };
+      this.sourceFile.forEachChild(visit);
+      this.members = all;
+    }
+    return this.members.get(name) ?? [];
+  }
+
+  /** The functions a member of the index holds: a method; what a field, property or assignment holds (`callbacksIn`); an accessor or parameter property is something unknown. */
+  memberFunctions(entry: Member): Passed {
+    const k = this.kind;
+    const node = entry.member;
+    if (node.kind === k.MethodDeclaration) {
+      const fn = this.implementationOf(node as FnNode);
+      // An abstract method, or an overload signature without an implementation, runs nothing of its own.
+      return { fns: fn?.body ? [fn] : [], params: [] };
+    }
+    if (node.kind === k.GetAccessor || node.kind === k.Parameter) return { fns: [], params: [], unknown: node };
+    if (node.kind === k.SetAccessor || !entry.value) return { fns: [], params: [] };
+    // A value that is no function (`count = 0`, a string): nothing to run.
+    if (!this.callSignaturesOf(this.withoutNullish(this.typeAt(entry.value))).length) return { fns: [], params: [] };
+    const found = this.callbacksIn(entry.value);
+    return { fns: [...found.fns], params: [...found.params], unknown: found.unknown };
   }
 
   /** A call of a callback parameter with schema data of fixed types: `onSelect(todo)`, `props.renderItem(item)`. */
@@ -17012,9 +17602,20 @@ export class ModuleAnalysis {
       out.fns.push(fn);
       return out;
     }
-    // `null`, `undefined`, a flag: no function.
-    if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= node;
+    // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
+    if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
     return out;
+  }
+
+  /** The call or `new` a `const` is initialized with, for a message that names where its value comes from. */
+  private madeBy(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || !this.isConstName((declaration as Ast.VariableDeclaration).name)) return undefined;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    const inner = initializer && this.skipOuter(initializer);
+    return inner && (inner.kind === k.CallExpression || inner.kind === k.NewExpression) ? inner : undefined;
   }
 
   /**
@@ -17239,6 +17840,11 @@ export class ModuleAnalysis {
       return `"${callee}" is what the higher-order component ${hoc.call} returns, and the compiler cannot see through it to "${hoc.wrapped}" ` +
         `(it does not render "${hoc.wrapped}" with the same props, or its code is out of sight). Render "${hoc.wrapped}" where the data is ` +
         `passed to it, inside what the wrapper adds, or have the wrapper render it with the props it is given (<Inner {...props} />).`;
+    }
+    // `isSession(value) && value.viewer`: a type guard tells which type the value is, and nothing of what is read after it.
+    if (fn?.type?.kind === k.TypePredicate) {
+      return `"${callee}" is a type guard, and the compiler does not follow data into one: narrow the value with typeof instead ` +
+        `(typeof value === 'object', typeof value !== 'string'), which the compiler follows to what is read after it.`;
     }
     if (fn) return `"${callee}" does not get a fragment for it (only named functions do)`;
     const declaration = this.signatureOf(node).declaration;

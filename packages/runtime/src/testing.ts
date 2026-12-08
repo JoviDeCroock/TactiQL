@@ -15,9 +15,13 @@
  * A custom scalar's value is not schema data: the fields named in `scalars` (as
  * `nogql print --fixture` lists them) are returned as they are given.
  */
+import type { Client, Operation } from '@urql/core';
+import { subscribe } from 'wonka';
 import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
+import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
+export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 import type { Live } from './signals.ts';
 
 /**
@@ -177,3 +181,100 @@ export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>
 
 /** The unbound form: `mockClient(table, fixture, options)`. */
 export { $mockClient as mockClientOf };
+// ---------------------------------------------------------------------------
+// Why did it fetch?
+// ---------------------------------------------------------------------------
+
+/**
+ * An operation nogql started on the client (see `RequestReason`). That is not an HTTP
+ * request: a cache may answer it. `outcome` says which, once the answer arrived: count
+ * requests by filtering on `network`.
+ */
+export interface RequestEntry {
+  /** From 1, in this log (also after `clear()`). */
+  readonly id: number;
+  readonly kind: 'query' | 'page' | 'mutation' | 'subscription';
+  /** The operation's name; a mutation's is its field, as the code calls it (`approveDraft`). */
+  readonly operation: string;
+  readonly variables: Readonly<Record<string, unknown>>;
+  readonly reason: RequestReason;
+  readonly cause?: RequestCause | undefined;
+  /** The `id` of the entry whose answer caused this one; none when that one came before the log started. */
+  readonly after?: number | undefined;
+  /** `network`, `cache` (the cache answered) or `failed`, once its first answer arrived. */
+  outcome?: 'network' | 'cache' | 'failed';
+  /** For people: free to change between versions. */
+  readonly detail?: string | undefined;
+}
+
+/** What `requestLog()` returns: the entries so far, in the order the operations were sent to the exchanges. */
+export interface RequestLog extends Array<RequestEntry> {
+  /** Forgets the entries so far. */
+  clear(): void;
+  /** Stops listening. */
+  stop(): void;
+  /** The entries as lines (`lineOf`), for a test to compare as strings. */
+  lines(): string[];
+}
+
+/**
+ * One line for an entry, in a stable form: `mutation approveDraft`,
+ * `query ProjectDetailsQuery (refetch) after 1`,
+ * `page DraftQueue_feedPagesQuery (consistency: page one changed) after 2`.
+ */
+export function lineOf(entry: RequestEntry): string {
+  const what = entry.reason === 'consistency' ? entry.cause?.rule
+    : entry.reason === 'refetch' || entry.reason === 'stale' ? (entry.cause?.name !== entry.reason ? entry.cause?.name : undefined)
+      : entry.reason === 'mutation' || entry.reason === 'subscription' ? entry.cause?.name
+        : undefined;
+  const reason = entry.reason === 'call' ? '' : ` (${entry.reason}${what ? `: ${what}` : ''})`;
+  return `${entry.kind} ${entry.operation}${reason}${entry.after !== undefined ? ` after ${entry.after}` : ''}`;
+}
+
+/**
+ * Every operation nogql starts on the client from now on, why (`reason`, `cause`), and
+ * what answered it (`outcome`): hooks, feeds, live queries, `api.*`, and what urql's
+ * cache asks again by itself. Given `print` (`console.log`), it prints one line per entry
+ * instead of keeping them. Development and tests: it keeps variables.
+ */
+export function requestLog(client: Client, print?: (line: string) => void): RequestLog {
+  const log = [] as unknown as RequestLog;
+  /** Entries by `context.nogql.id`. */
+  const byId = new Map<number, RequestEntry>();
+  let next = 0;
+  const stopListening = listen(client, {
+    result(result) {
+      const tag = tagOf(result.operation);
+      const entry = tag && byId.get(tag.id);
+      if (!entry || entry.outcome || result.stale) return;
+      entry.outcome = result.error && result.data == null ? 'failed' : result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+    },
+  });
+  const subscription = subscribe((operation: Operation) => {
+    const tag = tagOf(operation);
+    if (operation.kind === 'teardown' || !tag || byId.has(tag.id)) return;
+    const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
+    const entry: RequestEntry = {
+      id: ++next,
+      kind: operation.kind === 'query' && tag.page ? 'page' : (operation.kind as RequestEntry['kind']),
+      operation: nameOf(operation),
+      variables: operation.variables as Record<string, unknown>,
+      reason: tag.reason,
+      ...(tag.cause ? { cause: tag.cause } : {}),
+      ...(after !== undefined ? { after } : {}),
+      ...(tag.detail ? { detail: tag.detail } : {}),
+    };
+    byId.set(tag.id, entry);
+    if (print) print(lineOf(entry));
+    else log.push(entry);
+  })(client.operations$);
+  Object.defineProperties(log, {
+    clear: { value: () => void log.splice(0) },
+    stop: { value: () => {
+      subscription.unsubscribe();
+      stopListening();
+    } },
+    lines: { value: () => log.map(lineOf) },
+  });
+  return log;
+}

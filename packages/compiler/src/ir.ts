@@ -195,6 +195,15 @@ export const computedKey = (computed: ComputedArgument): string =>
 export const computedText = (computed: ComputedArgument): string =>
   computed.template.map((part) => (typeof part === 'number' ? computed.leaves[part]!.label : part)).join('');
 
+/**
+ * The advice for a field argument computed from a prop and a value every query can
+ * compute (`n + CFG.size`): the same words whether the child computes it (NOGQL1005)
+ * or the value is passed to it beside a prop (NOGQL1012).
+ */
+export const mixedArgumentAdvice = (value: string, prop: string): string =>
+  'a field argument is computed from props or from values every query can compute, not from both. ' +
+  `Pass "${value}" in as a prop too, from the component that starts the query as "${prop}" is, or compute the value there and pass the result as a prop.`;
+
 /** A JavaScript value known at compile time. */
 export type JsLiteral = null | boolean | number | string | readonly JsLiteral[] | { readonly [key: string]: JsLiteral };
 
@@ -243,6 +252,12 @@ export type PassedValue =
    * when the child reads it itself. Its type is the child's argument's.
    */
   | { readonly kind: 'ambient'; readonly value: Omit<AmbientValue, 'name' | 'type'> }
+  /**
+   * An object literal written at the call, in a function that is not where the query
+   * starts (`options={{ size: CFG.size }}`, `options={{ size }}`): what each member is,
+   * followed member by member into the child's destructuring with its defaults.
+   */
+  | { readonly kind: 'object'; readonly members: readonly (readonly [string, PassedValue])[]; readonly text: string; readonly start: number; readonly end: number }
   | {
       readonly kind: 'unknown';
       /**

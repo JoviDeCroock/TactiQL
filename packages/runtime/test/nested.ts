@@ -13,6 +13,7 @@ import { temporaryId, type OperationArtifact, type Pages } from '../src/index.ts
 import { connect } from '../src/client.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { holdFailures } from '../src/bindings.ts';
+import { lineOf, requestLog } from '../src/testing.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
 
@@ -60,6 +61,8 @@ function createServer() {
     held: [] as { operation: string; go: () => void }[],
     /** The next this many queries fail. */
     fail: 0,
+    /** Mutations fail, without running. */
+    failMutations: false,
     /** What `node(id:)` answers with: another issue makes the pages another issue's. */
     nodeOf: (id: string) => id,
     failNoteFor: undefined as string | undefined,
@@ -129,6 +132,7 @@ function createServer() {
     server.arrived(body.operationName);
     if (server.hold(body.operationName, variables)) await new Promise<void>((go) => server.held.push({ operation: body.operationName, go }));
     else await new Promise((resolve) => setTimeout(resolve, 3));
+    if (body.query.trimStart().startsWith('mutation') && server.failMutations) return Response.json({ errors: [{ message: 'The mutation failed' }] });
     if (!body.query.trimStart().startsWith('mutation') && server.fail > 0) {
       server.fail--;
       return Response.json({ errors: [{ message: 'The server is down' }] });
@@ -442,6 +446,65 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       expect(rootRenders.filter((bodies) => bodies.includes('1c3'))).toEqual([]);
     });
 
+    // `remove: { from: feed, value }` hides the objects from that feed only, while the mutation
+    // runs: the other lists that show them (a query, another feed) keep them; a failure takes it back.
+    for (const target of ['nested', 'root'] as const) {
+      it(`remove from a ${target} feed hides the objects there only, pending, and a failure takes it back (${cacheName})`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        const list = query('AllComments', 'query AllComments($id: ID!) { allComments(id: $id) { __typename id body } }');
+        const rootPages = query('RootCommentsPages', `query RootCommentsPages($id: ID!, $after: String) { rootComments(id: $id, first: 2, after: $after) ${CONNECTION} }`);
+        const next = (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
+        let rootFeed!: Pages<Connection>;
+        let mutate!: ReturnType<typeof startMutation>;
+        function Plain() {
+          const data = (startQuery(list, { id: '1' }) as unknown as { allComments: Comment[] });
+          return h('p', null, `[${data.allComments.map(({ body }) => body).join(',')}]`);
+        }
+        function Root() {
+          rootFeed = startPages(
+            rootPages, (after: string | null = null) => [{ after, id: '1' }, after],
+            (data: { rootComments: Connection }) => data.rootComments, next,
+          ) as Pages<Connection>;
+          return h('p', null, `[${rootFeed.pages.flatMap(({ edges }) => edges).map(({ node }) => node.body).join(',')}]`);
+        }
+        function Mutator() {
+          mutate = startMutation();
+          return null;
+        }
+        view.render(app(client, [h(Mutator, { key: 'mutator' }), h(Plain, { key: 'plain' }), h(Root, { key: 'root' }), h(Issue, { key: 'issue', id: '1' })]));
+        const all = '[1c1,1c2,1c3,1c4,1c5,1c6]';
+        await until(() => expect(view.text()).toBe(`${all}[1c1,1c2]1c1,1c2 +`));
+        await Promise.all([rootFeed.loadMore(), seen.feed!.loadMore()]);
+        await until(() => expect(view.text()).toBe(`${all}[1c1,1c2,1c3,1c4]1c1,1c2,1c3,1c4 +`));
+        // As the compiler writes `remove: { from: feed, value: [first, third] }`.
+        const from = { feed: target === 'nested' ? seen.feed : rootFeed, type: 'Comment', edge: 'CommentEdge' };
+        const value = [{ __typename: 'Comment', id: '1c1' }, { __typename: 'Comment', id: '1c3' }];
+        const removed = target === 'nested' ? `${all}[1c1,1c2,1c3,1c4]1c2,1c4 +` : `${all}[1c2,1c4]1c1,1c2,1c3,1c4 +`;
+        server.hold = (operation) => operation === 'DeleteMutation';
+        server.failMutations = true;
+        const failing = mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from, value } }).then(() => 'resolved', () => 'rejected');
+        await until(() => expect(view.text()).toBe(removed));
+        server.hold = () => false;
+        server.release();
+        expect(await failing).toBe('rejected');
+        await until(() => expect(view.text()).toBe(`${all}[1c1,1c2,1c3,1c4]1c1,1c2,1c3,1c4 +`));
+        await until(() => expect(overlayCount(client)).toBe(0));
+        // Again, and it succeeds: the feed asks for its pages again and shows it gone; the other lists show
+        // what they had (a scalar result names no type to refetch), until they are refreshed.
+        server.failMutations = false;
+        server.hold = (operation) => operation === 'DeleteMutation';
+        const succeeding = mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from, value: value.slice(0, 1) } });
+        const pending = target === 'nested' ? `${all}[1c1,1c2,1c3,1c4]1c2,1c3,1c4 +` : `${all}[1c2,1c3,1c4]1c1,1c2,1c3,1c4 +`;
+        await until(() => expect(view.text()).toBe(pending));
+        server.hold = () => false;
+        server.release();
+        await succeeding;
+        await until(() => expect(view.text()).toBe(target === 'nested' ? `${all}[1c1,1c2,1c3,1c4]1c2,1c3,1c4,1c5 +` : `${all}[1c2,1c3,1c4,1c5]1c1,1c2,1c3,1c4 +`));
+        await until(() => expect(overlayCount(client)).toBe(0));
+      });
+    }
+
     it(`a nested offset feed shows a row once when the server adds one between its pages (${cacheName})`, async () => {
       const server = createServer();
       const client = server.client(exchange());
@@ -638,6 +701,115 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('2c1,2c2 +'));
       for (const ids of seen.renders) expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
     });
+
+    // The list an insert or a remove goes to is the one its feed showed when the mutation
+    // was called: the caller showing another issue meanwhile leaves it in the other readers of that list.
+    for (const change of ['an insert at the end', 'an insert at the start', 'a remove'] as const) {
+      it(`${change} into a nested feed stays in the list it was called for when the caller shows another issue (${cacheName})`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        let mutate!: ReturnType<typeof startMutation>;
+        const feeds: Record<string, Pages<Connection>> = {};
+        function Reader({ name, id }: { name: string; id: string }) {
+          if (name === 'caller') mutate = startMutation();
+          const data = startQuery(issueQuery, { id });
+          const feed = startPages(
+            pagesQuery,
+            (after: string | null = null) => [{ after, id: data.issue.id }, after],
+            data.issue,
+            (source: Record<string, unknown>) => source.comments_k,
+            (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+          ) as Pages<Connection>;
+          feeds[name] = feed;
+          return h('p', null, `${name}: ${feed.pages.flatMap((page) => page.edges).map((edge) => edge.node.body).join(',')}; `);
+        }
+        const screen = (id: string) => strictApp(client, [h(Reader, { key: 'other', name: 'other', id: '1' }), h(Reader, { key: 'caller', name: 'caller', id })]);
+        view.render(screen('1'));
+        await until(() => expect(view.text()).toBe('other: 1c1,1c2; caller: 1c1,1c2; '));
+        for (const name of ['other', 'caller']) {
+          await feeds[name]!.loadMore();
+          await feeds[name]!.loadMore();
+        }
+        const all = '1c1,1c2,1c3,1c4,1c5,1c6';
+        await until(() => expect(view.text()).toBe(`other: ${all}; caller: ${all}; `));
+        server.hold = (operation) => operation === 'AddMutation' || operation === 'DeleteMutation';
+        const from = { feed: feeds.caller, type: 'Comment', edge: 'CommentEdge' };
+        const changed = (change === 'a remove'
+          ? mutate(deleteComment, 'deleteComment', { id: '1c5' }, { remove: { from, value: { __typename: 'Comment', id: '1c5' } }, refetch: false })
+          : mutate(addComment, 'addComment', { issueId: '1', body: 'draft' }, {
+              insert: { into: from, value: { __typename: 'Comment', id: temporaryId(), body: 'draft' }, ...(change === 'an insert at the end' ? { at: 'end' } : {}) },
+              refetch: false,
+            })
+        ).catch((error: unknown) => error);
+        const during = change === 'a remove' ? '1c1,1c2,1c3,1c4,1c6' : change === 'an insert at the end' ? `${all},draft` : `draft,${all}`;
+        try {
+          await until(() => expect(view.text()).toBe(`other: ${during}; caller: ${during}; `));
+          view.render(screen('2'));
+          await until(() => expect(view.text()).toMatch(/caller: 2c1/));
+          await sleep(30);
+          // The other reader still shows the list the mutation was called for, with the change.
+          expect(view.text()).toBe(`other: ${during}; caller: 2c1,2c2; `);
+        } finally {
+          server.hold = () => false;
+          for (const entry of server.held.splice(0)) entry.go();
+          await changed;
+        }
+      });
+    }
+
+    // What the kept pages show is the server's pages with the overlays pending now.
+    for (const change of ['insert', 'remove'] as const) {
+      it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages (${cacheName})`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        let mutate!: ReturnType<typeof startMutation>;
+        function Screen({ id }: { id: string }) {
+          mutate = startMutation();
+          const data = startQuery(issueQuery, { id }, { keepPrevious: true });
+          const feed = startPages(
+            pagesQuery,
+            (after: string | null = null) => [{ after, id: data.issue.id }, after],
+            data.issue,
+            (source: Record<string, unknown>) => source.comments_k,
+            (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),
+            { keepPrevious: true },
+          );
+          seen.feed = feed;
+          const ids = (feed.pages as Connection[]).flatMap((page) => page.edges).map((edge) => edge.node.body);
+          return h('p', null, ids.join(','));
+        }
+        view.render(strictApp(client, h(Screen, { id: '1' })));
+        await until(() => expect(view.text()).toBe('1c1,1c2'));
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4'));
+        server.hold = (operation, variables) => operation === (change === 'insert' ? 'AddMutation' : 'DeleteMutation') || (operation === 'IssueQuery' && variables.id === '2');
+        server.failMutations = true;
+        const feed = seen.feed;
+        const changed = (change === 'insert'
+          ? mutate(addComment, 'addComment', { issueId: '1', body: 'draft' }, {
+              insert: { into: { feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: temporaryId(), body: 'draft' } },
+            })
+          : mutate(deleteComment, 'deleteComment', { id: '1c3' }, { remove: { __typename: 'Comment', id: '1c3' } })
+        ).then(() => 'resolved', () => 'rejected');
+        const during = change === 'insert' ? 'draft,1c1,1c2,1c3,1c4' : '1c1,1c2,1c4';
+        try {
+          await until(() => expect(view.text()).toBe(during));
+          view.render(strictApp(client, h(Screen, { id: '2' })));
+          await until(() => expect(server.held.map(({ operation }) => operation)).toContain('IssueQuery'));
+          await sleep(20);
+          expect(view.text()).toBe(during);
+          // The mutation fails while the previous issue's pages are on screen.
+          server.held.find(({ operation }) => operation !== 'IssueQuery')!.go();
+          expect(await changed).toBe('rejected');
+          expect(overlayCount(client)).toBe(0);
+          await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4'));
+        } finally {
+          server.hold = () => false;
+          for (const entry of server.held.splice(0)) entry.go();
+        }
+        await until(() => expect(view.text()).toBe('2c1,2c2'));
+      });
+    }
 
     for (const partial of [true, false]) {
       it(`a nested feed's later page with a failed field ${partial ? 'shows with partial, and errorsOf lists its errors' : 'is a page that failed'} (${cacheName})`, async () => {
@@ -901,6 +1073,113 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         });
       }
     }
+
+    // Why did it fetch? The chains of the app port (edit a draft, approve one, with later pages loaded).
+    for (const action of ['edit', 'approve'] as const) {
+      it(`${cacheName}: the request log tells why each request of ${action === 'edit' ? 'an edit' : 'an approval'} was sent`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        let mutate!: ReturnType<typeof startMutation>;
+        function Mutator() {
+          mutate = startMutation();
+          return null;
+        }
+        view.render(app(client, [h(Mutator, { key: 'mutator' }), h(Issue, { key: 'issue', id: '1' })]));
+        await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+        await seen.feed!.loadMore();
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+        await sleep(20);
+        const log = requestLog(client);
+        const sentBefore = server.requests.length;
+        if (action === 'edit') await mutate(editComment, 'editComment', { id: '1c3', body: 'edited' }, { optimistic: { id: '1c3', body: 'edited' } });
+        else await mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: '1c1' } }, refetch: ['Comment'] });
+        await until(() => expect(view.text()).toBe(action === 'edit' ? '1c1,1c2,edited,1c4,1c5,1c6' : '1c2,1c3,1c4,1c5,1c6'));
+        await sleep(60);
+        log.stop();
+        // What reached the server, and why: the entries the network answered (a cache may answer others).
+        const sent = log.filter((entry) => entry.outcome === 'network');
+        expect(sent.length).toBe(server.requests.length - sentBefore);
+        const [one, two] = cacheName === 'Graphcache' ? [8, 11] : [4, 5];
+        expect(sent.map(lineOf)).toEqual(action === 'edit'
+          ? [
+              'mutation editComment',
+              // The document cache asks again for every list of the type the mutation returned; Graphcache patches the comment.
+              ...(cacheName === 'Graphcache' ? [] : [
+                'query IssueQuery (mutation: editComment) after 1',
+                'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
+                'page IssueComments_feedPagesQuery (mutation: editComment) after 1',
+              ]),
+            ]
+          : [
+              'mutation deleteComment',
+              // refetch: ['Comment'] asks again for the views showing comments: pages two and three, and the issue (page one).
+              'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
+              'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
+              'query IssueQuery (mutation: deleteComment) after 1',
+              // Page one lost 1c1, so it ends at 1c3: page two is asked for after it, and page three after page two.
+              `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${one}`,
+              `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${two}`,
+            ]);
+        const mutation = log[0]!;
+        expect([mutation.kind, mutation.operation, mutation.reason, mutation.cause?.name]).toEqual(['mutation', action === 'edit' ? 'editComment' : 'deleteComment', 'call', action === 'edit' ? 'editComment' : 'deleteComment']);
+        // The consistency requests follow the answers that changed the page before them.
+        if (action === 'approve') {
+          expect(log.find((entry) => entry.id === one)!.operation).toBe('IssueQuery');
+          expect(log.find((entry) => entry.id === two)!.variables).toEqual({ id: '1', after: '1c3' });
+        }
+      });
+    }
+
+    // The pages after page one are asked for again when page one's members (its items' keys,
+    // in order) or its next parameter changed, not when only an item's fields did.
+    for (const [change, edit, expected, asks] of [
+      ['an edited field', (comments: Comment[]) => void (comments[0]!.body = 'edited'), 'edited,1c2,1c3,1c4,1c5,1c6', false],
+      ['an insert on page one', (comments: Comment[]) => void comments.unshift({ id: '1c0', body: '1c0' }), '1c0,1c1,1c2,1c3,1c4,1c5 +', true],
+      ['a remove from page one', (comments: Comment[]) => void comments.splice(0, 1), '1c2,1c3,1c4,1c5,1c6', true],
+    ] as const) {
+      it(`${cacheName}: a parent refetch bringing ${change} ${asks ? 'asks for the later pages again' : 'asks for no page'}`, async () => {
+        const server = createServer();
+        const client = server.client(exchange());
+        seen.renders = [];
+        view.render(app(client, h(Issue, { id: '1' })));
+        await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+        await seen.feed!.loadMore();
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+        const pageRequests = () => server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
+        const before = pageRequests();
+        edit(server.issues.get('1')!.comments);
+        await refetch(seen.parent);
+        await until(() => expect(view.text()).toBe(expected));
+        await sleep(40);
+        expect(view.text()).toBe(expected);
+        if (asks) expect(pageRequests()).toBeGreaterThan(before);
+        else expect(pageRequests()).toBe(before);
+      });
+    }
+
+    if (cacheName === 'Graphcache') it(`${cacheName}: a mutation that patches a field of an item on page one asks for no page`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      let edit!: (id: string, body: string) => Promise<unknown>;
+      function Editor() {
+        const mutation = startMutation();
+        edit = (id, body) => mutation(editComment, 'editComment', { id, body }, { optimistic: { id, body } });
+        return null;
+      }
+      view.render(app(client, [h(Issue, { id: '1', key: 'issue' }), h(Editor, { key: 'editor' })]));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await seen.feed!.loadMore();
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4,1c5,1c6'));
+      const requests = server.requests.length;
+      await edit('1c1', 'edited');
+      await until(() => expect(view.text()).toBe('edited,1c2,1c3,1c4,1c5,1c6'));
+      await sleep(40);
+      // The mutation alone: Graphcache patches the comment where the parent shows it.
+      expect(server.requests.slice(requests).map(({ operation }) => operation)).toEqual(['EditMutation']);
+    });
 
     it(`${cacheName}: an optimistic edit of an item on page two shows during a parent refresh`, async () => {
       const server = createServer();

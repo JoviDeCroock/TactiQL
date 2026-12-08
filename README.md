@@ -214,7 +214,8 @@ then follows every read:
    destructuring, array methods, callbacks), each property you read adds a field.
 2. **A function parameter typed with a schema type is a fragment**, named
    `Module_function_parameter`. Passing data to that function, as a call or JSX,
-   spreads the fragment where the data came from. Queries are linked across modules.
+   spreads the fragment where the data came from (one that selects nothing, like a helper
+   that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally
    (`{ name: string }`) takes schema data or plain objects and selects exactly the
    fields its type names, where the data is passed.
@@ -494,10 +495,14 @@ src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), a
 need not forward it. A field argument is a prop as the parent passes it, or such a value,
 also passed on as a child's prop by a component that receives data (`<Avatar
 user={todo.author} size={AVATAR.size} />`: computed where the query starts, checked on the
-way like the child's own read). Operators combine props and literals (see [Fragment
+way like the child's own read, with the child's literal default where it is `undefined`, at
+every level: `{ size = 32 }`, `{ options: { size = 32 } = {} }` given `options={{ size:
+AVATAR.size }}` or `options={AVATAR}`, `show = true`). Operators combine props and literals (see [Fragment
 arguments](#fragment-arguments)), or such values and literals, not both: `n + CFG.size`
-mixes a prop with a module-level value, and is NOGQL1005, which names both (pass `CFG.size` in
-as a prop too, or compute the value in the parent).
+mixes a prop with a module-level value, and is NOGQL1005, which names both; such a value passed
+beside a prop into one computation of the child (`<Sum a={extra} b={CFG.size} />`) is NOGQL1012
+with the same advice: pass `CFG.size` in as a prop too, from the component that starts the
+query as `n` is, or compute the value there and pass the result.
 
 Signals and module constants are the same object everywhere, so this is always sound;
 setting the signal re-renders the component that starts the query (it reads the signal now),
@@ -509,7 +514,9 @@ provider), the components between, a component the reader is the children of
 (`<Layout>{element}</Layout>`) or another prop of (`<Layout header={element} />`), a
 project function the element is handed to (`wrap(element)`), and the reader before the read
 (a hook's caller after the call, a context's reader, and, for one that gets its data through
-a context, what the provider of the data holds around it). A write to the value there while rendering is an error at the write
+a context, what the provider of the data holds around it, followed down through the
+components it renders, in any module, and what they put around their `children` and other
+element props). A write to the value there while rendering is an error at the write
 (NOGQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
 `++`, `Object.assign`, `delete`, a project function that does one. A write in an event
 handler or an effect runs after rendering and is fine; set a signal there. A context is
@@ -565,11 +572,14 @@ query ViewerProviderQuery { viewer { id name } }
   default, and nothing is selected for it (NOGQL1139). Its value holds schema data as the
   query returns it, directly or in members of objects up to three levels down; the object
   type may be written as an intersection (`Session & { depth: number }`), a union of object
-  types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`. A member a
+  types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`, or one of
+  those or a primitive (`{ viewer } | string`: readers narrow it with `typeof` before they read
+  a member; a type guard is not followed into, NOGQL1007; a provider of a string gives them
+  nothing to read). A member a
   provider's object literal leaves out, or an empty `[]`, gives its readers nothing to read.
   In a `Map`, a `Set` or a record keyed by strings it is not followed, and a read of it is
   NOGQL1001 saying so: provide the list and look the item up in the reader. Any other type
-  that holds schema data (`{ viewer: User } | string`, members further down) is NOGQL1001
+  that holds schema data (members further down) is NOGQL1001
   naming the context and the type: change the type.
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
@@ -871,7 +881,8 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Live queries:** what any module reads from `export const todo = api.live(definition, arg)` (its `data` signal, in components, effects, `computed()`, through props of the data or its signal) is added to the definition's operation (see [Queries as signals](#queries-as-signals)).
 - **Built-ins that box data again:** `Object.entries`, `Object.values`, `Object.fromEntries`, `structuredClone`, `new Map(...)` and `.get()`, a `new Set(...)` (iterated, spread, `.values()`, `Array.from`), `Object.groupBy` and `Map.groupBy` hand on the data they are given, also inside objects the code makes, at any depth (`Object.entries({ a: { todo } })`, `structuredClone({ list: todos })`, `new Map(todos.map((todo) => [todo.id, { todo }]))`, `Map.groupBy(todos.map((todo) => ({ todo })), (box) => box.todo.author)`), so reads of what they return select on it. So do callbacks that make boxes: `Array.from(todos, (todo) => ({ todo }))`, `todos.flatMap((todo) => [{ todo }])`, and a `reduce` that starts from `[]` or from an object holding data (`todos.reduce((list, todo) => [...list, todo], [] as Todo[])`, `list.concat(todo.author)`), and `let list = []; list = list.concat(todos)`. A generic function of the project that only hands its parameter to one of them (`function uniq<T>(items: T[]) { return new Set(items); }`) is followed per call, like any other. A list field with optional arguments read as a plain property (`query.todos`) is data wherever it is handed, not a function.
 - **Lists and collections the code fills:** a `[]`, `{}`, `new Map()`, `new Set()`, `new WeakMap()` or `m.get(key) ?? []` in a binding, filled with `push`, `unshift`, `splice`, `set` (keys and values) or `add`, or by index (`list[i] = todo`, `byId[todo.id] = todo`), selects on what is put in when it is read: taken apart (`const [first, ...rest] = list`), iterated, or returned, also in an object (`return { open, done }` of a hook). Puts through a `const` that names it again (`const out = list; out.push(todo)`), either branch of a conditional (`(todo.done ? done : open).push(todo)`), a list in an object made there (`acc.open.push(todo)` on `{ open: [], done: [] }`), a list of objects (`rows.push({ todo })`), and the lists of a `Map` or record filled by key count too: `m.set(key, [...(m.get(key) ?? []), todo])`, `rec[key] = [...(rec[key] ?? []), todo]`, `(rec[key] ??= []).push(todo)`, `if (!m.has(key)) m.set(key, []); m.get(key)!.push(todo)`, `const list = rec[key] ?? (rec[key] = []); list.push(todo)`, a list in a `const` object returned by a hook (`const lists = { open, done }`), and the accumulator of a `reduce` that starts from `{}` or `[]` (`(acc, todo) => { acc[todo.id] = todo; return acc; }`). Read back with `for…of`, `for…in`, `m.get(id)`, `m.values()`, `Object.values`/`entries` or `Array.from(m, …)`. A list taken out of it otherwise (by iteration, `values()` or in a callback) and filled there is not followed: NOGQL1001 names the forms that are (or `Object.groupBy`/`Map.groupBy`). Handed to a function of the project or kept somewhere else (an object, a closure, a prop, another list), which could put more in, before or after it is filled, it cannot be traced: NOGQL1001 says where it went. So does a list in a class field or at module level, which keeps data across renders: make it in the function that reads it.
-- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list of another module the code calls the cells of itself (`todoColumns.map((column) => column.cell(todo))`, below) is followed too, when no module of the project adds to it, changes its items or keeps it under a second name (NOGQL1055 names the place that does). Another module's list handed to a generic table (`table(todos, todoColumns)`) is followed the same way: what its cells read is selected on the rows passed with it. A list from out of sight whose items hold such callbacks, an object holding one that comes from state or `any`, or a list some module adds to, is an error (NOGQL1055). Whether a generic type of the project holds data is read off its structure: `Column<Todo>` with `cell: (row: Row) => ReactNode` takes a todo and holds none, while `{ value: Row }` or `get(): Row` holds one (a method of a generic interface returns what the object was made with: reading through it is NOGQL1001).
+- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list of another module the code calls the cells of itself (`todoColumns.map((column) => column.cell(todo))`, below) is followed too, when no module of the project adds to it, changes its items or keeps it under a second name (NOGQL1055 names the place that does; a module that loads it with `import()` or `require()` counts as one that changes it). The same holds for an object of functions (`cells.text = other` where it is imported, `Object.assign(cells, ...)`, `cells[key] = other`, through a re-export or `import * as`). Another module's list handed to a generic table (`table(todos, todoColumns)`) is followed the same way: what its cells read is selected on the rows passed with it. A list from out of sight whose items hold such callbacks, an object holding one that comes from state or `any`, or a list some module adds to, is an error (NOGQL1055). Whether a generic type of the project holds data is read off its structure: `Column<Todo>` with `cell: (row: Row) => ReactNode` takes a todo and holds none, while `{ value: Row }` or `get(): Row` holds one (a method of a generic interface returns what the object was made with: reading through it is NOGQL1001).
+- **Methods:** a method called with schema data (`base.render(todo)`, `this.draw(todo)`, `pickRenderer(kind).render(todo)`) selects what the method of every class or object of the project the receiver may be reads: the one its own class declares, an override in a subclass in any module, a class or object literal implementing an interface, each implementation of an abstract method. On an instance the compiler follows to where it is made (`new Circle()`, a `const` holding one, what a function of the project returns), that one; on a parameter of a class type, which a caller out of sight may fill, every class and object of the project of that type, matched as TypeScript matches types, by shape (a class whose methods have the same signatures counts too). An abstract or interface method nothing of the project implements is an error (NOGQL1007). The same holds for guards and writes: an override that runs a function out of sight widens the guards around the call, and one that writes what an argument was computed from is NOGQL1004.
 - **Named render functions** (`todos.map(renderRow)`, `const renderRow = (todo) => ...`) are followed like ones written in place, fragment arguments included.
 - **Plain data next to schema data:** `<FilterChoices {...view} />` with a plain object, a query root or a feed in a hook's dependency list (`useMemo(..., [todos])`), and fixtures in tests (see [Testing](#testing)) select nothing.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
@@ -941,7 +952,7 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
   export default defineConfig({ plugins: [nogql({ verify: true })], test: { environment: 'jsdom' } });
   ```
 
-- **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. The rule for calls: **a call widens the guards around it when it runs, or is handed, a function whose code is not in the project — or a value that could hold one.** So `items.forEach(f)`, `new Promise(f)`, `useMemo(f, [])`, `useState(f)`, `JSON.parse(text, f)` or a library's `ext.iter(f)` widen when `f` comes from a prop, a parameter, a `let` or object property something reassigns, or anything else whose code the compiler cannot follow to every function it may be, while the same calls with a callback written there or a project function by name do not. So does a call the compiler cannot see into (a bound function, one held in a prop or made by another call, `f.call()` of one, `new` of a class held in a variable or only declared, a tagged template, a `for...of`, a spread, array destructuring, `yield*` or a built-in that iterates (`Array.from`, `new Set`, `new Map`, `Promise.all`, `Object.fromEntries`) of an iterator made elsewhere, such as a generator, a getter or setter that makes one; code the language runs for an object it converts to a primitive, `+v`, `` `${v}` ``, `v == 1`, `v + ''`, `v < 1`, `o[v]`, `String(v)`, `JSON.stringify(v)`, unless `v` is a primitive by type, a literal written there, or an object of a type the language declares such as a `Date`; `await` of a thenable that is no `Promise`; `instanceof` of a class with a static `Symbol.hasInstance` or one held in a variable; a decorator, a `using` declaration), and a project function or constructor that makes one, however deep (a helper that runs the callback it is given, unless the callback is one the compiler sees), unless the condition reads only locals that never left the function: an object literal never handed on, with every object on the way to what is read made in it too (`local.settings.on` with `local = { settings }` counts as `settings`) and no getter; and a library function handed what the condition reads, at that place or in a project function it calls (a helper that hands its parameter to a library widens where it is passed what the condition reads, not where it is passed another object). Calling a hook, a built-in of the language or a project function that calls nothing out of sight does not widen when it is handed no such function (nor a hook or built-in that keeps the function for later, `useEffect`, `useCallback`, `setTimeout`, `then`, `list.push(f)`), nor a project constructor that runs a callback written there, nor rendering JSX: a component runs after the render that made the element, and a handler or an effect after that, whether it writes what the condition reads or calls. That costs a little over-fetching and is never an error.
+- **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. The rule for calls: **a call widens the guards around it when it runs, or is handed, a function whose code is not in the project — or a value that could hold one.** So `items.forEach(f)`, `new Promise(f)`, `useMemo(f, [])`, `useState(f)`, `JSON.parse(text, f)` or a library's `ext.iter(f)` widen when `f` comes from a prop, a parameter, a `let` or object property something reassigns (an object's, in any module, or through `import()`), or anything else whose code the compiler cannot follow to every function it may be, while the same calls with a callback written there or a project function by name do not. A value that could hold one counts the same: an object or list handed to a library (`lib.each({ onItem: f })`, `lib.all([g, f])`, `new Lib({ render: f })`), an instance of a project class whose method runs one (`lib.adopt(new Runner(f))`), and a getter or setter `Object.defineProperty` puts on an object (`{ get: f }`), wherever its properties are read after. So does a call the compiler cannot see into (a bound function, one held in a prop or made by another call, `f.call()` of one, `new` of a class held in a variable or only declared, a tagged template, a `for...of`, a spread, array destructuring, `yield*` or a built-in that iterates (`Array.from`, `new Set`, `new Map`, `Promise.all`, `Object.fromEntries`) of an iterator made elsewhere, such as a generator, a getter or setter that makes one; code the language runs for an object it converts to a primitive, `+v`, `` `${v}` ``, `v == 1`, `v + ''`, `v < 1`, `o[v]`, `String(v)`, `JSON.stringify(v)`, unless `v` is a primitive by type, a literal written there, or an object of a type the language declares such as a `Date`; `await` of a thenable that is no `Promise`; `instanceof` of a class with a static `Symbol.hasInstance` or one held in a variable; a decorator, a `using` declaration), and a project function or constructor that makes one, however deep (a helper that runs the callback it is given, unless the callback is one the compiler sees), unless the condition reads only locals that never left the function: an object literal never handed on, with every object on the way to what is read made in it too (`local.settings.on` with `local = { settings }` counts as `settings`) and no getter; and a library function handed what the condition reads, at that place or in a project function it calls (a helper that hands its parameter to a library widens where it is passed what the condition reads, not where it is passed another object). Calling a hook, a built-in of the language or a project function that calls nothing out of sight does not widen when it is handed no such function (nor a hook or built-in that keeps the function for later, `useEffect`, `useCallback`, `setTimeout`, `then`, `list.push(f)`), nor a project constructor that runs a callback written there, nor rendering JSX: a component runs after the render that made the element, and a handler or an effect after that, whether it writes what the condition reads or calls. That costs a little over-fetching and is never an error.
 - **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
 - **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way, also in a function or component the element is handed to (NOGQL1137); the development check catches the rest at the read, naming the context.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
@@ -1074,19 +1085,8 @@ export function AddForm() {
 }
 ```
 
-Preact has neither: keep a pending state (or a signal) around the call.
-
-```tsx fragment
-const [pending, setPending] = useState(false);
-const add = async () => {
-  setPending(true);
-  try {
-    await mutation.addTodo({ text });
-  } finally {
-    setPending(false);
-  }
-};
-```
+Preact has neither: use `useAction` (below), which gives the pending state and the error
+in React and Preact alike.
 
 ### Pending state: `useAction`
 
@@ -1196,7 +1196,10 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   (the pages before it are still on their way) keeps the values on the list it shows
   until it shows the new data. With `keepPrevious`, the previous arguments' data keeps
   them while the new arguments load, and so does the new arguments' data when its
-  request went out before the mutation returned, until it is asked for again.
+  request went out before the mutation returned, until it is asked for again. A list kept
+  on screen (`keepPrevious`, a refresh, pages that overlap) is always the server's pages
+  with the changes pending now: a `remove` or `insert` that fails leaves it there too, and
+  a confirmed `insert` shows the server's object in place of the temporary one.
 - Write it as an object literal in the call, with the fields one by one: the compiler
   has to see them. The options around it are read the same way: options in a variable,
   spread or under a computed name are an error when their type allows `optimistic`,
@@ -1253,6 +1256,12 @@ export function TodoLines({ limit }: { limit: number }) {
   of it change it. Once the insert's mutation returns, what they do to the inserted object
   they do to the object the server returned in its place, for as long as they apply: the
   row stays hidden, or patched, under its new id.
+- `remove: { from: feed, value }` (`value` an object or an array of them, as above) hides
+  them from that feed only, what `startPages()` returned, root or nested (page one in its
+  parent's object, where the parent's query shows it): another list that shows them (a
+  query, another feed) keeps them. Pending and taken back like `remove`; the feed is the
+  list it showed when the mutation was called, as for `insert: { into: feed }`. A `from`
+  that is not a feed is NOGQL1126.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
   (`at: 'start'`, the default) or end. `into` is the list where the code reads it: a
   field of the query root (`query.todos({ limit })`), of an object with key fields
@@ -1266,7 +1275,8 @@ export function TodoLines({ limit }: { limit: number }) {
   when the mutation is called: `into: feed` is the list the feed shows then (its arguments,
   and the object a [list that belongs to something](#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another
-  issue's comments), and shows again when it comes back. A list made in the
+  issue's comments): other readers of that list keep showing it, at the end too, and the
+  call site shows it again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and shows only in lists whose items it has every selected field
@@ -1280,8 +1290,10 @@ export function TodoLines({ limit }: { limit: number }) {
   that data is in. It is taken back when the mutation fails.
 - A connection (`edges { cursor node }`) gets an edge with a cursor of its own
   (`nogql:cursor:...`, never sent). A feed inserts at the start of its first page, and at
-  the end of its last page only once every page is loaded: while `hasMore` is true,
-  `at: 'end'` shows nothing, and the item appears when its page loads.
+  the end of its last page only once every page of the list is loaded: while `hasMore` is
+  true, `at: 'end'` shows nothing, and the item appears when its page loads. That is
+  judged on the feed the mutation named, or once it shows another list, on a mounted feed
+  that still shows that one.
 - Reordering is not a list operation: order the list by a field and patch that field.
   For drag-to-reorder, give each item a `position` and write the new one:
 
@@ -1332,6 +1344,13 @@ updates them.
   of the types in that data: urql's document cache invalidates by the typenames it finds
   in the response before the runtime rejects it. Graphcache writes the partial data
   instead and refetches nothing.
+- **What a cache has of a query in part is not its answer.** Graphcache given the schema
+  hands out what it has of a query, with `null` where it lacks a nullable field, marked
+  `partial`. A query, a feed's page, `api.fetch`, `api.preload`, `api.watch` and `api.live`
+  wait for the whole result instead (Suspense, `loading`), or for the error of its request,
+  which a first load throws to the `QueryBoundary`; such a result never replaces a whole
+  one. With `partial: true` the part shows while the rest loads. Under `cache-only` it is
+  what is not in the cache.
 - **With the document cache, `refetch: false` is not always free.** urql's
   `cacheExchange` drops its cached results of the types in a mutation's result whatever
   the option says; a query that subscribes again (Preact's bindings do after a re-render)
@@ -1451,9 +1470,9 @@ export function InboxScreen() {
   render that asks sends the request again, by a `QueryBoundary` retry; by input from the
   user anywhere in the page (a click, key or pointer press, a form submit, a back or
   forward navigation), which is what resets a hand-written error boundary or mounts the
-  component again; with Preact, by any commit after it; and otherwise a second after the
-  render pass that first threw it has finished (a reset or remount done by code alone, in
-  React, which tells a library nothing when it commits). That second starts once the pass
+  component again; and otherwise a second after the render pass that first threw it has
+  finished (a reset or remount done by code alone). Another component's render or commit
+  never lets it go. That second starts once the pass
   is over, so a render slower than a second does not send the request again before the
   boundary shows the error.
 - An error is never dropped because a cache answered: Graphcache keeps the data of a
@@ -1585,9 +1604,10 @@ development check of arguments does not check reads on stale data.
 
 ### Request policies
 
-`requestPolicy` is passed to urql as written. With `'network-only'` and
-`'cache-and-network'` a component's first mount sends the query twice: the request it
-suspends on and urql's hook subscribing when the component mounts both go to the network.
+`requestPolicy` is passed to urql as written. A mount sends the request once, whatever the
+policy: the component mounts with the result its render waited for (with `'network-only'`
+or `'cache-and-network'` too), and its next request (new variables, a remount, a
+`refetch`) follows the policy.
 
 - **Hydration**: the first client render of server-rendered data uses it as it is; the
   policy applies from the next render on. Until a query on a client has committed, a call
@@ -1720,15 +1740,20 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Every loaded page stays subscribed. When a page changes, the parameter of the page after
   it is computed again: when it differs, the following pages are requested again with the
   new parameters, and `pages` keeps the last consistent list until they are in. A page that
-  says there is no more drops the pages after it.
+  says there is no more drops the pages after it. When page one changes its members (the
+  keys of its items, in order: a cache added or removed one), the pages after it are asked
+  for again; when only fields of its items changed (an edit a normalized cache patched in,
+  a refetch that brought the same items), they are not. Items without key fields count as
+  changed when their data did.
 - A list never has an object twice: an object (by its key fields, an edge by its node's)
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different
   lists, so the feed asks for its loaded pages again, once, showing each object once
   meanwhile with `isStale(feed)` true; when they still overlap, that list stays. An offset
   feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
-  one in both pages by design: no overlap, both keep it. Objects of types without key
-  fields show as the server sent them.
+  one in both pages by design: no overlap, both keep it. Which those are is read from the
+  server's pages, so an optimistic `insert` or `remove` changes neither. Objects of types
+  without key fields show as the server sent them.
 - No page is shown from a request sent before the request of a page ahead of it: such a
   page may predate an insertion or removal that moved items across its boundary, so it is
   requested again first. Pages refreshed together (by the cache, after a mutation) are
@@ -1832,9 +1857,10 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   schema data (NOGQL1170).
 - **Page one is the parent's object**: no request at mount, and it updates with the
   parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
-  one refreshed now: the pages after it are requested again with the parameters it gives,
-  and the old list stays until they are consistent with it, as in any feed. A page one
-  with the same data as before changes nothing.
+  one refreshed now: when its members or its next parameter changed, the pages after it are
+  requested again with the parameters it gives, and the old list stays until they are
+  consistent with it, as in any feed. A page one with the same members as before (only
+  fields of its items changed) asks for nothing.
 - `refetch(feed)` reads every page, page one too, through the pages operation, and that
   list is shown until the parent hands over a newer page one. `refetch()` of the parent
   refreshes page one and, through it, the rest.
@@ -1846,7 +1872,7 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   inside its list (not the parent's other errors). Page one with such errors throws to the
   `QueryBoundary`, like a feed's own first page, unless the feed has `partial: true`; then
   `errorsOf(feed)` lists them (the parent's query needs `partial: true` too, or it throws first).
-- Optimistic values, `remove` and `insert: { into: feed }` apply as in other feeds. Page one
+- Optimistic values, `remove`, `remove: { from: feed }` and `insert: { into: feed }` apply as in other feeds. Page one
   is the parent's: what is inserted at its start goes into the parent's list and shows until
   the parent's query has the server's data. A parent without key fields (a `refetchFrom`
   type) is found where the parent's query had it when the mutation was called: that
@@ -2480,6 +2506,53 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
 ```
 
+### Why did it fetch?
+
+Every operation nogql starts carries, in production builds too, why it was started:
+`operation.context.nogql` is `{ id, reason, cause?, after? }`, a small object without the
+variables. An exchange can read it, for example to send it as a header for the server's
+logs. `after` is the `id` of the operation whose answer caused this one.
+
+`requestLog(client)` from `@nogql/runtime/testing` collects them: every operation started
+on the client from then on, by hooks, feeds, live queries and `api.*`, and also what urql's
+cache asks again by itself. Each entry is `{ id, kind, operation, variables, reason, cause?,
+after?, outcome?, detail? }`, where:
+
+- `kind` is `query`, `page`, `mutation` or `subscription`;
+- `operation` is the operation's name; for a mutation it is the field, as the code calls
+  it;
+- `id` counts from 1 in this log, and `after` refers to an entry of this log;
+- `detail` is free text that may change between versions.
+
+An entry means nogql started an operation, not that an HTTP request was sent. A cache may
+answer it. `outcome` is `network`, `cache` or `failed` once its answer arrives, so a test
+that counts requests filters on `network`. `log.lines()` gives each entry as one line in a
+stable form, `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+`requestLog(client, console.log)` prints each line instead of keeping it.
+
+```ts fragment
+const log = requestLog(client);
+await mutation.deleteComment({ id }, { refetch: ['Comment'] });
+expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+  'mutation deleteComment',
+  'query IssueQuery (mutation: deleteComment) after 1',
+  'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
+]);
+```
+
+| Reason | What started it (`cause.name`) | What to change |
+| --- | --- | --- |
+| `mount` | A component, hook or live query mounted (the operation) | Lift the query to a parent that stays mounted, or use `keepPrevious` |
+| `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
+| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or a subscription | Call it less often, or read the data from a query that has it |
+| `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
+| `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
+| `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
+| `stale` | Data older than an optimistic patch, or `cache-and-network` asking the network after the cache answered (`patch`, `cache-and-network`) | Use `cache-first` where data shown from the cache is fine |
+| `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
+
 ## Coming from urql and Graphcache
 
 nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
@@ -2512,6 +2585,11 @@ how the cache learns about a mutation.
   about objects without a key). There is no per-type setting yet. The generated
   `graphql.cache.ts` gives Graphcache the same `keys` ([the cache](#the-cache)): drop the
   hand-written `() => null` lines.
+- **Interfaces and unions**: the generated `graphql.cache.ts` gives Graphcache their
+  `possibleTypes`, so it matches fragments on them without guessing ("Heuristic Fragment
+  Matching"). With `graphcache: 'schema'` it has the whole schema, and also answers a query
+  it has only in part (a nullable field it lacks is `null`); nogql shows that only to a
+  query with `partial: true` (see [The cache](#the-cache)).
 
 ## Coming from Relay
 
@@ -2813,13 +2891,13 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
 | NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Project', id, ...fields }` or an array of those |
-| NOGQL1126 | `remove` does not name an object | Pass the object from the query, or `{ __typename: 'Todo', id }` |
+| NOGQL1126 | `remove` does not name an object, or `remove.from` is not a feed | Pass the object from the query, or `{ __typename: 'Todo', id }`; `from` names what `startPages()` returned |
 | NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`list.todos`, `query.todos()`) or the feed, not an array made in code |
 | NOGQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
 | NOGQL1129 | `insert.value` is not an object of the list | An object literal with the list's fields and key fields (`id: temporaryId()`) |
 | NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal or context from its module |
 | NOGQL1136 | A context read is not of a module-level context | Create it once at the top of a module: `export const Ctx = createContext(...)` |
-| NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop |
+| NOGQL1137 | A context is provided between the query and a read of it | Provide the context above the component that starts the query, or pass the value as a prop (a reader of a hook's or a context's data: render it outside the provider) |
 | NOGQL1138 | A context is read where a query starts outside components | Take the value as a prop, and make it part of the definition's argument |
 | NOGQL1139 | Schema data passed through a context cannot be followed | Provide query data (or an object literal or `useMemo` holding it); give the context a `null` default |
 | NOGQL1145 | A live query is not bound to a module-level const | `export const todo = api.live(todoQuery, selected)` at module level; with a client per request, use `api.fetch()` or `startQuery()` |

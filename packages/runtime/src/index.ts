@@ -1,5 +1,6 @@
 import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
 import type { NullableShape, OptimisticShape } from './optimistic.ts';
+import { completeResult } from './client.ts';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -87,6 +88,7 @@ export type { Api, CompiledDefinition, FetchOptions, PreloadOptions, StreamOptio
 export type { Client } from '@urql/core';
 export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';
+export type { RequestCause, RequestReason, RequestTag } from './reasons.ts';
 export { guardSnapshot } from './snapshot.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -144,9 +146,10 @@ export interface MutationOptions<Optimistic = never, Typename extends string = s
   refetch?: false | readonly Typename[];
   /**
    * Objects to hide from every list on screen while the mutation runs, until those
-   * queries have data from after it: query data, or `{ __typename, id }`. Taken back on failure.
+   * queries have data from after it: query data, or `{ __typename, id }`. Taken back on
+   * failure. `{ from: feed, value }` hides them from that feed only (what `startPages()` returned).
    */
-  remove?: EntityRef<Typename> | readonly EntityRef<Typename>[];
+  remove?: EntityRef<Typename> | readonly EntityRef<Typename>[] | RemoveFrom<Typename>;
   /** An object to show in one list while the mutation runs, until that list is refetched. */
   insert?: Insert;
 }
@@ -164,6 +167,13 @@ export function temporaryId(): string {
 /** An object of the schema, as `remove` takes it: query data, or its typename and key fields. */
 export interface EntityRef<Typename extends string = string> {
   readonly __typename: Typename;
+}
+
+/** `remove: { from: feed, value }`: objects hidden from one feed only, by their key fields. */
+export interface RemoveFrom<Typename extends string = string> {
+  /** What `startPages()` returned: the list it showed when the mutation was called. */
+  from: { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+  value: EntityRef<Typename> | readonly EntityRef<Typename>[];
 }
 
 /** What `insert` takes: the list, as it is read from query data, the object to show and where. */
@@ -297,9 +307,10 @@ export async function fetchQuery<Data = unknown>(
   variables?: Record<string, unknown>,
   context?: Partial<OperationContext>,
 ): Promise<Data> {
-  const result = await client.query(toDocument<Data>(artifact), variables ?? {}, withTypenames(artifact, context)).toPromise();
-  if (result.error) throw result.error;
-  return result.data as Data;
+  // The query's answer, not what a cache has of it in part (see `cachePartial`).
+  const result = await completeResult(client.query(toDocument<Data>(artifact), variables ?? {}, withTypenames(artifact, context)));
+  if (result?.error) throw result.error;
+  return result?.data as Data;
 }
 
 /**

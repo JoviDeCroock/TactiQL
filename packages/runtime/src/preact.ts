@@ -3,7 +3,7 @@ import { Suspense } from 'preact/compat';
 import { useContext, useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { Client } from '@urql/core';
 import { Context, useQuery } from '@urql/preact';
-import { boundaryRetried, createBindings, renderCommitted } from './bindings.ts';
+import { boundaryRetried, createBindings } from './bindings.ts';
 import { noClient } from './index.ts';
 
 export { Provider } from '@urql/preact';
@@ -20,6 +20,10 @@ export type {
   FetchOptions,
   PreloadOptions,
   Insert,
+  RemoveFrom,
+  RequestCause,
+  RequestReason,
+  RequestTag,
   MutationOptions,
   OperationArtifact,
   Pages,
@@ -56,17 +60,6 @@ if (process.env.NODE_ENV !== 'production') {
   const commit = hooks.__c;
   hooks.__c = (vnode, queue) => {
     rendering = false;
-    commit?.(vnode, queue);
-  };
-}
-
-{
-  // Preact renders without yielding: the renders after a commit are new ones, and a failed
-  // first load handed out before it is asked for anew (see `moment` in bindings.ts).
-  const hooks = options as Hooks;
-  const commit = hooks.__c;
-  hooks.__c = (vnode, queue) => {
-    renderCommitted();
     commit?.(vnode, queue);
   };
 }

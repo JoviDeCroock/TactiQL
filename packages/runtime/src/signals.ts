@@ -23,6 +23,9 @@ import { batch, computed, effect, Signal, untracked, type ReadonlySignal } from 
 import { createRequest, type Client, type OperationContext, type OperationResult } from '@urql/core';
 import {
   connect as connectCore,
+  answerOf,
+  cachePartial,
+  completeResult,
   consumePreload,
   emptyRoot,
   isDefinition,
@@ -272,7 +275,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       return { data: compiled.read(guardData(emptyRoot(artifact), artifact, sent, true), param), loading: false, error: undefined, key, variables: sent, stale: false, errors: NO_ERRORS, param };
     }
     const cached = client.readQuery(query, variables, { ...base, requestPolicy: 'cache-only' });
-    if (cached && cached.data != null && (!cached.error || partial)) {
+    // What a cache has of the query in part is not in the cache, unless it shows partial data (see `cachePartial`).
+    if (cached && cached.data != null && (!cached.error || partial) && (partial || !cachePartial(cached))) {
       const sent = state.key === key && state.variables ? state.variables : sentVariables(variables);
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
       return { data: show(key, cached.data, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors, param };
@@ -353,8 +357,12 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
       },
     });
     let answered = false;
-    const received = (result: OperationResult) => {
+    const received = (answer: OperationResult) => {
       if (!current_()) return;
+      // What a cache has of the query in part is no answer, unless it shows partial data: the
+      // rest is on its way. Under `cache-only` it is not in the cache (see `cachePartial`).
+      if (!partial && cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;
+      const result = partial ? answer : answerOf(answer);
       answered = true;
       optimism.received(client, key, result);
       watched.loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
@@ -464,10 +472,9 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const { key, variables } = request;
     // Nothing is sent for this argument: there is nothing to refresh.
     if (skippedBy(artifact, variables)) return Promise.resolve();
-    return client
-      .query(query, variables, { ...base, requestPolicy })
-      .toPromise()
+    return completeResult(client.query(query, variables, { ...base, requestPolicy }))
       .then((result) => {
+        if (!result) return;
         optimism.answered(client, key, result);
         sync();
         if (result.error) throw queryError(artifact, query, result.error);
