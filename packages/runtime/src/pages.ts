@@ -1453,7 +1453,8 @@ export function createPages(host: PagesHost) {
           busy = false;
           schedule(interval - (Date.now() - last));
         });
-      settleOutside(feed);
+      // From a timer, so no caller's reason: every page it asks for, the first included, is the poll's.
+      because({ reason: 'refetch', cause: { name: 'poll' } }, () => settleOutside(feed));
     };
     const onVisibility = () => {
       if (!visible() || busy) return;
