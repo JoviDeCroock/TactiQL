@@ -3042,6 +3042,18 @@ the generated module, the tsconfig), `dependents` the modules whose output its r
 reads of a module importing it, are part of, also those that do not list it yet (a
 definition it starts running).
 
+`print`, `why` and `print --fixture` answer from the modules their question can reach,
+not the whole project: `print <Name>` analyses the modules whose text can make an
+operation name containing it (and reports their diagnostics, as `print <file>` does), and
+the operations that include a module's fragments are found by walking up from it (its
+importers, the modules its reads are merged into, those its functions are handed to). The
+answer is the one the whole project gives. With `--json` they add `scope`: `callers`, or
+`project` when the question needed the whole project analysed (a module declaring
+globals on the way, a type declared outside the project's modules, a name no module's
+text makes, which `print` also says on stderr). A mutation's document under
+`mutationResults: 'shared'` selects what every query of the project selects of its
+types, so printing one analyses the whole project.
+
 `why --json` returns a `kind`, the `read`, its `landings` (fragment or
 operation, type, field, response key and path) and every operation that includes it
 with the fragments `via` which it does:

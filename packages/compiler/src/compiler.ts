@@ -1361,6 +1361,11 @@ export class Compiler implements AnalysisHost {
     return this.callers;
   }
 
+  /** The caller index of the current program, for questions about one part of the project (see scope.ts). */
+  callerIndexOfProgram(): CallerIndex {
+    return this.callerIndex();
+  }
+
   position(node: Ast.Node): string {
     const file = node.getSourceFile().fileName;
     const at = this.analysisOf(file)?.diagnostic('error', '', node.getStart(node.getSourceFile()), node.end, '');
