@@ -20367,7 +20367,8 @@ export class ModuleAnalysis {
     const fn = this.fragmentFns.get(fragment);
     const name = fn ? this.functionName(fn) ?? 'the component' : fragment.name;
     const slot = fn && this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === fragment.name);
-    if (!fn || !slot || slot.index !== 0 || !fn.body) return { reason: `${name} does not take the data as a prop of its props object`, cause: 'whole' };
+    // The data itself as the parameter (`function Row({ text }: Todo)`) has no props object to hold the keys.
+    if (!fn || !slot || slot.index !== 0 || !slot.path.length || !fn.body) return { reason: `${name} does not take the data as a prop of its props object`, cause: 'whole' };
     const parameter = fn.parameters[0]!;
     if (parameter.dotDotDotToken) return { reason: `${name} takes its props as a rest parameter, which has no place for the keys`, cause: 'whole' };
     const pattern = parameter.name;

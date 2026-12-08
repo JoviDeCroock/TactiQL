@@ -34,11 +34,8 @@ where the query starts: keep them stable and free of effects, and do not change 
 with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
 literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8).
 Two JSX sites passing different values onto one object (`<Chip size={24} />`, `<Card size={96} />`) compile: the later one
-reads under keys of its own, passed in a hidden prop `$nogql`, so destructure props or read them by property and do not hand
-them on whole (`<Inner {...props} />` is NOGQL1012, which says to pass the prop by name). A site rendered by a call or
-`createElement`, a read in a helper the value is passed to, a feed's page, a field in `insert.into`, data not only the
-component's, and two components reading one definition stay NOGQL2005: its help names the component and the cause, with
-that cause's recipe (`nogql explain NOGQL2005` lists them all). When an argument changes,
+reads under keys of its own, passed in a hidden prop `$nogql`, so destructure props or read them by property and pass them
+by name (`<Inner {...props} />` is NOGQL1012); other cases stay NOGQL2005, whose help gives the cause's recipe. When an argument changes,
 the query starts again: the component suspends and a `startPages()` list starts over; the option `keepPrevious:
 true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 

@@ -54,10 +54,19 @@ describe('diagnostics', () => {
       "Read comments where both are rendered, once for each, and pass the value as a prop instead of the object (the child can still take the object for its other fields):
         argErrors.tsx:18:34  todo.comments({ first: 1 })
         argErrors.tsx:18:67  todo.comments({ first: 2 })
-      Or pass ArgItem_todo the same "comments" in both places:
+      Or pass ArgItem the same "comments" in both places:
         argErrors.tsx:18:34  comments: 1
         argErrors.tsx:18:67  comments: 2
-      Or render one of them from a component that starts its own query."
+      Or render one of them from a component that starts its own query.
+      Render the component by name in JSX, where the compiler can pass it keys of its own:
+        - export function Profile() {
+        -   const viewer = startQuery().viewer;
+        -   return viewer && <><Chip user={viewer} size={24} />{Chip({ user: viewer, size: 96 })}</>;
+        - }
+        + export function Profile() {
+        +   const viewer = startQuery().viewer;
+        +   return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;
+        + }"
     `);
     const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;
     expect(missing.related![0]).toMatchObject({ file: file('ArgProps.tsx'), message: 'ArgProps_todo is defined here' });

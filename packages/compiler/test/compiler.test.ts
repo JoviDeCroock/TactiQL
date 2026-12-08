@@ -702,8 +702,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'startQuery($nogql_ArgList_ArgPageQuery, { expanded: !!(props.expanded), first: props.first, has_count: !!(props.count), count: props.count })',
     );
     // The child module compiles against the unsubstituted arguments: the alias is the
-    // same whatever the callers pass.
-    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo.comments_6f3bf6b4.map(');
+    // same whatever the callers pass, looked up in the keys a site may pass it.
+    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo[$nogqlKeys?.comments_6f3bf6b4 ?? "comments_6f3bf6b4"].map(');
     expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8', '']);
   });
 
