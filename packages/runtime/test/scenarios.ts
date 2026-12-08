@@ -1268,6 +1268,57 @@ export function scenarios(view: View, bindings: Bindings): void {
     }
   }
 
+  // A page function that returns an object holding its list (or lists), or a list made of
+  // its items: each object shows once, and pages that overlap are asked for again. The list
+  // is found in the value by identity, and where it is not there as the data has it (a
+  // `.map` to new objects), at the places the compiler says the pages operation selects lists.
+  {
+    const twoLists = artifact(
+      'Two_twoPagesQuery',
+      'query Two_twoPagesQuery($offset: Int!, $limit: Int!) { a: todoList(offset: $offset, limit: $limit) { __typename id text } ' +
+        'b: todoList(offset: $offset, limit: $limit) { __typename id text } }',
+    );
+    type Lists = { todoList: Todo[]; a: Todo[]; b: Todo[] };
+    const shapes: [name: string, query: OperationArtifact, page: (data: Lists, offset: number) => unknown, rows: (value: unknown) => Todo[][]][] = [
+      ['{ list }', listQuery, (data) => ({ list: data.todoList }), (value) => [(value as { list: Todo[] }).list]],
+      ['{ items, total }', listQuery, (data) => ({ items: data.todoList, total: data.todoList.length }), (value) => [(value as { items: Todo[] }).items]],
+      ['a tuple', listQuery, (data, offset) => [data.todoList, offset], (value) => [(value as [Todo[], number])[0]]],
+      ['a list made of its items (filter)', listQuery, (data) => data.todoList.filter(() => true), (value) => [value as Todo[]]],
+      ['two lists', twoLists, (data) => ({ a: data.a, b: data.b }), (value) => [(value as { a: Todo[] }).a, (value as { b: Todo[] }).b]],
+      ['new objects (map), at the lists the compiler names', { ...listQuery, lists: [['todoList']] }, (data) => data.todoList.map((todo) => ({ ...todo })), (value) => [value as Todo[]]],
+    ];
+    for (const cacheName of ['document cache', 'Graphcache'] as const) {
+      for (const [shape, query, page, rows] of shapes) {
+        it(`${cacheName}: a page function that returns ${shape} shows each object once and asks overlapping pages again`, async () => {
+          const server = createServer();
+          function Wrapped() {
+            const feed = startPages<unknown>(
+              { ...query, keys: { Todo: ['id'] } },
+              (offset = 0) => [{ offset, limit: 2 }, offset],
+              (data, offset) => page(data as Lists, offset as number),
+              (value, offset) => (rows(value)[0]!.length === 2 ? (offset as number) + 2 : undefined),
+            );
+            seen.feed = feed as Pages<unknown>;
+            const lists = feed.pages.map(rows);
+            const text = lists[0]?.map((_, index) => lists.flatMap((pageLists) => pageLists[index]!).map((todo) => todo.text).join(',')).join('|');
+            return h('p', null, `${text ?? ''}${feed.hasMore ? ' +' : ''}`);
+          }
+          view.render(app(server.client(cacheName === 'Graphcache' ? graphcache() : true), h(Wrapped, null)));
+          const both = (text: string) => (query === twoLists ? `${text}|${text.replace(' +', '')}` : text);
+          await until(() => expect(view.text()).toBe(query === twoLists ? 't1,t2|t1,t2 +' : 't1,t2 +'));
+          // A todo ahead of the list: page two ([t2, t3]) overlaps page one.
+          server.todos.unshift({ id: 't0', text: 't0' });
+          const before = server.requests.length;
+          await seen.feed!.loadMore();
+          await until(() => expect(view.text()).toBe(query === twoLists ? 't0,t1,t2,t3|t0,t1,t2,t3 +' : 't0,t1,t2,t3 +'));
+          expect(view.text()).not.toBe(both('t1,t2,t2,t3 +'));
+          // Page two, then both pages again: the refresh of pages that overlap.
+          expect(server.requests.slice(before).map(({ variables }) => variables.offset)).toEqual([2, 0, 2]);
+        });
+      }
+    }
+  }
+
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();
     start(server, h(Feed, null));

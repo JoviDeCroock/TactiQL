@@ -1231,6 +1231,45 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
     const keptApp = (client: Client, first: number) => strict(app(client, [h(Kept, { key: 'kept', first }), h(Mutator, { key: 'mutator' })]));
 
+    // A page function that returns an object holding the list: an insert, a remove from
+    // the feed and an optimistic value show in it as in the list itself.
+    let wrapped: Pages<{ list: Connection }> | undefined;
+    function Wrapped() {
+      const feed = startPages<{ list: Connection }>(
+        { ...feedQuery, keys: { Todo: ['id'] } },
+        (after = null) => [{ first: 2, after }, after],
+        (data) => ({ list: (data as { todoPages: Connection }).todoPages }),
+        (page) => ((page as { list: Connection }).list.pageInfo.hasNextPage ? (page as { list: Connection }).list.pageInfo.endCursor : null),
+      );
+      wrapped = feed;
+      return h('p', null, show(feed.pages.flatMap((page) => page.list.edges.map((edge) => edge.node))));
+    }
+    for (const [cacheName, exchange] of caches) {
+      it(`${cacheName}: an insert, a remove and an optimistic value show in a feed whose pages are { list }`, async () => {
+        const server = createServer();
+        const answers = gate();
+        server.hold = ({ operation }) => (operation.endsWith('Mutation') ? answers.promise : undefined);
+        const client = server.client(exchange());
+        const setDone: OperationArtifact = { ...setDoneMutation, entities: { Todo: { keys: ['id'], fields: ['done'] } } };
+        const id = temporaryId();
+        const calls: Promise<unknown>[] = [];
+        try {
+          view.render(strict(app(client, [h(Wrapped, { key: 'wrapped' }), h(Mutator, { key: 'mutator' })])));
+          await until(() => expect(text()).toBe('t1:o t2:o'));
+          calls.push(seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: wrapped, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id, done: false } }, refetch: false }));
+          calls.push(seen.mutate(deleteTodo, 'deleteTodo', { id: 't2' }, { remove: { from: { feed: wrapped, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: 't2' } }, refetch: false }));
+          calls.push(seen.mutate(setDone, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true }, refetch: false }));
+          await until(() => expect(text()).toBe(`${id}:o t1:x`));
+          answers.release();
+          await Promise.all(calls);
+          await until(() => expect(text()).toBe('t6:o t1:x'));
+        } finally {
+          answers.release();
+          await Promise.allSettled(calls);
+        }
+      });
+    }
+
     for (const [cacheName, exchange] of caches) {
       for (const outcome of ['fails', 'succeeds'] as const) {
         it(`${cacheName}: an insert that ${outcome} while new arguments load shows in the kept pages as it is now`, async () => {

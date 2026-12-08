@@ -593,8 +593,9 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       }
     });
 
-    for (const partial of [true, false]) {
-      it(`a nested feed${partial ? ' with partial' : ''} ${partial ? 'reports' : 'throws'} the errors inside its list of the page its parent brought (${cacheName})`, async () => {
+    for (const [partial, wrapped] of [[true, false], [false, false], [true, true], [false, true]] as const) {
+      // A page function that returns an object holding the list: the same list's errors.
+      it(`a nested feed${partial ? ' with partial' : ''} ${partial ? 'reports' : 'throws'} the errors inside its list of the page its parent brought${wrapped ? ', its page function returning { list }' : ''} (${cacheName})`, async () => {
         const server = createServer();
         server.failNoteFor = '1c1';
         const client = server.client(exchange());
@@ -612,12 +613,16 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           queryErrors = errorsOf(data);
           const feed = startPages(
             pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
-            (source: Record<string, unknown>) => source.comments_k,
-            (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+            (source: Record<string, unknown>) => (wrapped ? { list: source.comments_k } : source.comments_k),
+            (page: unknown) => {
+              const connection = (wrapped ? (page as { list: Connection }).list : page) as Connection;
+              return connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : undefined;
+            },
             partial ? { partial: true } : undefined,
           );
           if (partial) firstPageErrors = errorsOf(feed);
-          return h('p', null, (feed.pages as Connection[])[0]!.edges.map(({ node }) => node.body).join(','));
+          const first = feed.pages[0] as Connection | { list: Connection };
+          return h('p', null, ('list' in first ? first.list : first).edges.map(({ node }) => node.body).join(','));
         }
         view.render(strictApp(client, h(Screen, null)));
         if (partial) {

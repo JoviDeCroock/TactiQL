@@ -306,31 +306,84 @@ function keyOfObject(keys: Readonly<Record<string, readonly string[]>>, object: 
 }
 
 /**
- * Where the list a page's value is lies in the page's data: the response keys to the array
- * (a connection's `edges`). Found by identity, outside lists; undefined when the value is
- * not a list of the data.
+ * Where the lists a page's value holds lie in the page's data: the response keys to each
+ * array (a connection's `edges`), outside lists. Found by identity: the value is the list,
+ * or holds it (`{ list }`, `{ items, total }`, a tuple, two lists), or is made of its items
+ * (`list.filter(...)`, `edges.map((edge) => edge.node)`); an object of the data in it
+ * (`comments { rows next }`) stands for the lists it holds. When nothing is found so, the
+ * lists the compiler saw the pages operation select (`artifact.lists`: keyed items, outside
+ * lists) that the data has. Empty when the value has no list of the data.
  */
-const locations = new WeakMap<object, { raw: unknown; path: readonly string[] | undefined }>();
-function locate(data: unknown, value: unknown): readonly string[] | undefined {
-  if (typeof data !== 'object' || data === null) return undefined;
+type Paths = readonly (readonly string[])[];
+const locations = new WeakMap<object, { raw: unknown; compiled: Paths | undefined; paths: Paths }>();
+const NO_PATHS: Paths = Object.freeze([]);
+function locateAll(data: unknown, value: unknown, compiled?: Paths): Paths {
+  if (typeof data !== 'object' || data === null) return NO_PATHS;
   const raw = unguarded(value);
   const known = locations.get(data);
-  if (known && known.raw === raw) return known.path;
-  let path: string[] | undefined;
-  if (typeof raw === 'object' && raw !== null) {
-    const edges = Array.isArray(raw) ? undefined : unguarded((raw as Record<string, unknown>).edges);
-    const queue: [unknown, string[]][] = [[data, []]];
-    for (let next = queue.shift(); next && !path; next = queue.shift()) {
-      const [current, at] = next;
-      if (current === raw) path = Array.isArray(edges) ? [...at, 'edges'] : at;
-      else if (typeof current === 'object' && current !== null && !Array.isArray(current) && at.length < 8) {
-        for (const [key, child] of Object.entries(current)) if (typeof child === 'object' && child !== null) queue.push([child, [...at, key]]);
+  if (known && known.raw === raw && known.compiled === compiled) return known.paths;
+  // The data's objects and arrays outside lists, and the items of its lists (an edge's node too), by identity.
+  const nodes = new Map<unknown, string[]>();
+  const items = new Map<unknown, string[]>();
+  const queue: [unknown, string[]][] = [[data, []]];
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    const [current, at] = next;
+    if (nodes.has(current)) continue;
+    nodes.set(current, at);
+    if (Array.isArray(current)) {
+      for (const item of current) {
+        const object = unguarded(item);
+        if (typeof object !== 'object' || object === null) continue;
+        items.set(object, at);
+        const node = unguarded((object as Record<string, unknown>).node);
+        if (typeof node === 'object' && node !== null && !items.has(node)) items.set(node, at);
+      }
+    } else if (at.length < 8) {
+      for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
+        const object = unguarded(child);
+        if (typeof object === 'object' && object !== null) queue.push([object, [...at, key]]);
       }
     }
-    if (path && !Array.isArray(listAt(data, path))) path = undefined;
   }
-  locations.set(data, { raw, path });
-  return path;
+  const found: string[][] = [];
+  const add = (path: string[]) => {
+    if (Array.isArray(listAt(data, path)) && !found.some((other) => other.join('.') === path.join('.'))) found.push(path);
+  };
+  const seen = new Set<unknown>();
+  const visit = (current: unknown, depth: number) => {
+    const object = unguarded(current);
+    if (typeof object !== 'object' || object === null || seen.has(object) || depth > 4) return;
+    seen.add(object);
+    const at = nodes.get(object);
+    if (at) {
+      // The data's own list, a connection of it, or an object of it that holds lists
+      // (`comments { rows next }`): those, and nothing deeper.
+      if (Array.isArray(object)) add(at);
+      else if (Array.isArray(unguarded((object as Record<string, unknown>).edges))) add([...at, 'edges']);
+      else {
+        for (const [key, child] of Object.entries(object)) {
+          const inner = unguarded(child);
+          if (Array.isArray(inner)) add([...at, key]);
+          else if (typeof inner === 'object' && inner !== null && Array.isArray(unguarded((inner as Record<string, unknown>).edges))) add([...at, key, 'edges']);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(object)) {
+      // A list made of a list's items: that list.
+      const first = object.map(unguarded).find((item) => typeof item === 'object' && item !== null);
+      const source = first === undefined ? undefined : items.get(first);
+      if (source) return add(source);
+      for (const item of object) visit(item, depth + 1);
+      return;
+    }
+    for (const child of Object.values(object)) visit(child, depth + 1);
+  };
+  visit(raw, 0);
+  if (!found.length && compiled) for (const path of compiled) add([...path]);
+  const paths = found.length ? found : NO_PATHS;
+  locations.set(data, { raw, compiled, paths });
+  return paths;
 }
 
 function listAt(data: unknown, path: readonly string[]): readonly unknown[] | undefined {
@@ -425,8 +478,20 @@ export function createPages(host: PagesHost) {
     let entity: unknown = unguarded(first.good.data);
     for (const key of feed.nested!.path) entity = typeof entity === 'object' && entity !== null ? unguarded((entity as Record<string, unknown>)[key]) : undefined;
     if (typeof entity !== 'object' || entity === null) return undefined;
-    const list = unguarded(feed.callbacks.page(entity, first.page.param));
-    return Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === list);
+    return listField(feed, entity, first.page.param);
+  };
+
+  /**
+   * The field of a nested feed's entity that holds the list its page function returns, or
+   * holds (`{ list: issue.comments }`): the first response key of the lists it locates there.
+   */
+  const listField = (feed: Feed, entity: object, param: unknown): string | undefined => {
+    const value = feed.callbacks.page(entity, param);
+    const fields = new Set(locateAll(entity, value).map((path) => path[0]!));
+    if (fields.size === 1) return [...fields][0];
+    // A field that is not a list (one object, a scalar): the one the value is.
+    const raw = unguarded(value);
+    return Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === raw);
   };
   const handed = new WeakMap<object, Handed>();
 
@@ -520,8 +585,8 @@ export function createPages(host: PagesHost) {
     const keys = feed.artifact.keys;
     if (!keys || !sameParam(callbacks.next(chainA, a.param), callbacks.next(chainB, b.param))) return false;
     const itemsOf = (page: Page, chain: unknown) => {
-      const path = locate(page.good!.data, chain);
-      return path ? listAt(page.good!.data, path) : undefined;
+      const paths = locateAll(page.good!.data, chain, feed.artifact.lists);
+      return paths.length ? paths.flatMap((path) => listAt(page.good!.data, path) ?? []) : undefined;
     };
     const itemsA = itemsOf(a, chainA);
     const itemsB = itemsOf(b, chainB);
@@ -545,36 +610,42 @@ export function createPages(host: PagesHost) {
     const keys = feed.artifact.keys;
     const values = sources.map((source) => source.raw);
     if (!keys) return values;
-    const seen = new Set<string>();
+    // Each list of the pages (by its place in the data) shows an object once.
+    const seenIn = new Map<string, Set<string>>();
     sources.forEach(({ page, good, data, raw }, index) => {
-      const path = locate(data, raw);
-      const items = path && listAt(data, path);
-      if (!items) return;
-      const drop: number[] = [];
-      // The items the next page was asked for again (one more than shown) stay where both
-      // have them. Which those are is the server's list's to say: an item an overlay
-      // inserted or removed does not change how many the page was asked for.
-      const server = listAt(good.data, path) ?? items;
-      const count = lookahead(page.param, sources[index + 1]?.page.param, server.length);
-      const ahead = new Set(server.slice(server.length - count).map((item) => itemKey(keys, item)));
-      items.forEach((item, at) => {
-        const key = itemKey(keys, item);
-        if (key === undefined) return;
-        if (seen.has(key)) drop.push(at);
-        else if (!count || !ahead.has(key)) seen.add(key);
-      });
+      const drops: [readonly string[], number[]][] = [];
+      for (const path of locateAll(data, raw, feed.artifact.lists)) {
+        const items = listAt(data, path)!;
+        let seen = seenIn.get(path.join('.'));
+        if (!seen) seenIn.set(path.join('.'), (seen = new Set()));
+        const drop: number[] = [];
+        // The items the next page was asked for again (one more than shown) stay where both
+        // have them. Which those are is the server's list's to say: an item an overlay
+        // inserted or removed does not change how many the page was asked for.
+        const server = listAt(good.data, path) ?? items;
+        const count = lookahead(page.param, sources[index + 1]?.page.param, server.length);
+        const ahead = new Set(server.slice(server.length - count).map((item) => itemKey(keys, item)));
+        items.forEach((item, at) => {
+          const key = itemKey(keys, item);
+          if (key === undefined) return;
+          if (seen.has(key)) drop.push(at);
+          else if (!count || !ahead.has(key)) seen.add(key);
+        });
+        if (drop.length) drops.push([path, drop]);
+      }
       // Page one handed over by the parent is its parent's data: nothing before it.
-      if (drop.length && !page.given) values[index] = distinctValue(feed, page, callbacks, data, path!, drop);
+      if (drops.length && !page.given) values[index] = distinctValue(feed, page, callbacks, data, drops);
     });
     return values;
   };
 
   /** The page's value made of its data without the items at `drop` of its list; the same while they are the same. */
-  const distinctValue = (feed: Feed, page: Page, callbacks: Callbacks, data: unknown, path: readonly string[], drop: readonly number[]): unknown => {
-    const removed = drop.join(',');
+  const distinctValue = (feed: Feed, page: Page, callbacks: Callbacks, data: unknown, drops: readonly (readonly [readonly string[], readonly number[]])[]): unknown => {
+    const removed = drops.map(([path, drop]) => `${path.join('.')}:${drop.join(',')}`).join(';');
     const memo = page.distinct;
     if (memo && memo.data === data && memo.removed === removed && memo.page === callbacks.page) return memo.value;
-    const value = callbacks.page(input(feed, page, without(data, path, new Set(drop))), page.param);
+    const kept = drops.reduce<unknown>((current, [path, drop]) => without(current, path, new Set(drop)), data);
+    const value = callbacks.page(input(feed, page, kept), page.param);
     page.distinct = { data, removed, page: callbacks.page, value };
     return value;
   };
@@ -586,22 +657,25 @@ export function createPages(host: PagesHost) {
   const overlapping = (feed: Feed): boolean => {
     const keys = feed.artifact.keys;
     if (!keys) return false;
-    const seen = new Set<string>();
+    const seenIn = new Map<string, Set<string>>();
     for (const [index, page] of feed.pages.entries()) {
       if (!page.good) return false;
       const data = page.good.data;
-      const path = locate(data, chainOf(feed, page, feed.callbacks));
-      const items = path ? listAt(data, path) ?? [] : [];
-      const own = new Set<string>();
-      // The items the next page was asked for again (one more than shown) are not an overlap.
-      const ahead = items.length - lookahead(page.param, feed.pages[index + 1]?.param, items.length);
-      for (const [at, item] of items.entries()) {
-        const key = itemKey(keys, item);
-        if (key === undefined) continue;
-        if (seen.has(key)) return true;
-        if (at < ahead) own.add(key);
+      for (const path of locateAll(data, chainOf(feed, page, feed.callbacks), feed.artifact.lists)) {
+        const items = listAt(data, path)!;
+        let seen = seenIn.get(path.join('.'));
+        if (!seen) seenIn.set(path.join('.'), (seen = new Set()));
+        const own = new Set<string>();
+        // The items the next page was asked for again (one more than shown) are not an overlap.
+        const ahead = items.length - lookahead(page.param, feed.pages[index + 1]?.param, items.length);
+        for (const [at, item] of items.entries()) {
+          const key = itemKey(keys, item);
+          if (key === undefined) continue;
+          if (seen.has(key)) return true;
+          if (at < ahead) own.add(key);
+        }
+        for (const key of own) seen.add(key);
       }
-      for (const key of own) seen.add(key);
     }
     return false;
   };
@@ -1045,8 +1119,7 @@ export function createPages(host: PagesHost) {
   /** The errors of the parent's result inside the list page one is, of the object page one comes with. */
   const givenFailure = (feed: Feed, entity: unknown) => {
     if (typeof entity !== 'object' || entity === null) return undefined;
-    const value = unguarded(feed.callbacks.page(entity, feed.callbacks.variables(undefined)[1]));
-    const list = Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === value);
+    const list = listField(feed, entity, feed.callbacks.variables(undefined)[1]);
     return list === undefined ? undefined : host.parentErrors(feed.client, entity, list);
   };
 

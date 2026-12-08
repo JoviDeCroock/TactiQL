@@ -78,6 +78,13 @@ export interface OperationArtifact {
    * each object type its pages can contain. A feed shows an object once, at its first place.
    */
   keys?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Set on the pages operation of `startPages()`: the response keys to each list it selects
+   * outside lists whose items have key fields (a connection's `edges`). Where a page's value
+   * does not hold its list as the data has it (`list.map((todo) => ({ ...todo }))`), these
+   * are the lists the feed shows each object of once.
+   */
+  lists?: readonly (readonly string[])[];
 }
 
 export type { NullableShape, OptimisticShape };
