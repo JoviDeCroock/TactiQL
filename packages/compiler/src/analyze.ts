@@ -11794,7 +11794,7 @@ export class ModuleAnalysis {
       `"${this.text(expression)}" must be known when the ${operation.operation} is sent, because fields read from the result of ` +
       `${field}() are part of the same request. ` +
       (result
-        ? `"${this.text(result)}" is read from that result, so it is known only once the request is answered: read the field in a ` +
+        ? `It comes from that result (${this.text(result)}), so it is known only once the request is answered: read the field in a ` +
           'follow-up query, in a component that receives the id of the object.'
         : `Use values declared before the ${field}() call, without calling functions.` + (change ?? '')),
       { ...extra, recipe: result ? 'follow-up-query' : 'values-before-call' });

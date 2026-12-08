@@ -1384,7 +1384,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       .toMatchInlineSnapshot(`
         [
           "14:15 NOGQL1010: Call "mutation.addTodo" directly, like mutation.addTodo({ ... }): each call of a mutation or subscription field is compiled into its own operation, so the field cannot be stored, passed around or picked at runtime.",
-          "8:28 NOGQL1009: "first" must be known when the mutation is sent, because fields read from the result of addTodo() are part of the same request. Use values declared before the addTodo() call, without calling functions. If the value comes from the result itself, read the field in a follow-up query.",
+          "8:28 NOGQL1009: "first" must be known when the mutation is sent, because fields read from the result of addTodo() are part of the same request. It comes from that result (mutation.addTodo({ text })), so it is known only once the request is answered: read the field in a follow-up query, in a component that receives the id of the object.",
         ]
       `);
   });
@@ -4319,7 +4319,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(diagnostics[1]!.message).toContain('pass the value as the argument, (query, { doubled }) => ...');
       expect(diagnostics[2]!.message).toContain('and "limit.value" is neither');
       expect(diagnostics[2]!.message).toContain('(query, { limit }) => ...');
-      expect(diagnostics.every((diagnostic) => diagnostic.help?.startsWith('Make it the argument, and pass it where the definition runs'))).toBe(true);
+      expect(diagnostics.every((diagnostic) => diagnostic.help?.startsWith('Make the value the argument, and pass it where the definition runs'))).toBe(true);
     });
 
     it('reports what a definition, api.query() and api.watch() cannot compile', () => {
