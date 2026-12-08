@@ -27,7 +27,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Ast, Sync } from './backend.ts';
-import { codes } from './diagnostics.ts';
+import { codes, type Code } from './diagnostics.ts';
 import { createSelectionSet, type ArgValue, type Argument, type NullableShape, type OptimisticShape, type SelectionSet } from './ir.ts';
 import { printValue } from './print.ts';
 import type { SchemaModel } from './schema.ts';
@@ -47,7 +47,7 @@ export interface OptimisticHost {
   skipOuter(node: Ast.Node): Ast.Node;
   nameOfProperty(name: Ast.Node | undefined): string | undefined;
   text(node: Ast.Node): string;
-  report(code: string, node: Ast.Node, message: string): void;
+  report(code: Code, node: Ast.Node, message: string): void;
 }
 
 /**

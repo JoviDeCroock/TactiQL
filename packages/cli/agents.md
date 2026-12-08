@@ -334,7 +334,7 @@ the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydr
 1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
    app, not its root). Exit code 0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or
    config is wrong (`--config`, `--cwd`).
-2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
+2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help`: the recipe for its cause (`recipe.id`).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
    (`# merges X ... into Y`), the `# typenames` that refetch it, and `# for other queries` on mutations.
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
@@ -363,8 +363,8 @@ explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ fil
 `why` kinds: `read`, `untraced` (an error; `untraced` is the lost hop), `structural` (`selectedAt`: the call sites
 that select it), `none` (`nearest` read), `argument` (the variable it becomes, or the literal). `conditions`: when the
 operation fetches the read, any of its lists of `{ variable, include, expr, sources: [{ file, text, range }] }`; [] is always. A diagnostic:
-`{ code, severity, title, message, help, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
+`{ code, severity, title, message, help, recipe?, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
 
-## Fixes by code (`nogql explain <code>`: the explanation and every recipe)
+## Rules by code (`nogql explain <code>`: the explanation, and a recipe for each cause)
 
 <!-- nogql:recipes -->

@@ -17,7 +17,7 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
-import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
+import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { listOptions, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
@@ -1165,6 +1165,29 @@ const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
   value: () => 'Pass the data in as a parameter, or read it from startQuery() where it is used.',
 };
 
+/** The recipe for each, under NOGQL1001. */
+const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'NOGQL1001'>> = {
+  library: 'use-followed-code',
+  array: 'use-followed-code',
+  function: 'return-what-it-is-given',
+  cast: 'drop-the-cast',
+  key: 'read-by-name',
+  value: 'pass-as-parameter',
+};
+
+/** The recipe for a reason NOGQL1001 gives (see `Value.why`): the phrases are this module's own. */
+const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
+  [/keeps its value across renders/, 'keep-the-id'],
+  [/passes through unknown|a cast hides/, 'drop-the-cast'],
+  [/is filled |Fill it |is handed on at line/, 'fill-where-read'],
+  [/is a field of a class instance|is declared (at module level|in )/, 'local-list'],
+  [/cannot tell what it returns of what it is given/, 'use-followed-code'],
+  [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
+  [/the key does not name/, 'read-by-name'],
+];
+const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
+  WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
+
 /** Module name used to prefix operation and fragment names, Relay style. */
 /** The files Next.js's app router gives a meaning by their name: every route has its own `page.tsx`. */
 const ROUTE_FILE = /^(page|layout|template|default|loading|error|global-error|not-found|forbidden|unauthorized|route)$/;
@@ -2026,24 +2049,23 @@ export class ModuleAnalysis {
     return !safe || safe === this.moduleName ? this.moduleName : `${this.moduleName}_${safe}`;
   }
 
-  /** Builds a diagnostic for a range of this module's source. */
-  diagnostic(severity: Severity, code: string, start: number, end: number, message: string): Diagnostic {
+  /**
+   * Builds a diagnostic for a range of this module's source. A code with several causes
+   * names the recipe for this one (`extra.recipe`); an empty code is a position only.
+   */
+  diagnostic<C extends Code | ''>(severity: Severity, code: C, start: number, end: number, message: string, ...[extra]: ExtraArgs<C>): Diagnostic {
     const position = this.sourceFile.getLineAndCharacterOfPosition(start);
-    return enrich({ severity, code, message, file: this.file, start, end, line: position.line + 1, column: position.character + 1 });
+    const diagnostic: Diagnostic = { severity, code, message, file: this.file, start, end, line: position.line + 1, column: position.character + 1 };
+    for (const [key, value] of Object.entries(extra ?? {})) if (value !== undefined) Object.assign(diagnostic, { [key]: value });
+    return enrich(diagnostic);
   }
 
-  private report(
-    severity: Severity,
-    code: string,
-    node: Ast.Node,
-    message: string,
-    extra?: Pick<Diagnostic, 'fix' | 'related' | 'help'>,
-  ): void {
+  private report<C extends Code>(severity: Severity, code: C, node: Ast.Node, message: string, ...extra: ExtraArgs<C>): void {
     const start = node.getStart(this.sourceFile);
     const id = `${code}:${start}:${node.end}`;
     if (this.reported.has(id)) return;
     this.reported.add(id);
-    this.diagnostics.push(Object.assign(this.diagnostic(severity, code, start, node.end, message), extra));
+    this.diagnostics.push(this.diagnostic(severity, code, start, node.end, message, ...extra));
   }
 
   get sourceText(): string {
@@ -3560,7 +3582,8 @@ export class ModuleAnalysis {
       skipOuter: (node) => this.skipOuter(node),
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
-      report: (code, node, message) => this.report('error', code, node, message),
+      // Optimistic values, remove and insert: their codes' recipes are not chosen per cause yet.
+      report: (code, node, message) => this.report('error', code, node, message, ...([] as unknown as ExtraArgs<Code>)),
     };
   }
 
@@ -9209,7 +9232,7 @@ export class ModuleAnalysis {
           `"${this.text(expression)}" must be known when api.query() is called, and it reads "${label}", which the function given to ` +
           `api.query() also uses whole ("${this.text(use).split('\n')[0]}"), so the properties it reads are not copied when the call is made: ` +
           `the read would see "${label}" as it is when the response is in. Read the value into a const before api.query() ` +
-          `(const ${hint} = ${this.text(expression)};) and pass that.`);
+          `(const ${hint} = ${this.text(expression)};) and pass that.`, { recipe: 'read-into-const' });
       } else if (pages?.kind === 'adhoc' && this.thisIn(expression)) {
         const member = this.skipOuter(expression);
         const name = member.kind === this.kind.PropertyAccessExpression ? (member as Ast.PropertyAccessExpression).name.text : hint;
@@ -9220,30 +9243,43 @@ export class ModuleAnalysis {
           const arrow = this.copiesThis(this.thisOwner(callback)) ? 'Write it as an arrow function, (query) => ..., whose "this" is the one around the call, or read' : 'Read';
           this.report('error', codes.notHoistable, expression,
             `"${this.text(expression)}" must be known when api.query() is called, and it reads the "this" of the function given to api.query(), ` +
-            `which is what api.query() calls it with, not the "this" around the call. ${arrow} it into a const before api.query(): ${local}`);
+            `which is what api.query() calls it with, not the "this" around the call. ${arrow} it into a const before api.query(): ${local}`, { recipe: 'read-into-const' });
         } else {
           this.report('error', codes.notHoistable, expression,
             `"${this.text(expression)}" must be known when api.query() is called, and it reads "this", which is copied at the call only in a ` +
             `method, an accessor or a field of a class or an object literal: here it is what the caller of the function around it makes it. ` +
-            `Read it into a const before api.query(): ${local}`);
+            `Read it into a const before api.query(): ${local}`, { recipe: 'read-into-const' });
         }
       } else if (pages?.kind === 'adhoc') {
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when api.query() is called: use values from around the call, and property reads ` +
-          'of them, without calling functions or declaring variables in the function it is given.');
+          'of them, without calling functions or declaring variables in the function it is given.', { recipe: 'read-into-const' });
       } else if (pages) {
         const param = pages.param ? `the page parameter ("${this.text(pages.param.name)}"), ` : '';
         this.report('error', codes.notHoistable, at,
           `"${this.text(expression)}" must be known when a page is requested, before the page function runs: use ${param}values ` +
           `declared before ${START_PAGES}(), and property reads of them, without calling functions or declaring variables in the ` +
-          `page function.${change ?? ''}`, extra);
+          `page function.${change ?? ''}`, { ...extra, recipe: written ? 'compute-final-value' : 'declare-before-pages' });
       } else {
         const reassigned = this.reassignedBinding(expression);
-        this.report('error', codes.notHoistable, reassigned ? expression : at,
-          `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
-          (reassigned
-            ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).`
-            : change ? `.${change}` : '.'), reassigned ? undefined : extra);
+        const data = !reassigned && !change ? this.queryDataIn(expression) : undefined;
+        const late = !reassigned && !change && !data ? this.declaredAfter(expression, this.operationMeta.get(root)!) : undefined;
+        if (data) {
+          this.report('error', codes.notHoistable, expression,
+            `"${this.text(expression)}" must be known when ${START_QUERY}() runs, but it is computed from data of the query ("${this.text(data)}"), ` +
+            'which is there only once the query has run. Pass the value to a child component that starts a query of its own and reads ' +
+            `the field there: <Child ${hint}={${this.text(expression)}} />.`, { recipe: 'second-query' });
+        } else if (late) {
+          this.report('error', codes.notHoistable, expression,
+            `"${this.text(expression)}" must be known when ${START_QUERY}() runs, but "${this.text(late.name)}" is declared after the query starts ` +
+            `(line ${this.lineOf(late)}). Declare it before ${START_QUERY}(): move "${this.codeLine(late)}" above it.`, { recipe: 'declare-before' });
+        } else {
+          this.report('error', codes.notHoistable, reassigned ? expression : at,
+            `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
+            (reassigned
+              ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).`
+              : change ? `.${change}` : '.'), reassigned ? { recipe: 'compute-final-value' } : { ...extra, recipe: written || imported ? 'compute-final-value' : 'declare-before' });
+        }
       }
       return undefined;
     }
@@ -9469,7 +9505,7 @@ export class ModuleAnalysis {
       : `${this.consumers.get(root)}() starts its query, before ${owner} reads what it returns`;
     this.report('error', codes.notHoistable, written.site.at,
       `"${this.text(expression)}" is computed where ${where}, but ${this.describeStale(written)}`,
-      { related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the read of "${this.text(expression)}" it makes stale`)] });
+      { related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the read of "${this.text(expression)}" it makes stale`)], recipe: 'compute-final-value' });
     return true;
   }
 
@@ -11821,7 +11857,8 @@ export class ModuleAnalysis {
             this.report('error', codes.argsNotLiteral, property,
               `Arguments of "${field.name}": "...${this.text(spread)}" may or may not hold "${name}", which is written before it, so the argument ` +
               `is one of two values the query cannot tell apart when it starts. Write "${name}" after the spread, choosing there: ` +
-              `{ ...${this.text(spread)}, ${name}: ${/^[\w$.]+$/.test(this.text(spread)) ? this.text(spread) : `(${this.text(spread)})`}.${name} ?? ${earlier.spread ? 'undefined' : this.text(earlier.value)} }.`);
+              `{ ...${this.text(spread)}, ${name}: ${/^[\w$.]+$/.test(this.text(spread)) ? this.text(spread) : `(${this.text(spread)})`}.${name} ?? ${earlier.spread ? 'undefined' : this.text(earlier.value)} }.`,
+              { recipe: 'write-after-spread' });
             return undefined;
           }
           members.set(name, { value: spread, spread: true });
@@ -11835,7 +11872,7 @@ export class ModuleAnalysis {
       if (name === undefined || !value) {
         this.report('error', codes.argsNotLiteral, property,
           `Arguments of "${field.name}" must be "name: value" properties and spreads of objects (a method, an accessor or a computed name ` +
-          `is not one): write "${this.text(property).split('\n')[0]}" as name: value.`);
+          `is not one): write "${this.text(property).split('\n')[0]}" as name: value.`, { recipe: 'name-value' });
         return undefined;
       }
       members.set(name, { value });
@@ -11981,7 +12018,8 @@ export class ModuleAnalysis {
         `Arguments of "${field.name}" are what "${text}" returns${part}, and calls are not moved to where the query starts, where they are needed. ` +
         (condition
           ? `Keep the result in a const before ${START_QUERY}() (const args = ${condition} ? ${text} : undefined;) and pass it where it is there: args ? ${passed} : ...`
-          : `Keep the result in a const before ${START_QUERY}() (const args = ${text};) and pass it: ${passed}`));
+          : `Keep the result in a const before ${START_QUERY}() (const args = ${text};) and pass it: ${passed}`),
+        { recipe: 'keep-call-result' });
       return undefined;
     }
     const text = this.text(failed.node);
@@ -12006,7 +12044,7 @@ export class ModuleAnalysis {
     this.report('error', codes.argsNotLiteral, same(failed.node, node) || failed.held ? value : failed.node,
       `Arguments of "${field.name}" must be an object literal, or a value whose type has only the arguments of "${field.name}" as properties ` +
       `(${field.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ')}), the required ones not optional, so the compiler can see each argument. ` +
-      `"${text}"${part} is ${this.checker.typeToString(failed.type)}. Write them out: ${written}.`);
+      `"${text}"${part} is ${this.checker.typeToString(failed.type)}. Write them out: ${written}.`, { recipe: 'write-out' });
     return undefined;
   }
 
@@ -12082,12 +12120,14 @@ export class ModuleAnalysis {
         const definition = this.schema.field(set.type, fieldName)!;
         let args: readonly Argument[] = known?.args ?? [];
         if (definition.args.length && !known && !call && !readableWithout(definition)) {
+          const optional = definition.args.every(isOptionalArgument);
+          const required = definition.args.filter((arg) => !isOptionalArgument(arg)).map((arg) => `${arg.name}: <${String(arg.type)}>`);
           this.report('error', codes.argsNotCalled, access,
-            `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).` +
-            (definition.args.every(isOptionalArgument)
-              ? ` Its arguments are optional, but it can be null, so reading it without a call would lose that: ${fieldName}() reads it with none.`
-              : ''),
-            this.callFix(definition, access));
+            optional
+              ? `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }). Its arguments are optional, but it can be null, ` +
+                `so reading it without a call would lose that: ${fieldName}() reads it with none.`
+              : `"${fieldName}" takes arguments, so it has to be called with the ones it requires: ${this.text(access)}({ ${required.join(', ')} }).`,
+            { ...this.callFix(definition, access), recipe: optional ? 'call-with-none' : 'pass-arguments' });
           this.rejectedFields.add(keyOf(access));
           continue;
         }
@@ -12191,7 +12231,7 @@ export class ModuleAnalysis {
         const known = this.aliasEdits.get(`${id}:close`);
         if (known && known.text !== after.text) {
           this.report('error', codes.untraceable, access,
-            'This call feeds more than one query with different arguments. Read it from a single query.');
+            'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
           return;
         }
         this.aliasEdits.set(`${id}:close`, after);
@@ -12202,7 +12242,7 @@ export class ModuleAnalysis {
     const existing = this.aliasEdits.get(id);
     if (existing && existing.text !== edit.text) {
       this.report('error', codes.untraceable, access,
-        'This call feeds more than one query with different arguments. Read it from a single query.');
+        'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
       return;
     }
     this.aliasEdits.set(id, edit);
@@ -12978,15 +13018,17 @@ export class ModuleAnalysis {
       const origin = why ? this.originNodeOf(node) : undefined;
       const call = origin && (origin.kind === this.kind.CallExpression || origin.kind === this.kind.NewExpression) &&
         !(origin.getStart(this.sourceFile) >= node.getStart(this.sourceFile) && origin.end <= node.end) ? origin : undefined;
+      const recipe = why ? whyRecipe(why) : at ? LOSS_RECIPE[at.cause] : 'pass-as-parameter';
       this.report('error', codes.untraceable, node, message, call ? {
         related: [this.host.locate(this.file, call.getStart(this.sourceFile), call.end, `the data comes from here: "${this.shortText(call)}"`)],
-      } : undefined);
+        recipe,
+      } : { recipe });
       return;
     }
     const where = this.host.locate(at.file, at.start, at.end, `the compiler loses the data here: ${LOSS_CAUSES[at.cause](at)}`);
     this.report('error', codes.untraceable, node,
       `${message} "${at.text}" at ${basename(at.file)}:${where.line} is where the compiler loses it: ${LOSS_CAUSES[at.cause](at)}.`,
-      { related: [where], help: LOSS_HELP[at.cause](at) });
+      { related: [where], help: LOSS_HELP[at.cause](at), recipe: LOSS_RECIPE[at.cause] });
   }
 
   /**
@@ -13481,7 +13523,11 @@ export class ModuleAnalysis {
             : passed
               ? `"${callee}" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. ` +
                 'Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead'
-              : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
+              : call.arguments.some((arg) => this.carriedAt(arg).length > 0)
+                ? `the code of "${callee}" is out of sight, so the compiler cannot tell what it returns of what it is given. Transform the data ` +
+                  'with code the compiler follows instead (array methods such as toSorted, filter and map; a loop; Map.groupBy), or hand ' +
+                  `"${callee}" plain values read from it (todos.map((todo) => ({ id: todo.id, text: todo.text })))`
+                : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
         };
       }
     }
@@ -14624,6 +14670,44 @@ export class ModuleAnalysis {
    * query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter
    * of the fragment's function. For NOGQL1005.
    */
+  /**
+   * Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`):
+   * the reads in the expression, and in the initializers of this module's consts it reads.
+   */
+  private queryDataIn(expression: Ast.Node, depth = 0): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || this.isFunctionLiteral(node)) return;
+      if ((node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.CallExpression) &&
+          this.carriedAt(node).length && this.resolve(node).targets.length) {
+        found = node;
+        return;
+      }
+      if (node.kind === k.Identifier && depth < 3) {
+        const declaration = this.declarationOf(node as Ast.Identifier);
+        const initializer = declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file
+          ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        if (initializer) found = this.queryDataIn(initializer, depth + 1);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** A const of this module an argument reads that is declared after the query starts, in the same function. */
+  private declaredAfter(expression: Ast.Node, meta: OperationMeta): Ast.VariableDeclaration | undefined {
+    for (const reference of this.referencesIn(expression)) {
+      const root = this.rootOf(reference);
+      const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root as Ast.Identifier) : undefined;
+      if (declaration?.kind !== this.kind.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) continue;
+      if (declaration.getStart(this.sourceFile) > meta.callStart && meta.boundary && within(declaration, meta.boundary)) return declaration as Ast.VariableDeclaration;
+    }
+    return undefined;
+  }
+
   private unknownLeaf(expression: Ast.Node, fn: FnNode | undefined): { node: Ast.Node; prop: boolean } | undefined {
     const call = this.firstCall(expression);
     for (const reference of this.referencesIn(expression)) {
@@ -14682,6 +14766,7 @@ export class ModuleAnalysis {
           `  - const query = ${before};\n  - ... { ${hint}: ${text} } ...\n` +
           `  + const ${name} = ${text};\n  + const query = ${before};\n  + ... { ${hint}: ${name} } ...\n` +
           `When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.`,
+        recipe: 'compute-before-call',
       });
   }
 

@@ -38,7 +38,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { START_QUERY } from './codegen.ts';
-import { codes } from './diagnostics.ts';
+import { codes, type Code, type ExtraArgs } from './diagnostics.ts';
 import {
   atomicText,
   computedKey,
@@ -97,7 +97,7 @@ export interface LinkHost {
 }
 
 export interface LinkProblem {
-  code: string;
+  code: Code;
   message: string;
   /** Where the problem is; the operation itself when absent. */
   at?: { file: string; start: number; end: number } | undefined;
@@ -105,6 +105,8 @@ export interface LinkProblem {
   related?: { file: string; start: number; end: number; message: string }[] | undefined;
   /** How to fix it here, in the terms of the code involved; the registry's recipes otherwise. */
   help?: string | undefined;
+  /** The registry's recipe for this cause (see `Diagnostic.recipe`). */
+  recipe?: string | undefined;
   /** For an invalid document: the parts of it the error is about, to find the code they come from. */
   origins?: DocumentOrigin[] | undefined;
 }
@@ -579,6 +581,28 @@ function collectVariables(value: ArgValue, used: Set<string>): void {
   if (value.kind === 'variable') used.add(value.name);
   else if (value.kind === 'list') for (const item of value.items) collectVariables(item, used);
   else if (value.kind === 'object') for (const field of value.fields) collectVariables(field.value, used);
+}
+
+/**
+ * The fields of a fragment whose arguments use some of `args`, as its source reads them:
+ * `comments({ first: comments })`, the path below the fragment's parameter included.
+ */
+function readsWith(set: SelectionSet, args: readonly FragmentArgument[], path: readonly string[] = []): string[] {
+  const byName = new Map(args.map((arg) => [arg.name, arg]));
+  const shown = (value: ArgValue): string =>
+    value.kind === 'variable' && byName.has(value.name) ? propOf(byName.get(value.name)!) : printValue(value);
+  const found: string[] = [];
+  for (const field of set.fields.values()) {
+    const used = new Set<string>();
+    for (const arg of field.args) collectVariables(arg.value, used);
+    const name = [...path, field.name].join('.');
+    if ([...used].some((variable) => byName.has(variable))) {
+      found.push(`${name}({ ${field.args.map((arg) => `${arg.name}: ${shown(arg.value)}`).join(', ')} })`);
+    }
+    if (field.set) found.push(...readsWith(field.set, args, [...path, field.name]));
+  }
+  for (const inline of set.inline.values()) found.push(...readsWith(inline, args, path));
+  return [...new Set(found)];
 }
 
 /** Variables a selection set uses, without crossing into fragments. */
@@ -1076,22 +1100,24 @@ class OperationLink {
     try {
       const parsed = parse(document, { experimentalFragmentArguments: native });
       for (const error of validate(this.host.schema, parsed)) {
-        const problem = this.problem(codes.invalidDocument, `The query built for ${name}${label} is not valid: ${error.message}`);
+        const problem = this.problem(codes.invalidDocument, `The query built for ${name}${label} is not valid: ${error.message}`, undefined, { recipe: 'report-bug' });
         const origins = originsOf(parsed, error);
         if (origins.length && !problem.origins) problem.origins = origins;
       }
     } catch (cause) {
-      this.problem(codes.invalidDocument, `The query built for ${name}${label} could not be parsed: ${(cause as Error).message}`);
+      this.problem(codes.invalidDocument, `The query built for ${name}${label} could not be parsed: ${(cause as Error).message}`, undefined, { recipe: 'report-bug' });
     }
   }
 
-  private problem(code: string, message: string, at?: LinkProblem['at'], related?: LinkProblem['related'], help?: string): LinkProblem {
+  /** A code with several causes names the recipe for this one (`extra.recipe`). */
+  private problem<C extends Code>(code: C, message: string, at?: LinkProblem['at'], ...[extra]: ExtraArgs<C, Pick<LinkProblem, 'related' | 'help'>>): LinkProblem {
     const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
     const known = this.problems.get(id);
     if (known) return known;
     const problem: LinkProblem = { code, message, at };
-    if (related) problem.related = related;
-    if (help) problem.help = help;
+    if (extra?.related) problem.related = extra.related;
+    if (extra?.help) problem.help = extra.help;
+    if (extra?.recipe) problem.recipe = extra.recipe;
     this.problems.set(id, problem);
     return problem;
   }
@@ -1132,11 +1158,15 @@ class OperationLink {
       if (this.host.inProject?.(spread.file)) {
         this.problem(codes.missingFragment,
           `Fragment "${spread.name}" was not found in ${spread.file}: that module is part of the project, and its analysis made no fragment of that name.`,
-          undefined, undefined,
-          `This is a compiler bug, not a problem with your setup: report it with the code that reads the data the fragment is named after ` +
-          `(nogql print ${root.name} shows the document). Until it is fixed, read what you need where the data is.`);
+          undefined, {
+            recipe: 'report-bug',
+            help: `This is a compiler bug, not a problem with your setup: report it with the code that reads the data the fragment is named after ` +
+              `(nogql print ${root.name} shows the document). Until it is fixed, read what you need where the data is.`,
+          });
       } else {
-        this.problem(codes.missingFragment, `Fragment "${spread.name}" was not found in ${spread.file}.`);
+        this.problem(codes.missingFragment,
+          `Fragment "${spread.name}" was not found in ${spread.file}: that module is not part of the TypeScript project. Include it in tsconfig.json ("include").`,
+          undefined, { recipe: 'include-module' });
       }
       return undefined;
     }
@@ -1172,7 +1202,7 @@ class OperationLink {
         'no context can be read there. Take the value as a prop instead, passed from a component that reads the context' +
         (operation.definition ? `, and make it part of the definition's argument: (query, { value }) => ..., startQuery(${operation.definition}, { value }).` : '.'),
         { file: outside.file, start: outside.start, end: outside.end },
-        [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }]);
+        { related: [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }] });
     }
     for (const value of fragment.ambient ?? []) {
       const self = this.ownLive(value);
@@ -1213,7 +1243,7 @@ class OperationLink {
       this.problem(codes.ambientNotExported,
         `"${value.text}" is computed again where ${operation.name} starts (${this.host.position(operation.file, operation.start)}), which imports ` +
         `"${binding.local}" from ${basename(binding.file)} for it, but that module does not export it. Export it: export const ${binding.local} = ...`,
-        at, [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }]);
+        at, { related: [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }] });
       return undefined;
     }
     const key = ambientKey(value);
@@ -1254,7 +1284,7 @@ class OperationLink {
           `Provide ${provider.name} above the component that starts the query, or ` +
           (child.consumer ? `render this component outside the provider at ${this.host.position(provider.file, provider.start)}.` : 'pass the value as a prop.'),
           { file: value.file, start: value.start, end: value.end },
-          [{ file: provider.file, start: provider.start, end: provider.end, message: `the provider of ${provider.name}` }]);
+          { related: [{ file: provider.file, start: provider.start, end: provider.end, message: `the provider of ${provider.name}` }], recipe: 'provide-above' });
       }
       this.checkProviders(child.set, child, around, [...stack, spread.name]);
     }
@@ -1282,7 +1312,7 @@ class OperationLink {
           `but \`${write.text}\` changes it after that, before the component reading it renders, so the value sent would be stale where it is read. ` +
           'Compute the final value before the query starts, pass it in as a prop, or change a copy ({ ...x }) instead.',
           { file: write.file, start: write.start, end: write.end },
-          [{ file: value.file, start: value.start, end: value.end, message: `the read of "${value.text}" it makes stale` }]);
+          { related: [{ file: value.file, start: value.start, end: value.end, message: `the read of "${value.text}" it makes stale` }], recipe: 'compute-final-value' });
       }
       this.checkWrites(child.set, child, around, [...stack, spread.name]);
     }
@@ -1560,7 +1590,7 @@ class OperationLink {
       if (arg.type.endsWith('!') && !arg.default) {
         this.problem(codes.missingArgument,
           `${child.name} needs "${prop}" (${arg.type}) for a field argument, but it is not passed here. Pass "${prop}", or give it a literal default where it is destructured.`,
-          site, [{ file: child.file, start: child.start, end: child.end, message: `${child.name} is defined here` }]);
+          site, { related: [{ file: child.file, start: child.start, end: child.end, message: `${child.name} is defined here` }], recipe: 'pass-prop' });
       }
       return undefined;
     }
@@ -1660,18 +1690,30 @@ class OperationLink {
     const width = Math.max(here.length, there.length);
     const passedAt = (position: string, bound: Env) =>
       `  ${position.padEnd(width)}  ` + differing.map((arg) => `${propOf(arg)}: ${this.sourceOf(bound.get(arg.name))}`).join(', ');
+    // What the child reads with them: the field each place needs a value of its own.
+    const reads = readsWith(child.set, differing);
+    const component = child.name.split('_').at(-2) ?? child.name;
     const help = [
-      `Pass ${child.name} the same ${props} in both places:`,
+      reads.length
+        ? `Read ${reads.join(' and ')} in the parent at each place, with the value passed there, and pass ${component} the result as a prop:`
+        : `Pass ${child.name} the same ${props} in both places:`,
       passedAt(here, first.env),
       passedAt(there, env),
+      ...(reads.length ? [`Or pass ${child.name} the same ${props} in both places.`] : []),
       'Or render one of them from a component that starts its own query.',
     ].join('\n');
     this.problem(codes.argumentConflict,
       `${child.name} is spread into the same selection at ${this.host.position(root.file, first.spread.start)} with ${first.values}, ` +
-      `and here with ${values}. Both would read the same fields with different arguments. Pass the same values, or move one of them to its own query.`,
+      `and here with ${values}` + (reads.length ? `, and ${component} reads ${reads.join(' and ')} with them` : '') +
+      '. Both would read the same fields with different arguments, and one query has one value of a field for an object. ' +
+      (reads.length ? 'Read the field in the parent at each place and pass the value, pass the same values, ' : 'Pass the same values, ') +
+      'or move one of them to its own query.',
       { file: root.file, start: spread.start, end: spread.end },
-      [{ file: root.file, start: first.spread.start, end: first.spread.end, message: `first spread of ${child.name}, with ${first.values}` }],
-      help);
+      {
+        related: [{ file: root.file, start: first.spread.start, end: first.spread.end, message: `first spread of ${child.name}, with ${first.values}` }],
+        help,
+        recipe: reads.length ? 'read-in-parent' : 'same-values',
+      });
   }
 
   /**
@@ -1826,8 +1868,10 @@ class OperationLink {
       this.problem(codes.argumentConflict,
         `${root.name} reads ${field.name}${printArguments(field.args)} where ${existing.name}${printArguments(existing.args)} is read under the ` +
         `same response key "${existing.key}": one would overwrite the other. Read one of them from its own query.`,
-        { file: root.file, start: root.start, end: root.end }, undefined,
-        `Read ${existing.name}${printArguments(existing.args)} or ${field.name}${printArguments(field.args)} in a component that starts its own query.`);
+        { file: root.file, start: root.start, end: root.end }, {
+          recipe: 'own-query',
+          help: `Read ${existing.name}${printArguments(existing.args)} or ${field.name}${printArguments(field.args)} in a component that starts its own query.`,
+        });
       return;
     }
     if (existing.include !== field.include) existing.include = undefined;
@@ -1924,8 +1968,7 @@ class OperationLink {
           `The same object gets ${field} ${describe(first)} and ${other} ${describe(second)}: one field cannot be read with ` +
           'two sets of arguments. Pass the same values, or move one of them to its own query.',
           second.via && { file: root.file, start: second.via.start, end: second.via.end },
-          first.via && [{ file: root.file, start: first.via.start, end: first.via.end, message: `the other read: ${field}` }],
-          help);
+          { related: first.via && [{ file: root.file, start: first.via.start, end: first.via.end, message: `the other read: ${field}` }], help, recipe: 'same-values' });
         return;
       }
     }

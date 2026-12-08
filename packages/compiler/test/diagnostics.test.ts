@@ -32,12 +32,16 @@ describe('diagnostics', () => {
     const [note, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
     expect(note).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
     expect(note!.message).toContain('Its arguments are optional, but it can be null');
-    expect(note!.help).toContain('user.avatar({ size: 64 })');
+    // The recipe for this cause: call it with none.
+    expect(note!.recipe).toBe('call-with-none');
+    expect(note!.help).toContain('+ todo.note()');
     const source = readFileSync(file('uncalled.ts'), 'utf8');
     const [edit] = note!.fix!.edits;
     expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.note().length;');
     // `avatar(size: Int!)` needs a value the compiler cannot pick.
-    expect(avatar).toMatchObject({ code: 'NOGQL1002' });
+    expect(avatar).toMatchObject({ code: 'NOGQL1002', recipe: 'pass-arguments' });
+    expect(avatar!.message).toContain('avatar({ size: <Int!> })');
+    expect(avatar!.help).toContain('user.avatar({ size: 64 })');
     expect(avatar!.fix).toBeUndefined();
   });
 
@@ -47,11 +51,15 @@ describe('diagnostics', () => {
     expect(conflict.related).toEqual([
       expect.objectContaining({ line: 18, column: 34, message: 'first spread of ArgItem_todo, with comments: 1' }),
     ]);
-    // The help is about this code, not the registry's generic example.
+    // The help is about this code, not the registry's generic example: the field the child
+    // reads with the argument, read in the parent at each place, keeps both values.
+    expect(conflict.message).toContain('and ArgItem reads comments({ first: comments }) with them');
+    expect(conflict.recipe).toBe('read-in-parent');
     expect(conflict.help).toMatchInlineSnapshot(`
-      "Pass ArgItem_todo the same "comments" in both places:
+      "Read comments({ first: comments }) in the parent at each place, with the value passed there, and pass ArgItem the result as a prop:
         argErrors.tsx:18:34  comments: 1
         argErrors.tsx:18:72  comments: 2
+      Or pass ArgItem_todo the same "comments" in both places.
       Or render one of them from a component that starts its own query."
     `);
     const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;

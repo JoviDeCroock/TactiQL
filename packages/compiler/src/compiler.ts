@@ -23,7 +23,7 @@ import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { runtimeHelp, type ResolvedConfig } from './config.ts';
-import { codes, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
+import { codes, type Code, type Diagnostic, type ExtraArgs, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { identityFields, nullableShapes } from './optimistic.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
@@ -1325,17 +1325,20 @@ export class Compiler implements AnalysisHost {
     const conflict = /conflict because they return conflicting types/.test(reason);
     const diagnostic = this.analysisOf(first.file)!.diagnostic(
       'error',
-      problem.code,
+      codes.invalidDocument,
       first.start,
       first.end,
       `${reason} It comes from "${first.text}" here${others.length ? ' (and the places listed as related)' : ''}, which the compiler builds this part of the query from.`,
+      {
+        recipe: 'read-in-own-query',
+        help: conflict
+          ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
+            'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
+            `that starts a query of its own. \`nogql print ${name}\` shows the document.`
+          : `Read this differently, so that the query no longer needs what GraphQL rejects. \`nogql print ${name}\` shows the document.`,
+      },
     );
     if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also part of it: "${site.text}"`));
-    diagnostic.help = conflict
-      ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
-        'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
-        `that starts a query of its own. \`nogql print ${name}\` shows the document.`
-      : `Read this differently, so that the query no longer needs what GraphQL rejects. \`nogql print ${name}\` shows the document.`;
     return diagnostic;
   }
 
@@ -1359,12 +1362,12 @@ export class Compiler implements AnalysisHost {
       }
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
+      // The site's own advice replaces the recipe's text; the recipe it names stays.
+      const extra = [{ help: problem.help, recipe: problem.recipe }] as ExtraArgs<Code>;
       const diagnostic = analysis && at
-        ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message)
-        : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message);
+        ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message, ...extra)
+        : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message, ...extra);
       if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
-      // The site's own advice replaces the registry's generic recipes.
-      if (problem.help) diagnostic.help = problem.help;
       return diagnostic;
     });
 

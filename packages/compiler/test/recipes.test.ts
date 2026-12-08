@@ -1,0 +1,162 @@
+/**
+ * Every recipe of the registry, compiled (diagnostics.ts: a recipe per cause of a code).
+ * A recipe's `before` is completed into a module of the fixture app (src/recipes/recipe.tsx:
+ * its `setup` around it, and the imports of the generated module it uses), and must compile
+ * to its code with that recipe chosen; its `after` must compile without it, and select the
+ * fields `reads` names, so a recipe cannot pass by deleting the feature or adding a cast.
+ * Recipes that cannot be compiled alone are listed below, with the reason.
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
+import { afterAll, describe, expect, it } from 'vitest';
+import { Compiler, registry, resolveConfig, type BackendName, type NogqlConfig as Config, type Diagnostic, type Recipe } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const path = join(root, 'src', 'recipes', 'recipe.tsx');
+const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+
+/**
+ * Recipes that are not compiled here, by `CODE/id`, and why. Each is either a command or
+ * a config change rather than code, or needs more than one module or another schema; the
+ * test named in the reason covers the code instead.
+ */
+export const notCompiled: Record<string, string> = {
+  'NOGQL1001/read-by-name': 'no program found that loses data at a computed key: the compiler follows keys typed as the names they can be, and reports others as NOGQL1013',
+  'NOGQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
+  'NOGQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
+  'NOGQL2003/read-in-own-query': 'needs a schema where two union members return one field with different types: diagnostics.test.ts "an invalid document"',
+  'NOGQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
+};
+
+/**
+ * Codes another round is rewriting (what optimistic values, remove and insert accept, and
+ * their help): their call sites do not choose a recipe yet.
+ */
+export const rewrittenElsewhere = new Set(['NOGQL1070', 'NOGQL1071', 'NOGQL1072', 'NOGQL1073', 'NOGQL1074', 'NOGQL1125', 'NOGQL1126', 'NOGQL1127', 'NOGQL1128', 'NOGQL1129']);
+
+/**
+ * Other codes a recipe's `before` is reported with, by `CODE/id`: a second diagnostic of
+ * the same mistake, from another point of view.
+ */
+const alsoReported: Record<string, string[]> = {
+  // A function without a body is given the data (NOGQL1007) and returns data (NOGQL1001).
+  'NOGQL1001/use-followed-code': ['NOGQL1007'],
+};
+
+/**
+ * Recipes that are a second fix for the cause of another recipe of their code, by
+ * `CODE/id`: the compiler cannot tell which applies (whether the child can be changed,
+ * say), so the place names the first, its help mentions the second, and `before` is
+ * reported with the first.
+ */
+const alternativeTo: Record<string, string> = {
+  'NOGQL1137/pass-as-prop': 'provide-above',
+  'NOGQL2005/own-query': 'read-in-parent',
+};
+
+/** Config a recipe's program needs, by `CODE/id`. */
+const configs: Record<string, Partial<Config>> = {};
+
+const all = Object.entries(registry).flatMap(([code, info]) => info.recipes.map((recipe) => ({ code, recipe, key: `${code}/${recipe.id}` })));
+const compiled = all.filter(({ code, key }) => !(key in notCompiled) && !rewrittenElsewhere.has(code));
+
+/** What the generated module exports, for the imports a program needs. */
+const exportsOf = (generated: string) =>
+  new Set([...generated.matchAll(/^export (?:declare )?(?:const|function|interface|type|class) (\w+)/gm)].map((match) => match[1]!)
+    .concat([...generated.matchAll(/^export \{ (\w+) \}/gm)].map((match) => match[1]!)));
+
+/** `before` or `after` in its setup, with the imports it uses from the generated module and does not declare itself. */
+export function programOf(recipe: Recipe, text: string, exported: ReadonlySet<string>): string {
+  const body = recipe.setup ? recipe.setup.replace('{{recipe}}', () => text) : text;
+  const used = [...exported].filter((name) =>
+    new RegExp(`(?<![\\w$.'"])${name}(?![\\w$'"])`).test(body) &&
+    !new RegExp(`\\b(?:function|const|let|var|class|type|interface)\\s+${name}\\b`).test(body));
+  return (used.length ? `import { ${used.join(', ')} } from '../graphql';\n` : '') + body + '\n';
+}
+
+/** Every `Type.field` the documents select. */
+function selected(documents: readonly string[]): Set<string> {
+  const found = new Set<string>();
+  for (const document of documents) {
+    const info = new TypeInfo(schema);
+    visit(parse(document), visitWithTypeInfo(info, {
+      Field(node) {
+        const parent = info.getParentType();
+        if (parent) found.add(`${parent.name}.${node.name.value}`);
+      },
+    }));
+  }
+  return found;
+}
+
+const show = (diagnostics: readonly Diagnostic[]) =>
+  diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe ?? '-'}] ${diagnostic.message}`);
+
+describe('the recipe list', () => {
+  it('names a recipe that exists for each one not compiled, and every code with several causes says when each is for', () => {
+    const keys = new Set(all.map(({ key }) => key));
+    for (const key of Object.keys(notCompiled)) expect(keys, key).toContain(key);
+    for (const key of [...Object.keys(configs), ...Object.keys(alsoReported), ...Object.keys(alternativeTo)]) expect(keys, key).toContain(key);
+    for (const [code, info] of Object.entries(registry)) {
+      const ids = info.recipes.map((recipe) => recipe.id);
+      expect(new Set(ids).size, code).toBe(ids.length);
+      for (const id of ids) expect(id, code).toMatch(/^[a-z][a-z0-9-]*$/);
+      if (info.recipes.length > 1) for (const recipe of info.recipes) expect(recipe.when, `${code}/${recipe.id}`).toBeTruthy();
+      expect(info.rule, code).toBeTruthy();
+    }
+  });
+});
+
+describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) => {
+  const compilers = new Map<string, Promise<Compiler>>();
+  const compilerFor = (key: string) => {
+    const config = configs[key] ?? {};
+    const id = JSON.stringify(config);
+    if (!compilers.has(id)) compilers.set(id, Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...config })));
+    return compilers.get(id)!;
+  };
+  afterAll(async () => {
+    for (const compiler of compilers.values()) (await compiler).close();
+  });
+  let exported: Set<string> | undefined;
+  const compile = async (key: string, recipe: Recipe, text: string) => {
+    const compiler = await compilerFor(key);
+    exported ??= exportsOf(readFileSync(join(root, 'src', 'graphql.ts'), 'utf8'));
+    const source = programOf(recipe, text, exported);
+    return { source, result: compiler.transform(path, source, { verify: true })! };
+  };
+
+  it.each(compiled)('$key', async ({ code, recipe, key }) => {
+    const before = await compile(key, recipe, recipe.before);
+    // Errors, and the code's own warnings: a warning of another code says nothing about this one.
+    const reported = before.result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === code);
+    expect(show(reported), before.source).not.toEqual([]);
+    expect(reported.filter((diagnostic) => diagnostic.code === code).length, `${before.source}\n${show(reported).join('\n')}`).toBeGreaterThan(0);
+    const chosen = alternativeTo[key] ?? recipe.id;
+    for (const diagnostic of reported) {
+      if (alsoReported[key]?.includes(diagnostic.code)) continue;
+      expect(`${diagnostic.code}[${diagnostic.recipe}]`, `${before.source}\n${show(reported).join('\n')}`).toBe(`${code}[${chosen}]`);
+    }
+    const after = await compile(key, recipe, recipe.after);
+    expect(show(after.result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === code)), after.source).toEqual([]);
+    if (recipe.reads) {
+      const reads = selected(after.result.operations.map((operation) => operation.document));
+      for (const read of recipe.reads) expect([...reads], `${after.source}\nselects ${read}`).toContain(read);
+    }
+  });
+});
+
+describe.each<BackendName>(['typescript', 'tsrs'])('the fixture app on %s', (backend) => {
+  it('names the recipe for its cause wherever a code with several causes is reported', async () => {
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      const unchosen = compiler.check().diagnostics.filter((diagnostic) =>
+        (registry[diagnostic.code]?.recipes.length ?? 0) > 1 && !rewrittenElsewhere.has(diagnostic.code) && diagnostic.recipe === undefined);
+      expect(show(unchosen)).toEqual([]);
+    } finally {
+      compiler.close();
+    }
+  });
+});

@@ -8,6 +8,7 @@ import {
   fixturesOf,
   loadConfig,
   printFragment,
+  recipeOf,
   registry,
   rootFieldsOf,
   scalarsHint,
@@ -173,6 +174,8 @@ interface JsonDiagnostic {
   title: string | undefined;
   message: string;
   help: string | undefined;
+  /** The registry's recipe for this cause: `id` tells causes of one code apart. */
+  recipe: { id: string; title: string; before: string; after: string } | undefined;
   file: string;
   range: { start: Position; end: Position };
   related: { file: string; range: { start: Position; end: Position }; message: string }[];
@@ -243,6 +246,7 @@ class Context {
       title: diagnostic.title,
       message: diagnostic.message,
       help: diagnostic.help,
+      recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before, after }))(recipeOf(diagnostic)!),
       file: this.display(diagnostic.file),
       range: positions.range(diagnostic.file, diagnostic.start, diagnostic.end),
       related: (diagnostic.related ?? []).map((related) => ({

@@ -43,6 +43,8 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
       title: 'Read cannot be traced to a query',
       message: expect.stringContaining('Cannot tell where "todo" comes from'),
       help: expect.stringContaining('Receive the data as a parameter'),
+      // The recipe for this cause (data from a function whose code is out of sight), and its id.
+      recipe: expect.objectContaining({ id: 'pass-as-parameter', title: 'Receive the data as a parameter instead of loading it some other way' }),
       file: 'src/errors.ts',
       range: { start: { line: 7, column: 10, offset: expect.any(Number) }, end: { line: 7, column: 14, offset: expect.any(Number) } },
       // The call the data comes from, which is what to change.
