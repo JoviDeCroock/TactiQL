@@ -610,6 +610,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('testOnlyRenderers.ts', 'TestOnly', false)).value).toEqual(['todo 1']);
   });
 
+  it('runs what a call passes for the parameter a function of another module returns, or names the call', async () => {
+    // `passOn(doneOnly)`, `passOnOr(undefined, doneOnly)` (was: NOGQL1007, the higher-order component it cannot see through).
+    expect(compile('returnedParameter.ts').diagnostics).toEqual([]);
+    expect((await run('returnedParameter.ts', 'PassedOn')).value).toBe(false);
+    expect((await run('returnedParameter.ts', 'PassedOnOr')).value).toBe(false);
+    // `<Widget>` of `passOn<typeof TextWidget>(DoneWidget)` (was: TextWidget's fragment, no diagnostic, the guard threw at `done`),
+    // and of a function that may return its other argument (was the same; now NOGQL1055 naming the call; a callback, NOGQL1007 as before).
+    const tags = compile('returnedParameterTags.tsx');
+    expect(tags.operations.find((operation) => operation.name === 'returnedParameterTags_TagPassedOnQuery')!.document).toMatch(/\bdone\b/);
+    expect(tags.diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
+      expect.stringMatching(/^14:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"passOnLast<typeof TextWidget>\(TextWidget, DoneWidget\)" is a component that call returns/),
+      expect.stringMatching(/^19:15 NOGQL1007 .*passOnLast/),
+    ]);
+  });
+
   it('selects what every component a JSX tag picked at run time may render reads, or names the tag', () => {
     // A map, a conditional, a function of another module, a let, a switch, a list, a local map, ||,
     // useMemo, a spread of props, a component passed as a prop, memo() and forwardRef().

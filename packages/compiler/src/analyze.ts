@@ -17907,7 +17907,15 @@ export class ModuleAnalysis {
       if (!fns.length || (declared && same(declared, fns[0]!))) return undefined;
     }
     // A higher-order component of the project that does not render what it wraps with the same props: its own error (see `unseen`).
-    if (unknown && this.wrapperOf(node.tagName)) return undefined;
+    // (Unless the checker names a component of the project the wrapper does not make for the tag, which would be taken for
+    // the one that renders: `passOnLast<typeof TextWidget>(TextWidget, DoneWidget)` of a function that may return another argument.)
+    if (unknown && this.wrapperOf(node.tagName)) {
+      const wrapper = this.skipOuter((this.declarationOf(tag) as Ast.VariableDeclaration).initializer!) as Ast.CallExpression;
+      const declared = this.calleeFunction(node);
+      const made = declared && this.calleeBodies(wrapper).some((fn) =>
+        fn.getSourceFile().fileName === declared.getSourceFile().fileName && fn.pos <= declared.pos && declared.end <= fn.end);
+      if (!declared || made || this.transparentlyWrapped(wrapper)) return undefined;
+    }
     if (unknown) {
       const text = this.text(node.tagName);
       const local = unknown.getSourceFile().fileName === this.file;
@@ -17921,9 +17929,10 @@ export class ModuleAnalysis {
           'or pass it the data from a component it renders by name.');
         return { fixed: [0], tagged: true };
       }
+      const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"`;
       this.report('error', codes.callbackUnbound, node.tagName,
         `Cannot see which components "<${text}>" may render: it is given schema data, and what each component reads has to be added to the ` +
-        `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" may be any component. Render each one by its name where it is ` +
+        `query, but ${made.kind === k.CallExpression ? `${what} is a component that call returns, which the compiler does not follow to every component it may return` : `${what} may be any component`}. Render each one by its name where it is ` +
         `picked (\`kind === 'done' ? <DoneWidget todo={todo} /> : <TextWidget todo={todo} />\`), or pick it from an object or list of the project written out ` +
         `(\`const Widget = widgets[kind]\`).`);
       return { fixed: [0], tagged: true };
@@ -18479,8 +18488,10 @@ export class ModuleAnalysis {
       const callee = this.calleeText(node);
       const label = input.name === undefined ? `argument ${input.index + 1}` : `"${input.name}"`;
       if (passed.unknown) {
-        this.report('error', codes.callbackUnbound, passed.unknown,
-          `Cannot see which function "${this.text(passed.unknown)}" is: "${callee}" calls what is passed as ${label} with schema data, and what ` +
+        const local = passed.unknown.getSourceFile().fileName === this.file;
+        const what = local ? `"${this.codeLine(passed.unknown)}"` : `"${this.foreignText(passed.unknown)}" (${this.host.position(passed.unknown)})`;
+        this.report('error', codes.callbackUnbound, local ? passed.unknown : input.expression,
+          `Cannot see which function ${what} is: "${callee}" calls what is passed as ${label} with schema data, and what ` +
           'that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.');
       }
       if (!passed.fns.length) continue;
@@ -18768,9 +18779,25 @@ export class ModuleAnalysis {
           out.unknown ??= call;
           continue;
         }
-        for (const value of returned) {
-          if (this.isFunctionLiteral(this.skipOuter(value))) out.unknown ??= call;
-          else this.callbacksIn(value, out, depth + 1);
+        for (const value of this.returnedLeaves(returned)) {
+          const inner = this.skipOuter(value);
+          if (this.isFunctionLiteral(inner)) {
+            out.unknown ??= call;
+            continue;
+          }
+          // `return x` of a parameter (`identity(DoneWidget)`, also of a function of another module): what this call passes for it.
+          const passed = this.passedFor(call, body, inner);
+          if (passed !== undefined) {
+            if (passed === 'unknown') out.unknown ??= call;
+            else if (passed) this.callbacksIn(passed, out, depth + 1);
+            continue;
+          }
+          const before = out.fns.length + out.params.length;
+          this.callbacksIn(value, out, depth + 1);
+          // A value whose type says nothing of calls (a type parameter, `any`) the compiler follows to no function: not none.
+          const { TypeFlags } = this.host.backend.sync;
+          if (!out.unknown && out.fns.length + out.params.length === before &&
+              this.typeAt(inner).flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) out.unknown = call;
         }
       }
       return out;
@@ -18786,6 +18813,59 @@ export class ModuleAnalysis {
       return out;
     }
     return undefined;
+  }
+
+  /** The values returned expressions may be: both branches of a conditional, both sides of `??` and `||`, the right of `&&`. */
+  private returnedLeaves(returned: readonly Ast.Node[]): Ast.Node[] {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    const walk = (value: Ast.Node, depth: number): void => {
+      const node = this.skipOuter(value);
+      if (depth < 8 && node.kind === k.ConditionalExpression) {
+        walk((node as Ast.ConditionalExpression).whenTrue, depth + 1);
+        walk((node as Ast.ConditionalExpression).whenFalse, depth + 1);
+        return;
+      }
+      const operator = node.kind === k.BinaryExpression ? (node as Ast.BinaryExpression).operatorToken.kind : undefined;
+      if (depth < 8 && (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken)) {
+        if (operator !== k.AmpersandAmpersandToken) walk((node as Ast.BinaryExpression).left, depth + 1);
+        walk((node as Ast.BinaryExpression).right, depth + 1);
+        return;
+      }
+      out.push(value);
+    };
+    for (const value of returned) walk(value, 0);
+    return out;
+  }
+
+  /**
+   * For `returnedFunctions`: what `call` passes for the parameter of `fn` that `returned` names
+   * (`x` of `return x`), the parameter's default when it passes none, or null for neither.
+   * `unknown` for a parameter it may not hold as passed: a rest or a pattern, a spread
+   * argument, or one `fn` assigns. Undefined when `returned` names no parameter of `fn`.
+   */
+  private passedFor(call: Ast.CallExpression, fn: FnNode, returned: Ast.Node): Ast.Node | null | 'unknown' | undefined {
+    const k = this.kind;
+    if (returned.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(returned);
+    if (declaration?.kind !== k.Parameter || !same(declaration.parent, fn)) return undefined;
+    const parameter = declaration as Ast.ParameterDeclaration;
+    const index = fn.parameters.findIndex((other) => same(other, parameter));
+    if (parameter.dotDotDotToken || parameter.name.kind !== k.Identifier) return 'unknown';
+    const name = (parameter.name as Ast.Identifier).text;
+    let assigned = false;
+    const visit = (node: Ast.Node): void => {
+      if (assigned) return;
+      const target = this.isAssignment(node) ? node.left
+        : node.kind === k.PrefixUnaryExpression || node.kind === k.PostfixUnaryExpression ? (node as Ast.PrefixUnaryExpression).operand : undefined;
+      if (target && this.skipOuter(target).kind === k.Identifier && (this.skipOuter(target) as Ast.Identifier).text === name) assigned = true;
+      else node.forEachChild(visit);
+    };
+    if (fn.body) visit(fn.body);
+    if (assigned) return 'unknown';
+    const args = call.arguments.slice(0, index + 1);
+    if (args.some((arg) => arg.kind === k.SpreadElement)) return 'unknown';
+    return call.arguments[index] ?? parameter.initializer ?? null;
   }
 
   /**
