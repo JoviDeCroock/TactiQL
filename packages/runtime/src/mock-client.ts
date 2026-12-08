@@ -15,8 +15,9 @@
  * Only tests import it (through the generated `graphql.testing.ts`, which binds it to the
  * schema): nothing of it is in a production build.
  */
-import { cacheExchange, Client, makeErrorResult, makeResult, type Exchange, type Operation, type OperationResult } from '@urql/core';
+import { cacheExchange, makeErrorResult, makeResult, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
 import { filter, make, mergeMap, pipe, share, takeUntil } from 'wonka';
+import { createClient } from './hydration.ts';
 
 /** What `graphql.testing.ts` knows of the schema, from codegen. */
 export interface SchemaTable {
@@ -424,7 +425,9 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     );
   };
 
-  return new Client({
+  // Made as connect(options) makes its client, the fixture where the network would be: <Hydrate api>
+  // sends what connect(mockClient()) fetched, and a mockClient() Provider restores what a server sent.
+  return createClient({
     url: 'http://nogql.mock/graphql',
     exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
     ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),

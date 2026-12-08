@@ -2477,10 +2477,25 @@ it('toggles the todo it is given', async () => {
 });
 ```
 
+A page with `<Hydrate api={api}>` renders the same way: `connect(mockClient(...))` sends what
+it fetched, as `connect(options)` does, and a `mockClient()` in a Provider above the page
+restores it as the tab's client would, asking its own fixture only for the rest. With one
+fixture, one client does both:
+
+```tsx fragment
+it('renders the todo page', async () => {
+  const client = mockClient(fixture);
+  api = connect(client);
+  const page = await TodoPage({ params: Promise.resolve({ id: 't1' }) });
+  const { prelude } = await prerender(<Provider value={client}>{page}</Provider>);
+  expect(await new Response(prelude).text()).toContain('<span id="status">OPEN</span>');
+});
+```
+
 A component that starts a query, a feed or a mutation with no Provider above it throws
 `nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
-`examples/next/test` has these tests: a server page, a server action, a live client component
-with an optimistic mutation, a feed.
+`examples/next/test` has these tests: a server page, a page with `<Hydrate>`, a server action,
+a live client component with an optimistic mutation, a feed.
 
 ### Components given data
 
