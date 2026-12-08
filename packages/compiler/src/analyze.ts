@@ -2667,10 +2667,10 @@ export class ModuleAnalysis {
    * is fetched whatever the guard says (`conditionOf` drops it for an operation, `guardOf`
    * for a fragment), with why. Asks only; records nothing.
    */
-  readContext(offset: number): { function: string | undefined; ignoredGuard?: { start: number; end: number; text: string; why: string; positive?: boolean } } {
+  readContext(offset: number): { function: string | undefined; guards: { start: number; end: number; text: string; why: string; positive: boolean }[] } {
     const k = this.kind;
     const read = this.readAt(offset);
-    if (!read) return { function: undefined };
+    if (!read) return { function: undefined, guards: [] };
     let access: Ast.Node | undefined;
     const find = (node: Ast.Node): void => {
       if (read.start < node.pos || read.end > node.end) return;
@@ -2678,10 +2678,12 @@ export class ModuleAnalysis {
       node.forEachChild(find);
     };
     find(this.sourceFile);
-    if (!access) return { function: undefined };
+    if (!access) return { function: undefined, guards: [] };
     let fn: FnNode | undefined;
     for (let node = access.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
     const name = fn && this.functionName(fn);
+    // The function local state is looked for in: where the walk stops (see below).
+    let scope: Ast.Node | undefined = fn;
     // Why a guard cannot be computed where the query starts, as the compiler tells them apart.
     const reason = (guard: Ast.Node, start: number | undefined): string => {
       let data = false;
@@ -2692,7 +2694,7 @@ export class ModuleAnalysis {
         if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
         if (node.kind === k.Identifier) {
           const declaration = this.declarationOf(node);
-          if (declaration && fn && declaration.getSourceFile() === this.sourceFile && within(declaration, fn) && (start === undefined || declaration.end > start)) local = true;
+          if (declaration && scope && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) local = true;
         }
         if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
       };
@@ -2726,48 +2728,94 @@ export class ModuleAnalysis {
       }
       return (test.kind === k.Identifier || test.kind === k.PropertyAccessExpression || test.kind === k.ElementAccessExpression) && isObject(test);
     };
-    const describe = (guard: Ast.Node, start: number | undefined) => ({
-      start: guard.getStart(this.sourceFile),
-      end: guard.end,
-      text: this.text(guard),
-      why: reason(guard, start),
-    });
+    // Where the walk stops: the function that starts the query (or a definition's or page's
+    // callback), or the fragment's function; the guards the compiler keeps by its own rules
+    // (hoisted for an operation, a parameter or computed value for a fragment) are left out.
+    const stops: Ast.Node[] = [];
+    const kept: Ast.Node[] = [];
+    const owners: FnNode[] = [];
+    let start: number | undefined;
+    let guarded = false;
     for (const land of read.lands) {
       const root = land.root;
       if (root.kind === 'operation') {
-        if (root.operation !== 'query' || !this.operationMeta.has(root)) continue;
-        const blocked = this.guardsOnPath(access, root, false)?.blocked;
-        if (blocked && !onItself(blocked)) return { function: name, ignoredGuard: describe(blocked, this.operationMeta.get(root)!.callStart) };
+        const meta = this.operationMeta.get(root);
+        if (root.operation !== 'query' || !meta) continue;
+        guarded = true;
+        start ??= meta.callStart;
+        for (const stop of [meta.boundary, meta.pages?.page]) if (stop) stops.push(stop);
+        for (const hoisted of this.guardsOnPath(access, root, false)?.hoisted ?? []) kept.push(hoisted.expression);
         continue;
       }
-      // A fragment's guard is one of its function's parameters, or a value every query computes (see `guardOf`).
       const owner = this.fragmentFns.get(root);
       if (!owner) continue;
-      let child: Ast.Node = access;
-      for (let node = access.parent; node && !same(node, owner); child = node, node = node.parent) {
-        if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) break;
-        let guard: Ast.Node | undefined;
-        // Which way the guard goes for the read: a read in both branches is a read whatever it says.
-        let positive = true;
-        if (node.kind === k.IfStatement && (same(child, (node as Ast.IfStatement).thenStatement) || same(child, (node as Ast.IfStatement).elseStatement))) {
-          guard = (node as Ast.IfStatement).expression;
-          positive = same(child, (node as Ast.IfStatement).thenStatement);
-        } else if (node.kind === k.ConditionalExpression && !same(child, (node as Ast.ConditionalExpression).condition)) {
-          guard = (node as Ast.ConditionalExpression).condition;
-          positive = same(child, (node as Ast.ConditionalExpression).whenTrue);
-        } else if (node.kind === k.BinaryExpression && same(child, (node as Ast.BinaryExpression).right) &&
-          [k.AmpersandAmpersandToken, k.BarBarToken].includes((node as Ast.BinaryExpression).operatorToken.kind)) {
-          guard = (node as Ast.BinaryExpression).left;
-          positive = (node as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken;
-        }
-        if (!guard || onItself(guard)) continue;
+      guarded = true;
+      stops.push(owner);
+      owners.push(owner);
+    }
+    // A feed's next function decides the page parameter from the page it was given: its
+    // reads are the feed's own, and so are its guards (`hasNextPage ? endCursor : null`).
+    for (const meta of this.operationMeta.values()) if (meta.pages?.next && within(access, meta.pages.next)) guarded = false;
+    if (!guarded) return { function: name, guards: [] };
+    scope = stops.find((stop) => within(access!, stop)) ?? fn;
+    // A function on the way that is neither an array callback nor where the walk stops runs
+    // apart from the query: a handler, a helper, a computed. How the entry names it.
+    const nested = (node: Ast.Node) => this.isFunctionBoundary(node) && !this.isArrayCallback(node) && !stops.some((stop) => same(stop, node));
+    const label = (fnNode: Ast.Node): string => {
+      let up = fnNode.parent;
+      while (up && (up.kind === k.ParenthesizedExpression || up.kind === k.AsExpression)) up = up.parent;
+      if (up?.kind === k.JsxExpression && up.parent?.kind === k.JsxAttribute) return this.text((up.parent as Ast.JsxAttribute).name);
+      if (up?.kind === k.CallExpression && (up as Ast.CallExpression).arguments.some((argument) => same(this.skipOuter(argument), fnNode))) {
+        return `the function passed to ${this.text((up as Ast.CallExpression).expression)}()`;
+      }
+      const own = this.isFnNode(fnNode) ? this.functionName(fnNode as FnNode) : undefined;
+      return own ? `${own}()` : 'a callback';
+    };
+    const guards: { start: number; end: number; text: string; why: string; positive: boolean }[] = [];
+    let readIn: Ast.Node | undefined;
+    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node) => {
+      if (onItself(guard)) return;
+      const range = { start: guard.getStart(this.sourceFile), end: guard.end };
+      if (kept.some((expression) => expression.getStart(this.sourceFile) >= range.start && expression.end <= range.end)) return;
+      let around: Ast.Node | undefined;
+      for (let node = at.parent; node && !stops.some((stop) => same(stop, node)); node = node.parent) if (!around && nested(node)) around = node;
+      if (!around && !readIn) {
+        // In a fragment's own function, a parameter or a value every query computes is kept (see `guardOf`).
         let test = this.skipOuter(guard);
         while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
-        const computed = test.kind === k.BinaryExpression ? false : !!this.slotOf(test, owner) || !!this.ambientOf(test);
-        if (!computed) return { function: name, ignoredGuard: { ...describe(guard, undefined), positive } };
+        const owner = owners.find((each) => within(at, each));
+        if (owner && test.kind !== k.BinaryExpression && (this.slotOf(test, owner) || this.ambientOf(test))) return;
+      }
+      const why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
+      guards.push({ ...range, text: this.text(guard), why, positive });
+    };
+    let child: Ast.Node = access;
+    for (let node = access.parent; node && !stops.some((stop) => same(stop, node)); child = node, node = node.parent) {
+      if (nested(node)) {
+        readIn ??= node;
+        continue;
+      }
+      if (node.kind === k.IfStatement) {
+        const statement = node as Ast.IfStatement;
+        if (same(child, statement.thenStatement)) add(statement.expression, true, node);
+        else if (same(child, statement.elseStatement)) add(statement.expression, false, node);
+      } else if (node.kind === k.ConditionalExpression) {
+        const conditional = node as Ast.ConditionalExpression;
+        if (same(child, conditional.whenTrue)) add(conditional.condition, true, node);
+        else if (same(child, conditional.whenFalse)) add(conditional.condition, false, node);
+      } else if (node.kind === k.BinaryExpression && same(child, (node as Ast.BinaryExpression).right)) {
+        const operator = (node as Ast.BinaryExpression).operatorToken.kind;
+        if (operator === k.AmpersandAmpersandToken || operator === k.BarBarToken) add((node as Ast.BinaryExpression).left, operator === k.AmpersandAmpersandToken, node);
+      } else if (node.kind === k.Block || node.kind === k.SourceFile) {
+        // `if (!user) return null;` before the read guards it too.
+        for (const statement of (node as Ast.Block).statements) {
+          if (same(statement, child)) break;
+          const conditional = statement as Ast.IfStatement;
+          if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) add(conditional.expression, false, statement);
+        }
       }
     }
-    return { function: name };
+    return { function: name, guards };
   }
 
   /**

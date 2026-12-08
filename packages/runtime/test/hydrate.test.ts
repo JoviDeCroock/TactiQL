@@ -13,6 +13,7 @@ import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
 import { streamedScript, tabClient, type HydrationPayload, type SentResult } from '../src/hydration.ts';
 import { guardSnapshot } from '../src/snapshot.ts';
+import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { createServer } from './scenarios.ts';
 
@@ -56,6 +57,13 @@ function payload(results: Record<string, unknown>, config: HydrationPayload['con
   return { results: sentResults, sentAt, config };
 }
 const todosOf = (...ids: string[]) => ({ todos_1: ids.map((id) => ({ __typename: 'Todo', id, text: id })) });
+
+/** A fixture client for the same schema: `limit` todos, each text ending in `fixture`. */
+const fixtureTable: SchemaTable = { roots: { query: 'Query' }, types: { Query: { todos: '[Todo!]!' }, Todo: { id: 'ID!', text: 'String!' } }, possibleTypes: {} };
+const fixtureAsked: number[] = [];
+const fixtureClient = () => mockClientOf(fixtureTable, {
+  query: { todos: ({ limit }: { limit: number }) => (fixtureAsked.push(limit), Array.from({ length: limit }, (_, index) => ({ id: `t${index + 1}`, text: `t${index + 1}-fixture` }))) },
+});
 
 describe('connect(options) and <Hydrate> on the server', () => {
   it('sends the results of the definitions fetched and preloaded, once each, and no ad-hoc query', async () => {
@@ -111,6 +119,15 @@ describe('connect(options) and <Hydrate> on the server', () => {
     expect(streamed).not.toContain('<');
     // Sent once.
     expect(streamedScript(client)).toBeUndefined();
+  });
+
+  it('sends what connect(mockClient()) fetched, as connect(options) does: a server screen of a test gets it as its api', async () => {
+    const api = connect(fixtureClient());
+    expect(texts(await api.fetch(todos, 2))).toBe('t1-fixture t2-fixture');
+    const first = payloadOf(await Hydrate({ api, children: 'below' }));
+    expect(Object.keys(first.results)).toEqual([keyOf(2)]);
+    expect(JSON.parse(first.results[keyOf(2)]!.data!)).toEqual({ todos_1: [{ __typename: 'Todo', id: 't1', text: 't1-fixture' }, { __typename: 'Todo', id: 't2', text: 't2-fixture' }] });
+    expect(first.config).toEqual({ url: 'http://nogql.mock/graphql' });
   });
 
   it('says what to do when the api was made from a client of its own', async () => {
@@ -209,6 +226,24 @@ describe('the tab client (React)', () => {
       again.root.unmount();
       other.root.unmount();
     });
+  });
+
+  it('restores what <Hydrate> sent into a mockClient() Provider above it, and asks the fixture for the rest', async () => {
+    expect(sent).toBeDefined();
+    fixtureAsked.length = 0;
+    const sentBefore = requests.length;
+    const client = fixtureClient();
+    const { container, root } = await render(
+      createElement(bindings.Provider, { value: client },
+        createElement(React.Suspense, { fallback: 'loading' },
+          createElement(HydrateClient, { results: { [keyOf(2)]: sent!.results[keyOf(2)]! }, sentAt: sent!.sentAt, config: sent!.config },
+            createElement(Texts, { limit: 2 }), ' / ', createElement(Texts, { limit: 1 })))),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(container.textContent).toBe('t1 t2 / t1-fixture');
+    expect(fixtureAsked).toEqual([1]);
+    expect(requests.length).toBe(sentBefore);
+    act(() => root.unmount());
   });
 
   it('reads results the server streamed in its HTML (client components fetched them there) without asking again', async () => {

@@ -19,9 +19,10 @@ import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type 
 /**
  * Why nogql started an operation, named for what happened in the app:
  *
- * - `mount`: a component, hook or live query started it (`cause.name`: the operation).
+ * - `mount`: a component, hook or live query started it (`cause.name`: the operation), a
+ *   component's `startSubscription()` too.
  * - `arguments`: its variables changed (`cause.variables`: which).
- * - `call`: the code called it: `api.fetch`, `api.query`, `api.preload`, a mutation, a subscription.
+ * - `call`: the code called it: `api.fetch`, `api.query`, `api.preload`, a mutation, `api.subscription`.
  * - `refetch`: `refetch()`, a boundary's retry, or `pollInterval` (`cause.name`: `refetch`, `retry`, `poll`).
  * - `mutation`: a mutation's result asked (`cause.name`: the mutation; `cause.types`: the
  *   types of its result the query can contain, when the cache asked).

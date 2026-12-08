@@ -48,7 +48,7 @@ import {
 } from './ir.ts';
 import { asSent, Linker, type LinkResult } from './link.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
-import { ServerGraph } from './server.ts';
+import { ServerGraph, type ServerOrigin } from './server.ts';
 import { verifyInfo } from './verify.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
@@ -119,6 +119,13 @@ export interface TransformResult {
    * changes, the module must be compiled again (see `Compiler.dependenciesOf`).
    */
   dependencies: readonly string[];
+  /**
+   * With `serverComponents`, a module with a hook outside a `'use client'` module: a module
+   * created anywhere in the project (a route rendering it, re-exporting it) can make the
+   * server run it, and that new module is no dependency yet. A build tool that is not told
+   * of created files compiles it again when the project's directories change.
+   */
+  watchesProject?: true;
   diagnostics: readonly Diagnostic[];
 }
 
@@ -327,6 +334,24 @@ function mergeEntities(
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
 }
 
+/** Whether what starts the server running code is a React component (a page, a layout, a route of another framework). */
+function isComponentOrigin(origin: ServerOrigin): boolean {
+  if (origin.kind === 'module') return true;
+  if (origin.kind === 'route handler' || origin.kind === 'server action' || origin.kind === 'proxy' || origin.kind === 'instrumentation' || origin.kind === 'metadata') return false;
+  return origin.name === 'default' || origin.name === 'top-level code';
+}
+
+/** What starts the server running code, as the place to fetch data in instead of a hook. */
+function originNoun(origin: ServerOrigin): string {
+  switch (origin.kind) {
+    case 'route handler': return 'a route handler';
+    case 'server action': return 'a server action';
+    case 'proxy': return 'the proxy';
+    case 'instrumentation': return 'instrumentation';
+    default: return `a function ${origin.kind === 'entry' || origin.kind === 'unimported' ? 'the framework' : 'Next.js'} calls on the server`;
+  }
+}
+
 export class Compiler implements AnalysisHost {
   readonly config: ResolvedConfig;
   readonly backend: Backend;
@@ -360,6 +385,8 @@ export class Compiler implements AnalysisHost {
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
+  /** The `ServerGraph.signatures` of the last graph used before the last change. */
+  private serverSignatures: Map<string, string> | undefined;
   /** Per snapshot: the project files each file reaches through imports (see `dependenciesOf`). */
   private closures = new Map<string, ReadonlySet<string>>();
   /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
@@ -466,6 +493,8 @@ export class Compiler implements AnalysisHost {
     this.listWriters.clear();
     this.memberIndex.clear();
     this.exportTables.clear();
+    // What the server ran before this change, to tell which modules report something else now (see `affectedBy`).
+    if (this.serverGraph) this.serverSignatures = this.serverGraph.signatures();
     this.serverGraph = undefined;
     this.closures.clear();
     this.reverseImports = undefined;
@@ -1469,8 +1498,11 @@ export class Compiler implements AnalysisHost {
    *
    * With `serverComponents`, a module that calls a hook also depends on the modules that
    * reach it through imports: whether one of them is a server module with no `'use
-   * client'` module on the way decides whether the call is an error (NOGQL1185). A module
-   * that starts importing it is not among them yet: `affectedBy` finds those too.
+   * client'` module on the way decides whether the call is an error (NOGQL1185), and so
+   * do the modules such a server module imports, which it can hand the module's functions
+   * to (a component as a prop, a function to call). A module that starts importing it is
+   * not among them yet: `affectedBy` finds those too, and the modules whose part of what
+   * the server runs changed (see `ServerGraph.signatures`).
    */
   dependenciesOf(file: string, operations: readonly LinkedOperation[]): string[] {
     const self = this.analysisOf(file)?.file ?? file;
@@ -1478,7 +1510,14 @@ export class Compiler implements AnalysisHost {
     const contributors = new Set([self, ...operations.flatMap((operation) => [...operation.fragments.map((fragment) => fragment.file), ...operation.dependencies])]);
     const out = new Set<string>();
     for (const contributor of contributors) for (const reached of this.importClosure(contributor)) out.add(reached);
-    if (this.dependsOnImporters(self)) for (const importer of this.importersOf([self])) out.add(importer);
+    if (this.dependsOnImporters(self)) {
+      for (const importer of this.importersOf([self])) {
+        out.add(importer);
+        // A server module importing it can hand what it imports on as a value (a component as a
+        // prop, a function to call): the modules it imports decide whether the server runs it.
+        if (importer !== self && this.server().isServerModule(importer)) for (const reached of this.importClosure(importer)) out.add(reached);
+      }
+    }
     for (const global of this.callerIndex().globalFiles()) out.add(global);
     out.add(this.config.output);
     out.add(this.config.tsconfig);
@@ -1561,6 +1600,15 @@ export class Compiler implements AnalysisHost {
     if (this.config.serverComponents) {
       for (const file of project) {
         for (const reached of this.importClosure(file)) if (this.dependsOnImporters(reached)) out.add(reached);
+      }
+      // And what the server runs can reach a module through values (a component handed on as a
+      // prop, a function returned): those whose part of the graph changed.
+      const before = this.serverSignatures;
+      if (before && project.length) {
+        const now = this.server().signatures();
+        for (const file of new Set([...before.keys(), ...now.keys()])) {
+          if (before.get(file) !== now.get(file) && this.dependsOnImporters(file)) out.add(file);
+        }
       }
     }
     // Their own text is what changes: whoever compiles them knows.
@@ -1786,19 +1834,20 @@ export class Compiler implements AnalysisHost {
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
     const dependencies = this.dependenciesOf(file, operations);
+    const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
     const imports = analysis.importEdits(connectRuntimeOf(this.config));
     // Development builds wrap what a client component receives from a server component again (see `ServerGraph.snapshotEdits`).
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
     if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length) {
-      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+      return { code: undefined, map: undefined, operations, dependencies, diagnostics, ...watching };
     }
 
     // Code with errors is not rewritten: its edits may not even be well-formed (a field
     // call nested in another field call's arguments), and the diagnostics are what matter.
     if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+      return { code: undefined, map: undefined, operations, dependencies, diagnostics, ...watching };
     }
 
     const strip = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
@@ -1868,7 +1917,7 @@ export class Compiler implements AnalysisHost {
       diagnostics.push(analysis.diagnostic('error', codes.overlappingRewrite, failed.start, failed.end,
         'nogql cannot rewrite this expression together with the call around it. Move the inner call into its own ' +
         'variable (const result = ...;) and use the variable instead.'));
-      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+      return { code: undefined, map: undefined, operations, dependencies, diagnostics, ...watching };
     }
 
     if (declarations) {
@@ -1883,6 +1932,7 @@ export class Compiler implements AnalysisHost {
       operations,
       dependencies,
       diagnostics,
+      ...watching,
     };
   }
 
@@ -1895,6 +1945,30 @@ export class Compiler implements AnalysisHost {
   private where(at: { file: string; start: number; end: number }): string {
     const { line, column } = this.locate(at.file, at.start, at.end, '');
     return `${relative(this.config.root, at.file)}:${line}:${column}`;
+  }
+
+  /** What runs code on the server, for NOGQL1185: `the route handler GET of src/app/api/route.ts`. */
+  private describeOrigin(origin: ServerOrigin): string {
+    const file = relative(this.config.root, origin.file);
+    const name = origin.name;
+    switch (origin.kind) {
+      case 'route handler': return `the route handler ${name} of ${file}`;
+      case 'server action': return `the server action ${name} of ${file}`;
+      case 'proxy': return `the proxy (middleware) ${file}`;
+      case 'instrumentation': return `${name} of ${file}, which Next.js runs when the server starts`;
+      case 'metadata': return `the metadata file ${file}, which Next.js runs on the server`;
+      case 'module': return `the top-level code of ${file}, a server module`;
+      case 'entry':
+      case 'unimported': {
+        const what = origin.kind === 'entry' ? 'one of the files serverComponents.entries names' : 'a route of its own (nothing in the project imports it)';
+        return `${name === 'default' ? 'the default export of' : name === 'top-level code' ? 'the top-level code of' : `the export ${name} of`} ${file}, ${what}`;
+      }
+      default:
+        // A route file of the app router: its default export (or the module itself) is a server component; other exports Next.js calls.
+        return name === 'default' || name === 'top-level code'
+          ? `the ${origin.kind} ${file}, a server component`
+          : `${name} of the ${origin.kind} ${file}, which Next.js calls on the server`;
+    }
   }
 
   private server(): ServerGraph {
@@ -1913,22 +1987,32 @@ export class Compiler implements AnalysisHost {
           "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'."));
         continue;
       }
-      const reach = finding.reach;
-      const subject = finding.unit ? `${finding.unit} runs as a server component` : 'this module is a server component';
-      const via = !reach
-        ? finding.unit
-          ? 'nothing in the project imports its module, so it is a route of its own (a page or a layout) that exports it'
-          : 'nothing in the project imports it, so it is a route of its own (a page or a layout)'
-        : reach.how === 'imported'
-          ? `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`
-          : `it is ${reach.how} at ${this.where(reach)}, in a server component, with no 'use client' module on the way`;
+      const { reach } = finding;
+      const subject = finding.unit ? `${finding.unit} runs on the server` : 'this module runs on the server';
+      const origin = finding.origin ?? reach?.origin;
+      const component = !origin || isComponentOrigin(origin);
+      let via: string;
+      if (!reach) {
+        via = `it is ${this.describeOrigin(origin!)}`;
+      } else if (reach.how === 'imported') {
+        via = `it is imported from ${this.where(reach)} (a server module) with no 'use client' module on the way`;
+      } else {
+        // `by the route handler GET of route.ts` when it is in the export itself; else the function it is in, and what runs that.
+        via = `it is ${reach.how} at ${this.where(reach)}, ` + (reach.direct || !origin
+          ? `by ${origin ? this.describeOrigin(origin) : 'a server component'}`
+          : `${reach.by && reach.by !== 'a function' ? `in ${reach.by}, ` : ''}which runs for ${this.describeOrigin(origin)}`) +
+          (component ? ", with no 'use client' module on the way" : '');
+      }
+      const fix = component
+        ? 'Server components have no hooks. In a server component, await the data and pass it on as props: await api.fetch(definition, arg), ' +
+          "with an api of React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
+          `${finding.name}() and render it from the server component.`
+        : `Hooks run in client components only. In ${originNoun(origin!)}, await the data instead: await api.fetch(definition, arg), ` +
+          "with an api of React's cache(() => connect({ url })).";
       const diagnostic = analysis.diagnostic('error', codes.hookInServerComponent, finding.start, finding.end,
-        `${finding.name}() is a hook, and ${subject}: ${via}. Server components have no hooks. ` +
-        'In a server component, await the data and pass it on as props: await api.fetch(definition, arg), with an api of ' +
-        "React's cache(() => connect({ url })); for live data, put 'use client' at the top of the module that calls " +
-        `${finding.name}() and render it from the server component.`);
+        `${finding.name}() is a hook, and ${subject}: ${via}. ${fix}`);
       if (reach) {
-        const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, in a server component`;
+        const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, ${component ? 'in a server component' : 'on the server'}`;
         diagnostic.related = [this.locate(reach.file, reach.start, reach.end, label)];
       }
       out.push(diagnostic);
