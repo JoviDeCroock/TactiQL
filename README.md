@@ -188,11 +188,13 @@ of field names. So the output of a module depends on:
 - every project file reachable through imports from it and from each module whose reads
   its operations hold, and the files that declare globals or augment modules;
 - every module that imports one of the modules whose callers, readers, providers or
-  writers its operations hold (a new caller of a hook is one), and with
-  `mutationResults: 'shared'` (the default) every module of the project: a mutation's
-  document holds what any query selects on the types it returns (so does a module that
-  calls a function through an object whose members it looks up by name across the
-  project);
+  writers its operations hold (a new caller of a hook is one);
+- with `mutationResults: 'shared'` (the default), what the project's queries select on
+  the types a mutation returns: its document holds those fields, so it changes when that
+  list does, whichever module the change is in;
+- every module of the project, for a module that calls a function through an object
+  whose members it looks up by name across the project, and for a mutation that inserts
+  its result into lists (what the lists' readers read is compared with what it writes);
 - the schema, the generated module, the tsconfig with what it `extends` (packages in
   `node_modules` included) and the projects it `references` (which say what the
   project's files are and how imports resolve), and `nogql.config.*` with the project
@@ -206,7 +208,18 @@ through one place, which notes the module, so a new kind of input cannot be left
 That bounds what a change can alter. After a change, the plugins compile again the modules
 within the bound (and the operations a module importing the changed file can start
 feeding), and report only those whose output did change: a dev server updates those
-modules and nothing else. A cache that keys a module by its own text alone would serve an
+modules and nothing else.
+
+An edit costs what it changes, not the size of the app. What each module's queries and
+fragments select is kept from one edit to the next (type and field names, nothing of the
+type checker's), with the files it was computed from, and computed again only for the
+modules a change can alter; the shared fields of a type are put together from those. On
+the bench's app (`packages/compiler/bench`), saving a utility module or a leaf component
+costs the same number of type checker requests at 200 modules as at 800 (about 250); a
+component every page renders costs in proportion to the documents that change; a global
+`.d.ts`, the schema, the config or the tsconfig costs as much as compiling every module
+again. `node packages/compiler/bench/profile.ts --edit leaf` says where an edit's requests
+go. A cache that keys a module by its own text alone would serve an
 old document. The plugins take part in each cache, nothing to configure:
 
 | Tool | Cache | How it stays correct |
