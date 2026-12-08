@@ -56,7 +56,6 @@ export const codes = {
   argsNotLiteral: 'NOGQL1003',
   notHoistable: 'NOGQL1004',
   dynamicInFragment: 'NOGQL1005',
-  anonymousFragment: 'NOGQL1006',
   slotNotTraceable: 'NOGQL1007',
   typeCondition: 'NOGQL1008',
   notKnownWhenSent: 'NOGQL1009',
@@ -524,22 +523,6 @@ const entries = {
       },
     ],
   },
-  NOGQL1006: {
-    title: 'Fragment function has no name',
-    rule: 'Name the function',
-    explanation:
-      'Fragments are named after the module, the function and the parameter (Module_function_param), so documents stay ' +
-      'stable and readable. An anonymous function has no name to use. (Today the reads in such a function are ' +
-      'reported as NOGQL1001: name the function to make its parameter a fragment.)',
-    recipes: [
-      {
-        id: 'name-function',
-        title: 'Name the function',
-        before: 'export default ({ todo }: { todo: Todo }) => <li>{todo.text}</li>;',
-        after: 'export default function TodoItem({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}',
-      },
-    ],
-  },
   NOGQL1007: {
     title: 'Cannot see what is passed to a fragment prop, or what reads it',
     rule: 'Hand data to code the compiler sees, or type it',
@@ -617,8 +600,14 @@ const entries = {
         id: 'narrow-with-typeof',
         when: 'Data is passed to a type guard',
         title: 'Narrow the value with typeof, which the compiler follows',
-        before: 'if (isSession(value)) return value.viewer;',
-        after: "if (typeof value === 'object') return value.viewer;",
+        before: 'return <i>{isSession(status) && status.viewer?.name}</i>;',
+        after: "return <i>{typeof status === 'object' && status.viewer?.name}</i>;",
+        setup: "import { createContext, useContext } from 'react';\n" +
+          "type Session = { viewer: User | null };\nconst Status = createContext<Session | string>('signed out');\n" +
+          "function isSession(value: Session | string): value is Session {\n  return typeof value === 'object';\n}\n" +
+          'function Badge() {\n  const status = useContext(Status);\n  {{recipe}}\n}\n' +
+          'export function Page() {\n  const query = startQuery();\n  return <Status value={{ viewer: query.viewer }}><Badge /></Status>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
@@ -762,8 +751,12 @@ const entries = {
         id: 'guard-or-property-reads',
         when: 'The value may throw where the query starts, before the guards around the call run',
         title: 'Compute the value with property reads, guarded by values known when the query starts',
-        before: '<Avatar user={user} size={sizes.get(kind)!} />',
-        after: '<Avatar user={user} size={props.size ?? 32} />',
+        before: "<Sized user={user} size={'large' in props.opts ? 64 : 32} />",
+        after: '<Sized user={user} size={props.large ? 64 : 32} />',
+        setup: "import { useState } from 'react';\nfunction Sized({ user, size = 32 }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size }) ?? ''} />;\n}\n" +
+          'export function Page(props: { opts: unknown; large: boolean }) {\n  const user = startQuery().viewer;\n  const [open] = useState(false);\n' +
+          "  return user && open && typeof props.opts === 'object' && props.opts !== null && {{recipe}};\n}",
+        reads: ['User.avatar'],
       },
       {
         id: 'pass-after-spread',
@@ -778,15 +771,21 @@ const entries = {
         id: 'plain-key',
         when: 'A computed key in the object passed after the property may override it',
         title: 'Use plain property names, or pass the property after the computed key',
-        before: 'child(user, { size: 32, [key]: 1 })',
-        after: 'child(user, { [key]: 1, size: 32 })',
+        before: 'Comments({ todo, n: 1, [key]: 2 })',
+        after: 'Comments({ todo, [key]: 2, n: 1 })',
+        setup: 'function Comments({ todo, n }: { todo: Todo; n?: number }) {\n  return todo.comments({ first: n }).length;\n}\n' +
+          "export function Page({ key }: { key: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && {{recipe}};\n}",
+        reads: ['Todo.comments'],
       },
       {
         id: 'call-directly',
-        when: 'The value is passed in a way the compiler cannot see (a rest parameter, the props object as a whole)',
+        when: 'The value is passed in a way the compiler cannot see (spread into the arguments, the props object as a whole)',
         title: 'Call the child directly, with the value as a literal or a prop',
         before: 'avatar(user, ...sizes)',
-        after: 'avatar(user, 32)',
+        after: 'avatar(user, sizes[0])',
+        setup: 'function avatar(user: User, size: number) {\n  return user.avatar({ size });\n}\n' +
+          "export function Page({ sizes }: { sizes: [number] }) {\n  const user = startQuery().viewer;\n  return user && <img src={{{recipe}} ?? ''} />;\n}",
+        reads: ['User.avatar'],
       },
       {
         id: 'literal-default',
@@ -809,16 +808,23 @@ const entries = {
       {
         id: 'always-defined',
         when: 'A required argument is passed only behind a condition the query cannot evaluate when it starts',
-        title: 'Pass a value that is always defined, or give the prop a literal default',
-        before: '<Avatar user={user} size={props.size!} />',
-        after: '<Avatar user={user} size={props.size ?? 32} />',
+        title: 'Give the prop a literal default, which the query sends where the call is not reached',
+        before: 'function Sized({ todo, size }: { todo: Todo; size: number }) {\n  return todo.author?.avatar({ size });\n}',
+        after: 'function Sized({ todo, size = 32 }: { todo: Todo; size?: number }) {\n  return todo.author?.avatar({ size });\n}',
+        setup: "{{recipe}}\nexport function Page(props?: { size: number }) {\n  const todo = startQuery().todo({ id: '1' });\n  const ready = props !== undefined;\n" +
+          '  return ready && todo && <Sized todo={todo} size={props!.size} />;\n}',
+        reads: ['User.avatar'],
       },
       {
         id: 'ambient-or-prop',
         when: 'A child computes the argument from a prop and from a value every query computes for itself',
         title: 'Read the module-level value in the component that starts the query and pass it, or read the prop where the child is rendered',
-        before: 'user.avatar({ size: n + BASE })',
-        after: 'user.avatar({ size })  // size={n + BASE} passed by the component that starts the query',
+        before: 'function Row({ todo, extra }: { todo: Todo; extra: number }) {\n  return todo.author && <Sum user={todo.author} a={extra} b={SIZES.avatar} />;\n}\n' +
+          'export function Page() {\n  return startQuery().todos({ limit: 2 }).map((todo) => <Row key={todo.id} todo={todo} extra={4} />);\n}',
+        after: 'function Row({ todo, extra, base }: { todo: Todo; extra: number; base: number }) {\n  return todo.author && <Sum user={todo.author} a={extra} b={base} />;\n}\n' +
+          'export function Page() {\n  return startQuery().todos({ limit: 2 }).map((todo) => <Row key={todo.id} todo={todo} extra={4} base={SIZES.avatar} />);\n}',
+        setup: "import { SIZES } from '../ambient/passed/settings';\nfunction Sum({ user, a, b }: { user: User; a: number; b: number }) {\n  return <i>{user.avatar({ size: a + b })}</i>;\n}\n{{recipe}}",
+        reads: ['User.avatar'],
       },
       {
         id: 'read-in-reader',
@@ -1099,11 +1105,13 @@ const entries = {
     rule: 'Give each call its own statement',
     explanation:
       'The compiler rewrites calls of fields with arguments, startQuery() and mutation/subscription calls in place. Two ' +
-      'rewrites that only partly overlap cannot both be applied. This is not expected to happen: please report it with the code.',
+      'rewrites that only partly overlap cannot both be applied. Rewrites are made inside out, so this is a bug in the ' +
+      'compiler: please report it with the code. Until it is fixed, moving the inner call into a statement of its own ' +
+      'gives each call a rewrite of its own.',
     recipes: [
       {
-        id: 'split-expression',
-        title: 'Split the expression so each call stands on its own',
+        id: 'report-it',
+        title: 'Report it with the code, and meanwhile give the inner call a statement of its own',
         before: 'const text = (await mutation.addTodo({ text: query.todos({ limit })[0].text })).text;',
         after: 'const first = query.todos({ limit })[0];\nconst added = await mutation.addTodo({ text: first.text });',
       },

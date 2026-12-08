@@ -2966,7 +2966,6 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass (or spread, or pick with `?:`) a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before `startQuery()` and pass that (`const args = make(paging)`); a member a spread may or may not hold goes after it (`{ ...base, offset: base.offset ?? 1 }`); the message shows the call to write |
 | NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` and leave what it reads alone until the read (change a copy), or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
-| NOGQL1006 | Fragment function has no name | Name the function (reserved: today an anonymous function's reads are NOGQL1001) |
 | NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call |
 | NOGQL1008 | No GraphQL type for a parameter | Type it with a schema union or interface, or split it |
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
@@ -2982,7 +2981,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
 | NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
 | NOGQL1032 | A mutation or subscription call does not have its arguments and options where they go | Arguments object first (none for a field without arguments), then one options object of `context`, `optimistic`, `refetch`, `remove`, `insert`; no spread |
-| NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
+| NOGQL1033 | Two rewrites of the same code overlap | A compiler bug: report it with the code; meanwhile give the inner call a statement of its own |
 | NOGQL1040 | Component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child that reads it from there |
 | NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name; call the function where its list or object is iterated, or by its key |
 | NOGQL1056 | A callback returns data it does not get through its parameters | Return data from the parameters; read the fields in the callback instead |
