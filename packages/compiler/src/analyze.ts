@@ -13740,6 +13740,8 @@ export class ModuleAnalysis {
     const expression = this.skipOuter(node);
     if (this.isFunctionLiteral(expression)) return expression;
     if (expression.kind !== k.Identifier) return undefined;
+    // Only a value that can be called: a const kept from `todos.filter((todo) => ...)` holds a list, not its callback.
+    if (!this.checker.getSignaturesOfType(this.withoutNullish(this.typeAt(expression)), this.host.backend.sync.SignatureKind.Call).length) return undefined;
     const made = this.functionFromDeclaration(this.declarationOf(expression));
     return made && !same(made, fn) && made.getSourceFile().fileName === this.file && within(made, fn) ? made : undefined;
   }
@@ -13791,9 +13793,10 @@ export class ModuleAnalysis {
       // A fixture of `mock()` (a test's helper, `makeTodo('x')`): no data of a query.
       if (this.isMockValue(node)) continue;
       const carried = this.carriedAt(node).length > 0;
-      // An object literal may hold functions it makes, which no type says carry data, and
-      // a value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`).
-      if (!carried && !this.typeHolds(this.typeAt(node)) && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
+      // An object literal may hold functions it makes, which no type says carry data, a
+      // value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`),
+      // and a library's box holds what it was given (`Object.groupBy(todos, ...)`, a `Map`).
+      if (!carried && !this.typeHolds(this.typeAt(node)) && !this.heldTypenames(this.typeAt(node)).length && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
         !(this.inGeneric(node) && this.mentionsTypeParameter(this.typeAt(node), 0)) && !this.madeList(node)) continue;
       this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
     }
@@ -15008,6 +15011,8 @@ export class ModuleAnalysis {
       if (this.isAssignment(parent) && same(parent.left, node)) return;
       // Read where it is: iterated (also its keys), spread into a list, returned, or given to code out of sight (which does not write it).
       if (parent.kind === k.ForOfStatement || parent.kind === k.ForInStatement || parent.kind === k.SpreadElement || parent.kind === k.ReturnStatement) return;
+      // Returned as an arrow function's body (`(kept, todo) => (todo.done ? kept : [...kept, todo])`).
+      if (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)) return;
       // Returned in an object the function makes (`return { open, done }`): read where it is too.
       if ((parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node))) &&
           this.skipOuterUp(parent.parent?.parent).kind === k.ReturnStatement) return;

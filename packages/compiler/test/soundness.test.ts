@@ -15,6 +15,7 @@ import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
+import { returnedCells } from './returned.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', 'soundness', name);
@@ -301,6 +302,39 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     } finally {
       compiler.transform(path, original);
       native.close();
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('reads a list a hook or helper keeps in a const from a method that takes a function, and returns', async () => {
+    expect((await run('returnedConst.ts', 'Helper')).value).toEqual(['todo 1', 'todo 3']);
+    expect((await run('returnedConst.ts', 'HelperFind')).value).toBe('user 2');
+    expect((await run('returnedConst.ts', 'Hook')).value).toEqual([2, ['todo 1', 'todo 3']]);
+    expect((await run('returnedConst.ts', 'HookMemo')).value).toEqual(['todo 3', 'todo 2', 'todo 1']);
+    expect((await run('returnedConst.ts', 'FeedItems', 2)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
+  });
+
+  it('follows a list an array method makes from schema data to what a hook or helper returns, kept in a const, a let, an object or useMemo', async () => {
+    const path = file('returnedCell.ts');
+    const original = readFileSync(path, 'utf8');
+    const problems: string[] = [];
+    try {
+      for (const cell of returnedCells()) {
+        const result = compiler.transform(path, cell.code, { verify: true })!;
+        const errors = failures(result.diagnostics);
+        if (errors.length) {
+          problems.push(`${cell.id}: ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);
+          continue;
+        }
+        try {
+          const { value } = await runCode(result.code!, 'Run');
+          if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
+        } catch (error) {
+          problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
+        }
+      }
+    } finally {
+      compiler.transform(path, original);
     }
     expect(problems).toEqual([]);
   });
