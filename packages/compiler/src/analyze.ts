@@ -712,6 +712,14 @@ interface OperationMeta {
  * `page` reads it from the query root, given the page parameter, and the variables
  * are computed per page from that parameter and the values `page` captures.
  */
+/** One object an arguments object may be (see `argumentObjects`); `none` for the falsy left of `&&` in a spread, which holds nothing. */
+interface ArgumentSide {
+  node: Ast.Node;
+  type: Sync.Type;
+  held: boolean;
+  none?: boolean;
+}
+
 /** What an ad-hoc query's read is handed of a name its callback captures: the name, and what it is evaluated as at the call. */
 interface Capture {
   name: string;
@@ -8729,6 +8737,10 @@ export class ModuleAnalysis {
     if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.QuestionQuestionToken) {
       return this.mayBeNullish((node as Ast.BinaryExpression).right);
     }
+    // `big && { offset: 1 }`: the left when it is falsy.
+    if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken) {
+      return this.mayBeNullish((node as Ast.BinaryExpression).left) || this.mayBeNullish((node as Ast.BinaryExpression).right);
+    }
     const type = this.declaredType(expression);
     if (!type) return true;
     const nullish = TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown;
@@ -11824,8 +11836,11 @@ export class ModuleAnalysis {
     const first = call.arguments[0] && this.skipOuter(call.arguments[0]);
     if (!first || (first.kind === k.Identifier && (first as Ast.Identifier).text === 'undefined')) return [];
     if (first.kind !== k.ObjectLiteralExpression) return this.argumentsOfObject(field, call, first, root);
-    // What each argument is, as the object is built: a later property wins over an earlier one.
-    const members = new Map<string, { value: Ast.Node; spread?: boolean }>();
+    // What each argument is, as the object is built: a later property wins over an earlier one, and a
+    // spread that may or may not hold it wins when it does (`{ limit: 1, ...more }`): the writers since the
+    // last one that surely sets it.
+    type Writer = { value: Ast.Node; spread?: boolean; optional?: boolean };
+    const members = new Map<string, Writer[]>();
     for (const property of (first as Ast.ObjectLiteralExpression).properties) {
       if (property.kind === k.SpreadAssignment) {
         // `{ ...base, offset: 1 }`: each argument the spread object holds, read from it (see `argumentsOfObject`).
@@ -11833,15 +11848,8 @@ export class ModuleAnalysis {
         const held = this.objectArguments(field, call, spread, `...${this.text(spread)}`);
         if (!held) return undefined;
         for (const [name, optional] of held) {
-          const earlier = members.get(name);
-          if (optional && earlier) {
-            this.report('error', codes.argsNotLiteral, property,
-              `Arguments of "${field.name}": "...${this.text(spread)}" may or may not hold "${name}", which is written before it, so the argument ` +
-              `is one of two values the query cannot tell apart when it starts. Write "${name}" after the spread, choosing there: ` +
-              `{ ...${this.text(spread)}, ${name}: ${/^[\w$.]+$/.test(this.text(spread)) ? this.text(spread) : `(${this.text(spread)})`}.${name} ?? ${earlier.spread ? 'undefined' : this.text(earlier.value)} }.`);
-            return undefined;
-          }
-          members.set(name, { value: spread, spread: true });
+          const writer = { value: spread, spread: true, optional };
+          members.set(name, optional ? [...(members.get(name) ?? []), writer] : [writer]);
         }
         continue;
       }
@@ -11855,19 +11863,67 @@ export class ModuleAnalysis {
           `is not one): write "${this.text(property).split('\n')[0]}" as name: value.`);
         return undefined;
       }
-      members.set(name, { value });
+      members.set(name, [{ value }]);
     }
     const pairs: Argument[] = [];
-    for (const [name, { value, spread }] of members) {
+    for (const [name, writers] of members) {
       const definition = field.args.find((arg) => arg.name === name);
       if (!definition) continue; // the type checker reports unknown arguments
-      const printed = spread ? this.dynamicValue(value, definition.type, [name], root, name) : this.argumentValue(value, definition.type, [name], root);
-      if (spread && printed === undefined) return undefined;
+      const [{ value, spread }] = writers as [Writer];
+      const printed = writers.length > 1
+        ? this.spreadsValue(field, call, name, writers, definition.type, root)
+        : spread ? this.dynamicValue(value, definition.type, [name], root, name) : this.argumentValue(value, definition.type, [name], root);
+      if ((spread || writers.length > 1) && printed === undefined) return undefined;
       if (printed !== undefined) pairs.push({ name, value: printed });
     }
     // Sorted as printed, so the alias does not depend on the order they are written in.
     const sortKey = (arg: Argument) => printArguments([arg]);
     return pairs.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
+  }
+
+  /**
+   * An argument written by several members of an arguments object literal, the later ones
+   * spreads that may or may not hold it (`{ limit: 1, ...p.more }`, `{ ...p.paging, ...(big && { limit: 2 }) }`):
+   * one variable, computed where the query starts as the object literal computes it, each
+   * spread winning when it holds the argument. Where the query cannot compute it there (a
+   * fragment, whose arguments are its props), an error that shows the expression to write.
+   */
+  private spreadsValue(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, name: string,
+    writers: readonly { value: Ast.Node; spread?: boolean }[], type: GraphQLInputType, root: RootIR): ArgValue | undefined {
+    const wrap = (text: string) => (/^[\w$.]+$/.test(text) ? text : `(${text})`);
+    // The value as the object literal computes it, over the texts of its writers.
+    const compose = (text: (node: Ast.Node) => string | undefined) => {
+      let value: string | undefined;
+      for (const writer of writers) {
+        const own = text(writer.value);
+        if (own === undefined) return undefined;
+        if (!writer.spread) value = own;
+        else {
+          const object = wrap(own);
+          value = `typeof ${object} === "object" && ${object} !== null && ${JSON.stringify(name)} in ${object} ? ${object}.${name} : ${value === undefined ? 'undefined' : wrap(value)}`;
+        }
+      }
+      return value;
+    };
+    if (root.kind !== 'operation') {
+      const source = compose((node) => this.text(node))!;
+      const fn = this.fragmentFns.get(root);
+      const owner = (fn && this.functionName(fn)) ?? 'this function';
+      this.report('error', codes.argsNotLiteral, writers.at(-1)!.value,
+        `Arguments of "${field.name}": "${name}" is written by several members of the object, the later ${writers.length > 2 ? 'ones spreads' : 'one a spread'} ` +
+        `that may or may not hold it, and ${owner} reads its data with what its callers pass, which cannot choose between them. ` +
+        `Compute "${name}" where ${owner} is called and pass it as a parameter, as the object computes it: ${name} = ${source}.`);
+      return undefined;
+    }
+    // Each writer must be known where the query starts (reported as for a single argument when it is not).
+    for (const writer of writers) {
+      if (!this.canHoist(writer.value, root)) return this.dynamicValue(writer.value, type, [name], root, writer.spread ? name : undefined) && undefined;
+    }
+    const text = compose((node) => this.hoistedText(node, root, true)?.text);
+    if (text === undefined) return undefined;
+    const variable = this.addVariable(root, name, String(getNullableType(type)), text, writers.at(-1)!.value);
+    this.recordArgument(writers.at(-1)!.value, root, [name], { variable });
+    return { kind: 'variable', name: variable };
   }
 
   /** The condition a field call runs under, written next to it (`paging ? q.todos(...) : ...`, `paging && ...`, `if (paging)`): its text. */
@@ -11910,7 +11966,7 @@ export class ModuleAnalysis {
    * (`{ limit }` for `{ limit }` and `{ limit, offset }`). The left of `??` is not nullish
    * where it is used.
    */
-  private argumentObjects(value: Ast.Node, depth = 0, held = false): { node: Ast.Node; type: Sync.Type; held: boolean }[] {
+  private argumentObjects(value: Ast.Node, depth = 0, held = false): ArgumentSide[] {
     const k = this.kind;
     const node = this.skipOuter(value);
     const own = { node, type: this.typeAt(node), held };
@@ -11923,6 +11979,11 @@ export class ModuleAnalysis {
       const binary = node as Ast.BinaryExpression;
       const left = this.argumentObjects(binary.left, depth + 1, held).map((side) => ({ ...side, type: this.checker.getNonNullableType(side.type) }));
       return [...left, ...this.argumentObjects(binary.right, depth + 1, held)];
+    }
+    // `big && { offset: 1 }`, spread: the object, or nothing when `big` is falsy (spreading false, null or undefined adds no property).
+    if (node.kind === k.BinaryExpression && (node as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken && node.parent &&
+        this.skipOuterUp(node.parent).kind === k.SpreadAssignment) {
+      return [...this.argumentObjects((node as Ast.BinaryExpression).right, depth + 1, held), { node, type: this.typeAt(node), held, none: true }];
     }
     if (node.kind === k.Identifier) {
       // `const args = big ? LARGE : SMALL`: what either side holds, and the declared type (what writes to it may add).
@@ -11944,12 +12005,12 @@ export class ModuleAnalysis {
    * that is null or undefined holds no argument, and its members are read with `?.`
    * where it may be (see `memberText`).
    */
-  private argumentSides(value: Ast.Node): { node: Ast.Node; type: Sync.Type; held: boolean }[] {
+  private argumentSides(value: Ast.Node): ArgumentSide[] {
     const { TypeFlags } = this.host.backend.sync;
     const nullish = TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void;
     return this.argumentObjects(value)
       .map((side) => ({ ...side, type: this.checker.getNonNullableType(side.type) }))
-      .filter((side) => !(side.type.flags & nullish) && !(side.type.flags & TypeFlags.Never));
+      .filter((side) => side.none || (!(side.type.flags & nullish) && !(side.type.flags & TypeFlags.Never)));
   }
 
   /**
@@ -11967,9 +12028,9 @@ export class ModuleAnalysis {
       !!(type.flags & TypeFlags.Object) && !this.checker.getIndexInfosOfType(type).length && !this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length;
     const node = this.skipOuter(value);
     const objects = node.kind === k.CallExpression ? [{ node, type: this.typeAt(node), held: false }] : this.argumentSides(value);
-    const fitting = (object: { node: Ast.Node; type: Sync.Type; held: boolean }) => {
+    const fitting = (object: ArgumentSide) => {
       const kind = object.node.kind;
-      if (kind === k.ConditionalExpression) return true; // its sides are checked
+      if (kind === k.ConditionalExpression || object.none) return true; // its sides are checked; a falsy side holds nothing
       if (!object.held && kind !== k.Identifier && kind !== k.PropertyAccessExpression && kind !== k.ObjectLiteralExpression) return false;
       if (!plain(object.type)) return false;
       const properties = this.checker.getPropertiesOfType(object.type);
@@ -12033,12 +12094,16 @@ export class ModuleAnalysis {
   }
 
   /** The arguments the objects an arguments object may be hold, each with whether it may be missing (see `objectArguments`). */
-  private heldArguments(objects: readonly { node: Ast.Node; type: Sync.Type }[]): Map<string, boolean> {
+  private heldArguments(objects: readonly ArgumentSide[]): Map<string, boolean> {
     const k = this.kind;
     const { SymbolFlags } = this.host.backend.sync;
-    // Each argument any of them holds; missing where one of them may not hold it.
+    // Each argument any of them holds; missing where one of them may not hold it (a falsy side holds none).
     const held = new Map<string, boolean>();
     const sides = objects.filter((object) => object.node.kind !== k.ConditionalExpression);
+    if (sides.some((object) => object.none)) {
+      for (const object of sides) if (!object.none) for (const property of this.checker.getPropertiesOfType(object.type)) held.set(property.name, true);
+      return held;
+    }
     for (const object of sides) {
       for (const property of this.checker.getPropertiesOfType(object.type)) held.set(property.name, held.get(property.name) || !!(property.flags & SymbolFlags.Optional));
     }

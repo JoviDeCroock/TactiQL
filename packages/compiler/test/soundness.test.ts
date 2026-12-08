@@ -5,7 +5,8 @@
  * from the fixture schema, with the development guard on: a read the document does not
  * select throws, as it would in a dev session.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +66,26 @@ interface Artifact {
   document: string;
   feed?: { path: string[]; keys: string[]; type: string; via: string };
 }
+
+/**
+ * The type errors of fixture modules as `tsc` reports them under the fixture app's
+ * tsconfig (strict): advised code has to compile as written.
+ */
+const typeErrors = (names: readonly string[]): string[] => {
+  const dir = join(root, `.typecheck-${process.pid}`);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: names.map((name) => `../src/soundness/${name}`) }));
+  let output = '';
+  try {
+    output = execFileSync(process.execPath, [join(root, '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
+  } catch (error) {
+    output = String((error as { stdout?: string }).stdout ?? error);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return output.split('\n').filter((line) => names.some((name) => line.includes(name)));
+};
 
 /** Stand-ins for `@preact/signals` and React's contexts in compiled modules (see `run`). */
 const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
@@ -312,6 +333,46 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('returnedConst.ts', 'Hook')).value).toEqual([2, ['todo 1', 'todo 3']]);
     expect((await run('returnedConst.ts', 'HookMemo')).value).toEqual(['todo 3', 'todo 2', 'todo 1']);
     expect((await run('returnedConst.ts', 'FeedItems', 2)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
+  });
+
+  it('computes arguments written by several spreads of an arguments object as the object literal does, and what it says to write where it cannot compiles', async () => {
+    type Args = { limit?: number | null; offset?: number | null };
+    type P = { paging?: Args; more?: Args; big?: boolean };
+    // The oracle: the object literal as JavaScript builds it, and what the server returns for it.
+    const forms: Record<string, (p: P) => Args> = {
+      TwoSpreads: (p) => ({ ...p.paging, ...p.more }),
+      LiteralThenSpreads: (p) => ({ limit: 1, ...p.paging, ...p.more }),
+      AndMember: (p) => ({ limit: 3, ...(p.big && { offset: 1 }) }),
+      ConditionalMember: (p) => ({ limit: 3, ...(p.big ? { offset: 1 } : {}) }),
+      NullishSpread: (p) => ({ limit: 2, ...(p.paging ?? {}) }),
+      LaterWins: (p) => ({ ...p.paging, limit: 1, ...(p.big && { limit: 2 }) }),
+    };
+    const todos = ({ limit, offset }: Args) => ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit);
+    const inputs: P[] = [
+      {}, { big: true }, { big: false }, { paging: { limit: 2 } }, { paging: { limit: 2, offset: 1 } }, { more: { limit: 1 } }, { more: { offset: 2 } },
+      { paging: { limit: 2 }, more: { limit: undefined } }, { paging: { offset: 1 }, more: { offset: null } }, { big: true, paging: { limit: null } },
+    ];
+    for (const [form, build] of Object.entries(forms)) {
+      for (const p of inputs) {
+        const args = build(p);
+        const { value, sent } = await run('spreadForms.ts', form, p);
+        expect([form, p, value]).toEqual([form, p, todos(args)]);
+        // Each variable sent is the object's value (as urql sends them: undefined left out, `null` sent); a literal is in the document.
+        const json = JSON.parse(JSON.stringify(args)) as Record<string, unknown>;
+        for (const [name, sentValue] of Object.entries(sent[0]!.variables ?? {})) expect([form, p, name, sentValue]).toEqual([form, p, name, json[name]]);
+      }
+    }
+    // A fragment's arguments are what its callers pass: the message shows the expression, which compiles and computes the same.
+    expect(errors('spreadFormErrors.ts')).toEqual(['6:39 NOGQL1003']);
+    expect(compile('spreadFormErrors.ts').diagnostics[0]!.message).toContain(
+      'Compute "first" where comments is called and pass it as a parameter, as the object computes it: first = typeof p.more === "object" && p.more !== null && "first" in p.more ? p.more.first : 1.',
+    );
+    expect(compile('spreadFormAdvised.ts').diagnostics).toEqual([]);
+    expect(typeErrors(['spreadForms.ts', 'spreadFormAdvised.ts'])).toEqual([]);
+    for (const more of [undefined, {}, { first: 3 }, { first: undefined }, { first: null }]) {
+      const first = { first: 1, ...more }.first;
+      expect([more, (await run('spreadFormAdvised.ts', 'Fragment', { more })).value]).toEqual([more, [Array.from({ length: first ?? 2 }, (_, index) => `c${index}`)]]);
+    }
   });
 
   it('follows records read by a key that is also a field name, objects filled by a computed key, lists of objects made inline, tuples a generic helper makes, and functions called where they are written', async () => {
@@ -1626,16 +1687,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(await ids('AssignedLet', true)).toEqual(['1', '2', '3']);
     expect(await ids('AssignedLet', false)).toEqual(['1']);
     // What cannot be computed where the query starts names the part, and what the message says to write compiles.
-    expect(errors('argumentFormErrors.ts')).toEqual(['11:31 NOGQL1003', '17:23 NOGQL1003', '23:23 NOGQL1003', '29:24 NOGQL1003', '37:18 NOGQL1004']);
-    const [over, call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
-    expect(over).toContain('"...base" may or may not hold "offset", which is written before it');
-    expect(over).toContain('{ ...base, offset: base.offset ?? 1 }');
+    expect(errors('argumentFormErrors.ts')).toEqual(['11:23 NOGQL1003', '17:23 NOGQL1003', '23:24 NOGQL1003', '31:18 NOGQL1004']);
+    const [call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(call).toContain('(const args = make(paging);) and pass it: q.todos({ ...args, offset: 1 })');
     expect(wide).toContain('"settings" is Settings. Write them out: q.todos({ limit: settings.limit, offset: 1 })');
     expect(either).toContain('(in "big ? make(paging) : SMALL")');
     expect(either).toContain('pass it: q.todos(big ? args : SMALL)');
     expect(after).toContain('compute the final value before startQuery()');
     const fine = async (fn: string, ...args: unknown[]) => (await run('argumentFormFine.ts', fn, ...args)).value;
+    // `{ offset: 1, ...base }`: the spread's offset where it has one, else 1.
+    expect(await fine('SpreadUnder', { limit: 1 })).toEqual(['2']);
+    expect(await fine('SpreadUnder', { limit: 2, offset: 0 })).toEqual(['1', '2']);
+    expect(await fine('SpreadUnder', { limit: 2, offset: undefined })).toEqual(['1', '2']);
     expect(await fine('SpreadOver', { limit: 1 })).toEqual(['2']);
     expect(await fine('SpreadOver', { limit: 2, offset: 0 })).toEqual(['1', '2']);
     expect(await fine('SpreadCall', { limit: 1 })).toEqual(['2', '3']);
