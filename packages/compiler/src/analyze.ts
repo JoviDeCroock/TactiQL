@@ -18280,6 +18280,17 @@ export class ModuleAnalysis {
 
   /** The paths in a type, through lists and objects, to functions that take schema data of fixed types. */
   private heldCallbackPaths(type: Sync.Type, depth: number): string[][] {
+    // The props type of every element of a component is asked about, often the same one.
+    const key = `${type.id}:${depth}`;
+    let paths = this.heldPaths.get(key);
+    if (!paths) this.heldPaths.set(key, (paths = this.heldCallbackPathsUncached(type, depth)));
+    return paths;
+  }
+
+  /** `heldCallbackPaths`, by type id and depth. */
+  private heldPaths = new Map<string, string[][]>();
+
+  private heldCallbackPathsUncached(type: Sync.Type, depth: number): string[][] {
     const { TypeFlags, IndexKind } = this.host.backend.sync;
     const base = this.withoutNullish(this.constraintOf(type));
     if (depth > 3 || !(base.flags & TypeFlags.Object)) return [];
