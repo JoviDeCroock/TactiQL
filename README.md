@@ -2478,7 +2478,7 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
-| `stale` | Data older than an optimistic patch, or `cache-and-network` asking the network after the cache answered (`patch`, `cache-and-network`) | Use `cache-first` where data shown from the cache is fine |
+| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `restored`) | Use `cache-first` where data shown from the cache is fine; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
 ## Coming from urql and Graphcache

@@ -3,12 +3,13 @@
  * that records every value it sees (see `session.ts`), and the rest of the api on a
  * signal-made api (fetch, query, preload, watch, mutations, subscriptions).
  */
-import { signal } from '@preact/signals-core';
+import { effect, signal } from '@preact/signals-core';
 import { Client, cacheExchange, subscriptionExchange, type Exchange, type ExecutionResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';
-import { connect } from '../src/signals.ts';
+import { connect, refetch } from '../src/signals.ts';
+import { lineOf, requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
 import { account, effectReader, rename, sessionScenarios, sleep, texts, todos } from './session.ts';
 
@@ -143,3 +144,61 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
   });
 });
 
+describe.each(caches)('why a live query sent each request: %s', (_name, cache) => {
+  it('the request log tells why each request of a live query was sent: mount, an argument change, a refetch, a mutation, a client change', async () => {
+    const a = account('a', cache);
+    const b = account('b', cache);
+    const session = signal<Client | null>(a.client);
+    const api = connect(session);
+    const logA = requestLog(a.client);
+    const logB = requestLog(b.client);
+    const limit = signal(2);
+    const list = api.live(todos, limit);
+    const heard: string[] = [];
+    const stop = effect(() => void heard.push(texts(list.data.value) ?? '-'));
+    await until(() => expect(heard.at(-1)).toBe('t1a t2a'));
+    limit.value = 3;
+    await until(() => expect(heard.at(-1)).toBe('t1a t2a t3a'));
+    await refetch(list);
+    await api.mutation(rename, 'renameTodo', { id: 't1', text: 'renamed' }, { refetch: ['Todo'] });
+    await until(() => expect(heard.at(-1)).toBe('renamed t2a t3a'));
+    await sleep(20);
+    session.value = b.client;
+    await until(() => expect(heard.at(-1)).toBe('t1b t2b t3b'));
+    await sleep(20);
+    stop();
+    const sent = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.outcome === 'network').map(lineOf);
+    expect(sent(logA)).toEqual([
+      'query session_todosQuery (mount)',
+      'query session_todosQuery (arguments)',
+      'query session_todosQuery (refetch)',
+      'mutation renameTodo',
+      'query session_todosQuery (mutation: renameTodo) after 5',
+    ]);
+    expect(logA.find((entry) => entry.reason === 'arguments')?.cause).toEqual({ name: 'session_todosQuery', variables: ['limit'] });
+    // The new account's first request says why: the client changed.
+    expect(sent(logB)).toEqual(['query session_todosQuery (client)']);
+    logA.stop();
+    logB.stop();
+  });
+
+  it('the request log tells why api.watch asked the next client', async () => {
+    const a = account('a', cache);
+    const b = account('b', cache);
+    const session = signal<Client | null>(null);
+    const api = connect(session);
+    const logA = requestLog(a.client);
+    const logB = requestLog(b.client);
+    const heard: string[] = [];
+    const stop = api.watch(todos, 2, (state: { data?: unknown }) => heard.push(texts(state.data) ?? '-'));
+    session.value = a.client;
+    await until(() => expect(heard.at(-1)).toBe('t1a t2a'));
+    session.value = b.client;
+    await until(() => expect(heard.at(-1)).toBe('t1b t2b'));
+    stop();
+    expect(logA.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual(['query session_todosQuery (client)']);
+    expect(logB.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual(['query session_todosQuery (client)']);
+    logA.stop();
+    logB.stop();
+  });
+});

@@ -227,6 +227,16 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (!entry || entry.outcome || result.stale) return;
       entry.outcome = result.error && result.data == null ? 'failed' : result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
     },
+    // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
+    attributed(tag) {
+      const entry = byId.get(tag.id) as { -readonly [K in keyof RequestEntry]: RequestEntry[K] } | undefined;
+      if (!entry) return;
+      entry.reason = tag.reason;
+      entry.cause = tag.cause;
+      if (tag.detail) entry.detail = tag.detail;
+      const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
+      if (after !== undefined) entry.after = after;
+    },
   });
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);

@@ -31,8 +31,9 @@ import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type 
  * - `page`: `loadMore()` (`cause.name`: the feed, `cause.param`: the page parameter).
  * - `consistency`: a feed asked a page again to keep its pages one list (`cause.rule`:
  *   `page one changed`, `next parameter changed`, `order`, `overlap`).
- * - `stale`: data older than an optimistic patch, or `cache-and-network` asking the
- *   network after the cache answered (`cause.name`: `patch`, `cache-and-network`).
+ * - `stale`: data older than an optimistic patch, `cache-and-network` asking the network
+ *   after the cache answered, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing
+ *   data the server rendered (`cause.name`: `patch`, `cache-and-network`, `restored`).
  * - `cache`: the urql cache asked again; nogql did not.
  */
 export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
@@ -115,12 +116,22 @@ interface Tagging {
   /** Tags of operations an answer came for. */
   answered: WeakSet<object>;
   /** Refetches the cache asked for in this pass, attributed together before urql dispatches the first of them. */
-  unattributed: { own: Tag; operation: Operation }[];
+  unattributed: { own: Tag; operation: Operation; prior: Tag | undefined }[];
+  /** Keys a fresh answer (not `stale`) came for: what the client fetched itself. */
+  fetched: Set<number>;
+  /**
+   * Keys whose first answer in this pass was a `stale` one (not partial) for a key never fetched here:
+   * data restored from the server's HTML (urql's `ssrExchange` with `staleWhileRevalidate`),
+   * which asks the network again at once.
+   */
+  restored: Set<number>;
 }
 
 export interface Listener {
   tagged?(operation: Operation): void;
   result?(result: OperationResult): void;
+  /** A refetch the cache asked for was found to be a mutation's, after it was tagged (and maybe dispatched): see `attribute`. */
+  attributed?(tag: RequestTag): void;
 }
 
 const tagging = new WeakMap<Client, Tagging>();
@@ -131,7 +142,7 @@ const tagging = new WeakMap<Client, Tagging>();
  */
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
-  const state: Tagging = { next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet() };
+  const state: Tagging = { next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set() };
   tagging.set(client, state);
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
@@ -156,10 +167,10 @@ export function tagRequests(client: Client): void {
     // once that result came out, before the refetch is dispatched (a microtask later).
     // urql dispatches what it queued a microtask later, all at once: one microtask before
     // that, queued with the first, attributes every refetch of this pass.
-    state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged });
+    state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged, prior });
     if (state.unattributed.length === 1) {
       queueMicrotask(() => {
-        for (const { own, operation } of state.unattributed.splice(0)) attribute(state, own, operation);
+        for (const { own, operation, prior } of state.unattributed.splice(0)) attribute(state, own, operation, prior);
       });
     }
     return reexecute.call(client, tagged);
@@ -189,8 +200,19 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   return result;
 }
 
-/** A refetch the cache asked for: the mutation that settled just before it, when exactly one returned a type the query can contain. */
-function attribute(state: Tagging, own: Tag, operation: Operation): void {
+/**
+ * A refetch the cache asked for: the refresh of restored data (see `Tagging.restored`), or
+ * the mutation that settled just before it, when exactly one returned a type the query can contain.
+ */
+function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | undefined): void {
+  if (operation.context.requestPolicy === 'network-only' && state.restored.has(operation.key) && own.reason !== 'mutation') {
+    own.reason = 'stale';
+    own.cause = { name: 'restored' };
+    own.detail = 'restored';
+    if (prior) own.after = prior.id;
+    for (const listener of state.listeners) listener.attributed?.(own as RequestTag);
+    return;
+  }
   if (own.reason !== 'cache') return;
   const types: readonly string[] = operation.context.additionalTypenames ?? [];
   const matching = state.settled.filter((mutation) => types.some((type) => mutation.types.has(type)));
@@ -199,6 +221,9 @@ function attribute(state: Tagging, own: Tag, operation: Operation): void {
   own.reason = 'mutation';
   own.cause = { name: mutation.name, types: types.filter((type) => mutation.types.has(type)) };
   own.after = mutation.id;
+  // urql may have dispatched it already (Graphcache asks again while it writes a mutation's
+  // result, and the client dispatches at once when it is not dispatching): a log that saw it says so too.
+  for (const listener of state.listeners) listener.attributed?.(own as RequestTag);
 }
 
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
@@ -209,6 +234,17 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     seen.add(result);
     const answering = tagOf(result.operation);
     if (answering && !result.stale) state.answered.add(answering);
+    const { key } = result.operation;
+    // A `cache-only` read that missed fetched nothing.
+    if (!result.stale) {
+      if (result.operation.context.requestPolicy !== 'cache-only') state.fetched.add(key);
+    }
+    // Not Graphcache's partial data (`partial`), which other queries' answers made: a cache in front marks what it forwards `miss`.
+    else if (result.operation.context.meta?.cacheOutcome !== 'partial' && !state.fetched.has(key) && !state.restored.has(key)) {
+      // Restored data that asks the network again now (see `Tagging.restored`): known for this pass.
+      state.restored.add(key);
+      setTimeout(() => state.restored.delete(key), 0);
+    }
     if (operation.kind === 'mutation' && result.operation.key === operation.key) {
       const own = tagOf(result.operation);
       if (own) {
