@@ -1567,6 +1567,62 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         });
       }
     }
+
+    // A request sent while a mutation ran and let go of before its answer (the view went
+    // away: urql drops the answer) leaves nothing behind: an answer without data much later,
+    // no mutation running, is that request's own answer and fails at once.
+    for (const [cacheName, exchange] of caches) {
+      it(`${cacheName}: a page let go of while a mutation ran is not asked again when it later answers without data`, async () => {
+        const server = createServer();
+        const answer = gate();
+        const next = gate();
+        server.hold = ({ operation, variables }) => (operation === 'AddTodoMutation' ? answer.promise : variables.after === 't1' ? next.promise : undefined);
+        const client = server.client(exchange());
+        let feed: Pages<Connection> | undefined;
+        function Listed() {
+          feed = startPages<Connection>(
+            feedQuery,
+            (after = null) => [{ first: 1, after }, after],
+            (data) => (data as { todoPages: Connection }).todoPages,
+            (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : null),
+          );
+          return h('p', null, `${show(feed.pages.flatMap((page) => page.edges.map((edge) => edge.node)))}${feed.error ? ' !' : ''}`);
+        }
+        const render = (children: unknown[]) => view.render(strict(app(client, children)));
+        const pageTwo = () => server.requests.filter((request) => request.variables.after === 't1').length;
+        let added: Promise<unknown> | undefined;
+        try {
+          render([h(Listed, { key: 'view' }), h(Mutator, { key: 'mutator' })]);
+          await until(() => expect(text()).toBe('t1:o'));
+          added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
+          void feed!.loadMore().catch(() => {});
+          await until(() => expect(pageTwo()).toBe(1));
+          render([h(Mutator, { key: 'mutator' })]);
+          await sleep(30);
+          answer.release();
+          await added;
+          next.release();
+          await sleep(30);
+          // The list as it was: page two is the one let go of again.
+          server.todos.shift();
+          server.hold = () => undefined;
+          render([h(Listed, { key: 'view' }), h(Mutator, { key: 'mutator' })]);
+          await until(() => expect(text()).toBe('t1:o'));
+          server.empty = (request) => request.variables.after === 't1';
+          const log = requestLog(client);
+          await feed!.loadMore().catch(() => {});
+          await sleep(50);
+          log.stop();
+          // Page two's requests may be asked again by the feed's own rules (page one changed
+          // since the mutation): not as an empty answer of Graphcache's.
+          expect(log.filter((entry) => entry.reason === 'stale' && entry.cause?.name === 'empty').map(lineOf), log.lines().join('\n')).toEqual([]);
+        } finally {
+          answer.release();
+          next.release();
+          await added?.catch(() => {});
+        }
+      });
+    }
   });
 
   // Pages that overlap (the list moved between their requests) show each object once,

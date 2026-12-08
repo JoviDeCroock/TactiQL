@@ -338,9 +338,9 @@ interface Store {
   /** Mutations started and not settled, and what waits until none is (see `emptyAnswer`). */
   mutations: number;
   idle: (() => void)[];
-  /** Query keys a request went to the network for while a mutation ran, until an answer with data (see `emptyAnswer`). */
+  /** Query keys a request went to the network for while a mutation ran, until an answer with data or a teardown (see `emptyAnswer`). */
   readonly during: Set<number>;
-  /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
+  /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers (or a teardown). */
   readonly reasked: Map<number, 'waiting' | 'sent'>;
 }
 
@@ -442,22 +442,28 @@ function storeOf(client: Client): Store {
       reasked: new Map(),
     };
     stores.set(client, store);
-    countMutations(store);
+    observeOperations(store);
   }
   return store;
 }
 
 /**
- * A mutation the app sends past nogql (`client.mutation`) runs too: Graphcache answers the
- * queries sent meanwhile as it does during one of nogql's (see `emptyAnswer`). Counted
- * from when urql dispatches it until its results end (after its result, or when the app
- * lets go of it: urql tears no mutation down). nogql's own are counted by `start` (their
- * context says so).
+ * What urql dispatches, for `emptyAnswer`. A mutation the app sends past nogql
+ * (`client.mutation`) runs too: Graphcache answers the queries sent meanwhile as it does
+ * during one of nogql's. Counted from when urql dispatches it until its results end (after
+ * its result, or when the app lets go of it: urql tears no mutation down). nogql's own are
+ * counted by `start` (their context says so). A query torn down ends what waited for its answer.
  */
-function countMutations(store: Store): void {
+function observeOperations(store: Store): void {
   const raw = (operation: Operation) => operation.kind === 'mutation' && !operation.context.nogqlMutation;
   const running = new Map<number, number>();
   pipe(store.client.operations$, subscribe((operation: Operation) => {
+    // A request urql lets go of answers nothing any more (it drops the answer): what waited
+    // for its answer goes (see `emptyAnswer`). The next request of the key starts afresh.
+    if (operation.kind === 'teardown') {
+      store.during.delete(operation.key);
+      store.reasked.delete(operation.key);
+    }
     if (!raw(operation)) return;
     track(store);
     store.mutations++;
