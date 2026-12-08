@@ -101,6 +101,7 @@ export const codes = {
   insertTarget: 'NOGQL1127',
   insertArguments: 'NOGQL1128',
   insertValue: 'NOGQL1129',
+  insertFeedUnchecked: 'NOGQL1276',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -1354,6 +1355,27 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: "Write the fields one by one instead of spreading",
         before: "const draft = { text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), ...draft } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+    ],
+  },
+  NOGQL1276: {
+    title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
+    explanation:
+      'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
+      'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
+      'hook that returns the feed, and through the props it is handed down as, to every component that renders the one inserting. ' +
+      'A feed it cannot follow there (kept in a context or a store, a prop of a component nothing in the project renders) is ' +
+      'inserted into unchecked, and this warning says so.',
+    recipes: [
+      {
+        title: 'Hand the feed down as a prop from the component that starts it',
+        before: 'const feed = useContext(FeedContext);\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        after: 'function Add({ feed }: { feed: Feed }) {\n  mutation.addTodo({ text }, { insert: { into: feed, value } });\n}\n// where the feed starts:\nconst feed = useFeed();\nreturn <Add feed={feed} />;',
+      },
+      {
+        title: 'Or start the feed in a hook the component calls',
+        before: 'const feed = useContext(FeedContext);',
+        after: 'const feed = useFeed(); // returns startPages(...)',
       },
     ],
   },

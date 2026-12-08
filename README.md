@@ -1333,6 +1333,10 @@ export function TodoLines({ limit }: { limit: number }) {
   issue's comments): other readers of that list keep showing it, at the end too, and the
   call site shows it again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
+  A feed is followed to its `startPages()` wherever it comes from: the same module, a
+  hook that returns it, a prop it is handed down as (through every component that renders
+  the one inserting); where it cannot be (kept in a context, a prop of a component nothing
+  in the project renders), the insert is not checked and NOGQL1276 says so.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and every field the items of the list `into` names read, in any
   query or feed of the project that shows that list: a field left out is NOGQL1129 naming
@@ -3010,6 +3014,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
+| NOGQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |

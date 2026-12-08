@@ -33,6 +33,7 @@ import {
   walkSelectionSets,
   type AmbientWrite,
   type DataSource,
+  type FeedOrigin,
   type FieldNode,
   type FragmentIR,
   type InsertCheck,
@@ -593,12 +594,23 @@ export class Compiler implements AnalysisHost {
     for (const check of operation.inserts) {
       let sources: Source[] = [];
       let listType: string | undefined;
-      if (check.pages) {
-        const pages = this.analyze(check.pages.file)?.operations.find((candidate) => candidate.start === check.pages!.start);
-        const found = pages && this.feedList(pages, check.type);
-        if (found) {
-          sources = [found.source];
+      if (check.feed) {
+        const feeds = this.feedsOf(check.feed());
+        for (const file of feeds.files) readers.add(file);
+        for (const at of feeds.pages) {
+          const pages = this.analyze(at.file)?.operations.find((candidate) => candidate.start === at.start);
+          const found = pages && this.feedList(pages, check.type);
+          if (!found) continue;
+          sources.push(found.source);
           listType = found.type;
+        }
+        if (feeds.lost !== undefined && check.at) {
+          const diagnostic = analysis.diagnostic('warning', codes.insertFeedUnchecked, check.at.start, check.at.end,
+            `The value ${check.where} inserts into ${check.into} is ${feeds.pages.length ? 'checked only against the feeds the compiler can follow it to' : 'not checked against what the feed\'s items read'}: ` +
+            `the compiler cannot follow the feed to its startPages() past ${feeds.lost}. A field the items read that the value lacks is not reported, ` +
+            'and the list would not show the new object until the server answers. Hand the feed down as a prop from the component that starts it, ' +
+            'or start it in a hook this component calls.');
+          diagnostics.push(diagnostic);
         }
       } else if (check.key !== undefined) {
         for (const read of this.readsOf(check.field)) {
@@ -750,6 +762,46 @@ export class Compiler implements AnalysisHost {
       fields: (type) => new Map([...collect(at, type)].map(([key, field]) => [key, { name: field.name, nested: view(field.sets) }])),
     });
     return view(sets);
+  }
+
+  /**
+   * The `startPages()` calls a feed comes from, through the callers of the functions it is
+   * handed to as a parameter (`<Add feed={feed} />`, and on through their own props), with
+   * the modules that says so and the first place it cannot be followed past, as written.
+   */
+  private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined } {
+    const pages = new Map<string, FeedOrigin['pages'][number]>();
+    const files = new Set<string>();
+    const seen = new Set<string>();
+    const quote = (text: string | undefined) => (text === undefined ? undefined : `"${text}"`);
+    let lost = quote(origin.lost);
+    const add = (from: FeedOrigin) => {
+      for (const at of from.pages) pages.set(`${at.file}:${at.start}`, at);
+    };
+    const visit = (param: FeedOrigin['params'][number], hops: number) => {
+      const fn = param.fn;
+      const id = `${fn.getSourceFile().fileName}:${fn.pos}:${param.index}:${param.path.join('.')}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      const sites = this.callSitesOf(fn);
+      if (hops > MAX_CALLBACK_HOPS || !sites.length) {
+        // Nothing in the project calls it (a library's component, an entry rendered by a framework): its callers are out of sight.
+        lost ??= `the parameter at ${this.position(param.fn.parameters[param.index] ?? fn)}, which nothing in the project passes it`;
+        return;
+      }
+      for (const site of sites) {
+        const file = site.getSourceFile().fileName;
+        files.add(file);
+        const passed = this.analysisOf(file)?.feedsPassed(site, param.index, param.path);
+        if (!passed) continue;
+        add(passed);
+        lost ??= quote(passed.lost);
+        for (const next of passed.params) visit(next, hops + 1);
+      }
+    };
+    add(origin);
+    for (const param of origin.params) visit(param, 0);
+    return { pages: [...pages.values()], files: [...files], lost };
   }
 
   /** The list of a feed's pages operation whose items are of `type` (a connection's nodes): the first one, depth first. */

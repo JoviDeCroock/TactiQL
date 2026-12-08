@@ -33,6 +33,7 @@ import {
   type ArgValue,
   type Argument,
   type DataSource,
+  type FeedOrigin,
   type InsertCheck,
   type NullableShape,
   type OptimisticShape,
@@ -718,8 +719,8 @@ export interface ListOptionsHost extends OptimisticHost {
   keyOfRead(access: Ast.Node, emit: (key: string | undefined, paths: readonly string[] | undefined, fields?: readonly string[]) => void): void;
   /** The first call in an expression, outside the functions written in it. */
   firstCall(node: Ast.Node): Ast.Node | undefined;
-  /** The `startPages()` call a feed comes from, when it is a variable declared with one. */
-  pagesOf(node: Ast.Node): { file: string; start: number } | undefined;
+  /** Where a feed comes from, asked once the module is resolved. */
+  feedOrigin(node: Ast.Node): () => FeedOrigin;
   /** Where query data comes from, asked once the module is resolved. */
   dataSources(node: Ast.Node): () => readonly DataSource[];
   /** An insert to check against what its list's items read, once the project is linked. */
@@ -882,8 +883,8 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     // A feed: the runtime finds the list in its first or last page.
     element = feedTarget(host, into, where, 'insert');
     if (!element) return;
-    const pages = host.pagesOf(target);
-    if (pages) check = { where, into: host.text(into), field: '', type: element, parents: [], pages, values: [] };
+    const source = into.getSourceFile();
+    check = { where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, values: [] };
   } else {
     let access: Ast.Node | undefined;
     let call: Ast.CallExpression | undefined;
