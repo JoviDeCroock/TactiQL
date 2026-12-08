@@ -2629,7 +2629,8 @@ document, so the runtime throws there, naming `NODE_ENV` and the fix. Prefer
 The manifest is every operation of the project, `{ id: document }` ordered by operation
 name, the same file byte for byte whichever tool writes it: `nogql persist`, and each
 build (Vite, Rollup, Rolldown, esbuild, webpack, Rspack, both `next build` bundlers) when
-it ends without errors, operations of modules it does not bundle included. It goes to
+it ends without errors, operations of modules it does not bundle included (but for a
+module with an error, which `nogql persist` refuses). It goes to
 `persisted.manifest`. When that path is inside the build's output
 directory or inside Vite's `public/`, Vite, Rollup and Rolldown emit it into the output as
 an asset instead (at the same path relative to it, in SSR builds too); esbuild and webpack
@@ -2640,7 +2641,7 @@ server reads the manifest of the build that is running from
 `process.env.NOGQL_MANIFEST`, which `withNogql` sets to that path (relative to the
 project directory, where `next dev` and `next start` run):
 
-```ts
+```ts fragment
 // app/graphql/route.ts: answers operations sent by id from the build's own manifest
 import { readFileSync } from 'node:fs';
 
@@ -2900,6 +2901,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
+| NOGQL1260 | An import names a file in other case (`./todorow` for `TodoRow.tsx`) | Write the file's name as it is on disk |
+| NOGQL1261 | Graphcache with `persisted.stripDocuments` | Keep the documents (`stripDocuments: false`) and send ids with `@urql/exchange-persisted` (`generateHash: persistedHash`) |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |

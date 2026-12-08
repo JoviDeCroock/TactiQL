@@ -1669,10 +1669,15 @@ export class Compiler implements AnalysisHost {
     return linked;
   }
 
-  /** The operations of a module, linked, without compiling it (the manifest of a project). */
+  /**
+   * The operations of a module, linked, without compiling it (the manifest of a project):
+   * none for a module with an error, whose operations no build could ship.
+   */
   operationsOf(file: string): LinkedOperation[] {
     const analysis = this.analyze(file);
-    return analysis ? analysis.operations.map((operation) => this.link(operation)) : [];
+    if (!analysis || analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return [];
+    const operations = analysis.operations.map((operation) => this.link(operation));
+    return operations.some((operation) => operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) ? [] : operations;
   }
 
   /**
