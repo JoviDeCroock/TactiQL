@@ -1,0 +1,236 @@
+input AddRepositoriesInput {
+  repositories: [RepositoryInput!]!
+}
+
+enum DraftStatus {
+  EDITED
+  FAILED
+  PENDING
+  POSTED
+  REJECTED
+  SKIPPED
+}
+
+"""An event that happened on the Repository."""
+interface Event {
+  createdAt: String
+  id: ID
+  repository: Repository
+  url: String
+}
+
+"""A repository for a given user as it comes from GitHub."""
+type GithubRepository {
+  description: String
+  fullName: String
+  id: ID
+  installationId: String
+  name: String
+  websiteUrl: String
+}
+
+type IngestionCompletedEvent implements Event {
+  createdAt: String
+  discussions: Int
+  id: ID
+  issues: Int
+  repository: Repository
+  url: String
+}
+
+type IssueClosedEvent implements Event {
+  createdAt: String
+  docs: String
+  docsUrl: String
+  id: ID
+  repository: Repository
+  url: String
+}
+
+type IssueJunkClosedEvent implements Event {
+  createdAt: String
+  id: ID
+  reason: String
+  repository: Repository
+  url: String
+}
+
+type IssueOpenedEvent implements Event {
+  appliedLabels: [String!]
+  classification: String
+  confidence: Int
+  createdAt: String
+  editedReply: String
+  error: String
+  hasReproduction: String
+  id: ID
+  postedAt: String
+  postedCommentId: String
+  reply: String
+  replyStatus: String
+  repository: Repository
+  response: String
+  skipReason: String
+  sourceIds: [String!]
+  sources: [Source!]
+  status: DraftStatus
+  statusReason: String
+  suggestedLabels: [String!]
+  summary: String
+  url: String
+}
+
+"""A repository on our side, this relates to a GitHub repository."""
+type Job {
+  id: ID
+  status: String
+}
+
+type Mutation {
+  addRepositories(input: AddRepositoriesInput!, projectId: ID!): Project
+  approveDraft(draftId: ID!): IssueOpenedEvent
+  createProject(input: ProjectInput!): Project
+  createRepository(name: String!, projectId: String!): Repository
+  deleteProject(projectId: ID!): Boolean
+  editDraft(draftId: ID!, reply: String!): IssueOpenedEvent
+  rejectDraft(draftId: ID!): IssueOpenedEvent
+  setProjectInstructions(instructions: String, projectId: ID!): Project
+  setRepositoryResponseMode(autoPostConfidenceThreshold: Int, mode: String!, repositoryId: ID!): Repository
+  setRepositoryTrustControls(input: RepositoryTrustControlsInput!, repositoryId: ID!): Repository
+  syncRepository(repositoryId: ID!): Boolean
+  toggleRepositoryWebhooks(enabled: Boolean!, repositoryId: ID!): Boolean
+  version: String
+}
+
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+}
+
+"""
+A project is a collection of repositories and the events happening on them. We aggregate context from the repositories and use that context to reply to inquiries.
+"""
+type Project {
+  description: String
+  draftQueue(after: String, before: String, first: Int, last: Int): ProjectDraftQueueConnection
+  events(after: String, before: String, first: Int, last: Int): ProjectEventsConnection
+  id: ID
+  instructions: String
+  limits: Usage
+  name: String
+  pendingDraftCount: Int
+  plan: String
+  repositories(after: String, before: String, first: Int, last: Int): ProjectRepositoriesConnection
+  repository(id: ID!): Repository
+  repositoryCount: Int
+  usage: Usage
+}
+
+type ProjectDraftQueueConnection {
+  edges: [ProjectDraftQueueConnectionEdge]
+  pageInfo: PageInfo!
+}
+
+type ProjectDraftQueueConnectionEdge {
+  cursor: String!
+  node: IssueOpenedEvent
+}
+
+type ProjectEventsConnection {
+  edges: [ProjectEventsConnectionEdge]
+  pageInfo: PageInfo!
+}
+
+type ProjectEventsConnectionEdge {
+  cursor: String!
+  node: Event
+}
+
+input ProjectInput {
+  description: String
+  name: String!
+  repository: RepositoryInput!
+}
+
+type ProjectRepositoriesConnection {
+  edges: [ProjectRepositoriesConnectionEdge]
+  pageInfo: PageInfo!
+}
+
+type ProjectRepositoriesConnectionEdge {
+  cursor: String!
+  node: Repository
+}
+
+type Query {
+  version: String
+  viewer: User
+}
+
+"""A repository on our side, this relates to a GitHub repository."""
+type Repository {
+  autoPostConfidenceThreshold: Int
+  documentation: String
+  draftOnlyLabels: [String!]
+  id: ID
+  indexedIssueCount: Int
+  instructions: String
+  isEnabled: Boolean
+  lastIngested: String
+  lastJob: Job
+  maxRepliesPerIssue: Int
+  name: String
+  replyCooldownMinutes: Int
+  responseMode: String
+  skipLabels: [String!]
+}
+
+input RepositoryInput {
+  installationId: String!
+  name: String!
+  websiteUrl: String
+}
+
+input RepositoryTrustControlsInput {
+  draftOnlyLabels: [String!]
+  instructions: String
+  maxRepliesPerIssue: Int
+  replyCooldownMinutes: Int
+  skipLabels: [String!]
+}
+
+type Source {
+  id: String
+  title: String
+  url: String
+}
+
+type Usage {
+  events: Int
+  inputTokens: Int
+  outputTokens: Int
+  repositoryCount: Int
+}
+
+"""The user scope."""
+type User {
+  email: String
+  id: ID
+  name: String
+  project(id: ID!): Project
+  projects(after: String, before: String, first: Int, last: Int): UserProjectsConnection
+  projectsCount: Int
+  repositories: [GithubRepository!]
+}
+
+type UserProjectsConnection {
+  edges: [UserProjectsConnectionEdge]
+  pageInfo: PageInfo!
+}
+
+type UserProjectsConnectionEdge {
+  cursor: String!
+  node: Project
+}

@@ -336,14 +336,15 @@ the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydr
    config is wrong (`--config`, `--cwd`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
-   (`# merges X ... into Y`), the `# typenames` that refetch it, and `# for other queries` on mutations.
+   (`# merges X ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields`.
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
    `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
-6. Tests: `mock<Todo>({ ... })` from `@nogql/runtime/testing` is a component's data (`nogql print --fixture <Component>` prints one,
-   in the list, Map or record the prop is; NOGQL1110: fields with arguments need it). Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`.
+6. Tests: a screen on `<Provider value={mockClient({ ... })}>` (generated `graphql.testing.ts`; server code: `connect(mockClient(...))`),
+   a component given data on `mock<Todo>({ ... })` (NOGQL1110: fields with arguments need it); `nogql print --fixture <Name>` prints
+   either, a list, Map or record prop as what it is. Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`.
 
 ## Commands
 
@@ -354,7 +355,7 @@ is listed below) and nothing on stderr unless it failed (exit code 2).
 check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in)
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
-                           fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Component> [--type <Name>]
+                           fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen
 why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path, conditions }],
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
 explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init

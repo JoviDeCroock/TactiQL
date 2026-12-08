@@ -104,6 +104,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components) |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
+| `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
 pointed at it with `--config path/to/nogql.config.ts`.
@@ -1332,7 +1333,7 @@ updates them.
   object it returns the fields without arguments that any query in the project selects
   on its type (`# for other queries` in `nogql print`; nested objects get their keys),
   and a mutation selects the keyed objects of its payload whether the caller reads them
-  or not (`# selected for the cache`). An interface or union is selected per type it can
+  or not (`# for the cache`). An interface or union is selected per type it can
   be (`... on Todo { id text }`); a field two of those types return differently
   (`author: User` and `author: User!`) cannot share a name in GraphQL, so it is left out
   where it would be added for other queries. A read added elsewhere in the project can change a
@@ -1370,6 +1371,42 @@ updates them.
   `cacheExchange` drops its cached results of the types in a mutation's result whatever
   the option says; a query that subscribes again (Preact's bindings do after a re-render)
   then requests once. Graphcache keeps its data and requests nothing.
+
+**Graphcache's options from the schema.** In a package that depends on
+`@urql/exchange-graphcache` (or with `graphcache: true` in the config), `nogql codegen`
+writes `graphql.cache.ts` next to the generated module, and keeps it current wherever the
+generated module is (the Vite plugin, `@nogql/unplugin`, `withNogql()`, `nogql check`;
+`nogql codegen --check` in CI fails when it is not):
+
+```ts fragment
+import { cacheExchange } from '@urql/exchange-graphcache';
+import { graphcache } from './graphql.cache';
+
+cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys }
+```
+
+- `possibleTypes`: each interface and union with its object types. Graphcache (8.1 and
+  newer: older ones ignore it, NOGQL1250) matches fragments by it instead of guessing, and
+  no longer warns "Heuristic Fragment Matching". It turns no partial results on.
+- `keys`: what nogql identifies objects by, from `keyFields`. `() => null` for each object
+  type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
+  parent rather than warning "Invalid key"), and a function for a type keyed by anything
+  else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value, of
+  several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
+  Graphcache and nogql's own matching of results, optimistic values and feed items take the
+  same objects for the same one. With `keyFields: false` there are no `keys`: Graphcache's
+  defaults. Your own `keys` entries go after the spread and win.
+- `graphcache: 'schema'` also adds `schema`, urql's minified introspection of the whole
+  schema (`/*#__PURE__*/ JSON.parse('…')`): Graphcache then answers a query from what it has
+  of it, partial results (shown with `partial: true`; a first load still waits for the
+  network), and stops saying "Invalid undefined" for the fields of a narrowed type an object
+  is not, which it says without the schema whether `possibleTypes` is there or not.
+- Not generated: `updates`, `optimistic` and `resolvers` are the app's, since what a
+  mutation changes besides the objects it returns is not in the schema, and nogql's own
+  `optimistic`, `insert` and `remove` are written per call. Never a `relayPagination()`
+  resolver on a field `startPages()` reads: it answers each page with every page merged (in
+  development, a page that comes back with all of the first page in it is a warning). It is
+  a file of its own so a project on the document cache never loads it.
 
 ## Refetching
 
@@ -2424,6 +2461,87 @@ are equal, so the native document uses the inline specializations there.
 
 ## Testing
 
+A screen, a component that starts queries there or in the components it renders, is
+rendered on a mock client. `mockClient()` from the generated `graphql.testing.ts` is a urql
+client that answers each operation by reading its document over a fixture of the schema's
+roots, written by field names: `{ query: { ... }, mutation: { ... }, subscription: { ... } }`.
+`nogql print --fixture Header` prints the call with the smallest fixture for every operation
+the screen starts and every one started below it (the mutations its handlers send included),
+to paste as it is:
+
+```tsx
+// src/Header.tsx
+import { startQuery } from './graphql';
+
+export function Header() {
+  const { viewer } = startQuery();
+  return <header>{`Hello, ${viewer.name}`}</header>;
+}
+```
+
+```tsx
+// src/Header.test.tsx
+import { Provider } from '@nogql/runtime/react';
+import { prerender } from 'react-dom/static';
+import { mockClient } from './graphql.testing';
+import { Header } from './Header';
+
+const client = mockClient({ query: { viewer: { id: '1', name: 'Ada' } } });
+const { prelude } = await prerender(<Provider value={client}><Header /></Provider>);
+export const html = await new Response(prelude).text(); // <header>Hello, Ada</header>
+```
+
+- The data is exactly what the operation selects. A field the fixture has and the operation
+  does not select is not in it, so reading it throws in development, as it would on a
+  server's response. A field the operation selects and the fixture lacks fails the request,
+  naming the operation, the path and the field.
+- A field with arguments is a plain value, which answers every argument, or a function of
+  the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
+  and every page `loadMore()` asks for; `toggleTodo: ({ id }) => ...` sees what a mutation
+  sends. A value of an interface or union says its `__typename`; elsewhere the schema gives it.
+- A field function that throws is a GraphQL error at that path, nulling up to the nearest
+  nullable field as a server does (the first load's error, or partial data with
+  `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
+  settles. `throw mockClient.networkError()` fails the whole request. A subscription field
+  is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
+- Mutations go through the real cache and the real optimistic code: urql's document cache
+  by default, Graphcache with `mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })`.
+  React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,
+  `live`, `mutation`) run on it unchanged. Documents must be kept: with persisted operations
+  only (a production build), it throws saying tests need a development build.
+- `requestLog(client)` ([Why did it fetch?](#why-did-it-fetch)) on it lists what a click
+  sends and why: the mutation, then what the cache asks again
+  (`query TodoQuery (mutation: toggleTodo) after 1`); count requests by `outcome: 'network'`.
+
+A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
+sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
+With Vitest, mock the module that exports it:
+
+```tsx fragment
+// test/search.test.tsx
+let api = connect(mockClient({}));
+vi.mock('../src/api', () => ({ getApi: () => api }));
+
+it('renders the results for the query in the URL', async () => {
+  const texts: string[] = [];
+  api = connect(mockClient({ query: { search: ({ text }) => (texts.push(text), [{ __typename: 'User', id: 'u1', name: 'Ada' }]) } }));
+  const html = renderToString(await SearchPage({ searchParams: Promise.resolve({ q: 'ad' }) }));
+  expect(texts).toEqual(['ad']);
+});
+
+it('toggles the todo it is given', async () => {
+  api = connect(mockClient({ mutation: { toggleTodo: ({ id }) => ({ id, text: 'Write tests', status: 'DONE', author: { id: 'u1' } }) } }));
+  expect(await toggleOnServer('t1')).toEqual({ __typename: 'Todo', id: 't1', status: 'DONE' });
+});
+```
+
+A component that starts a query, a feed or a mutation with no Provider above it throws
+`nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
+`examples/next/test` has these tests: a server page, a server action, a live client component
+with an optimistic mutation, a feed.
+
+### Components given data
+
 A component that receives data can be rendered with a fixture: `mock<T>()` from
 `@nogql/runtime/testing` takes any part of a schema type. Data made in the code selects
 nothing, so the compiler lets it reach the component. A field with arguments is written
@@ -2432,7 +2550,8 @@ development builds, where tests run); the compiled read of its response key
 (`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
 it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
 children read, to paste as the prop it is printed for: a placeholder of its type for each
-field, and a list of one for a list prop (`[mock<Todo>({ ... })]`). A fixture selects nothing
+field, and a list of one for a list prop (`[mock<Todo>({ ... })]`, or `mock<Todo[]>([{ ... }])`:
+both compile in a test that is part of the TypeScript project). A fixture selects nothing
 however the test builds it: in a list (also spread), a `const`, a conditional, a signal, an
 object spread as props, or returned by a helper of the test (`makeTodo('x')`, also
 `Array.from({ length: 3 }, () => makeTodo())`). What a callback written
@@ -2576,21 +2695,14 @@ how the cache learns about a mutation.
 - **Key fields** are one list for every type: `keyFields: ['id']` by default. A type keyed
   by another field adds it to the list (`['id', 'slug']`: each type selects the names it
   has), and `keyFields: false` selects only what the code reads (Graphcache then warns
-  about objects without a key). There is no per-type setting yet; Graphcache's own `keys`
-  config still decides how it identifies objects.
-- **Give Graphcache the schema when it has interfaces or unions**: without it, Graphcache
-  cannot tell which fragment on an interface or union applies to an object, and warns
-  about heuristic fragment matching. Pass the introspection made from your SDL:
-
-  ```ts fragment
-  import { buildSchema, introspectionFromSchema } from 'graphql';
-  const schema = introspectionFromSchema(buildSchema(sdl));
-  const cache = cacheExchange({ schema });
-  ```
-
-  With the schema Graphcache also answers a query it has only in part (a nullable field
-  it lacks is `null`); nogql shows that only to a query with `partial: true` (see
-  [The cache](#the-cache)).
+  about objects without a key). There is no per-type setting yet. The generated
+  `graphql.cache.ts` gives Graphcache the same `keys` ([the cache](#the-cache)): drop the
+  hand-written `() => null` lines.
+- **Interfaces and unions**: the generated `graphql.cache.ts` gives Graphcache their
+  `possibleTypes`, so it matches fragments on them without guessing ("Heuristic Fragment
+  Matching"). With `graphcache: 'schema'` it has the whole schema, and also answers a query
+  it has only in part (a nullable field it lacks is `null`); nogql shows that only to a
+  query with `partial: true` (see [The cache](#the-cache)).
 
 ## Coming from Relay
 
@@ -2675,11 +2787,13 @@ inline document under it.
 
 ```
 nogql init [--agents]            config + codegen; --agents writes the agent guide into AGENTS.md
-nogql codegen                    generate the schema module
+nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
+                                 when a generated file is out of date, writing nothing
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query)
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
-                                 each fragment as its operations send it; --fixture <Component>: a mock() to paste
+                                 each fragment as its operations send it; --json --fields: why each field is there;
+                                 --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
 nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  with the conditions each operation fetches it under; --brief: one row per read and
@@ -2739,7 +2853,21 @@ operation: who contributes to it, down to the function (`readsFrom` names the ho
 `definition` the definition, whose query a caller's reads are merged into, `into` the
 operation or fragment a merged fragment's fields landed in). Its `fragments` list each
 fragment of the modules asked for as written (`document`)
-and as the operations that include it send it (`sent`). `check <files> --json` adds
+and as the operations that include it send it (`sent`).
+`print --json --fields` adds `fields` to each operation: a row per field its document
+selects, `{ path, on, field, when?, because }`. `path` is by response keys and `when` is
+as in `why --brief` rows, so the two join on `operation`, `path` and `when`. `because`
+lists every reason the field is there, none left out: `read` and `structural` (where:
+`file`, `line`, `column`, `text`, `function`, `via` the fragments), `call` (a mutation's or
+subscription's root field), `key` (a key field, on every object), `typename`, `cache` (a
+keyed object of a mutation's payload), `otherQueries` (what other queries select of its
+type), `feed` (the first page of a nested feed, sent with its parent), `entity` (how a
+feed's later pages find its entity) and `optimistic` (an optimistic value writes it).
+A read under a guard the query cannot compute where it starts has `ignoredGuard: { text,
+file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
+needs the field whatever its guard says. In text, `print` comments each field no read
+selected with those reasons (`# key`, `# for the cache`), says
+`# N fields are fetched whatever their guard says`, and names the command. `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules
@@ -2902,6 +3030,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1170 | A nested page function reads data other than its first parameter | Read it outside the page function and pass the value in as a prop |
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
+| NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |

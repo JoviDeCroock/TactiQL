@@ -51,11 +51,20 @@ export interface OptimisticHost {
 }
 
 /**
+ * The key fields of a type: the configured `keyFields` it has without arguments, in the
+ * config's order. The one place that decides what identifies an object: selections add
+ * them, the runtime tells objects apart by them, Graphcache's generated `keys` use them.
+ */
+export function keyFieldsOf(schema: SchemaModel, keyFields: readonly string[], type: string): readonly string[] {
+  return keyFields.filter((name) => schema.field(type, name)?.args.length === 0);
+}
+
+/**
  * The fields that find an object of `type` on screen for an optimistic value: the
  * configured key fields, or `id` when the config turns adding them to selections off.
  */
 export function identityFields(schema: SchemaModel, keyFields: readonly string[], type: string): readonly string[] {
-  return (keyFields.length ? keyFields : ['id']).filter((name) => schema.field(type, name)?.args.length === 0);
+  return keyFieldsOf(schema, keyFields.length ? keyFields : ['id'], type);
 }
 
 /** Option names whose value the compiler reads in the call: hidden ones (a variable, a spread, a computed name) are errors. */
@@ -430,7 +439,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       const target = owner === set.type ? set : inlineSet(set, owner);
       let selected = target.fields.get(name);
       if (!selected) {
-        selected = { key: name, name, args: [], set: composite ? createSelectionSet(named.name) : undefined, cond: null };
+        selected = { key: name, name, args: [], set: composite ? createSelectionSet(named.name) : undefined, cond: null, note: 'in an optimistic value' };
         target.fields.set(name, selected);
       }
       if (!composite || host.skipOuter(entry.value).kind === k.NullKeyword) continue;
@@ -507,7 +516,7 @@ function pathShape(
       const target = owner === set.type ? set : inlineSet(set, owner);
       let selected = target.fields.get(name);
       if (!selected) {
-        selected = { key: name, name, args: [], set: createSelectionSet(named.name), cond: null };
+        selected = { key: name, name, args: [], set: createSelectionSet(named.name), cond: null, note: 'in an optimistic value' };
         target.fields.set(name, selected);
       }
       const nested = objectShape(host, entry.value, named.name, selected.set!, `${where}.${name}`);

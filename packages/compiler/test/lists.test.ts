@@ -47,14 +47,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       "mutation lists_Wrapper_saveTodoMutation($id: ID!) {
         saveTodo(input: {id: $id}) {
           __typename
-          todo {
+          todo {  # in an optimistic value
             __typename
             author {  # for other queries
               __typename
               id
             }
-            done
-            id
+            done  # in an optimistic value
+            id  # in an optimistic value
             tags  # for other queries
             text  # for other queries
           }

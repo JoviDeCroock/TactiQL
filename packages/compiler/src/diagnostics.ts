@@ -126,6 +126,7 @@ export const codes = {
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
   connectSignalValue: 'NOGQL1245',
+  graphcacheVersion: 'NOGQL1250',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1600,6 +1601,25 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Pass the signal itself',
         before: 'export const api = connect(session.value);',
         after: 'export const api = connect(session);',
+      },
+    ],
+  },
+  NOGQL1250: {
+    title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
+    explanation:
+      'graphql.cache.ts gives Graphcache each interface and union with its object types (possibleTypes), so it matches ' +
+      'fragments by the schema. Graphcache reads that option since 8.1.0; an older one ignores it without a word, keeps ' +
+      'guessing which fragments match ("Heuristic Fragment Matching") and can answer a narrowed field as missing.',
+    recipes: [
+      {
+        title: 'Update Graphcache',
+        before: '"@urql/exchange-graphcache": "^7.0.0"',
+        after: '"@urql/exchange-graphcache": "^9.0.0"',
+      },
+      {
+        title: 'Or stop generating the options (the config)',
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\ngraphcache: false,",
       },
     ],
   },

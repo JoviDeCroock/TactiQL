@@ -299,6 +299,9 @@ importers:
       '@nogql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
+      '@nogql/vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7
@@ -535,6 +538,9 @@ importers:
 
   packages/compiler:
     dependencies:
+      '@urql/introspection':
+        specifier: ^1.2.1
+        version: 1.2.1(graphql@17.1.0)
       graphql:
         specifier: ^17.1.0
         version: 17.1.0
@@ -1746,6 +1752,11 @@ packages:
     resolution: {integrity: sha512-tV8gR2ZdYBocZH6FMGp9vFjXA6lz3yVQfYuBSzmPwaKU38yMNJd+HOxa8u4GFg1cCS6mfhdhkR51HuSaDZFblQ==}
     peerDependencies:
       '@urql/core': ^6.0.0
+
+  '@urql/introspection@1.2.1':
+    resolution: {integrity: sha512-U9FTSISz69EEK3bHWDsqux9JqOeiLzr3eDFBQ5DmHuTLaBsd5mjPdtLRzzzmb9nW1Ygd6IR8YcuM7zeNqQ5lCQ==}
+    peerDependencies:
+      graphql: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
 
   '@urql/preact@5.0.0':
     resolution: {integrity: sha512-mGQQB9vfRHRGZb+U5le6ZwlblIMNOZSQCOwnABCMEY0LNM79N6pvoih/KOs/kwwAd7jrHMDk74q9TsgdrmyWEw==}
@@ -3361,6 +3372,10 @@ snapshots:
     dependencies:
       '@urql/core': 6.0.4(graphql@17.1.0)
       wonka: 6.3.6
+
+  '@urql/introspection@1.2.1(graphql@17.1.0)':
+    dependencies:
+      graphql: 17.1.0
 
   '@urql/preact@5.0.0(@urql/core@6.0.4(graphql@17.1.0))(preact@11.3.0)':
     dependencies:
