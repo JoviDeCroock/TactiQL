@@ -15986,6 +15986,9 @@ export class ModuleAnalysis {
       if (wrapped) return this.functionFromExpression(wrapped, depth + 1);
       if (!this.isExternalCall(node as Ast.CallExpression)) return undefined;
       for (const arg of (node as Ast.CallExpression).arguments) {
+        // `useMemo(() => pick(kind))`: its value is what the function returns, not the function;
+        // `lazy(() => import('./Item'))`: not the loader.
+        if (this.makesFunction(arg) || (this.callSignaturesOf(this.withoutNullish(this.typeAt(arg))).length && !this.passesThrough(arg, node as Ast.CallExpression))) return undefined;
         const fn = this.functionFromExpression(arg, depth + 1);
         if (fn) return fn;
       }
@@ -16703,12 +16706,13 @@ export class ModuleAnalysis {
     const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression);
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
-    const slot: { param?: ParamPath; fixed: readonly number[] } | undefined =
+    const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined =
       registry ? { fixed: registry.fixed } : byType ? (inputs.some(handsData) ? this.spreadCallees(node) : undefined)
         : this.callbackSlot(node) ?? (inputs.some(handsData) ? this.spreadCallees(node) : undefined);
     if (slot?.param) this.spreadBinders(node as Ast.CallExpression, slot.param, slot.fixed);
     // Only calls that are handed schema data, or objects that may hold some, can need a fragment.
-    const relevant = inputs.filter((input) => !(slot && !input.spread && slot.fixed.includes(input.index)) && handsData(input));
+    // (A JSX element's props, spreads included, are each component's it may render: see `spreadTagged`.)
+    const relevant = inputs.filter((input) => !(slot && (!input.spread || slot.tagged) && slot.fixed.includes(input.index)) && handsData(input));
     this.spreadsByReference(node, inputs, receiver);
     this.passCallbacks(node, inputs, receiver);
     this.bindCallbacks(node, inputs);
@@ -17419,7 +17423,10 @@ export class ModuleAnalysis {
    * the checker names (the first of a list of function literals). Undefined for a call
    * the caller handles as a call of one function.
    */
-  private spreadCallees(node: CallLike): { fixed: readonly number[] } | undefined {
+  private spreadCallees(node: CallLike): { fixed: readonly number[]; tagged?: true } | undefined {
+    if (node.kind === this.kind.JsxSelfClosingElement || node.kind === this.kind.JsxOpeningElement) {
+      return this.spreadTagged(node as Ast.JsxSelfClosingElement | Ast.JsxOpeningElement);
+    }
     if (node.kind !== this.kind.CallExpression) return undefined;
     const call = node as Ast.CallExpression;
     // `cell.call(undefined, todo)`, `cell.apply(undefined, [todo])`: a call the compiler does not follow as one of `cell`.
@@ -17436,6 +17443,9 @@ export class ModuleAnalysis {
     }
     const fixed = this.fixedDataParameters(this.typeAt(call.expression));
     if (!fixed.length) return undefined;
+    // The `run` of a `useAction()` kept where the action code does not follow it back (`useMemo(() => run)`): its own error (see `unseen`).
+    const run = this.signatureOf(call).declaration;
+    if (run?.kind === this.kind.FunctionType && this.isActionRun(run.resolve()) && !this.actionsOf(this.skipOuter(call.expression))?.length) return undefined;
     // `base.render(todo)` of a parameter: the method of every class of the project its receiver may be.
     // Otherwise what the receiver is followed to holds, and where that cannot be told
     // (`const r: Renderer = make()`), what every implementation of its type does.
@@ -17466,6 +17476,117 @@ export class ModuleAnalysis {
         !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression))) return undefined;
     this.reportUnresolved(call, unknown);
     return { fixed };
+  }
+
+  /**
+   * A JSX element is a call of what its tag may be (`functionsRun`): `<Widget todo={todo} />`
+   * with `const Widget = widgets[kind]`, a conditional, a `let`, a pick: what each component it
+   * may render reads is spread on what the element passes it, or the tag the compiler cannot
+   * follow is NOGQL1055. Undefined for a tag that names one component (or an element).
+   */
+  private spreadTagged(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): { fixed: readonly number[]; tagged: true } | undefined {
+    const k = this.kind;
+    const tag = this.skipOuter(node.tagName);
+    // `<div>`, `<Item>` of a function declaration, `<Ctx.Provider>`, `<Ctx value={...}>`: what the checker names is what renders.
+    if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return undefined;
+    // (A context's provider, also through a namespace import: no function of the project to choose from.)
+    if (tag.kind === k.PropertyAccessExpression && ['Provider', 'Consumer'].includes((tag as Ast.PropertyAccessExpression).name.text)) return undefined;
+    if (this.checker.getPropertyOfType(this.withoutNullish(this.typeAt(tag)), 'Provider')) return undefined;
+    if (tag.kind === k.Identifier) {
+      const declaration = this.declarationOf(tag);
+      if (!declaration || (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement)) return undefined;
+    } else if (tag.kind !== k.PropertyAccessExpression) return undefined;
+    if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
+      const expression = attribute.kind === k.JsxSpreadAttribute ? (attribute as Ast.JsxSpreadAttribute).expression
+        : (attribute as Ast.JsxAttribute).initializer?.kind === k.JsxExpression ? ((attribute as Ast.JsxAttribute).initializer as Ast.JsxExpression).expression : undefined;
+      return !!expression && (this.carriedAt(expression).length > 0 || this.mayHoldSchema(expression));
+    })) return undefined;
+    const found = this.functionsRun(tag);
+    const fns = [...found.fns];
+    let unknown = found.unknown;
+    for (const param of found.params) {
+      const binders = this.host.bindersOf(param.fn, param.index, param.path);
+      fns.push(...binders.fns);
+      unknown ??= binders.unknown;
+    }
+    // A component written for `memo()` or a wrapper the compiler sees through, or one of the project's: as before.
+    if (!unknown && fns.length <= 1) {
+      const declared = this.calleeFunction(node);
+      if (!fns.length || (declared && same(declared, fns[0]!))) return undefined;
+    }
+    // A higher-order component of the project that does not render what it wraps with the same props: its own error (see `unseen`).
+    if (unknown && this.wrapperOf(node.tagName)) return undefined;
+    if (unknown) {
+      const text = this.text(node.tagName);
+      const local = unknown.getSourceFile().fileName === this.file;
+      const made = this.skipOuter(unknown);
+      if (made.kind === k.CallExpression && this.isExternalCall(made as Ast.CallExpression)) {
+        // `lazy(() => import('./Item'))`: the component is found when it runs.
+        this.report('error', codes.callbackUnbound, node.tagName,
+          `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
+          `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" is made by a library function from a function that does not take ` +
+          'the props (a loader, say), which the compiler does not follow to the component. Import the component and render it by its name, ' +
+          'or pass it the data from a component it renders by name.');
+        return { fixed: [0], tagged: true };
+      }
+      this.report('error', codes.callbackUnbound, node.tagName,
+        `Cannot see which components "<${text}>" may render: it is given schema data, and what each component reads has to be added to the ` +
+        `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" may be any component. Render each one by its name where it is ` +
+        `picked (\`kind === 'done' ? <DoneWidget todo={todo} /> : <TextWidget todo={todo} />\`), or pick it from an object or list of the project written out ` +
+        `(\`const Widget = widgets[kind]\`).`);
+      return { fixed: [0], tagged: true };
+    }
+    const seen = new Set<string>();
+    for (const fn of fns) {
+      const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const entry = this.host.entryFor(fn);
+      for (const slot of entry?.slots ?? []) {
+        if (slot.index !== 0) continue;
+        const value = this.jsxPassedAt(node, slot.path);
+        if (value.targets.length) this.addSpread(value.targets, slot, entry!, node, node, true);
+      }
+      // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
+      for (const input of this.callInputs(node).inputs) {
+        if (input.spread || !this.carriedAt(input.expression).length) continue;
+        const declared = this.expectedAt({ node, fn, entry }, input.index, input.name, input.expression);
+        if (declared) this.sink(input.expression, declared, undefined);
+      }
+    }
+    return { fixed: [0], tagged: true };
+  }
+
+  /** What a JSX element passes for a path of its props (`['todo']`, `['todo', 'author']`): the last attribute of that name, or what a spread before it holds there. */
+  private jsxPassedAt(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement, path: readonly string[]): Value {
+    const k = this.kind;
+    const [name, ...rest] = path;
+    if (name === undefined) return EMPTY;
+    let value: Value | undefined;
+    let at: Ast.Node | undefined;
+    for (const attribute of node.attributes.properties) {
+      if (attribute.kind === k.JsxSpreadAttribute) {
+        const spread = (attribute as Ast.JsxSpreadAttribute).expression;
+        const held = this.memberOf(this.resolve(spread), name, spread, undefined);
+        if (held.targets.length) {
+          value = value ? this.mergeLost([value, held]) : held;
+          at = spread;
+        }
+        continue;
+      }
+      const { name: attributeName, initializer } = attribute as Ast.JsxAttribute;
+      if (attributeName.kind !== k.Identifier || (attributeName as Ast.Identifier).text !== name) continue;
+      const expression = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
+      if (!expression) continue;
+      value = this.resolve(expression);
+      at = expression;
+    }
+    if (!value || !at) return EMPTY;
+    for (const segment of rest) {
+      if (value.why && !value.targets.length) break;
+      value = this.memberOf(value, segment, at, undefined);
+    }
+    return value;
   }
 
   /** NOGQL1055 for a call with schema data of a callee that may be a function the compiler does not find. */
@@ -18092,7 +18213,7 @@ export class ModuleAnalysis {
    * (`memberImplementations`), or `unknown` names where following stopped.
    */
   private functionsRun(callee: Ast.Node): Passed & { unknown?: Ast.Node } {
-    return this.callbacksIn(callee);
+    return this.functionsCalled(callee);
   }
 
   /**
@@ -18149,15 +18270,39 @@ export class ModuleAnalysis {
       }
     }
     if (depth < 8 && node.kind === k.Identifier) {
+      // `let W = TextWidget; if (done) W = DoneWidget`: what it is declared with, and every value assigned to it.
+      const variable = this.declarationOf(node);
+      if (variable?.kind === k.VariableDeclaration && !this.isConstName((variable as Ast.VariableDeclaration).name) &&
+          (variable as Ast.VariableDeclaration).name.kind === k.Identifier && this.callSignaturesOf(this.withoutNullish(this.typeAt(node))).length) {
+        const assigned = this.reassigned(variable);
+        if (assigned === 'unknown' || assigned === undefined) {
+          out.unknown ??= node;
+          return out;
+        }
+        const initializer = (variable as Ast.VariableDeclaration).initializer;
+        for (const value of initializer ? [initializer, ...assigned] : assigned) this.callbacksIn(value, out, depth + 1);
+        return out;
+      }
+    }
+    if (depth < 8 && node.kind === k.Identifier) {
       // `const onSelect = compact ? selectId : selectAll`: whichever it holds.
       const declaration = this.declarationOf(node);
       const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
       if (initializer && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
         const inner = this.skipOuter(initializer);
         if (inner.kind === k.ConditionalExpression || inner.kind === k.BinaryExpression || inner.kind === k.ElementAccessExpression ||
-            inner.kind === k.PropertyAccessExpression || (inner.kind === k.CallExpression && this.pickedValues(inner, depth + 1))) {
+            inner.kind === k.PropertyAccessExpression || inner.kind === k.CallExpression) {
           return this.callbacksIn(inner, out, depth + 1);
         }
+      }
+    }
+    if (depth < 8 && node.kind === k.CallExpression && !this.transparentlyWrapped(node as Ast.CallExpression)) {
+      const returned = this.returnedFunctions(node as Ast.CallExpression, depth);
+      if (returned) {
+        out.fns.push(...returned.fns);
+        out.params.push(...returned.params);
+        if (returned.unknown) out.unknown ??= returned.unknown;
+        return out;
       }
     }
     const fn = this.functionFromExpression(node);
@@ -18168,6 +18313,70 @@ export class ModuleAnalysis {
     // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
     if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
     return out;
+  }
+
+  /**
+   * The functions a call may return, for `callbacksIn`: of a function of the project, what
+   * it returns where that is a function named in the project (`return done ? DoneWidget :
+   * TextWidget`; a function written in the return has no name of its own, so it is
+   * `unknown`); of a library function handed a function, that function when the call's
+   * value may be it (`memo(Item)`, `useCallback(f)`), or what it returns when the library
+   * calls it for the value (`useMemo(() => widgets[kind], [kind])`). Undefined for a call
+   * of a library function that is handed none.
+   */
+  private returnedFunctions(call: Ast.CallExpression, depth: number): (Passed & { unknown?: Ast.Node }) | undefined {
+    const k = this.kind;
+    const out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] };
+    if (!this.isExternalCall(call)) {
+      const bodies = this.calleeBodies(call);
+      if (!bodies.length) return undefined;
+      for (const body of bodies) {
+        const returned = this.returnedExpressions(body);
+        if (!returned) {
+          out.unknown ??= call;
+          continue;
+        }
+        for (const value of returned) {
+          if (this.isFunctionLiteral(this.skipOuter(value))) out.unknown ??= call;
+          else this.callbacksIn(value, out, depth + 1);
+        }
+      }
+      return out;
+    }
+    for (const arg of call.arguments) {
+      const value = this.skipOuter(arg);
+      if (!this.isFunctionLiteral(value) && !this.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length) continue;
+      if (!this.makesFunction(value)) return this.passesThrough(value, call) ? this.callbacksIn(value, out, depth + 1) : { ...out, unknown: call };
+      if (!this.isFunctionLiteral(value)) return { ...out, unknown: call };
+      const returned = this.returnedExpressions(value as FnNode);
+      if (!returned) return { ...out, unknown: call };
+      for (const inner of returned) this.callbacksIn(inner, out, depth + 1);
+      return out;
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether what a library call returns may be the function it is handed, called as that is
+   * (`memo(Item)`, `forwardRef((props, ref) => ...)`, `useCallback(f)`): it takes what the
+   * function takes first. Not `lazy(() => import('./Item'))`, whose loader takes no props.
+   */
+  private passesThrough(fn: Ast.Node, call: Ast.CallExpression): boolean {
+    const made = this.callSignaturesOf(this.withoutNullish(this.typeAt(call)));
+    const given = this.callSignaturesOf(this.withoutNullish(this.typeAt(fn)));
+    if (!made.length || !given.length) return false;
+    return made.some((result) => given.some((signature) => {
+      const takes = result.parameters.length > 0;
+      if (takes !== signature.parameters.length > 0) return false;
+      if (!takes) return true;
+      return this.checker.isTypeAssignableTo(this.checker.getParameterType(result, 0), this.checker.getParameterType(signature, 0));
+    }));
+  }
+
+  /** Whether a function returns a function (`() => widgets[kind]` for `useMemo`): what a library makes of it is what it returns, not the function itself. */
+  private makesFunction(fn: Ast.Node): boolean {
+    return this.callSignaturesOf(this.withoutNullish(this.typeAt(fn))).some((signature) =>
+      this.callSignaturesOf(this.withoutNullish(this.checker.getReturnTypeOfSignature(signature))).length > 0);
   }
 
   /** The call or `new` a `const` is initialized with, for a message that names where its value comes from. */

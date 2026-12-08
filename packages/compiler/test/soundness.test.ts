@@ -494,19 +494,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       ['Filtered', ['x'], ['todo 1', 'user 1']], ['Found', ['Author'], 'user 1'], ['Helper', [], ['todo 1', 'user 1']],
       ['Optional', [], ['todo 1', 'user 1']], ['DestructuredLoop', [], ['todo 1', 'user 1']], ['FirstOf', [], 'todo 1'],
       ['Conditional', [false], 'user 1'], ['Methods', [], ['todo 1', false]], ['SpreadInto', [], ['todo 1', 'user 1', false]],
-      ['Imported', ['author'], ['u1', 'todo 1', 'u1', false, 'user 1']],
+      ['Imported', ['author'], ['u1', 'todo 1', 'u1', false, 'user 1']], ['Returned', ['author'], 'user 1'],
     ];
     expect(table.map(([fn]) => fn).sort()).toEqual(exported('registries.ts').sort());
     for (const [fn, args, value] of table) expect([fn, (await run('registries.ts', fn, ...args)).value]).toEqual([fn, value]);
     // A key computed from a prop selects what each function it may name reads.
     expect(documents('registries.ts').registries_ComputedKeyQuery).toMatch(/author \{[^}]*\bname\b[^]*\bdone\b[^]*\btext\b/);
-    // `.call`, `.apply`, `.bind`, a function a call returns, one a `Map` holds, a callback a function of the project calls.
-    expect(errors('registryErrors.ts')).toEqual(['30:34 NOGQL1055', '35:34 NOGQL1055', '40:62 NOGQL1007', '44:10 NOGQL1055', '49:10 NOGQL1055', '55:40 NOGQL1055']);
-    expect(exported('registryErrors.ts')).toHaveLength(6);
+    // `.call`, `.apply`, `.bind`, one a `Map` holds, a callback a function of the project calls.
+    expect(errors('registryErrors.ts')).toEqual(['26:34 NOGQL1055', '31:34 NOGQL1055', '36:62 NOGQL1007', '41:10 NOGQL1055', '47:40 NOGQL1055']);
+    expect(exported('registryErrors.ts')).toHaveLength(5);
     // Advice that applies to a list or object of functions: iterate it, or call by name (was: type the parameter, pass the id).
-    const [called, , , returned, , handed] = compile('registryErrors.ts').diagnostics;
+    const [called, , , , handed] = compile('registryErrors.ts').diagnostics;
     expect(called!.message).toContain('Call it directly: `column.cell(...)`');
-    expect(returned!.message).toContain('"pick(key)" is a function that call returns, which the compiler does not follow to every function it may return. Call each function by its name, or where the list or object of the project that holds them is iterated');
     expect(handed!.message).toContain('the function "({ cell }) => out.push(cell(todo))" gets it from the call it is handed to');
   });
 
@@ -569,6 +568,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, args, value] of table) expect([fn, (await run('classForms.ts', fn, ...args)).value]).toEqual([fn, value]);
   });
 
+  it('selects what every component a JSX tag picked at run time may render reads, or names the tag', () => {
+    // A map, a conditional, a function of another module, a let, a switch, a list, a local map, ||,
+    // useMemo, a spread of props, a component passed as a prop, memo() and forwardRef().
+    expect(compile('pickedComponents.tsx').diagnostics).toEqual([]);
+    const picked = documents('pickedComponents.tsx');
+    const names = exported('pickedComponents.tsx');
+    expect(names).toHaveLength(12);
+    for (const name of names) {
+      const document = picked[`pickedComponents_${name}Query`]!;
+      expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
+    }
+    // A computed pattern, and what lazy() makes: NOGQL1055 at the tag, naming the value.
+    const errors = compile('pickedComponentErrors.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
+    expect(errors).toEqual([
+      expect.stringMatching(/^8:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"Widget" may be any component/),
+      expect.stringMatching(/^14:58 NOGQL1055 Cannot see which component "<LazyDone>" renders: .*"lazy\(\(\) => import.*Import the component and render it by its name/),
+    ]);
+  });
+
   it('reports a call of a function of an object another module changes, naming where', () => {
     // An assignment where it is imported, `Object.assign`, a computed key, through a re-export
     // and `import * as`, through `import()`: never what the function written there reads.
@@ -587,14 +605,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // be one of several (a parameter typed by one, a `let`, an object's property, a call's
     // result): an error naming where the function comes from, never what the first of them reads.
     expect(errors('returned.ts')).toEqual([
-      '29:58 NOGQL1001', '67:10 NOGQL1001', '71:10 NOGQL1001', '74:10 NOGQL1001', '77:10 NOGQL1001', '85:10 NOGQL1001', '35:10 NOGQL1055',
-      '38:10 NOGQL1055', '41:10 NOGQL1055', '44:10 NOGQL1055', '47:35 NOGQL1007', '47:21 NOGQL1018', '50:10 NOGQL1055', '54:10 NOGQL1055',
+      '13:58 NOGQL1001', '35:10 NOGQL1001', '39:10 NOGQL1001', '42:10 NOGQL1001', '45:10 NOGQL1001', '53:10 NOGQL1001',
+      '19:35 NOGQL1007', '19:21 NOGQL1018', '22:10 NOGQL1055',
     ]);
     const messages = compile('returned.ts').diagnostics.map((diagnostic) => diagnostic.message);
-    expect(messages).toContainEqual(expect.stringContaining('but "pickCond(kind)" is a function that call returns, which the compiler does not follow'));
-    expect(messages).toContainEqual(expect.stringContaining('"cell" may be: it is called with schema data, and what those functions read has to be added to the query, but "pickCond(kind)" is a function that call returns'));
+    expect(messages).toContainEqual(expect.stringContaining('but "curried(big)" is a function that call returns, which the compiler does not follow'));
     expect(messages).toContainEqual(expect.stringContaining('"new Holder()" keeps "author", and the compiler does not follow what the instance calls it with later'));
     expect(messages).toContainEqual(expect.stringContaining('"get" may run "first" (or any function of its type)'));
+    // A function a call returns that is named in the project (a conditional, a key, several returns, an overload, through a const): followed.
+    const followed: [string, unknown[], unknown][] = [
+      ['Conditional', ['text'], 'todo 1'], ['ByKey', ['author'], 'user 1'], ['Returns', ['author'], 'user 1'],
+      ['Overloaded', [], 'user 1'], ['ThroughConst', ['author'], 'user 1'],
+    ];
+    expect(compile('returnedFollowed.ts').diagnostics).toEqual([]);
+    expect(followed.map(([fn]) => fn).sort()).toEqual(exported('returnedFollowed.ts').sort());
+    for (const [fn, args, value] of followed) expect([fn, (await run('returnedFollowed.ts', fn, ...args)).value]).toEqual([fn, value]);
     // A `const` holding either of two: each one's query selects the read.
     expect((await run('returnedGetter.ts', 'ConditionalGetter', true)).value).toBe('todo 1');
     expect((await run('returnedGetter.ts', 'ConditionalGetter', false)).value).toBe('todo 2');
