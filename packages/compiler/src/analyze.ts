@@ -17201,18 +17201,7 @@ export class ModuleAnalysis {
    * does, and what the declared parameter types name structurally is selected.
    */
   private spreadFunctions(call: Ast.CallExpression, fns: readonly FnNode[], fixed: readonly number[]): void {
-    const seen = new Set<string>();
-    for (const fn of fns) {
-      const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const entry = this.host.entryFor(fn);
-      for (const slot of entry?.slots ?? []) {
-        if (!fixed.includes(slot.index)) continue;
-        const value = this.passedAt(call, slot.index, slot.path);
-        if (value.targets.length) this.addSpread(value.targets, slot, entry!, call, call, true);
-      }
-    }
+    this.spreadEach(call, fns, fixed);
     const signature = this.checker.getResolvedSignature(call);
     for (const index of fixed) {
       for (const arg of this.argumentsAt(call, index)) this.sink(arg, this.checker.getParameterType(signature, index), undefined);
@@ -17536,24 +17525,7 @@ export class ModuleAnalysis {
         `(\`const Widget = widgets[kind]\`).`);
       return { fixed: [0], tagged: true };
     }
-    const seen = new Set<string>();
-    for (const fn of fns) {
-      const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const entry = this.host.entryFor(fn);
-      for (const slot of entry?.slots ?? []) {
-        if (slot.index !== 0) continue;
-        const value = this.jsxPassedAt(node, slot.path);
-        if (value.targets.length) this.addSpread(value.targets, slot, entry!, node, node, true);
-      }
-      // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
-      for (const input of this.callInputs(node).inputs) {
-        if (input.spread || !this.carriedAt(input.expression).length) continue;
-        const declared = this.expectedAt({ node, fn, entry }, input.index, input.name, input.expression);
-        if (declared) this.sink(input.expression, declared, undefined);
-      }
-    }
+    this.spreadEach(node, fns, [0]);
     return { fixed: [0], tagged: true };
   }
 
@@ -17587,6 +17559,51 @@ export class ModuleAnalysis {
       value = this.memberOf(value, segment, at, undefined);
     }
     return value;
+  }
+
+  /**
+   * What each function a call may run reads of what it is passed at `fixed`: its fragments,
+   * spread on what the call passes there, and for a parameter of a structural type or a
+   * type parameter (`(row: { done: boolean }) => row.done`, `cell(row: Row)` with `Row
+   * extends { done: boolean }`), the fields its own type names, as a direct call of it
+   * selects them. A JSX element passes its props as argument 0.
+   */
+  private spreadEach(site: CallLike, fns: readonly FnNode[], fixed: readonly number[]): void {
+    const k = this.kind;
+    const call = this.isCallLike(site) ? site as Ast.CallExpression : undefined;
+    const seen = new Set<string>();
+    for (const fn of fns) {
+      const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const entry = this.host.entryFor(fn);
+      for (const slot of entry?.slots ?? []) {
+        if (!fixed.includes(slot.index)) continue;
+        const value = call ? this.passedAt(call, slot.index, slot.path) : this.jsxPassedAt(site as Ast.JsxSelfClosingElement, slot.path);
+        if (value.targets.length) this.addSpread(value.targets, slot, entry!, site, site, true);
+      }
+      if (!call) {
+        // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
+        for (const input of this.callInputs(site).inputs) {
+          if (input.spread || !this.carriedAt(input.expression).length) continue;
+          const declared = this.expectedAt({ node: site, fn, entry }, input.index, input.name, input.expression);
+          if (declared) this.sink(input.expression, this.constraintOf(declared), undefined);
+        }
+        continue;
+      }
+      for (const index of fixed) {
+        const parameter = fn.parameters[Math.min(index, fn.parameters.length - 1)];
+        if (!parameter || (index >= fn.parameters.length && !parameter.dotDotDotToken)) continue;
+        let declared = this.constraintOf(this.typeAt(parameter));
+        if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.checker.getTypeArguments(declared as Sync.TypeReference)[0] ?? declared : declared;
+        // A parameter of a schema type gets a fragment (above); one typed by what it reads selects that.
+        if (this.facts.direct(this.withoutNullish(declared)).length || this.isLoose(declared)) continue;
+        for (const arg of this.argumentsAt(call, index)) {
+          if (arg.kind === k.SpreadElement || !this.carriedAt(arg).length) continue;
+          this.sink(arg, declared, undefined);
+        }
+      }
+    }
   }
 
   /** NOGQL1055 for a call with schema data of a callee that may be a function the compiler does not find. */
@@ -17872,14 +17889,7 @@ export class ModuleAnalysis {
       this.reportUnresolved(call, binders.unknown);
       return;
     }
-    for (const fn of binders.fns) {
-      const entry = this.host.entryFor(fn);
-      for (const slot of entry?.slots ?? []) {
-        if (!fixed.includes(slot.index)) continue;
-        const value = this.passedAt(call, slot.index, slot.path);
-        if (value.targets.length) this.addSpread(value.targets, slot, entry!, call, call, true);
-      }
-    }
+    this.spreadEach(call, binders.fns, fixed);
     const signature = this.checker.getResolvedSignature(call);
     for (const index of fixed) {
       for (const arg of this.argumentsAt(call, index)) this.sink(arg, this.checker.getParameterType(signature, index), undefined);

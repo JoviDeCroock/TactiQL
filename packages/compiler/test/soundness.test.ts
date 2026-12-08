@@ -568,6 +568,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, args, value] of table) expect([fn, (await run('classForms.ts', fn, ...args)).value]).toEqual([fn, value]);
   });
 
+  it('selects what the type of the parameter of every function a call may run names (an implementation, an object literal, a generic subclass, a registry, a callback)', async () => {
+    const table: [string, unknown[], unknown][] = [
+      ['ThroughInterface', [], false], ['ObjectLiteral', [], 6], ['GenericImplementation', [], [false, true, false]],
+      ['Registry', [], [['todo 1', false]]], ['CallbackNamed', [], [false]], ['CallbackInline', [], [false]], ['Direct', [], false],
+    ];
+    expect(compile('structuralImplementations.ts').diagnostics).toEqual([]);
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('structuralImplementations.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, (await run('structuralImplementations.ts', fn, ...args)).value]).toEqual([fn, value]);
+  });
+
   it('selects what every component a JSX tag picked at run time may render reads, or names the tag', () => {
     // A map, a conditional, a function of another module, a let, a switch, a list, a local map, ||,
     // useMemo, a spread of props, a component passed as a prop, memo() and forwardRef().

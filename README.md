@@ -217,7 +217,8 @@ then follows every read:
    that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally
    (`{ name: string }`) takes schema data or plain objects and selects exactly the
-   fields its type names, where the data is passed.
+   fields its type names, where the data is passed, also where the call may run it among others
+   (an implementation of an interface method, a registry's cell, a callback; a type parameter by its constraint).
 3. **Fields with arguments are methods with an object literal**: `todo.comments({ first: 2 })`,
    or a value whose type has only the field's arguments as properties (`query.repository(repo)`
    with `repo: { owner: string; name: string }`, the required ones not optional), read member by member;
