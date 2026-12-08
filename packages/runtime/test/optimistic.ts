@@ -1140,6 +1140,66 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
   });
 
+  // Two edits of one object, answered in the other order than they were made: once both
+  // have answered, what is shown is the server's last word and no overlay is left. With
+  // a refetch it is what the refetch reads; with `refetch: false` it is the answer that
+  // arrived last (a mutation's result is the server's state when it answered): the client
+  // cannot know the server ran them in another order.
+  describe('two overlapping edits of one object, answered in reverse', () => {
+    const setDone: OperationArtifact = { ...setDoneMutation, entities: { Todo: { keys: ['id'], fields: ['done'] } } };
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    for (const [cacheName, exchange] of caches) {
+      for (const [refetchName, refetchOption] of [['refetch: false', false], ['the default refetch', undefined], ["refetch: ['Todo']", ['Todo']]] as const) {
+        for (const order of ['in the order they were made', 'in reverse'] as const) {
+          it(`shows the server's last word and keeps no overlay (${cacheName}, ${refetchName}, the server runs them ${order})`, async () => {
+            const server = createServer();
+            const answers = [gate(), gate()];
+            const second = gate();
+            // The first edit (done) waits for the second (not done) to run when the server
+            // runs them in reverse.
+            server.arrive = ({ operation, variables }) => {
+              if (operation !== 'SetDoneMutation' || order === 'in the order they were made') return undefined;
+              if (variables.done) return second.promise;
+              setTimeout(second.release, 0);
+              return undefined;
+            };
+            server.hold = ({ operation, variables }) => (operation === 'SetDoneMutation' ? answers[variables.done ? 0 : 1]!.promise : undefined);
+            const client = start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+            await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:ot1:o t2:o'));
+            const edit = (done: boolean) =>
+              seen.mutate(setDone, 'setDone', { id: 't1', done }, { optimistic: { id: 't1', done }, ...(refetchOption === undefined ? {} : { refetch: refetchOption }) });
+            const replies = [edit(true)];
+            await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:ot1:x t2:o'));
+            replies.push(edit(false));
+            try {
+              await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:ot1:o t2:o'));
+              await until(() => expect(server.ran).toHaveLength(2));
+              answers[1]!.release();
+              await replies[1];
+              answers[0]!.release();
+              await replies[0];
+              const last = server.todos[0]!.done;
+              expect(last).toBe(order === 'in reverse');
+              // What the client can know without a refetch: the answer that arrived last.
+              const shown = refetchOption === false ? true : last;
+              const mark = shown ? 'x' : 'o';
+              // urql's document cache never has a result: with nothing refetched, the last
+              // word's overlay is what shows it, as after one edit, while a view shows it.
+              const overlays = refetchOption === false && cacheName === 'document cache' ? 1 : 0;
+              const settled = { text: `t1:${mark} t2:o t3:o t4:o t5:ot1:${mark} t2:o`, overlays };
+              await until(() => expect({ text: text(), overlays: overlayCount(client) }).toEqual(settled), 1000);
+              await sleep(50);
+              expect({ text: text(), overlays: overlayCount(client) }).toEqual(settled);
+            } finally {
+              for (const { release } of [...answers, second]) release();
+              await Promise.allSettled(replies);
+            }
+          });
+        }
+      }
+    }
+  });
+
   // What a feed shows, kept pages included (`keepPrevious`, a refresh), is the server's
   // pages with the overlays pending now: one that is taken back leaves them too.
   describe('a feed keeping its pages on screen', () => {

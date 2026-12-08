@@ -1499,6 +1499,14 @@ export function received(client: Client, key: number, result: Received): void {
     at = sent && sent.at >= 0 && !sent.settled ? oldestBut(state, stamp.at) : requestOf(state, stamp.at);
     state.pending.delete(at);
     seen(state, at);
+    // Older answers that reached the cache without the view (see `answered`) are not on
+    // their way any more: the view shows a newer one, which replaced them in the cache.
+    for (const answer of [...state.inCache]) {
+      if (answer >= at) continue;
+      seen(state, answer);
+      if (answer < 0) state.unknown = false;
+      else state.pending.delete(answer);
+    }
     if (!result.error && result.data != null) state.cached = Math.max(state.cached, at);
   } else {
     // From before this run of overlays, or sent past the client's methods: from before.
@@ -1629,8 +1637,10 @@ function review(store: Store, key: number, data: unknown): void {
     // render as another) holds an overlay only until a second answer from after.
     if (before(state, overlay) && (overlay.later.get(key) ?? 0) < 2) continue;
     // A request on its way to the network (a normalized cache refetching a query of the
-    // result's types sends one with its own policy) answers before anything is asked.
-    const coming = [...state.pending].some((at) => at > overlay.settled) || store.wire.has(key);
+    // result's types sends one with its own policy) answers before anything is asked. One
+    // whose answer reached the cache (see `answered`) is not on its way: a later answer
+    // from before can have overwritten it there.
+    const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || store.wire.has(key);
     if (state.answer > overlay.settled || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
       overlay.held.delete(key);
       overlay.later.delete(key);
@@ -1655,7 +1665,16 @@ function review(store: Store, key: number, data: unknown): void {
  * contested overlay needs data from after it wherever the data shows its objects.
  */
 const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): boolean =>
-  agrees(store, overlay, key, data) && !((overlay.contested || overlay.strict) && contains(data, overlay.entities, store.typenames));
+  agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && contains(data, overlay.entities, store.typenames));
+
+/**
+ * Whether the overlay's contest still keeps data that agrees from letting it go: while a
+ * mutation it was with runs, and after, where the key is asked again (a request from after
+ * them all tells the order the server ran them in). Where nothing asks, the last result
+ * is the last word (rule 5).
+ */
+const contested = (store: Store, overlay: Overlay, key: number): boolean =>
+  overlay.contested && (overlay.asks(key) || running(store, overlay));
 
 /** Whether a request sent before the overlay settled may still answer for the key. */
 const before = (state: KeyState, overlay: Overlay): boolean =>
@@ -2066,6 +2085,8 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   overlay.entities = entities;
   overlay.confirmed = true;
   overlay.why ??= currentReason();
+  // Rule 5: the results that answered before this one lose the fields it writes to it.
+  if (pending) outdate(store, overlay);
   if (pending && overlay.inserts.length) {
     overlay.inserts = overlay.inserts.map((inserted) => {
       const next = reconciled(inserted, value, artifact.entities);
@@ -2211,6 +2232,45 @@ function shadow(store: Store, overlay: Overlay): void {
     rebuildTypenames(store);
   }
 }
+
+/**
+ * Rule 5: a mutation's result is the server's state when it answered. Of the results of
+ * mutations that ran at the same time and write the same field of an object (contested),
+ * the one that arrived last is the latest the client knows of, whatever order the calls
+ * were made in: the overlays of those that arrived before it lose that field to it (one
+ * left with nothing to show goes). A subscription's event is not one of them: it came
+ * after the server changed, and stays over a reply that comes later (by call order). The
+ * server may have run the calls in another order than they answered in, and only a
+ * request from after them all can tell: where the key is asked again (rule 4), data that
+ * agrees does not let the overlay go, newer data does. Where nothing asks
+ * (`refetch: false`), once no mutation that writes those fields is running any more, the
+ * last result is the last word: its overlay is let go like one that ran alone, by data
+ * that agrees with it (a normalized cache shows the result that answered last) or by
+ * data from after it.
+ */
+function outdate(store: Store, overlay: Overlay): void {
+  if (!overlay.contested) return;
+  let dropped = false;
+  for (const older of store.overlays) {
+    if (older === overlay || !older.confirmed || !older.contested) continue;
+    for (const [key, entity] of overlay.entities) {
+      const outdated = older.entities.get(key);
+      if (!outdated) continue;
+      const fields = new Map([...outdated.fields].filter(([name]) => !entity.fields.has(name)));
+      if (fields.size === outdated.fields.size) continue;
+      if (fields.size) older.entities.set(key, { ...outdated, fields });
+      else older.entities.delete(key);
+    }
+    if (!changes(older)) dropped = true;
+  }
+  if (dropped) {
+    store.overlays = store.overlays.filter((candidate) => candidate === overlay || !candidate.confirmed || changes(candidate));
+    forget(store);
+  }
+}
+
+/** Whether a mutation that writes a field the overlay writes is still running. */
+const running = (store: Store, overlay: Overlay): boolean => store.overlays.some((other) => !other.confirmed && other !== overlay && overlaps(other, overlay));
 
 /** The confirmed later overlays that kept covering this one's fields while it ran. */
 const coveredBy = (store: Store, overlay: Overlay): Overlay[] =>

@@ -3,12 +3,13 @@
  * GraphQL executor behind urql's document cache.
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
-import { mapExchange } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, mapExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
 import { unguarded, type OperationArtifact } from '../src/index.ts';
 import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
+import { overlayCount } from '../src/optimistic.ts';
 import { mock, mockLive, restoreLive } from '../src/testing.ts';
 import { createServer, until } from './scenarios.ts';
 
@@ -590,5 +591,97 @@ describe('api.live(): the context option', () => {
     }
     expect(seen.map((operation) => operation.policy)).toContain('cache-only');
     expect(seen.map((operation) => operation.policy)).toContain('network-only');
+  });
+});
+
+/**
+ * Two edits of one object, the second answered first: once both have answered, the
+ * live query shows the server's last word and no overlay is left. With a refetch that is
+ * what the server holds; with `refetch: false`, the answer that arrived last (the client
+ * cannot see the order the server ran them in). urql's document cache never has a
+ * result: there, with nothing refetched, the last word's overlay stays while it is shown.
+ */
+describe('api.live(): two overlapping edits answered in reverse', () => {
+  const definition: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', name: 'OverlappingEditsQuery', id: 'overlapping-edits', document: 'query OverlappingEditsQuery { todo { __typename id done } }', typenames: ['Todo'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { todo: { done: boolean } }).todo,
+  };
+  const edit: OperationArtifact = {
+    kind: 'mutation',
+    name: 'SetDoneMutation',
+    id: 'set-done',
+    document: 'mutation SetDoneMutation($done: Boolean!) { setDone(done: $done) { __typename id done } }',
+    typenames: ['Todo'],
+    entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    optimistic: { keys: { Todo: ['id'] } },
+  };
+  const gate = () => {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    return { wait, release };
+  };
+  describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (cacheName, cache) => {
+    it.each([
+      ['run as called, the default refetch', undefined, false],
+      ['run as called, refetch: false', false, false],
+      ["run as called, refetch: ['Todo']", ['Todo'], false],
+      ['run as answered, the default refetch', undefined, true],
+      ['run as answered, refetch: false', false, true],
+      ["run as answered, refetch: ['Todo']", ['Todo'], true],
+    ] as const)('settles on the last word (%s)', async (_mode, refetchOption, runOnReply) => {
+      const replies = [gate(), gate()];
+      const orders: boolean[] = [];
+      let serverValue = false;
+      const todo = (done: boolean) => ({ __typename: 'Todo', id: 't1', done });
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cache(), fetchExchange],
+        preferGetMethod: false,
+        fetch: async (_url, init) => {
+          const input = JSON.parse(String(init?.body)) as { operationName: string; variables: { done: boolean } };
+          if (input.operationName === edit.name) {
+            const index = orders.push(input.variables.done) - 1;
+            if (!runOnReply) serverValue = input.variables.done;
+            await replies[index]!.wait;
+            if (runOnReply) serverValue = input.variables.done;
+            return Response.json({ data: { setDone: todo(input.variables.done) } });
+          }
+          return Response.json({ data: { todo: todo(serverValue) } });
+        },
+      });
+      const api = connect(client);
+      const live = api.live(definition);
+      const shown = () => (live.data.value as { done: boolean } | undefined)?.done;
+      const stop = effect(() => void shown());
+      const pending: Promise<unknown>[] = [];
+      const start = (done: boolean) =>
+        api.mutation(edit, 'setDone', { done }, { optimistic: { id: 't1', done }, ...(refetchOption === undefined ? {} : { refetch: refetchOption }) } as never);
+      try {
+        await until(() => expect(shown()).toBe(false));
+        pending.push(start(true));
+        await until(() => expect(orders).toEqual([true]));
+        expect(shown()).toBe(true);
+        pending.push(start(false));
+        await until(() => expect(orders).toEqual([true, false]));
+        expect(shown()).toBe(false);
+        replies[1]!.release();
+        await pending[1];
+        expect(shown()).toBe(false);
+        replies[0]!.release();
+        await pending[0];
+        expect(serverValue).toBe(runOnReply);
+        // Without a refetch, the answer that arrived last: the first edit's.
+        const last = refetchOption === false ? true : serverValue;
+        const overlays = refetchOption === false && cacheName === 'document cache' ? 1 : 0;
+        await until(() => expect({ shown: shown(), overlays: overlayCount(client) }).toEqual({ shown: last, overlays }));
+      } finally {
+        for (const reply of replies) reply.release();
+        stop();
+        live.dispose();
+        await Promise.allSettled(pending);
+      }
+    });
   });
 });
