@@ -1099,13 +1099,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'A mutation that returns a scalar, like `deleteProject: Boolean`, has no object to show. Its optimistic value names ' +
       'the objects it changes instead: an object literal with a `__typename` (a string literal of an object type), its key ' +
-      'fields and the fields to show, or an array of them. The patch is held until the mutation settles; on success the ' +
-      'queries that show those objects refetch, on failure the patch is taken back.',
+      'fields and the fields to show, a list of them, or a list made with `xs.map((x) => ({ ... }))` (`flatMap`, after ' +
+      '`filter` too) whose callback returns one such literal: every object of the list is patched, an empty list patches ' +
+      'nothing, and an object named twice gets the fields of the last. The patch is held until the mutation settles; on ' +
+      'success the queries that show those objects refetch, on failure the whole patch is taken back.',
     recipes: [
       {
+        cause: 'typename',
         title: 'Name the object with __typename and its key fields',
-        before: "mutation.archiveProject({ id }, { optimistic: { archived: true } })",
-        after: "mutation.archiveProject({ id }, { optimistic: { __typename: 'Project', id, archived: true } })",
+        before: "mutation.archiveTodo({ id: todo.id }, { optimistic: { done: true } })",
+        after: "mutation.archiveTodo({ id: todo.id }, { optimistic: { __typename: 'Todo', id: todo.id, done: true } })",
+      },
+      {
+        cause: 'literal',
+        title: 'Write each object as a literal, or map a list to one',
+        before: "const read = (n: Notification) => ({ __typename: 'Notification' as const, id: n.id, read: true });\nmutation.markAllRead({ optimistic: unread.map(read) })",
+        after: "mutation.markAllRead({ optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
       },
     ],
   },

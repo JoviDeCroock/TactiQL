@@ -263,8 +263,9 @@ export function optimisticShape(
  */
 function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>, value: Ast.Node): OptimisticShape | undefined {
   const k = host.kind;
-  const node = host.skipOuter(value);
-  const items = node.kind === k.ArrayLiteralExpression ? [...(node as Ast.ArrayLiteralExpression).elements] : [value];
+  // One object, a list of them, or a list made with `map` (`flatMap`, after `filter`): the
+  // callback's literal is the shape of every object the list has, however many that is.
+  const items = listItems(host, value) ?? [value];
   const where = `${field.name}()`;
   const typed: Record<string, OptimisticShape> = {};
   let ok = true;
@@ -274,8 +275,9 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
       ok = false;
       host.report(codes.optimisticPatch, item,
         `${where} returns ${String(field.type)}, not an object, so its optimistic value names the objects it changes: write each ` +
-        `as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, not "${host.text(item)}", so the compiler ` +
-        'sees which type it is and which fields it writes.');
+        `as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with ` +
+        `todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "${host.text(item)}", so the compiler ` +
+        'sees which type each is and which fields it writes.', helpFor(codes.optimisticPatch, 'literal'));
       continue;
     }
     let typename: string | undefined;
@@ -307,7 +309,7 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
       host.report(codes.optimisticPatch, item,
         `${where} returns ${String(field.type)}, so its optimistic value cannot be shaped like the result: write which object it ` +
         `changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }` +
-        (typename === undefined ? '' : ` ("${typename}" is not an object type of the schema)`) + '.');
+        (typename === undefined ? '' : ` ("${typename}" is not an object type of the schema)`) + '.', helpFor(codes.optimisticPatch, 'typename'));
       continue;
     }
     const shape = objectShape(host, item, type.name, createSelectionSet(type.name), `the ${type.name} in the optimistic value of ${where}`);
@@ -315,7 +317,9 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
       ok = false;
       continue;
     }
-    typed[type.name] = typed[type.name] ? { ...shape, fields: { ...typed[type.name]!.fields, ...shape.fields } } : shape;
+    const before = typed[type.name];
+    // The same type twice (or an object named twice): one shape with the nested objects of both.
+    typed[type.name] = before?.fields || shape.fields ? { ...shape, fields: { ...before?.fields, ...shape.fields } } : shape;
   }
   return ok ? { keys: {}, typed } : undefined;
 }

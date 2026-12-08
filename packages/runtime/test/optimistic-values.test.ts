@@ -201,6 +201,33 @@ export function Conversation({ id }: { id: string }) {
   ) : <p>none</p>;
 }
 `,
+  'Bell.tsx': `import { startMutation, startQuery } from './graphql';
+
+export function Bell() {
+  const query = startQuery();
+  const mutation = startMutation();
+  const notifications = query.notifications;
+  const unread = notifications.filter((notification) => !notification.read);
+  // markNotificationsRead returns a Boolean: its optimistic value names each object it changes.
+  const readAll = () => mutation.markNotificationsRead({
+    optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })),
+  }).catch(() => undefined);
+  // The same object twice: the last write of a field is what shows.
+  const twice = () => mutation.markNotificationsRead({
+    optimistic: [{ __typename: 'Notification', id: 'n1', read: false }, { __typename: 'Notification', id: 'n1', read: true }],
+  }).catch(() => undefined);
+  const none = () => mutation.markNotificationsRead({ optimistic: [] }).catch(() => undefined);
+  return (
+    <section>
+      <p id="unread">{unread.length} unread</p>
+      <ul id="list">{notifications.map((notification) => <li key={notification.id}>{notification.text}{notification.read ? '' : ' *'}</li>)}</ul>
+      <button id="read" onClick={readAll}>read all</button>
+      <button id="twice" onClick={twice}>twice</button>
+      <button id="none" onClick={none}>none</button>
+    </section>
+  );
+}
+`,
 };
 
 const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
@@ -251,4 +278,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await view.unmount();
   });
 
+  it('marks every unread notification read at once from a mapped typed patch, and takes all of it back when the mutation fails', async () => {
+    const view = await mount('Bell.js', 'Bell', {});
+    await until(() => expect(view.text('unread')).toBe('2 unread'));
+    await view.click('read');
+    // Before the server answers: both notifications the map named show as read.
+    await until(() => expect(view.text('unread')).toBe('0 unread'));
+    expect(view.text('list')).toBe('new ticketreplyold');
+    await view.api.answer(true);
+    await until(() => expect(view.text('unread')).toBe('2 unread'));
+    expect(view.text('list')).toBe('new ticket *reply *old');
+    // An empty list changes nothing while it runs.
+    await view.click('none');
+    await view.api.answer(true);
+    expect(view.text('unread')).toBe('2 unread');
+    // The same object twice: the last value written shows (n1 read, not unread).
+    await view.click('twice');
+    await until(() => expect(view.text('list')).toBe('new ticketreply *old'));
+    await view.api.answer(true);
+    await until(() => expect(view.text('list')).toBe('new ticket *reply *old'));
+    // Mapped again, this time answered: the server's values stay.
+    await view.click('read');
+    await until(() => expect(view.text('unread')).toBe('0 unread'));
+    await view.api.answer();
+    await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
+    await until(() => expect(view.text('unread')).toBe('0 unread'));
+    await view.unmount();
+  });
 });

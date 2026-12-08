@@ -1173,7 +1173,12 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   what the call resolves to. Overlapping edits of other mutations stay.
 - **A scalar** (`archiveTodo: Boolean!`) cannot carry a patch: the value names the objects
   it changes, each with `__typename` and its key fields (`[{ ... }, { ... }]` for more
-  than one). When the mutation succeeds, the queries the patch matched refetch, and the
+  than one). Many at once: map a list to one literal,
+  `unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true }))`
+  (after `filter(...)` too, or `flatMap`); the callback's literal is checked as the shape of
+  every object, however many the list has at run time. An empty list changes nothing; an
+  object named twice shows each field's last value. A callback the compiler cannot see the
+  literal of (`unread.map(markRead)`) is NOGQL1125. When the mutation succeeds, the queries the patch matched refetch, and the
   patch stays until each has data from after the mutation; when it fails it is taken
   back. Without `optimistic`, `remove` or `refetch`, a mutation that returns a scalar
   changes nothing on screen and refetches nothing; in development it says so once per

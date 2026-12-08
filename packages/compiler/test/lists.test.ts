@@ -261,6 +261,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(first!.help).toContain('labels: []');
   });
 
+  it('takes a typed patch made with map, filter(...).map or flatMap, and reports one it cannot see the objects of', () => {
+    const { code, diagnostics } = transform('patches/Bulk.tsx');
+    expect(diagnostics).toEqual([]);
+    // Each callback's literal is the shape of every object its list has; an empty list patches nothing.
+    const typed = ['', '2', '3', '4', '5'].map((at) => artifact(code!, `Bulk_clearCompletedMutation${at}`).optimistic);
+    expect(typed.map((shape) => JSON.stringify(shape))).toEqual([
+      ...Array<string>(3).fill('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}'),
+      '{"keys":{},"typed":{}}',
+      '{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}',
+    ]);
+    const errors = transform('patches/BulkErrors.tsx').diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "8:49 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "todos.map(done)", so the compiler sees which type each is and which fields it writes.",
+        "9:69 NOGQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+      ]
+    `);
+    expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
+      [
+        "Write each object as a literal, or map a list to one:",
+        "Name the object with __typename and its key fields:",
+      ]
+    `);
+  });
+
   it('reports payload wrappers, typed patches, remove and insert it cannot read', () => {
     expect(transform('executors/listErrors.tsx').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
