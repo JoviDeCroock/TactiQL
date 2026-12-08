@@ -1412,11 +1412,15 @@ function emptyAnswer(store: Store, result: OperationResult): void {
     return;
   }
   // The answer to the request asked again is empty too: that is the answer.
-  if (store.reasked.get(key) === 'sent') return void store.reasked.delete(key);
+  if (store.reasked.get(key) === 'sent') {
+    store.reasked.delete(key);
+    unanswered.delete(operation);
+    return;
+  }
   // Each reader of the request sees the answer pass (another source of the same request).
-  if (store.reasked.get(key) === 'waiting') return void unanswered.add(result);
+  if (store.reasked.get(key) === 'waiting') return void unanswered.add(operation);
   if (!store.during.delete(key)) return;
-  unanswered.add(result);
+  unanswered.add(operation);
   store.reasked.set(key, 'waiting');
   const ask = () => {
     // An answer with data came meanwhile (the cache asked again by itself).
@@ -1430,16 +1434,19 @@ function emptyAnswer(store: Store, result: OperationResult): void {
   else setTimeout(ask, 0);
 }
 
-/** Empty answers asked again (see `emptyAnswer`). */
-const unanswered = new WeakSet<object>();
+/**
+ * The operations of empty answers asked again (see `emptyAnswer`): urql's hook hands out a
+ * copy of each result, with the same operation.
+ */
+const unanswered = new WeakSet<Operation>();
 
 /**
  * Whether an answer without data or an error is asked again (see `emptyAnswer`): it is not
  * the query's answer, and a reader waits for the next one as for a stale result. It is known
  * before any reader sees it (the client's listeners see a result first, see reasons.ts).
  */
-export function reasking(result: object): boolean {
-  return unanswered.has(result);
+export function reasking(result: Received): boolean {
+  return !!result.operation && result.data == null && !result.error && unanswered.has(result.operation);
 }
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */

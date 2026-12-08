@@ -502,10 +502,11 @@ export function failureOf<R extends OperationResult>(result: R): R {
  * Whether a result is an answer to a query: the network's, or a cache's that kept one (urql's
  * document cache keeps a response without data as it came). Not the answer of a `cache-only`
  * read, which may have missed (see `readCache`), nor one marked stale or still fetching while
- * a request is on its way, nor one with more to come.
+ * a request is on its way, nor one with more to come, nor an empty answer asked again (see
+ * `reasking` in optimistic.ts).
  */
 const isAnswer = (result: OperationResult): boolean =>
-  result.operation.context.requestPolicy !== 'cache-only' && !result.stale && !result.hasNext && !(result as { fetching?: boolean }).fetching;
+  result.operation.context.requestPolicy !== 'cache-only' && !result.stale && !result.hasNext && !(result as { fetching?: boolean }).fetching && !optimism.reasking(result);
 
 /**
  * A subscription's event: urql merges each payload into the event before it, so one with
