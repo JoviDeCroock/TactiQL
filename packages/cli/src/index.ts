@@ -33,12 +33,6 @@ import {
   readIndex,
   type FieldRow,
   graphcacheVersionDiagnostic,
-  inProjectOrder,
-  noteProjectScope,
-  operationsIncluding,
-  operationsNamed,
-  questionScope,
-  resetQuestionScope,
   type Diagnostic,
   type LinkedOperation,
   type ResolvedConfig,
@@ -102,9 +96,7 @@ const COMMANDS: Record<string, Command> = {
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
       'A field no read selected is commented with why it is there (key, the call, for the cache, ...). --json --fields\n' +
       'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
-      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
-      'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
-      'count), 1 when none matches or a module they are built from has an error.\n' +
+      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it.\n` +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
       '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
       'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
@@ -116,9 +108,8 @@ const COMMANDS: Record<string, Command> = {
       'A function that starts a query (there or in the components it renders, the hooks it calls) prints the\n' +
       'mockClient({ query, subscription }) call of the generated graphql.testing.ts that answers every query below\n' +
       'it: what the documents select, each field once (a plain value answers every alias and argument), lists of\n' +
-      'one, the same placeholders, as a const: const fixture = { ... } satisfies ClientFixture (satisfies keeps\n' +
-      'literal types a const alone widens); render <Provider value={mockClient(fixture)}><Screen /></Provider>. Files\n' +
-      'given narrow where the function is looked for. --json adds screen ({ code, const, operations, import }).',
+      'one, the same placeholders; render <Provider value={mockClient(...)}><Screen /></Provider>. Files given\n' +
+      'narrow where the function is looked for. --json adds screen ({ code, operations, import }).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -476,37 +467,18 @@ function configsBelow(root: string, depth = 4): string[] {
   return found.slice(0, 10);
 }
 
-/**
- * Where commands get their compiler: one made for the command and closed after it, or,
- * for a process that runs many commands (the CLI's tests), one kept between them.
- */
-export interface CompilerPool {
-  take(config: ResolvedConfig): Promise<Compiler>;
-  give(compiler: Compiler): void;
-}
-
-let compilerPool: CompilerPool | undefined;
-
-/** Runs the commands that follow on compilers from a pool (undefined: a new one per command). */
-export function useCompilerPool(pool: CompilerPool | undefined): void {
-  compilerPool = pool;
-}
-
 async function withCompiler<T>(context: Context, file: string | undefined, use: (compiler: Compiler) => T): Promise<T> {
   const config = await load(context, file);
   let compiler: Compiler;
   try {
-    compiler = compilerPool ? await compilerPool.take(config) : await Compiler.create(config);
+    compiler = await Compiler.create(config);
   } catch (error) {
     throw new UsageError((error as Error).message, 'config');
   }
-  // Whether this command's questions needed the whole project (`scope` in --json).
-  resetQuestionScope(compiler);
   try {
     return use(compiler);
   } finally {
-    if (compilerPool) compilerPool.give(compiler);
-    else compiler.close();
+    compiler.close();
   }
 }
 
@@ -705,12 +677,9 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
           ...screen,
           file: context.display(screen.file),
           import: importOfTesting(context, compiler, screen.file),
-          // Kept in a const, `satisfies` keeps its literal types (`status: 'OPEN'`), which a const alone widens.
-          const: constFixture(screen.code),
           ...(screen.others ? { others: screen.others.map((file) => context.display(file)) } : {}),
         },
       } : {}),
-      scope: questionScope(compiler),
     });
     return 0;
   }
@@ -725,26 +694,21 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
     parts.push(
       `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
-        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        `${/^[A-Z]/.test(component) ? `<Provider value={...}><${component} /></Provider>, or ` : ''}connect(...) where it gets its api\n` +
         (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
-        `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
+        `// ${importOfTesting(context, compiler, screen.file)}\n${screen.code}${needs}`,
     );
   }
   console.log(parts.join('\n\n'));
   return 0;
 }
 
-/** The import of the generated `graphql.testing.ts`'s `mockClient` (and `ClientFixture`), from a module next to `file`. */
-function importOfTesting(context: Context, compiler: Compiler, file: string, type = false): string {
+/** The import of the generated `graphql.testing.ts`'s `mockClient`, from a module next to `file`. */
+function importOfTesting(context: Context, compiler: Compiler, file: string): string {
   const testing = companionPath(compiler.config.output, 'testing');
   let path = relative(dirname(file), testing).replaceAll('\\', '/').replace(/\.[cm]?tsx?$/, '');
   if (!path.startsWith('.')) path = `./${path}`;
-  return `import { mockClient${type ? ', type ClientFixture' : ''} } from '${path}';`;
-}
-
-/** `mockClient({ ... })` as a const to hand to it: `const fixture = { ... } satisfies ClientFixture;`. */
-function constFixture(code: string): string {
-  return `const fixture = ${code.slice('mockClient('.length, -1)} satisfies ClientFixture;`;
+  return `import { mockClient } from '${path}';`;
 }
 
 /**
@@ -752,7 +716,6 @@ function constFixture(code: string): string {
  * read the entity again: `page one comes with IssueQuery; Issue through node(id:)`.
  */
 function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => readonly LinkedOperation[]): string {
-  // The operations that can be or include the parent, in the order of the project's (see `feedOperations`).
   const all = operations();
   const parents = all.some((operation) => operation.name === feed.parent)
     ? [feed.parent]
@@ -763,48 +726,25 @@ function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => 
   return `${comes}; ${feed.type} through ${how}`;
 }
 
-/**
- * Where a nested feed's first page can be sent: an operation of the parent's name, and the
- * operations that may include the fragments of the module the feed is read in (where the
- * parent is), in project order.
- */
-function feedOperations(compiler: Compiler, operation: LinkedOperation): readonly LinkedOperation[] {
-  const parent = operation.feed!.parent;
-  const named = operationsNamed(compiler, [parent], true) ?? [];
-  const fragments = [...(compiler.analyze(operation.file)?.fragments.values() ?? [])];
-  return inProjectOrder(compiler, [...named, ...operationsIncluding(compiler, fragments)]);
-}
-
 function print(context: Context, compiler: Compiler, args: readonly string[], withFields: boolean): number {
   const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)));
   const names = args.filter((arg) => !files.includes(arg));
   const paths = modules(context, compiler, files);
-  // Operations asked for by name are found in the modules whose text can make the name (see
-  // scope.ts); only when none can is the whole project analysed for them.
-  const named = names.length ? operationsNamed(compiler, names) : undefined;
-  if (names.length && !named) {
-    const looked = `No module's text makes an operation name containing ${names.map((name) => `"${name}"`).join(', ')}: analysed the whole project to find one.`;
-    noteProjectScope(compiler, looked);
-    if (!context.json) context.log(looked);
-  }
-  // Only modules were asked for, or operations found by name: their analysis and what they spread is enough.
-  const result = compiler.check(!args.length || (names.length && !named) ? undefined : [...paths, ...new Set((named ?? []).map((operation) => operation.file))]);
+  // Only modules were asked for: their analysis and what they spread is enough.
+  const result = compiler.check(names.length || !paths.length ? undefined : paths);
   const ok = context.report(result.diagnostics);
   const canonical = new Set(paths.map((path) => compiler.analyze(path)!.file));
-  const matching = result.operations.filter(
+  const selected = result.operations.filter(
     (operation) =>
       !args.length || canonical.has(operation.file) || names.some((name) => operation.name.includes(name)),
   );
-  // In the order the whole project lists them, as when names were looked for in all of it.
-  const selected = names.length ? inProjectOrder(compiler, matching) : matching;
   // What a module fetches without starting a query is its fragments.
   // Not those no operation can include: a callback's whose reads the compiler follows where
   // it is passed (`pages.flatMap((page) => page.list)`) are in the selection it is called with.
   const written = [...canonical].flatMap((file) => [...compiler.analyze(file)!.fragments.values()]).filter((fragment) => compiler.spreadable(fragment));
   // The operations that include them, for what is sent: a fragment that spreads others
   // is sent with those merged into it, and one with arguments as its specializations.
-  // Found by walking up from their modules (see scope.ts), in project order.
-  const including = written.length ? operationsIncluding(compiler, written) : [];
+  const including = written.length ? compiler.check().operations : [];
   const fragments = written.map((fragment) => {
     const owner = ownerOf(compiler, fragment);
     const uses = including.flatMap((operation) =>
@@ -847,33 +787,23 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     };
   });
 
-  // Why each field is there: from the reads of the modules the operations are built from,
-  // where they land in operations of these names (the index is by name).
-  const built = fieldModules(selected);
-  const sameNames = () => inProjectOrder(compiler, [...selected, ...(operationsNamed(compiler, [...new Set(selected.map((operation) => operation.name))], true) ?? [])]);
-  const reads = !context.json || withFields ? readIndex(compiler, built, { operations: sameNames() }) : undefined;
+  // Why each field is there: from the reads of the modules the operations are built from.
+  const reads = !context.json || withFields ? readIndex(compiler, fieldModules(selected)) : undefined;
   const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
-  // With --fields, the answer is about the operations asked for: it holds when they compiled,
-  // whatever errors other modules have (counted in `errors`). It fails when none matched, or
-  // when a module they are built from (theirs, their fragments') has an error.
-  const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-  const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
   if (context.json) {
     context.emit({
-      ok: answered,
-      ...(withFields ? { errors: errors.length } : {}),
+      ok,
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
       operations: selected.map((operation) => ({
         ...context.operation(operation, compiler),
         ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
       })),
       fragments,
-      // 'project' when a question needed the whole project analysed (see scope.ts).
-      scope: questionScope(compiler),
     });
-    return answered ? 0 : 1;
+    return ok ? 0 : 1;
   }
-
+  // Every operation, for where a nested feed's first page is sent; checked when one is printed.
+  let all: readonly LinkedOperation[] | undefined;
   for (const operation of selected) {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
     for (const variable of operation.variables) {
@@ -886,7 +816,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     }
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
-    if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => feedOperations(compiler, operation))}`);
+    if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => (all ??= compiler.check().operations))}`);
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
@@ -932,8 +862,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     }
   }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
-  if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: nogql check`);
-  return answered ? 0 : 1;
+  return ok ? 0 : 1;
 }
 
 /**
@@ -965,7 +894,6 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         file: context.display(path!),
         reads: rows,
         ...(calls.length ? { calls } : {}),
-        scope: questionScope(compiler),
       });
     } else {
       const where = `${context.display(path!)}:${line}`;
@@ -990,10 +918,9 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
         ...(calls.length ? { calls } : {}),
-        scope: questionScope(compiler),
       });
     } else {
-      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), scope: questionScope(compiler) });
+      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;

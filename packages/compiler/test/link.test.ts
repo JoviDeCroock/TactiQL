@@ -31,7 +31,5 @@ describe('linker', () => {
     expect(inside[0]!.message).toContain('that module is part of the project, and its analysis made no fragment of that name');
     expect(inside[0]!.help).toContain('This is a compiler bug, not a problem with your setup');
     expect(inside[0]!.help).not.toContain('tsconfig');
-    // A module whose analysis reported an error: that error is the cause, reported in that module.
-    expect(new Linker({ schema, fragmentOf: () => undefined, inProject: () => true, failed: () => true, position: () => '' }).link(operation(), 'inline').problems).toEqual([]);
   });
 });

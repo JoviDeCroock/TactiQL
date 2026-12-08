@@ -1,7 +1,6 @@
 import {
   CombinedError,
   createRequest,
-  stringifyVariables,
   type AnyVariables,
   type Client,
   type DocumentInput,
@@ -28,7 +27,6 @@ import {
   cachePartial,
   completeResult,
   carried,
-  checkSessionClient,
   completes,
   consumePreload,
   fromNetwork,
@@ -539,12 +537,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * there is no hook. Suspends (throws a promise) until it is there; every call site
    * waiting for one request shares it.
    */
-  /**
-   * The names of the variables that differ (`arguments`, see reasons.ts), as urql's request key
-   * tells them apart: an input object with its fields in another order is the same one.
-   */
+  /** The names of the variables that differ (`arguments`, see reasons.ts). */
   const changedNames = (before: Record<string, unknown>, now: Record<string, unknown>): RequestCause['variables'] =>
-    [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((name) => stringifyVariables(before[name]) !== stringifyVariables(now[name]));
+    [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((name) => JSON.stringify(before[name]) !== JSON.stringify(now[name]));
 
   /** The data of a result, when it is an object (a query's always is). */
   const dataOf = (result: { data?: unknown }): object | undefined =>
@@ -867,8 +862,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const stream: Stream = { client, key: request.key, context, refetch };
       site.open = stream;
       let previous: OperationResult | undefined;
-      // Logged `mount` (reasons.ts): the component subscribes because it rendered; one the code
-      // starts itself (`api.subscription`) is a `call`.
       const subscription = client.executeSubscription(request, context).subscribe((result) => {
         // A stream that was closed can still deliver what was already on its way.
         if (site.open !== stream) return;
@@ -956,7 +949,6 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     }
     const site = created;
     tagRequests(client);
-    checkSessionClient(client, artifact.name);
     // Why this render starts a request, if it does: the call site showed other variables, or nothing yet.
     const before = site.shown ?? site.good;
     const why = before && before.key !== key

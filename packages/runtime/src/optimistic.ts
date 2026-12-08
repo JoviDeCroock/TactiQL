@@ -505,46 +505,17 @@ function mark(store: Store, operation: Operation): Operation {
       if (!wire) store.wire.set(key, (wire = new Set()));
       wire.add(sent);
       const response = sent.fetch ? sent.fetch(...args) : globalThis.fetch(...args);
-      // Off the wire once its answer was delivered (see `fresh`), or soon after its body was
-      // read to the end: an answer urql drops (a teardown) never is.
+      // Off the wire once its answer was delivered (see `fresh`), or soon after it settled:
+      // an answer urql drops (a teardown) never is.
       const off = () => {
         sent.settled = true;
         setTimeout(() => unwire(store, key, sent), 0);
       };
-      return readThrough(response, args[1]?.signal, off);
+      response.then(off, off);
+      return response;
     }) as typeof globalThis.fetch;
   }
   return makeOperation(operation.kind, operation, context);
-}
-
-/**
- * The response, with `done` called once its body was read to the end, or the request failed
- * or was let go of. urql delivers an answer once the whole body is in: over a real network
- * that is a macrotask or more after the headers, and a request settled at the headers would
- * leave the wire before its answer is delivered (`fresh` then counts that answer for no
- * request, and the key looks older than a mutation that settled before it was sent).
- */
-function readThrough(response: Promise<Response>, signal: AbortSignal | null | undefined, done: () => void): Promise<Response> {
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    done();
-  };
-  signal?.addEventListener('abort', finish, { once: true });
-  return response.then((received) => {
-    if (!received.body || typeof TransformStream !== 'function' || received.status < 200 || received.status > 599) {
-      finish();
-      return received;
-    }
-    const { readable, writable } = new TransformStream({ flush: finish });
-    // A body that fails, or that its reader cancels (a teardown), settles it too.
-    received.body.pipeTo(writable).catch(finish);
-    return new Response(readable, { status: received.status, statusText: received.statusText, headers: received.headers });
-  }, (error: unknown) => {
-    finish();
-    throw error;
-  });
 }
 
 function flush(store: Store): void {
@@ -1398,10 +1369,7 @@ export function outdated(client: Client, key: number, typenames: readonly string
   return !!store && stale(store, key, typenames);
 }
 
-/**
- * How many patches the client's queries saw so far: a first load compares it before and
- * after its request (see `awaitResult` and the hooks' first load in bindings.ts).
- */
+/** How many patches the client's queries saw so far: a caller compares it before and after a request. */
 export function patches(client: Client): number {
   return stores.get(client)?.tick ?? 0;
 }

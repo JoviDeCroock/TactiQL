@@ -62,7 +62,7 @@ function decode(text: string): string {
   });
 }
 
-export function tokenize(text: string): Set<string> {
+function tokenize(text: string): Set<string> {
   const tokens = new Set(text.match(TOKEN));
   if (DEFAULT_PROPERTY.test(text)) tokens.add(DEFAULT_READ);
   if (text.includes('\\')) {
@@ -232,12 +232,6 @@ export class CallerIndex {
   /** Every project file of the program. */
   projectFiles(): Iterable<string> {
     return this.files.keys();
-  }
-
-  /** The text of a project file of the program, and its tokens (see `tokenize`). */
-  textOf(file: string): { text: string; tokens: ReadonlySet<string> } | undefined {
-    const indexed = this.files.get(file);
-    return indexed && { text: indexed.source.text, tokens: indexed.tokens };
   }
 
   /** Files that import a specifier matching an ambient module's name (`virtual:*` is a pattern). */

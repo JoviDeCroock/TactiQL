@@ -246,21 +246,7 @@ export interface $Api {
 export type Api = $Api;
 
 /**
- * What `connect(signal)` returns: the api of the client the signal holds now (`null`: signed out). Live
- * queries and `watch` follow it; the other calls use the client current when called, and reject without one.
- */
-export interface $SessionApi extends Omit<$Api, 'client'> {
-  readonly client: $Client | null;
-}
-export type SessionApi = $SessionApi;
-
-/**
  * Binds definitions and operations to a urql client; the same client gives the same object.
  * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.
- * Given a signal of the client (`computed(() => token.value ? makeClient(token.value) : null)`), it follows
- * it: sign-in, sign-out, another account. Pass the signal itself, not its value, at module level.
  */
-export const connect: {
-  (client: $ReadonlySignal<$Client | null>): $SessionApi;
-  (client: $Client | (typeof $connect extends (client: infer O) => unknown ? Exclude<O, $Client | $ReadonlySignal<$Client | null>> : never)): $Api;
-} = $connect as never;
+export const connect: (client: $Client | (typeof $connect extends (client: infer O) => unknown ? Exclude<O, $Client> : never)) => $Api = $connect as never;

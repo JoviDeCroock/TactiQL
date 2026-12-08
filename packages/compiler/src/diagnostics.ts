@@ -125,7 +125,6 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
-  connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
@@ -1539,16 +1538,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
       "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
       'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. The check is by ' +
-      'function: one a route exports or re-exports, a server action (the exports of a \'use server\' module, or a function ' +
-      'whose body starts with \'use server\', whoever imports it), or one a server component calls or renders through the ' +
-      'project\'s functions and components. In a Next.js project the routes are the route files by their place (page, layout, route, proxy, ' +
-      'instrumentation, ..., under app/ with the pageExtensions and distDir of next.config.*), whoever else imports them; ' +
-      'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
-      'Values on the way are followed: a constant object\'s member (tabs.a, tabs[key]), cond ? A : B, a component passed as ' +
-      'a prop or an argument and rendered where it is received, what a higher-order function returns or renders, memo(A), ' +
-      'forwardRef(A), createElement(A), what a library function is handed (items.map(Row)), and lazy loading (await import(), ' +
-      'lazy(() => import()), next/dynamic without ssr: false). Not followed: a component ' +
-      'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
+      'function: one a route exports, or one a server component calls or renders through the project\'s functions and ' +
+      'components. A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
     recipes: [
       {
         title: 'Await the definition in the server component, pass the data as props',
@@ -1765,21 +1756,6 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
-  NOGQL1245: {
-    title: 'connect() is given the value of a signal of clients, once',
-    explanation:
-      'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
-      'queries and watches ask the new one, and its other calls use the client current when called. Reading the signal ' +
-      '(session.value) when the module loads passes the client it holds then, and the api never follows it: after a sign-in it ' +
-      'still has no client, and after a sign-out it keeps the last user\'s.',
-    recipes: [
-      {
-        title: 'Pass the signal itself',
-        before: 'export const api = connect(session.value);',
-        after: 'export const api = connect(session);',
-      },
-    ],
-  },
   NOGQL1250: {
     title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
     explanation:
@@ -1870,6 +1846,56 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: 'Or render one of them from its own query',
         before: '<Item todo={todo} first={2} />',
         after: '<ItemById id={todo.id} first={2} />  // starts its own query',
+      },
+      // One cause per reason a site cannot have keys of its own (`KeyRefusalCause` in link.ts),
+      // written against one world (argumentRecipes.test.ts): Chip reads user.avatar({ size }).
+      {
+        cause: 'call',
+        title: 'Render the component by name in JSX, where the compiler can pass it keys of its own',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} />{Chip({ user: viewer, size: 96 })}</>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'whole',
+        title: 'Destructure the props the component uses instead of handing the object on',
+        before: 'function Big(props: { user: User; size: number }) {\n  return <img src={props.user.avatar({ size: props.size }) ?? \'\'} alt={Object.keys(props).join()} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} alt="user, size" />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'helper',
+        title: 'Read the field in the component, not in a function it passes the value to',
+        before: 'function avatarOf(user: User, size: number) {\n  return user.avatar({ size });\n}\nfunction Big({ user, size }: { user: User; size: number }) {\n  return <img src={avatarOf(user, size) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'feed',
+        title: 'Load the feeds of one object with one page size',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={5} /><Feed user={viewer} size={20} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={20} /><Feed user={viewer} size={20} /></>;\n}',
+      },
+      {
+        cause: 'insert',
+        title: 'Show a list that is inserted into with one set of arguments on one object',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={3} /><Tasks user={viewer} limit={10} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={10} /><Tasks user={viewer} limit={10} /></>;\n}',
+      },
+      {
+        cause: 'shared',
+        title: 'Read the field on each prop on its own, not on a value that may be either',
+        before: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  const who = size > 50 ? user : other;\n  return <img src={who.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  return <img src={(size > 50 ? user.avatar({ size }) : other.avatar({ size })) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'readers',
+        title: 'Render both sites from one component that reads the definition',
+        before: 'export const profile = defineQuery((query) => query.viewer);\nexport function Small() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={24} />;\n}\nexport function Large() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={96} />;\n}',
+        after: 'export const profile = defineQuery((query) => query.viewer);\nexport function Faces() {\n  const viewer = startQuery(profile);\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'element',
+        title: 'Give each object its own element',
+        before: 'function Pair({ a, b, size }: { a: User; b: User; size: number }) {\n  return <><Chip user={a} size={size} /><Chip user={b} size={size * 2} /></>;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Pair a={viewer} b={viewer} size={96} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /><Chip user={viewer} size={192} /></>;\n}',
       },
     ],
   },

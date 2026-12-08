@@ -14,7 +14,7 @@ import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { Compiler, fieldModules, operationFields, readIndex, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const schema = buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
@@ -145,6 +145,16 @@ export function Paged() {
   const viewer = startQuery().viewer;
   return viewer && <><Feed user={viewer} size={1} /><Feed user={viewer} size={2} /></>;
 }
+function Inner({ user, size }: { user: User; size: number }) {
+  return <img src={user.avatar({ size }) ?? ''} />;
+}
+function Outer(props: { user: User; size: number }) {
+  return <Inner {...props} />;
+}
+export function Spread() {
+  const viewer = startQuery().viewer;
+  return viewer && <><Chip user={viewer} size={24} /><Outer user={viewer} size={96} /></>;
+}
 `;
 
 function project(files: Record<string, string>): string {
@@ -272,11 +282,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
       const errors = failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.split('\n').at(-1)}`);
       const at = (text: string) => refused.split('\n').findIndex((line) => line.includes(text)) + 1;
       expect(errors, mode).toEqual([
-        expect.stringMatching(new RegExp(`^${at('{Chip({ user')} NOGQL2005 .*Chip_user is not rendered by name in JSX here`)),
-        expect.stringMatching(new RegExp(`^${at('<Whole user')} NOGQL2005 .*Whole hands its props object on as a whole \\("Object\\.keys\\(props\\)"\\)`)),
-        expect.stringMatching(new RegExp(`^${at('<Helper user')} NOGQL2005 .*passes the value on to Refused_avatarOf_user in a call`)),
+        // Components by their names, not their fragments'.
+        expect.stringMatching(new RegExp(`^${at('{Chip({ user')} NOGQL2005 Chip is given the same object at .*: Chip is not rendered by name in JSX here`)),
+        expect.stringMatching(new RegExp(`^${at('<Whole user')} NOGQL2005 .* through Chip .* through Whole .*Whole hands its props object on as a whole \\("Object\\.keys\\(props\\)"\\)`)),
+        expect.stringMatching(new RegExp(`^${at('<Helper user')} NOGQL2005 .*: Helper passes the value on to avatarOf in a call`)),
         expect.stringMatching(new RegExp(`^${at('<Tasks user={viewer} limit={2}')} NOGQL2005 .*Tasks names "user\\.tasks\\(\\{ limit \\}\\)" in insert\\.into`)),
         expect.stringMatching(new RegExp(`^${at('<Feed user={viewer} size={2}')} NOGQL2005 .*is the page of a feed of Feed's data`)),
+        // Props handed on whole to a child that needs a value of them: that one error, with the fix.
+        expect.stringMatching(new RegExp(`^${at('<Inner {...props} />')} NOGQL1012 .*it is not passed by name here: only the spread attribute could hold it.*\\(<Inner size=\\{size\\} />\\)\\.$`)),
+      ]);
+      // Each refusal's help ends with its cause's recipe.
+      const helps = failures(result.diagnostics).filter((diagnostic) => diagnostic.code === 'NOGQL2005').map((diagnostic) => diagnostic.help!.split('\n').filter((line) => /^\S.*:$/.test(line)).at(-1));
+      expect(helps, mode).toEqual([
+        'Render the component by name in JSX, where the compiler can pass it keys of its own:',
+        'Destructure the props the component uses instead of handing the object on:',
+        'Read the field in the component, not in a function it passes the value to:',
+        'Show a list that is inserted into with one set of arguments on one object:',
+        'Load the feeds of one object with one page size:',
       ]);
     }
   });
@@ -339,6 +361,43 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
     // nogql print: the document says it at the field.
     const printed = compile('inline', 'Keys.tsx', false).operations.find((operation) => operation.name === 'Keys_UnrelatedQuery')!;
     expect(printed.annotated).toMatch(/avatar_[0-9a-f]{8}: avatar\(size: 96\) +# own key of the site at Keys\.tsx:\d+:\d+: avatar\(size: 24\) is read on this object at Keys\.tsx:\d+:\d+/);
+  });
+
+  it('gives a keyed field its row in print --json --fields, the read and why the alias is there', () => {
+    const operation = compile('inline', 'Keys.tsx', false).operations.find((each) => each.name === 'Keys_UnrelatedQuery')!;
+    const { rows } = operationFields(compilers.inline, operation, readIndex(compilers.inline, fieldModules([operation])));
+    const avatars = rows.filter((row) => row.field === 'avatar');
+    const line = (text: string) => components.split('\n').findIndex((each) => each.includes(text)) + 1;
+    const card = line('<Card user={viewer} size={96} />');
+    // Chip, at both of its sites, holds the field's key; Card's read is under the site's own.
+    expect(avatars.find((row) => row.path === 'viewer.avatar_8958ccf1')).toEqual({
+      path: 'viewer.avatar_8958ccf1', on: 'User', field: 'avatar',
+      because: [expect.objectContaining({ kind: 'read', line: line('width={size}'), via: ['Keys_Chip_user'] })],
+    });
+    expect(avatars.find((row) => row.path !== 'viewer.avatar_8958ccf1')).toEqual({
+      path: expect.stringMatching(/^viewer\.avatar_[0-9a-f]{8}$/), on: 'User', field: 'avatar',
+      because: [
+        expect.objectContaining({ kind: 'read', line: line('<figure>'), via: ['Keys_Card_user'] }),
+        { kind: 'siteKey', site: `Keys.tsx:${card}:${components.split('\n')[card - 1]!.indexOf('viewer} size={96}') + 1}` },
+      ],
+    });
+    expect(avatars).toHaveLength(2);
+  });
+
+  it('lists the key of each operation in nogql why on a read the same child makes at a site with keys of its own and at one without', () => {
+    // Chip's read: under the shared key in Unrelated and in Twice's first site, under keys of its own at Twice's later sites.
+    const line = components.split('\n').findIndex((text) => text.includes('width={size}')) + 1;
+    const column = components.split('\n')[line - 1]!.indexOf('avatar') + 1;
+    const operations = why(compilers.inline, join(root, 'src', 'Keys.tsx'), line, column)!.operations;
+    const rows = (name: string) => operations.filter((each) => each.operation.name === name).map((each) => [each.path.at(-1), each.sent, each.key?.site]);
+    expect(rows('Keys_UnrelatedQuery')).toEqual([['avatar_8958ccf1', ['size: 24'], undefined]]);
+    expect(rows('Keys_TwiceQuery')).toEqual([
+      ['avatar_8958ccf1', ['size: 32'], undefined],
+      [expect.stringMatching(/^avatar_[0-9a-f]{8}$/), ['size: 128'], expect.stringMatching(/^Keys\.tsx:\d+:\d+$/)],
+      [expect.stringMatching(/^avatar_[0-9a-f]{8}$/), ['size: 64'], expect.stringMatching(/^Keys\.tsx:\d+:\d+$/)],
+    ]);
+    const keys = rows('Keys_TwiceQuery').map((row) => row[0]);
+    expect(new Set(keys).size).toBe(3);
   });
 
   it('reads the shared key in a component rendered alone with a fixture, and both values from a fixture of the parent', async () => {

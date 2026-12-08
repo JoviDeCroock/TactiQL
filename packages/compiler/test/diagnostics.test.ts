@@ -45,7 +45,7 @@ describe('diagnostics', () => {
     const diagnostics = compiler.transform(file('argErrors.tsx'))!.diagnostics;
     const conflict = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL2005')!;
     expect(conflict.related).toEqual([
-      expect.objectContaining({ line: 18, column: 34, message: 'first spread of ArgItem_todo, with comments: 1' }),
+      expect.objectContaining({ line: 18, column: 34, message: 'first site of ArgItem, with comments: 1' }),
     ]);
     // The help is about this code, not the registry's generic example.
     expect(conflict.help).toMatchInlineSnapshot(`

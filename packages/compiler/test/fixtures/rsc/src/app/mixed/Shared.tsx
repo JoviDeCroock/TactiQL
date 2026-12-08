@@ -14,7 +14,7 @@ export function Deep({ id }: { id: string }) {
   return <p>{startQuery(todoById, id)?.done ? 'done' : 'open'}</p>;
 }
 
-/** Picked from a constant object by a key the page gets: the server may render it, so its hook is reported. */
+/** Passed around as a value: the compiler cannot tell where it renders, so it says nothing. */
 export function Passed({ id }: { id: string }) {
   return <p>{startQuery(todoById, id)?.tags.length}</p>;
 }

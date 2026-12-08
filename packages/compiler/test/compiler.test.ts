@@ -3095,7 +3095,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(call).toContain('"Math.max(n, 2)" computes a value from the prop "n" of Called with the call Math.max()');
     expect(defaulted).toContain('with "n", a prop holding an object or with a default that is not a literal');
     expect(twice).toContain('with n * 2: $size, and here with n * 2: $size_2');
-    expect(twice).toContain('this site cannot read under keys of its own: computedErrors_Doubled_user is not rendered by name in JSX here');
+    expect(twice).toContain('this site cannot read under keys of its own: Doubled is not rendered by name in JSX here');
     expect(stale).toContain('but "count" is assigned to after it is declared');
   });
 
@@ -3109,19 +3109,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "query twice_ComputedMixedQuery($size: Int!) {
         viewer {
           __typename
-          ...twice_Doubled_user_44ad1e68
           ...twice_Doubled_user_58828ee7
+          ...twice_Doubled_user_eec59ad1
         }
-      }
-
-      fragment twice_Doubled_user_44ad1e68 on User {
-        __typename
-        avatar_da1e09ff: avatar(size: 6)
       }
 
       fragment twice_Doubled_user_58828ee7 on User {
         __typename
         avatar_8958ccf1: avatar(size: $size)
+      }
+
+      fragment twice_Doubled_user_eec59ad1 on User {
+        __typename
+        avatar_c41cf26b: avatar(size: 6)
       }
       "
     `);
@@ -3135,8 +3135,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "function Doubled({ user, n, $nogql: $nogqlKeys }: { user: User; n: number }) {
         return <i>{user[$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]}</i>;
         return <i>{user[$nogqlKeys?.avatar_7b378602 ?? "avatar_7b378602"]}</i>;
-        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_4dd9794d"}} /></>;
-        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_da1e09ff"}} /></>;"
+        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;
+        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;"
     `);
     expect(document('DifferentObjects').replace(/\s+/g, ' ')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
     expect(document('DifferentObjects')).toContain('avatar(size: 4)');
@@ -4590,8 +4590,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/inserts/, src/patches/, src/choices/, src/calls/ and src/fields/ (fields.test.ts) are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|inserts|patches|choices|calls|fields)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/inserts/, src/patches/, src/choices/ and src/calls/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|inserts|patches|choices|calls)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -4599,6 +4599,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'ArgList_ArgRowsQuery',
       'ArgList_ArgSpreadQuery',
       'ArgList_ArgTwiceQuery',
+      'Faces_HeaderQuery',
+      'Faces_MixedQuery',
+      'Faces_PagedQuery',
+      'Faces_Paged_feedPagesQuery',
+      'Faces_RowsQuery',
+      'Faces_add_addTodoMutation',
+      'Faces_clear_clearCompletedMutation',
+      'Faces_remove_deleteTodoMutation',
+      'Faces_rename_updateTodoMutation',
       'Feed_Board_donePagesQuery',
       'Feed_Board_openPagesQuery',
       'Feed_Discussed_feedPagesQuery',
@@ -4805,6 +4814,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'serialize_handler_readQuery',
       'shapes_avatarQuery',
       'shapes_todoCountQuery',
+      'sharedErrors_profileQuery',
       'signalReads_byGuardQuery',
       'signalReads_byPeekQuery',
       'signalReads_byValueQuery',
@@ -4836,7 +4846,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([218, 17, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([224, 21, 6]);
   });
 });
 

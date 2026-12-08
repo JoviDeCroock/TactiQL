@@ -6,7 +6,7 @@
  */
 import { writeFileSync, readFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { BuildSession, type NextOptions, type NogqlConfig } from '@nogql/compiler';
+import { BuildSession, type NogqlConfig } from '@nogql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
 /** What `withNogql` passes the loader: plain data, as Turbopack requires. */
@@ -14,8 +14,6 @@ export interface LoaderOptions {
   root: string;
   config?: NogqlConfig | string;
   verify?: boolean;
-  /** What of the Next.js config decides where its routes are (see `withNogql`). */
-  next?: NextOptions;
 }
 
 /** The part of webpack's loader context the loader uses; Turbopack implements it. */
@@ -52,11 +50,7 @@ async function runningFor(options: LoaderOptions, production: boolean): Promise<
   let running = sessions.get(id);
   if (!running) {
     running = (async () => {
-      const session = new BuildSession({
-        ...(options.config !== undefined ? { config: options.config } : {}),
-        ...(options.verify !== undefined ? { verify: options.verify } : {}),
-        ...(options.next !== undefined ? { next: options.next } : {}),
-      });
+      const session = new BuildSession({ ...(options.config !== undefined ? { config: options.config } : {}), ...(options.verify !== undefined ? { verify: options.verify } : {}) });
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
       process.once('exit', () => session.close());
@@ -132,9 +126,6 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
       // changes, and when one is created in or deleted from the project's directories.
       if (result.operations.length) {
         for (const file of running.times.keys()) this.addDependency(file);
-        for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
-      } else if (result.watchesProject) {
-        // A module with a hook outside a 'use client' module: a route created now can render it on the server (NOGQL1185).
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       }
       for (const warning of result.warnings) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
