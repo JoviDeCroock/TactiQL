@@ -1,0 +1,207 @@
+/**
+ * A help desk server for the scenarios of what is asked again after a mutation
+ * (`refetch-rule.ts`): tickets with an assignee, a customer and a timeline, behind a real
+ * GraphQL executor. The server answers from its state when a request arrives; `hold` keeps
+ * an answer back until the test releases it. The artifacts are written as the compiler writes
+ * them, `open` and `reads` included (the compiler's own are tested in its refetch-rule test).
+ */
+import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
+import { buildSchema, execute, parse } from 'graphql';
+import type { OperationArtifact } from '../src/index.ts';
+
+const schema = buildSchema(`
+  type Query {
+    viewer(run: Int): Member!
+    ticket(id: ID!, run: Int): Ticket
+    tickets(run: Int): [Ticket!]!
+  }
+  type Member { id: ID! name: String! assignedTicket: Ticket }
+  type Customer { id: ID! name: String! }
+  type Event { id: ID! text: String! }
+  type Ticket {
+    id: ID!
+    subject: String!
+    status: String!
+    internalNote: String
+    assignee: Member
+    customer: Customer!
+    timeline(first: Int!): [Event!]!
+  }
+  type StatusPayload { ticket: Ticket }
+  union Touched = Ticket | Customer
+  type Mutation {
+    setStatus(id: ID!, status: String!): Ticket!
+    setStatusPayload(id: ID!, status: String!): StatusPayload!
+    assign(id: ID!, member: ID): Ticket!
+    closeAll: [Ticket!]!
+    touch(id: ID!): Touched
+    markRead(id: ID!): Boolean!
+  }
+`);
+
+interface Ticket {
+  id: string;
+  subject: string;
+  status: string;
+  internalNote: string;
+  assignee: string | null;
+  customer: string;
+  events: string[];
+}
+
+interface Request {
+  operation: string;
+  variables: Record<string, unknown>;
+  /** Mutations that had answered when this request arrived. */
+  after: number;
+}
+
+export function helpdeskServer() {
+  const server = {
+    members: new Map([['m1', 'Ada'], ['m2', 'Grace']]),
+    customers: new Map([['c1', 'Acme']]),
+    tickets: [
+      { id: 't1', subject: 'Printer', status: 'OPEN', internalNote: 'vip', assignee: 'm1', customer: 'c1', events: ['opened'] },
+      { id: 't2', subject: 'Login', status: 'OPEN', internalNote: '-', assignee: 'm2', customer: 'c1', events: ['opened'] },
+    ] as Ticket[],
+    /** The ticket assigned to the viewer (m1). */
+    assigned: 't1',
+    /** Tickets whose status `setStatus` leaves as it is. */
+    locked: new Set<string>(),
+    requests: [] as Request[],
+    answered: 0,
+    /** Holds the answer to a request until the promise it returns resolves. */
+    hold: (_request: Request): Promise<void> | undefined => undefined,
+    client(exchange: Exchange = cacheExchange): Client {
+      return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, fetchExchange], fetch, preferGetMethod: false });
+    },
+    /** Requests of an operation that arrived after `answered` mutations had answered. */
+    after(operation: string, answered = 1) {
+      return server.requests.filter((request) => request.operation === operation && request.after >= answered);
+    },
+  };
+  const member = (id: string | null) => (id ? { __typename: 'Member', id, name: server.members.get(id), assignedTicket: () => ticket(server.assigned) } : null);
+  const ticket = (id: string) => {
+    const found = server.tickets.find((each) => each.id === id);
+    if (!found) return null;
+    return {
+      __typename: 'Ticket',
+      ...found,
+      assignee: member(found.assignee),
+      customer: { __typename: 'Customer', id: found.customer, name: server.customers.get(found.customer) },
+      timeline: ({ first }: { first: number }) => found.events.slice(0, first).map((text, index) => ({ __typename: 'Event', id: `${id}e${index}`, text })),
+    };
+  };
+  const setStatus = ({ id, status }: { id: string; status: string }) => {
+    const found = server.tickets.find((each) => each.id === id)!;
+    if (!server.locked.has(id)) {
+      found.status = status;
+      found.events.push(`status ${status}`);
+    }
+    return ticket(id);
+  };
+  const rootValue = {
+    viewer: () => member('m1'),
+    ticket: ({ id }: { id: string }) => ticket(id),
+    tickets: () => server.tickets.map((each) => ticket(each.id)),
+    setStatus,
+    setStatusPayload: (args: { id: string; status: string }) => ({ __typename: 'StatusPayload', ticket: setStatus(args) }),
+    assign: ({ id, member: to }: { id: string; member: string | null }) => {
+      server.tickets.find((each) => each.id === id)!.assignee = to;
+      return ticket(id);
+    },
+    closeAll: () => server.tickets.map((each) => setStatus({ id: each.id, status: 'CLOSED' })),
+    touch: ({ id }: { id: string }) => {
+      const found = server.tickets.find((each) => each.id === id)!;
+      found.subject = `${found.subject}!`;
+      return ticket(id);
+    },
+    markRead: () => true,
+  };
+  const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
+    const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
+    const request: Request = { operation: body.operationName, variables: body.variables ?? {}, after: server.answered };
+    server.requests.push(request);
+    const mutation = body.query.trimStart().startsWith('mutation');
+    const hold = server.hold(request);
+    const result = JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables })));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await hold;
+    if (mutation) server.answered++;
+    return Response.json(result);
+  };
+  return server;
+}
+
+const query = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({ kind: 'query', name, id: name, document, ...more });
+const mutation = (name: string, document: string, more: Partial<OperationArtifact>): OperationArtifact => ({ kind: 'mutation', name, id: name, document, ...more });
+
+const PERSON = '__typename id name';
+/** `ticket(id:)` with its assignee's and customer's names: everything it reads is anchored. */
+export const ticketQuery = query(
+  'TicketQuery',
+  `query TicketQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id subject status assignee { ${PERSON} } customer { ${PERSON} } } }`,
+  { typenames: ['Customer', 'Member', 'Ticket'], reads: { Customer: ['name'], Member: ['name'], Ticket: ['assignee', 'customer', 'status', 'subject'] } },
+);
+/** The same ticket and its internal note, which no mutation here selects. */
+export const noteQuery = query(
+  'NoteQuery',
+  'query NoteQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id status internalNote } }',
+  { typenames: ['Ticket'], reads: { Ticket: ['internalNote', 'status'] } },
+);
+/** The ticket's timeline: a field with arguments. */
+export const timelineQuery = query(
+  'TimelineQuery',
+  'query TimelineQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id timeline_1a2b3c4d: timeline(first: 100) { __typename id text } } }',
+  { typenames: ['Event', 'Ticket'], open: ['[Event]'], reads: { Ticket: ['timeline(first:)'] } },
+);
+/** Every ticket: a list. */
+export const ticketsQuery = query(
+  'TicketsQuery',
+  'query TicketsQuery($run: Int) { tickets(run: $run) { __typename id subject status } }',
+  { typenames: ['Ticket'], open: ['[Ticket]'] },
+);
+/** The viewer and the ticket assigned to them: links from an object nothing anchors. */
+export const assignedQuery = query(
+  'AssignedQuery',
+  'query AssignedQuery($run: Int) { viewer(run: $run) { __typename id name assignedTicket { __typename id subject status } } }',
+  { typenames: ['Member', 'Ticket'], open: ['Member', 'Ticket'] },
+);
+/** The ticket query as compiled before the lists: asked again as before. */
+export const ticketQueryUnlisted = query('UnlistedQuery', ticketQuery.document!.replace(/TicketQuery/g, 'UnlistedQuery'), { typenames: ticketQuery.typenames });
+
+const TICKET = 'id subject status assignee { __typename id } customer { __typename id }';
+const TICKET_FIELDS = ['assignee', 'customer', 'id', 'status', 'subject'];
+/** What the compiler lists for a result's objects: the ticket completed for other queries, its links by their keys. */
+const ENTITIES = { Ticket: { keys: ['id'], fields: TICKET_FIELDS }, Member: { keys: ['id'], fields: [] }, Customer: { keys: ['id'], fields: [] } };
+
+export const setStatus = mutation(
+  'SetStatus',
+  `mutation SetStatus($id: ID!, $status: String!) { setStatus(id: $id, status: $status) { __typename ${TICKET} } }`,
+  { typenames: ['Customer', 'Member', 'Ticket'], entities: ENTITIES },
+);
+/** The same, with `optimistic: { id, status }`. */
+export const setStatusOptimistic = { ...setStatus, name: 'SetStatusOptimistic', id: 'SetStatusOptimistic', optimistic: { keys: { Ticket: ['id'] } } };
+export const setStatusPayload = mutation(
+  'SetStatusPayload',
+  `mutation SetStatusPayload($id: ID!, $status: String!) { setStatusPayload(id: $id, status: $status) { __typename ticket { __typename ${TICKET} } } }`,
+  { typenames: ['Customer', 'Member', 'StatusPayload', 'Ticket'], entities: ENTITIES },
+);
+export const assign = mutation(
+  'Assign',
+  `mutation Assign($id: ID!, $member: ID) { assign(id: $id, member: $member) { __typename ${TICKET} } }`,
+  { typenames: ['Customer', 'Member', 'Ticket'], entities: ENTITIES },
+);
+/** The same, selecting the new assignee's name. */
+export const assignNamed = mutation(
+  'AssignNamed',
+  `mutation AssignNamed($id: ID!, $member: ID) { assign(id: $id, member: $member) { __typename ${TICKET.replace('assignee { __typename id }', `assignee { ${PERSON} }`)} } }`,
+  { typenames: ['Customer', 'Member', 'Ticket'], entities: { ...ENTITIES, Member: { keys: ['id'], fields: ['name'] } } },
+);
+export const closeAll = mutation('CloseAll', `mutation CloseAll { closeAll { __typename ${TICKET} } }`, { typenames: ['Customer', 'Member', 'Ticket'], entities: ENTITIES });
+export const touch = mutation(
+  'Touch',
+  `mutation Touch($id: ID!) { touch(id: $id) { __typename ... on Ticket { ${TICKET} } ... on Customer { id name } } }`,
+  { typenames: ['Customer', 'Member', 'Ticket'], entities: { ...ENTITIES, Customer: { keys: ['id'], fields: ['name'] } } },
+);
+export const markRead = mutation('MarkRead', 'mutation MarkRead($id: ID!) { markRead(id: $id) }', {});
