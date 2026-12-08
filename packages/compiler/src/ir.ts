@@ -490,6 +490,8 @@ export interface OptimisticShape {
   keys: Record<string, readonly string[]>;
   fields?: Record<string, OptimisticShape>;
   typed?: Record<string, OptimisticShape>;
+  /** Lists of objects written from the list itself (`todo.labels.filter(...)`): references, with their items' key fields by typename. */
+  lists?: Record<string, Record<string, readonly string[]>>;
 }
 
 /** What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an object. */

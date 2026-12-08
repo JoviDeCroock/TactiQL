@@ -54,6 +54,8 @@ type Mutation {
   addTodos(texts: [String!]!): [Todo!]!
   toggleTodo(id: ID!): Todo!
   renameTodo(id: ID!, text: String!): Todo!
+  removeLabel(todoId: ID!, labelId: ID!): Todo!
+  labelTodo(id: ID!, name: String!): Todo!
   assignTodo(id: ID!, userId: ID): Todo!
   deleteTodo(id: ID!): Boolean!
   archiveTodo(id: ID!): Boolean!

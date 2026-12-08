@@ -58,6 +58,8 @@ export interface OptimisticHost {
   skipOuter(node: Ast.Node): Ast.Node;
   nameOfProperty(name: Ast.Node | undefined): string | undefined;
   text(node: Ast.Node): string;
+  /** The schema typenames the value of an expression holds (lists too): what query data it is. */
+  carriedAt(node: Ast.Node): readonly string[];
   /** `help` replaces the registry's recipes when the code has several causes: the one that fits this message. */
   /** Reports `message`; its help is the recipes of `cause` (`helpFor`), which says what the fix is for this case. */
   report(code: string, node: Ast.Node, message: string, cause: string): void;
@@ -465,11 +467,41 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     const named = getNamedType(definition.type);
     const composite = isCompositeType(named);
     if (composite && isListType(getNullableType(definition.type))) {
+      // Written from the list itself (some of its objects, or all in another order): references to
+      // objects on screen, which each query shows from its own items of the list.
+      const items = host.schema.possibleTypes(named.name);
+      const itemKeys = Object.fromEntries(items.map((item) => [item, host.keyFieldsOf(item)]));
+      const base = fromList(host, entry.value, name);
+      if (base && items.every((item) => itemKeys[item]!.length) && host.carriedAt(base).some((item) => items.includes(item))) {
+        for (const { owner } of definitions) {
+          const target = owner === set.type ? set : inlineSet(set, owner);
+          let selected = target.fields.get(name);
+          if (!selected) {
+            selected = { key: name, name, args: [], set: createSelectionSet(named.name), cond: null, note: 'in an optimistic value' };
+            target.fields.set(name, selected);
+          }
+          for (const item of items) {
+            const at = item === named.name ? selected.set! : inlineSet(selected.set!, item);
+            for (const key of [...(host.schema.isAbstract(named.name) ? ['__typename'] : []), ...itemKeys[item]!]) {
+              if (!at.fields.has(key)) at.fields.set(key, { key, name: key, args: [], set: undefined, cond: null, note: 'in an optimistic value' });
+            }
+          }
+        }
+        (shape.lists ??= {})[name] = itemKeys;
+        continue;
+      }
       ok = false;
+      const keyValue = written.get(keys[types[0]!]?.[0] ?? 'id')?.value;
+      const owner = keyValue && host.skipOuter(keyValue).kind === k.PropertyAccessExpression
+        ? host.text((host.skipOuter(keyValue) as Ast.PropertyAccessExpression).expression)
+        : type.charAt(0).toLowerCase() + type.slice(1);
+      const item = named.name.charAt(0).toLowerCase() + named.name.slice(1);
       host.report(codes.optimisticList, entry.property,
-        `"${name}" is a list of ${named.name}: adding to it, removing from it or reordering it cannot be shown optimistically. ` +
-        'Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) ' +
-        'as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)', 'field');
+        `"${name}" is a list of ${named.name}, written here with objects that are not the list's own. To remove or reorder objects ` +
+        `already in it, write it from the list itself, like ${owner}.${name}.filter((${item}) => ...) or [...${owner}.${name}].sort(...): ` +
+        'each query then shows the list from its own objects. To add an object, insert it next to optimistic: ' +
+        `insert: { into: ${owner}.${name}, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. ` +
+        '(A list of scalars can be written: it is replaced whole.)', 'field');
       continue;
     }
     for (const { owner } of definitions) {
@@ -564,6 +596,42 @@ function pathShape(
     }
   }
   return ok ? shape : undefined;
+}
+
+/**
+ * The list `name` an expression is written from, keeping only some of its objects or putting
+ * them in another order: `x.name.filter(...)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`,
+ * `[...x.name]`, and `.sort(...)` or `.reverse()` of such a copy (never of the list itself, which
+ * is query data). The access `x.name`, or undefined for anything else.
+ */
+function fromList(host: OptimisticHost, value: Ast.Node, name: string): Ast.Node | undefined {
+  const k = host.kind;
+  let node = host.skipOuter(value);
+  let copy = false;
+  for (;;) {
+    if (node.kind === k.ArrayLiteralExpression) {
+      const elements = (node as Ast.ArrayLiteralExpression).elements;
+      if (elements.length !== 1 || elements[0]!.kind !== k.SpreadElement) return undefined;
+      node = host.skipOuter((elements[0] as Ast.SpreadElement).expression);
+      copy = true;
+      continue;
+    }
+    if (node.kind !== k.CallExpression) break;
+    const callee = host.skipOuter((node as Ast.CallExpression).expression);
+    if (callee.kind !== k.PropertyAccessExpression) return undefined;
+    const method = (callee as Ast.PropertyAccessExpression).name.text;
+    const receiver = host.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+    if (method === 'sort' || method === 'reverse') {
+      // In place: only of a copy made in the same expression.
+      const inner = receiver;
+      const copied = inner.kind === k.ArrayLiteralExpression || (inner.kind === k.CallExpression &&
+        ['filter', 'slice', 'toSorted', 'toReversed'].includes((host.skipOuter((inner as Ast.CallExpression).expression) as Ast.PropertyAccessExpression).name?.text ?? ''));
+      if (!copied) return undefined;
+    } else if (!['filter', 'slice', 'toSorted', 'toReversed'].includes(method)) return undefined;
+    node = receiver;
+    copy = true;
+  }
+  return copy && node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === name ? node : undefined;
 }
 
 function inlineSet(set: SelectionSet, type: string): SelectionSet {

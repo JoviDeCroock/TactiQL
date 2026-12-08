@@ -1153,10 +1153,11 @@ What a value may be, in one place (`optimistic`, `insert.value` and everything i
 | a condition between those, `c ? { ... } : { ... }`, `c ? { ... } : null`, `c && { ... }`, `a ?? b` | everywhere | each arm alone; the fields of all arms are selected |
 | `null` | a nested object; an arm | clears the object, or shows nothing for the whole value |
 | a list: `[]`, `[{ ... }, { ... }]`, `xs.map((x) => ({ ... }))` (`flatMap`, after `filter`) | a scalar result's typed patch; a list field of an inserted value | each item like an object literal; an empty list is nothing |
+| a list of objects written from the list itself, `todo.labels.filter((label) => label.id !== id)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)` | a list field of a patched object | references to objects already in the list: each query shows it from its own objects (one that lacks one of them shows its list until the mutation returns) |
 | query data, `author: query.viewer` | a nested object of an inserted value | its own query selects what the list's items read of it, not under a condition (`show && viewer.name` selects it only when `show` is); data a component receives is checked against the component's own reads of it, which every query that renders it selects |
 
 Not taken: a variable, a spread, a function that builds the object (`xs.map(toPatch)`), a list
-field of a patched object (NOGQL1074), a field with arguments in a patch (NOGQL1073; an inserted
+field of a patched object written any other way (NOGQL1074: a new object in it is an insert), a field with arguments in a patch (NOGQL1073; an inserted
 value writes it once). An insert shows at once when its `value` has the key fields and every
 field the items of the list `into` names read, in any query or feed of the project (`null` or
 `[]` for what it has none of yet); one that lacks a field is NOGQL1129 naming the component
@@ -2968,7 +2969,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1071 | An object in the optimistic value has no key fields | Write its `id`; write a payload wrapper only as the path to the keyed objects inside it; show a created object with `insert: { into, value }` |
 | NOGQL1072 | The optimistic value does not say which type its object is | Write `__typename: 'Todo'`, a string literal of a type the field can return |
 | NOGQL1073 | A field with arguments is in the optimistic value | Leave it out; it updates when the mutation returns |
-| NOGQL1074 | The optimistic value writes a list of objects | Leave it out, or add and remove items with `insert` and `remove` (a list of scalars can be written) |
+| NOGQL1074 | The optimistic value writes a list of objects | Write it from the list itself to remove or reorder (`todo.labels.filter(...)`), insert a new object with `insert`, or leave it out (a list of scalars can be written) |
 | NOGQL1075 | The optimistic value names a field the result does not have | Write fields of the object the mutation returns |
 | NOGQL1085 | A field is read on schema data that cannot have it | Check `__typename` on a value that can be several types; read the field where the schema has it |
 | NOGQL1090 | A definition is not a module-level const with an inline callback | `export const todo = defineQuery((query, id: string) => query.todo({ id }))` at the top of a module; pass what changes as the argument |

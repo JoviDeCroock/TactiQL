@@ -3822,6 +3822,7 @@ export class ModuleAnalysis {
       skipOuter: (node) => this.skipOuter(node),
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
+      carriedAt: (node) => this.facts.carried(this.typeAt(node)),
       report: (code, node, message, cause) => this.report('error', code, node, message, { help: helpFor(code, cause) }),
     };
   }

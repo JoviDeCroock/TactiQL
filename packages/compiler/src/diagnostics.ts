@@ -882,10 +882,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL1074: {
     title: 'The optimistic value writes a list of objects',
     explanation:
-      'An optimistic value changes objects on screen, found by their key fields. Lists of objects cannot be patched that way: ' +
-      'adding and removing items is written with `insert: { into, value }` and `remove: object`, which name the list and ' +
-      'the object. Lists refresh when the mutation returns. Changing an object that is in a list works: write that object as the value of a mutation that returns it. A ' +
-      "list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
+      'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
+      'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
+      '`.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)`): those are references to objects already ' +
+      'on screen, and each query shows the list from its own objects. A list with an object that is not in it is an insert: ' +
+      '`insert: { into, value }` names the list and writes the new object. A list a mutation returns refreshes when it does. ' +
+      "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
         cause: "result",
@@ -895,7 +897,19 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
       {
         cause: "field",
-        title: "Leave the list out; insert and remove change lists",
+        title: "Remove or reorder objects already in the list: write it from the list itself",
+        before: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.map((label) => ({ id: label.id, name: label.name })).filter((label) => label.id !== id) } })",
+        after: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.filter((label) => label.id !== id) } })",
+      },
+      {
+        cause: "field",
+        title: "Add an object: insert it into the list",
+        before: "mutation.labelTodo({ id: todo.id, name: text }, { optimistic: { id: todo.id, labels: [...todo.labels, { id: temporaryId(), name: text }] } })",
+        after: "mutation.labelTodo({ id: todo.id, name: text }, { insert: { into: todo.labels, value: { id: temporaryId(), name: text } } })",
+      },
+      {
+        cause: "field",
+        title: "Or leave the list out: it shows what the mutation returns",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },

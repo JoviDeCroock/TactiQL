@@ -40,6 +40,7 @@ type Ticket {
   assignee: Member
   timeline(first: Int): [TimelineItem!]!
   activity(first: Int): ActivityConnection!
+  watchers: [Member!]!
 }
 type ActivityConnection { edges: [ActivityEdge!]! nodes: [TimelineItem!]! }
 type ActivityEdge { cursor: String! node: TimelineItem! }
@@ -55,6 +56,8 @@ input AttachmentInput { filename: String! size: Int! }
 type Mutation {
   reply(ticketId: ID!, body: String!, attachments: [AttachmentInput!]): AgentReply!
   assignTicket(id: ID!, assigneeId: ID): Ticket!
+  unwatch(ticketId: ID!, memberId: ID!): Ticket!
+  reorderWatchers(ticketId: ID!): Ticket!
   markNotificationsRead: Boolean!
 }
 `;
@@ -69,6 +72,7 @@ function serverState() {
       id: 't1',
       subject: 'Printer on fire',
       assignee: members[1] as { id: string; name: string } | null,
+      watchers: [members[0], members[1]] as { id: string; name: string }[],
       timeline: [
         { __typename: 'CustomerMessage', id: 'c1', body: 'Help', author: { id: 'k1', name: 'Kim' }, attachments: [{ id: 'a1', filename: 'fire.jpg', size: 3 }] },
         { __typename: 'SystemEvent', id: 'e1', text: 'opened' },
@@ -135,6 +139,14 @@ async function server(state: ReturnType<typeof serverState>) {
       const reply = { __typename: 'AgentReply', id: `r${++state.replies}`, body, author: state.members[0], attachments: (attachments ?? []).map((file, index) => ({ id: `r${state.replies}a${index}`, ...file })) };
       state.ticket.timeline.push(reply);
       return reply;
+    },
+    unwatch: ({ memberId }: { memberId: string }) => {
+      state.ticket.watchers = state.ticket.watchers.filter((member) => member.id !== memberId);
+      return state.ticket;
+    },
+    reorderWatchers: () => {
+      state.ticket.watchers = state.ticket.watchers.toReversed();
+      return state.ticket;
     },
     assignTicket: ({ assigneeId }: { assigneeId?: string | null }) => {
       state.ticket.assignee = state.members.find((member) => member.id === assigneeId) ?? null;
@@ -280,6 +292,33 @@ export function Count({ id }: { id: string }) {
 `,
 };
 
+// A list of objects patched from itself: one removed, all in another order. Another query reads
+// only the ids of the same watchers: each shows the list from its own items.
+FILES['Watchers.tsx'] = `import { startMutation, startQuery } from './graphql';
+
+function Ids({ id }: { id: string }) {
+  const ticket = startQuery().ticket({ id });
+  return <p id="ids">{ticket?.watchers.map((member) => member.id).join(' ')}</p>;
+}
+
+export function Watchers({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  const unwatch = (memberId: string) =>
+    mutation.unwatch({ ticketId: id, memberId }, { optimistic: { id, watchers: ticket!.watchers.filter((member) => member.id !== memberId) } }).catch(() => undefined);
+  const reorder = () => mutation.reorderWatchers({ ticketId: id }, { optimistic: { id, watchers: ticket!.watchers.toReversed() } }).catch(() => undefined);
+  return ticket ? (
+    <section>
+      <p id="names">{ticket.watchers.map((member) => member.name).join(' ')}</p>
+      <Ids id={id} />
+      <button id="unwatch" onClick={() => unwatch('m2')}>unwatch Max</button>
+      <button id="reorder" onClick={reorder}>reorder</button>
+    </section>
+  ) : null;
+}
+`;
+
 // A connection whose nodes are a union, read by its edges and by its nodes: no reply is on screen
 // before one is inserted, so what a reply shows is what the query selects on AgentReply.
 for (const [file, list, items] of [['Edges', 'edges', '.edges.map((edge) => edge.node)'], ['Nodes', 'nodes', '.nodes']] as const) {
@@ -412,6 +451,21 @@ export function Wrong() {
     await view.api.answer();
     await until(() => expect(view.state.replies).toBe(1));
     await until(() => expect(view.text(list)).toBe('Kim: Helpevent openedMia replied: On it (0)'));
+    await view.unmount();
+  });
+
+  it('shows a list patched from itself, one removed or all reordered, in each query from its own items, and takes it back when the mutation fails', async () => {
+    const view = await mount('Watchers.js', 'Watchers', { id: 't1' });
+    await until(() => expect([view.text('names'), view.text('ids')]).toEqual(['Mia Max', 'm1 m2']));
+    await view.click('unwatch');
+    await until(() => expect([view.text('names'), view.text('ids')]).toEqual(['Mia', 'm1']));
+    await view.api.answer(true);
+    await until(() => expect([view.text('names'), view.text('ids')]).toEqual(['Mia Max', 'm1 m2']));
+    await view.click('reorder');
+    await until(() => expect([view.text('names'), view.text('ids')]).toEqual(['Max Mia', 'm2 m1']));
+    await view.api.answer();
+    await until(() => expect(view.state.ticket.watchers.map((member) => member.id)).toEqual(['m2', 'm1']));
+    await until(() => expect([view.text('names'), view.text('ids')]).toEqual(['Max Mia', 'm2 m1']));
     await view.unmount();
   });
 
