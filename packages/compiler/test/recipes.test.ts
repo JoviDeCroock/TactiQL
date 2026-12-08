@@ -36,6 +36,7 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1012/ambient-or-prop': 'no program found: a child computing an argument from a prop and a module-level const is compiled with both',
   'NOGQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
   'NOGQL1033/split-expression-so': 'no program found: a call nested in the arguments of another is compiled (a query read in a mutation\'s arguments), or is NOGQL1004',
+  'NOGQL1094/run-existing': 'reported by check(), which links every module: compiler.test.ts "takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)"',
   'NOGQL1040/pass-from-start': 'needs a component passing 33 props on: compiler.test.ts "links props passed on through many levels in polynomial time"; the after runs in soundness.test.ts (adviceRecipes.ts)',
   'NOGQL1015/child-with-value': 'needs a required argument of a custom scalar: every other input type has a placeholder to send while the guard does not hold',
   'NOGQL1055/call-items-here': 'no program found: a list of another module passed to a component of the project is followed (src/recipes/columns.ts), and one passed to a library is reported only when the library calls its functions with data',
@@ -62,6 +63,10 @@ const alsoReported: Record<string, string[]> = {
   'NOGQL1007/render-wrapped': ['NOGQL1018'],
   // A parameter that cannot become a fragment (NOGQL1008): the reads of it are then from nowhere (NOGQL1001).
   'NOGQL1008/split-parameter': ['NOGQL1001'],
+  // A definition the compiler cannot build (NOGQL1090) is then run as something it cannot tell (NOGQL1095).
+  'NOGQL1090/write-inline': ['NOGQL1095'],
+  // A function given to api.query() by name (NOGQL1097) also reads a value that is not its parameter (NOGQL1005).
+  'NOGQL1097/write-inline': ['NOGQL1005'],
   // A higher-order component: what is passed to the wrapper (NOGQL1018) and what is rendered (NOGQL1007).
   'NOGQL1018/render-wrapped': ['NOGQL1007'],
   // A list passed with the callback to code out of sight: the callback (NOGQL1018) and the list (NOGQL1007).
@@ -75,6 +80,8 @@ const alsoReported: Record<string, string[]> = {
  * reported with the first.
  */
 const alternativeTo: Record<string, string> = {
+  'NOGQL1096/pass-typed': 'send-fields',
+  'NOGQL1100/handle-in-boundary': 'start-partial',
   'NOGQL1056/read-in-callback': 'return-from-parameters',
   'NOGQL1011/literal-default': 'pass-prop',
   'NOGQL1137/pass-as-prop': 'provide-above',

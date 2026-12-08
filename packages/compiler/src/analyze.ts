@@ -3212,14 +3212,14 @@ export class ModuleAnalysis {
     if (call.arguments.length !== 1 || !callback || !this.isFunctionLiteral(callback)) {
       this.report('error', codes.definitionPlacement, call,
         `${DEFINE_QUERY}() takes one function written inline, (query, arg) => ...: the compiler builds the operation from its body ` +
-        'and computes the variables from its argument, so it has to see the function itself.');
+        'and computes the variables from its argument, so it has to see the function itself.', { recipe: 'write-inline' });
       return undefined;
     }
     if (!name || !this.isModuleLevel(declaration!)) {
       this.report('error', codes.definitionPlacement, call,
         `A definition is a module-level const: export const ${name ?? 'issue'} = ${DEFINE_QUERY}((query, arg) => ...). The binding names the ` +
         'operation, and every reader in the project finds it by that name; one made inside a function, a component or a factory ' +
-        'would be a new definition each time it runs. Move it to the top level of a module and pass what changes as its argument.');
+        'would be a new definition each time it runs. Move it to the top level of a module and pass what changes as its argument.', { recipe: 'define-top-level' });
     }
     const async = callback.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (callback as Ast.FunctionExpression).asteriskToken;
     const rest = callback.parameters.find((parameter) => parameter.dotDotDotToken);
@@ -3269,14 +3269,14 @@ export class ModuleAnalysis {
     if (!callback || !this.isFunctionLiteral(callback)) {
       this.report('error', codes.adhocCallback, call,
         'api.query() takes a function written inline, (query) => query.field(...): the call is compiled into an operation ' +
-        'of its own, built from what the function reads.');
+        'of its own, built from what the function reads.', { recipe: 'write-inline' });
       return undefined;
     }
     const async = callback.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (callback as Ast.FunctionExpression).asteriskToken;
     if (async || callback.parameters.length > 1) {
       this.report('error', codes.adhocCallback, callback.parameters[1] ?? callback,
         'The function of api.query() takes the query root only and returns synchronously what it reads: (query) => query.todos({ limit }). ' +
-        'Values it needs are captured from around the call, where they are evaluated when the call runs.');
+        'Values it needs are captured from around the call, where they are evaluated when the call runs.', { recipe: 'query-root-only' });
     }
     let holder: Ast.Node = call;
     while (holder.parent && (this.isWrapper(holder.parent) || holder.parent.kind === k.AwaitExpression)) holder = holder.parent;
@@ -16897,7 +16897,7 @@ export class ModuleAnalysis {
         `errorsOf() returns the errors of data shown in spite of them, and ${root.name} is not started with { partial: true }: ` +
         'a result with errors throws to the error boundary, so there is never data with errors to ask about. ' +
         `Start it with ${call} to show partial data, or drop errorsOf() and handle the error in the boundary.`,
-        { related: [this.host.locate(this.file, meta.call.getStart(this.sourceFile), meta.call.end, `${root.name} starts here`)] });
+        { recipe: 'start-partial', related: [this.host.locate(this.file, meta.call.getStart(this.sourceFile), meta.call.end, `${root.name} starts here`)] });
     }
   }
 
@@ -18558,7 +18558,8 @@ export class ModuleAnalysis {
           `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
         : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
           'reads no field the compiler can see.';
-      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`);
+      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`,
+        { recipe: 'send-fields' });
     }
   }
 

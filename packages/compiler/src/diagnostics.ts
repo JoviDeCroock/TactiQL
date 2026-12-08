@@ -1526,7 +1526,7 @@ const entries = {
   },
   NOGQL1090: {
     title: 'A definition is not a module-level const with an inline callback',
-    rule: 'Define it at the top level of a module and pass what changes as its argument',
+    rule: 'Define a query as a module-level const, with its function written inline',
     explanation:
       'defineQuery() is compiled into plain data: the operation built from the callback, and a function computing its ' +
       'variables from the argument. The compiler has to see the callback, and the definition has to be one value with one ' +
@@ -1535,30 +1535,43 @@ const entries = {
     recipes: [
       {
         id: 'define-top-level',
-        title: 'Define it at the top level of a module and pass what changes as its argument',
-        before: 'function IssuePage({ number }: { number: number }) {\n  const issue = defineQuery((query) => query.issue({ number }));\n  return startQuery(issue)?.title;\n}',
-        after: 'export const issue = defineQuery((query, number: number) => query.issue({ number }));\n\nfunction IssuePage({ number }: { number: number }) {\n  return startQuery(issue, number)?.title;\n}',
+        when: 'A definition is made inside a function, a component or a factory',
+        title: 'Define it at the top level of a module, and pass what changes as its argument',
+        before: "export function Page({ id }: { id: string }) {\n  const one = defineQuery((query) => query.todo({ id }));\n  return <p>{startQuery(one)?.text}</p>;\n}",
+        after: "const one = defineQuery((query, id: string) => query.todo({ id }));\nexport function Page({ id }: { id: string }) {\n  return <p>{startQuery(one, id)?.text}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'write-inline',
+        when: 'defineQuery() is given a function by name, or a function made by a call',
+        title: 'Write the function inline in defineQuery()',
+        before: "const read = (query: Query, id: string) => query.todo({ id });\nconst one = defineQuery(read);",
+        after: 'const one = defineQuery((query, id: string) => query.todo({ id }));',
+        setup: "{{recipe}}\nexport function Page({ id }: { id: string }) {\n  return <p>{startQuery(one, id)?.text}</p>;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1091: {
     title: 'A definition takes more than one argument',
-    rule: 'Pass several values as one object',
+    rule: 'Give a definition one argument; pass several values as one object',
     explanation:
       'Every way of running a definition passes one argument after the definition: startQuery(issue, arg), ' +
       'api.preload(issue, arg), api.fetch(issue, arg). The callback is called as (query, arg) and returns synchronously.',
     recipes: [
       {
-        id: 'pass-several-values',
+        id: 'one-object',
         title: 'Pass several values as one object',
-        before: 'defineQuery((query, owner: string, name: string) => query.repository({ owner, name }))',
-        after: 'defineQuery((query, { owner, name }: { owner: string; name: string }) => query.repository({ owner, name }))',
+        before: 'const page = defineQuery((query, limit: number, offset: number) => query.todos({ limit, offset }));',
+        after: 'const page = defineQuery((query, { limit, offset }: { limit: number; offset: number }) => query.todos({ limit, offset }));',
+        setup: '{{recipe}}\nexport function Page() {\n  return <p>{startQuery(page, { limit: 2, offset: 0 }).map((todo) => todo.text)}</p>;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1092: {
     title: 'A definition reads something other than its argument and module constants',
-    rule: 'Make it the argument, and pass it where the definition runs',
+    rule: 'A definition reads only its argument and module constants',
     explanation:
       'A definition runs outside components: in a loader, a hover handler, a Worker. The values its query is sent with are ' +
       'computed from its argument alone (and module constants and their members, `page.limit`), so that preloading and ' +
@@ -1566,32 +1579,36 @@ const entries = {
       'not known there, and could change without the definition knowing.',
     recipes: [
       {
-        id: 'make-argument-pass',
-        title: 'Make it the argument, and pass it where the definition runs',
-        before: 'export const todos = defineQuery((query) => query.todos({ status: filter.value }));',
-        after: 'export const todos = defineQuery((query, status: Status | null) => query.todos({ status }));\n// startQuery(todos, filter.value), api.preload(todos, filter.value)',
+        id: 'make-argument',
+        title: 'Make the value the argument, and pass it where the definition runs',
+        before: 'const list = defineQuery((query) => query.todos({ limit: limit.value }));\nexport function Page() {\n  return <p>{startQuery(list).length}</p>;\n}',
+        after: 'const list = defineQuery((query, limit: number) => query.todos({ limit }));\nexport function Page() {\n  return <p>{startQuery(list, limit.value).length}</p>;\n}',
+        setup: "import { signal } from '@preact/signals';\nconst limit = signal(3);\n{{recipe}}",
+        reads: ['Query.todos'],
       },
     ],
   },
   NOGQL1093: {
     title: 'An operation is started inside a definition or api.query()',
-    rule: 'Read the data from the query root',
+    rule: 'Read from the query a definition or api.query() is given; start other operations on their own',
     explanation:
       'The callback of defineQuery() or api.query() is the body of one operation, read from the query root it is given. ' +
       'startQuery(), startPages() or another definition inside it would be a second operation, started every time the ' +
       'data is read.',
     recipes: [
       {
-        id: 'read-data-query',
-        title: 'Read the data from the query root',
-        before: 'defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: startQuery().viewer }))',
-        after: 'defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: query.viewer }))',
+        id: 'read-from-query',
+        title: 'Read the data from the query root the definition is given',
+        before: "const page = defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: startQuery().viewer }));",
+        after: "const page = defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: query.viewer }));",
+        setup: "{{recipe}}\nexport function Page() {\n  const data = startQuery(page, '1');\n  return <p>{data.todo?.text}{data.viewer?.name}</p>;\n}",
+        reads: ['Todo.text', 'User.name'],
       },
     ],
   },
   NOGQL1094: {
     title: 'Two definitions are the same query',
-    rule: 'Import the definition that exists and run it',
+    rule: 'Run the definition that already asks for the same root fields',
     explanation:
       'Every reader of a definition adds its fields to the definition\'s one operation, so one definition serves every ' +
       'component, loader and script that needs that data. A second definition that asks for the same root fields with ' +
@@ -1603,16 +1620,17 @@ const entries = {
       'write the query twice.)',
     recipes: [
       {
-        id: 'import-definition-exists',
+        id: 'run-existing',
         title: 'Import the definition that exists and run it',
-        before: '// IssueHeader.tsx\nconst header = defineQuery((query, number: number) => query.issue({ number }));',
-        after: "// IssueHeader.tsx\nimport { issue } from './queries';\nconst data = startQuery(issue, number);",
+        before: "const byId = defineQuery((query, id: string) => query.todo({ id }));\nexport function Page() {\n  return <p>{startQuery(byId, '1')?.text}</p>;\n}",
+        after: "import { todo } from '../definitions/queries';\nexport function Page() {\n  return <p>{startQuery(todo, '1')?.text}</p>;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1095: {
     title: 'A definition is run without its name',
-    rule: 'Run the definition where it is named',
+    rule: 'Run a definition by the name it is declared with',
     explanation:
       'startQuery(definition, arg), api.fetch() and api.watch() return what the definition\'s callback returns, and what ' +
       'is read from it is added to that definition\'s operation. The compiler finds the definition by its name: a const ' +
@@ -1620,16 +1638,18 @@ const entries = {
       'runtime could be any of them. api.preload() reads nothing and takes any definition.',
     recipes: [
       {
-        id: 'run-definition-named',
+        id: 'run-by-name',
         title: 'Run the definition where it is named',
-        before: 'async function load(definition: QueryDefinition<Todo | null, [string]>) {\n  return (await api.fetch(definition, id))?.text;\n}',
-        after: "import { todo } from './queries';\nasync function load() {\n  return (await api.fetch(todo, id))?.text;\n}",
+        before: "async function load(api: Api, definition: QueryDefinition<Todo | null, [string]>) {\n  return (await api.fetch(definition, '1'))?.text;\n}\nexport const loaded = (api: Api) => load(api, todo);",
+        after: "async function load(api: Api) {\n  return (await api.fetch(todo, '1'))?.text;\n}\nexport const loaded = (api: Api) => load(api);",
+        setup: "const todo = defineQuery((query, id: string) => query.todo({ id }));\n{{recipe}}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1096: {
     title: 'Schema data is serialized without reading its fields',
-    rule: 'Send the fields you mean',
+    rule: 'Read the fields you send; serializing data selects none',
     explanation:
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
       'any value and read every field the object has at runtime, which the compiler cannot see: when nothing else reads a ' +
@@ -1638,69 +1658,94 @@ const entries = {
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
     recipes: [
       {
-        id: 'send-fields-you',
+        id: 'send-fields',
+        when: 'Data is serialized or copied whole, and nothing reads its fields',
         title: 'Send the fields you mean',
-        before: 'return Response.json(await api.fetch(issues, repo));',
-        after: 'const list = await api.fetch(issues, repo);\nreturn Response.json(list.map((issue) => ({ number: issue.number, title: issue.title })));',
+        before: 'return Response.json(startQuery().todos({ limit: 3 }));',
+        after: 'return Response.json(startQuery().todos({ limit: 3 }).map((todo) => ({ text: todo.text })));',
+        setup: 'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
       {
-        id: 'pass-typed-fields',
-        title: 'Or pass it where it is typed with the fields it needs',
-        before: 'send(JSON.stringify(todo));',
-        after: 'function send(todo: { id: string; text: string }) { socket.send(JSON.stringify(todo)); }\nsend(todo);',
+        id: 'pass-typed',
+        when: 'The data is handed to a function that serializes it',
+        title: 'Pass it where it is typed with the fields it needs',
+        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(JSON.stringify(todo))}>Send</button>;\n}',
+        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(JSON.stringify(todo));\n}\n' +
+          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && sendTodo(todo)}>Send</button>;\n}',
+        setup: 'declare function send(body: string): void;\n{{recipe}}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1097: {
     title: 'api.query() is not given an inline function of the query root',
-    rule: 'Write the function inline and capture the values',
+    rule: 'Give api.query() a function written inline that takes the query root and returns what it reads',
     explanation:
       'Each api.query() call is an operation of its own, built from what its function reads from the query root. The ' +
       'compiler has to see the function, which takes the query root only: values it needs come from around the call, ' +
       'where they are evaluated when the call runs.',
     recipes: [
       {
-        id: 'write-function-inline',
-        title: 'Write the function inline and capture the values',
-        before: 'const read = (query: Query) => query.todos({ limit });\nawait api.query(read);',
-        after: 'await api.query((query) => query.todos({ limit }));',
+        id: 'write-inline',
+        when: 'api.query() is given a function by name',
+        title: 'Write the function inline, and capture the values it needs',
+        before: 'const read = (query: Query) => query.todos({ limit });\nreturn api.query(read);',
+        after: 'return api.query((query) => query.todos({ limit }));',
+        setup: 'export async function load(client: Client, limit: number) {\n  const api = connect(client);\n  {{recipe}}\n}',
+        reads: ['Query.todos'],
+      },
+      {
+        id: 'query-root-only',
+        when: 'The function takes more than the query root, or is async',
+        title: 'Take the query root only and return what it reads; capture other values from around the call',
+        before: 'return api.query(async (query) => query.todos({ limit }));',
+        after: 'return api.query((query) => query.todos({ limit }));',
+        setup: 'export async function load(client: Client, limit: number) {\n  const api = connect(client);\n  {{recipe}}\n}',
+        reads: ['Query.todos'],
       },
     ],
   },
   NOGQL1098: {
     title: 'The listener of api.watch() is not written inline',
-    rule: 'Write the listener inline, and hand on the values it reads',
+    rule: 'Write the listener of api.watch() inline, and hand on what it reads',
     explanation:
       'What the listener reads from state.data is added to the definition\'s operation, as it is for any reader of a ' +
       'definition. The compiler follows an inline function; a listener passed by name could read anything.',
     recipes: [
       {
-        id: 'write-listener-inline',
+        id: 'write-inline',
         title: 'Write the listener inline, and hand on the values it reads',
-        before: 'api.watch(todo, id, render);',
-        after: 'api.watch(todo, id, (state) => render(state.data?.text, state.loading));',
+        before: "return connect(client).watch(todo, 'a', listener);",
+        after: "return connect(client).watch(todo, 'a', (state) => show(state.data?.text));",
+        setup: "const todo = defineQuery((query, id: string) => query.todo({ id }));\ndeclare function show(text: string | undefined): void;\n" +
+          'function listener(state: WatchState<Todo | null>) {\n  show(state.data?.text);\n}\n' +
+          'export function Watched(client: Client) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1099: {
     title: 'A subscription of connect(client) is not read with for await',
-    rule: 'Loop over the events with for await',
+    rule: 'Read a subscription of connect(client) with for await',
     explanation:
       'api.subscription.field(args) returns an async iterable of the events. The compiler selects what the body of a ' +
       'for await loop reads from each event; an iterator driven by hand, or a stream passed to another function or ' +
       'returned, could read anything. Breaking out of the loop (or returning from it) unsubscribes.',
     recipes: [
       {
-        id: 'loop-over-events',
+        id: 'for-await',
         title: 'Loop over the events with for await',
-        before: 'const events = api.subscription.todoAdded()[Symbol.asyncIterator]();\nconst { value } = await events.next();\nshow(value.text);',
-        after: 'for await (const todo of api.subscription.todoAdded()) {\n  show(todo.text);\n  break;\n}',
+        before: 'const events = api.subscription.todoAdded({})[Symbol.asyncIterator]();\nconst { value } = await events.next();\nreturn value?.text;',
+        after: 'for await (const todo of api.subscription.todoAdded({})) {\n  return todo.text;\n}',
+        setup: 'export async function first(client: Client) {\n  const api = connect(client);\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1100: {
     title: '`errorsOf()` is given a query not started with `partial: true`',
-    rule: 'Show partial data, and its errors',
+    rule: 'Ask errorsOf() only of a query started with { partial: true }',
     explanation:
       'A query whose result has errors throws to the error boundary on its first load, also when the result carries ' +
       'partial data, and a later result with errors never replaces the data on screen. So the data of a query is never ' +
@@ -1708,22 +1753,27 @@ const entries = {
       'data that came with errors (the fields that failed are null); errorsOf() returns those errors, by field names.',
     recipes: [
       {
-        id: 'show-partial-data',
-        title: 'Show partial data, and its errors',
-        before: 'const query = startQuery();\nconst failed = errorsOf(query);',
-        after: 'const query = startQuery({ partial: true });\nconst failed = errorsOf(query); // [{ message, path: [\'viewer\', \'project\'] }]',
+        id: 'start-partial',
+        when: 'The component means to show partial data and its errors',
+        title: 'Start the query with { partial: true }',
+        before: 'const query = startQuery();',
+        after: 'const query = startQuery({ partial: true });',
+        setup: 'export function Page() {\n  {{recipe}}\n  const viewer = query.viewer;\n  return <p>{viewer?.name}{errorsOf(query).length}</p>;\n}',
+        reads: ['User.name'],
       },
       {
-        id: 'handle-error-boundary',
-        title: 'Or handle the error in the boundary',
-        before: 'const failed = errorsOf(query);',
-        after: '<QueryBoundary fallback={(error, retry) => <ErrorCard error={error} onRetry={retry} />}>...</QueryBoundary>',
+        id: 'handle-in-boundary',
+        when: 'The component only means to show that the query failed',
+        title: 'Drop errorsOf(), and handle the error in the error boundary',
+        before: 'export function Page() {\n  const query = startQuery();\n  return <p>{query.viewer?.name}{errorsOf(query).length}</p>;\n}',
+        after: 'export function Page() {\n  const query = startQuery();\n  return <p>{query.viewer?.name}</p>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1101: {
     title: 'A guard around a root field cannot be decided when the query starts (warning)',
-    rule: 'Compute the condition before the query starts',
+    rule: 'Compute a condition around a root field before the query starts',
     explanation:
       'A query whose every root field is excluded by its conditions sends no request. A condition is evaluated where the ' +
       'query starts; one that cannot be (a function call, a value computed after the query starts) is left out, so the ' +
@@ -1731,16 +1781,18 @@ const entries = {
       'condition is false. This is a warning, not an error: the code works, it only sends more than it needs to.',
     recipes: [
       {
-        id: 'compute-condition-before',
+        id: 'compute-before',
         title: 'Compute the condition before the query starts',
         before: 'const query = startQuery();\nconst viewer = isTokenValid() ? query.viewer : null;',
         after: 'const signedIn = isTokenValid();\nconst query = startQuery();\nconst viewer = signedIn ? query.viewer : null;',
+        setup: 'declare function isTokenValid(): boolean;\nexport function Page() {\n  {{recipe}}\n  return <p>{viewer?.name}</p>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1102: {
     title: '`startQuery()` is called in a function that is neither a component nor a hook (warning)',
-    rule: 'Name the function as a hook, and call it while rendering',
+    rule: 'Start queries in components and hooks, while rendering',
     explanation:
       'startQuery() and startPages() are hooks: they run while a component renders and follow the rules of hooks. Called in ' +
       'a plain function (an event handler, a loader, a helper whose name does not start with use), they compile, and then ' +
@@ -1748,16 +1800,18 @@ const entries = {
       'run it with connect(client) (api.fetch, api.preload); to share a query between components, put it in a hook whose name starts with use.',
     recipes: [
       {
-        id: 'name-function-hook',
+        id: 'name-as-hook',
         title: 'Name the function as a hook, and call it while rendering',
-        before: 'function loadViewer() {\n  return startQuery().viewer;\n}',
-        after: 'function useViewer() {\n  return startQuery().viewer;\n}',
+        before: 'function loadViewer() {\n  return startQuery().viewer;\n}\nexport function Page() {\n  return <button onClick={() => show(loadViewer()?.name)}>Show</button>;\n}',
+        after: 'function useViewer() {\n  return startQuery().viewer;\n}\nexport function Page() {\n  const viewer = useViewer();\n  return <button onClick={() => show(viewer?.name)}>Show</button>;\n}',
+        setup: 'declare function show(name: string | undefined): void;\n{{recipe}}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1110: {
     title: 'A plain object passed to a component that reads fields with arguments',
-    rule: 'Wrap the fixture in mock()',
+    rule: 'Make fixtures of data with arguments with mock()',
     explanation:
       'Data made in the code (an object literal, a const holding one) may be passed to a component that receives ' +
       'schema data, in a test say: it selects nothing. But the compiled component reads a field with arguments by its ' +
@@ -1766,18 +1820,20 @@ const entries = {
       'a function of the arguments. `nogql print --fixture <Component>` prints the object to start from.',
     recipes: [
       {
-        id: 'wrap-fixture-mock',
+        id: 'wrap-in-mock',
         title: 'Wrap the fixture in mock()',
-        before: "render(<TodoItem todo={{ id: '1', text: 'Write tests', comments: [] }} />);",
-        after:
-          "import { mock } from '@nogql/runtime/testing';\n" +
-          "render(<TodoItem todo={mock<Todo>({ id: '1', text: 'Write tests', comments: [] })} />);",
+        before: "export const fixture = <Item todo={{ id: '1', text: 'Write tests', comments: [] } as unknown as Todo} />;",
+        after: "export const fixture = <Item todo={mock<Todo>({ id: '1', text: 'Write tests', comments: [] })} />;",
+        setup: "import { mock } from '@nogql/runtime/testing';\n" +
+          'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}{todo.comments({ first: 2 }).length}</li>;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Item todo={todo} />;\n}\n{{recipe}}",
+        reads: ['Todo.comments'],
       },
     ],
   },
   NOGQL1120: {
     title: 'A method of connect(client) is not called on it',
-    rule: 'Call the method on what connect(client) returned',
+    rule: 'Call the methods of connect(client) on what it returned',
     explanation:
       'The compiler finds the definition a call runs, and the callback of an ad-hoc query, at calls written as ' +
       'api.fetch(definition, arg), api.preload(...), api.watch(...) and api.query(...). A method taken off the object ' +
@@ -1785,10 +1841,12 @@ const entries = {
       'these, so what is read from its result would not be fetched.',
     recipes: [
       {
-        id: 'call-method-connect',
+        id: 'call-on-api',
         title: 'Call the method on what connect(client) returned',
-        before: 'const { fetch } = connect(client);\nconst todo = await fetch(todoById, id);',
-        after: 'const api = connect(client);\nconst todo = await api.fetch(todoById, id);',
+        before: "const { fetch } = connect(client);\nreturn (await fetch(todo, '1'))?.text;",
+        after: "const api = connect(client);\nreturn (await api.fetch(todo, '1'))?.text;",
+        setup: "const todo = defineQuery((query, id: string) => query.todo({ id }));\nexport async function load(client: Client) {\n  {{recipe}}\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
