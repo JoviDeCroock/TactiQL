@@ -218,6 +218,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(failures(diagnostics)).toEqual([]);
     return runCode(code!, fn, ...args);
   };
+  /**
+   * `run` with helper modules compiled too, each in place of its import: an action of another
+   * module (whose mutation the compiler rewrites) runs as compiled.
+   */
+  const runLinked = async (name: string, helpers: readonly string[], fn: string, ...args: unknown[]): Promise<Run> => {
+    const { code, diagnostics } = compile(name, true);
+    expect(failures(diagnostics)).toEqual([]);
+    let linked = code!;
+    for (const helper of helpers) {
+      const compiled = compile(helper, true);
+      expect(failures(compiled.diagnostics)).toEqual([]);
+      const module = helper.replace(/\.tsx?$/, '');
+      // One module runs: the helper's check is the module's (`runCode` passes it under the module's name), its receiver too.
+      const verify = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(linked)?.[1] ?? '$nogqlVerify';
+      const body = compiled.code!
+        .replace(/import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/, (_, name: string) => (name === verify ? '' : `const ${name} = ${verify};`))
+        .replace(/let \$nogqlReceiver;/, () => (/let \$nogqlReceiver;/.test(linked) ? '' : 'let $nogqlReceiver;'));
+      linked = linked.replace(new RegExp(`import\\s*\\{[^}]*\\}\\s*from\\s*'\\./${module}';?`), () => body);
+    }
+    return runCode(linked, fn, ...args);
+  };
   /** `run` for a module already compiled. */
   const runCode = async (code: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const sent: Run['sent'] = [];
@@ -472,6 +493,39 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
     expect(errors('chosenAction.ts')).toEqual(['11:50 NOGQL1001']);
     expect(errors('chosenActionHook.ts')).toEqual([]);
+  });
+
+  it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
+    // remove.bind(null): the same function.
+    expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
+    expect(errors('actionsBoundData.ts')).toEqual(['12:14 NOGQL1055']);
+    expect(compile('actionsBoundData.ts').diagnostics[0]!.message).toBe(
+      '"todo" is schema data bound to "remove" with .bind(), which the compiler does not follow into the function a call of what it returns runs, ' +
+        'so what "remove" reads of it cannot be added to the query. Call "remove" with it in a function written here: const go = () => remove(todo).',
+    );
+    expect((await run('actionsBound.ts', 'BoundAdvised')).value).toBe(true);
+    // An object holding an action, passed whole where the function called calls the action with data: followed as an argument's
+    // property, held in a const, nested deeper, or returned by a hook; a hook of another module is an error whose advice runs.
+    for (const fn of ['Whole', 'Held', 'Deep', 'Called']) expect([fn, (await run('actionsObjectProp.ts', fn)).value]).toEqual([fn, true]);
+    expect(errors('actionsObjectPropCross.ts')).toEqual(['17:19 NOGQL1055', '22:19 NOGQL1055', '28:19 NOGQL1055', '13:10 NOGQL1055']);
+    expect(compile('actionsObjectPropCross.ts').diagnostics.map((diagnostic) => diagnostic.message)).toContain(
+      'Cannot see which function "useRemove()" puts in "remove": "menu" calls it with schema data, and what that function reads has to be added to the query. ' +
+        'Pass "remove" in an object literal written here, as a function written here or declared in this project, or a prop of this component.',
+    );
+    for (const fn of ['Whole', 'Held', 'Deep', 'Called']) {
+      expect([fn, (await runLinked('actionsObjectPropCrossAdvised.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([fn, true]);
+    }
+    // A rest parameter: one error, in the function, naming the call to change (none at the call).
+    expect(errors('actionsRest.ts')).toEqual(['7:100 NOGQL1001', '12:54 NOGQL1001']);
+    const rest = compile('actionsRest.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(rest[0]).toContain(
+      '"list" is a rest parameter, whose items the compiler does not follow back to the arguments a call passes. ' +
+        'Take the list as one parameter, (list: Todo[]) in place of (...list: Todo[]), and pass a list where it is called: remove(todos) in place of remove(...todos).',
+    );
+    expect(rest[1]).toContain('texts([todos[0]!, todos[1]!]) in place of texts(todos[0]!, todos[1]!).');
+    expect((await run('actionsRestAdvised.ts', 'Rest')).value).toBe(true);
+    expect((await run('actionsRestAdvised.ts', 'RestItems')).value).toEqual(['todo 1', 'todo 2']);
+    expect(typeErrors(['actionsBound.ts', 'actionsBoundData.ts', 'actionsObjectProp.ts', 'actionsObjectPropCross.ts', 'actionsObjectPropCrossAdvised.ts', 'actionsRest.ts', 'actionsRestAdvised.ts'])).toEqual([]);
   });
 
   it('selects what a function literal provided as a context value reads where its readers call it with data', () => {
