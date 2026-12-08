@@ -21,12 +21,17 @@ import {
   whyLine,
   ambientText,
   type WhyCall,
-  type WhyCondition,
   writeSchemaModule,
   generatedFiles,
   staleGeneratedFiles,
   dependsOnGraphcache,
   companionPath,
+  BECAUSE_KINDS,
+  fieldModules,
+  formatConditions,
+  operationFields,
+  readIndex,
+  type FieldRow,
   graphcacheVersionDiagnostic,
   type Diagnostic,
   type LinkedOperation,
@@ -78,7 +83,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'nogql print [files-or-names...] | nogql print [files...] --fixture <Component> [--type <Name>]',
+    usage: 'nogql print [files-or-names...] [--json --fields] | nogql print [files...] --fixture <Component> [--type <Name>]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -89,6 +94,9 @@ const COMMANDS: Record<string, Command> = {
       'source expression each is computed from), rootFields (the response key of each root field), typenames and the\n' +
       'fragments each operation includes, with their modules; each fragment as written (document, with its\n' +
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
+      'A field no read selected is commented with why it is there (key, the call, for the cache, ...). --json --fields\n' +
+      'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
+      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it.\n` +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
       '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
       'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
@@ -358,6 +366,7 @@ export async function main(argv: string[]): Promise<void> {
         json: { type: 'boolean' },
         agents: { type: 'boolean' },
         brief: { type: 'boolean' },
+        fields: { type: 'boolean' },
         'out-dir': { type: 'string' },
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
@@ -490,6 +499,7 @@ async function run(
     config?: string | undefined;
     agents?: boolean | undefined;
     brief?: boolean | undefined;
+    fields?: boolean | undefined;
     outDir?: string | undefined;
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
@@ -583,7 +593,7 @@ async function run(
       });
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
-      return withCompiler(context, options.config, (compiler) => print(context, compiler, args));
+      return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false));
     case 'transform':
       return withCompiler(context, options.config, (compiler) =>
         transform(context, compiler, args, { outDir: options.outDir, stdout: options.stdout ?? false, verify: options.verify ?? false }));
@@ -716,7 +726,7 @@ function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => 
   return `${comes}; ${feed.type} through ${how}`;
 }
 
-function print(context: Context, compiler: Compiler, args: readonly string[]): number {
+function print(context: Context, compiler: Compiler, args: readonly string[], withFields: boolean): number {
   const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)));
   const names = args.filter((arg) => !files.includes(arg));
   const paths = modules(context, compiler, files);
@@ -777,11 +787,17 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
     };
   });
 
+  // Why each field is there: from the reads of the modules the operations are built from.
+  const reads = !context.json || withFields ? readIndex(compiler, fieldModules(selected)) : undefined;
+  const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
   if (context.json) {
     context.emit({
       ok,
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
-      operations: selected.map((operation) => context.operation(operation, compiler)),
+      operations: selected.map((operation) => ({
+        ...context.operation(operation, compiler),
+        ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
+      })),
       fragments,
     });
     return ok ? 0 : 1;
@@ -814,8 +830,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[]): n
       const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
       lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
     }
-    // What is selected for the cache, or for other queries, is commented (never sent).
-    console.log(`${lines.join('\n')}\n${operation.annotated ?? operation.document}`);
+    // Why a field no read selected is there is commented (never sent).
+    const fields = fieldsOf(operation);
+    const ignored = fields.ignoredGuards
+      ? `# ${fields.ignoredGuards} field${fields.ignoredGuards === 1 ? ' is' : 's are'} fetched whatever their guard says\n`
+      : '';
+    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
@@ -1013,11 +1033,14 @@ function whyJson(context: Context, result: WhyResult) {
   };
 }
 
-/** `$detailed and not $compact`, `($a) or ($b)`: when an operation fetches a field (see `WhyInclusion.conditions`); empty when always. */
-function formatConditions(alternatives: readonly (readonly WhyCondition[])[]): string {
-  const all = (conditions: readonly WhyCondition[]) => conditions.map((condition) => `${condition.include ? '' : 'not '}$${condition.variable}`).join(' and ');
-  if (alternatives.length === 1) return all(alternatives[0]!);
-  return alternatives.map((conditions) => `(${all(conditions)})`).join(' or ');
+/** A row of `print --json --fields`, its files as the CLI shows them. */
+function fieldJson(context: Context, row: FieldRow) {
+  const display = <T extends { file: string }>(value: T): T => ({ ...value, file: context.display(value.file) });
+  return {
+    ...row,
+    because: row.because.map((entry) =>
+      'file' in entry ? { ...display(entry), ...(entry.ignoredGuard ? { ignoredGuard: display(entry.ignoredGuard) } : {}) } : entry),
+  };
 }
 
 /** What each argument expression becomes: `limit: p.n` is `$n` of the query, computed as `p.n` where it starts. */

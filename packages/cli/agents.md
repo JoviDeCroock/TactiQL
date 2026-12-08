@@ -336,7 +336,7 @@ the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydr
    config is wrong (`--config`, `--cwd`).
 2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed
-   (`# merges X ... into Y`), the `# typenames` that refetch it, and `# for other queries` on mutations.
+   (`# merges X ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields`.
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
 5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or

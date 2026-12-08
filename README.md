@@ -1305,7 +1305,7 @@ updates them.
   object it returns the fields without arguments that any query in the project selects
   on its type (`# for other queries` in `nogql print`; nested objects get their keys),
   and a mutation selects the keyed objects of its payload whether the caller reads them
-  or not (`# selected for the cache`). An interface or union is selected per type it can
+  or not (`# for the cache`). An interface or union is selected per type it can
   be (`... on Todo { id text }`); a field two of those types return differently
   (`author: User` and `author: User!`) cannot share a name in GraphQL, so it is left out
   where it would be added for other queries. A read added elsewhere in the project can change a
@@ -2601,7 +2601,8 @@ nogql codegen [--check]          generate the schema module (and graphql.cache.t
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query)
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
-                                 each fragment as its operations send it; --fixture <Component>: a mock() to paste
+                                 each fragment as its operations send it; --json --fields: why each field is there;
+                                 --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
 nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  with the conditions each operation fetches it under; --brief: one row per read and
@@ -2661,7 +2662,21 @@ operation: who contributes to it, down to the function (`readsFrom` names the ho
 `definition` the definition, whose query a caller's reads are merged into, `into` the
 operation or fragment a merged fragment's fields landed in). Its `fragments` list each
 fragment of the modules asked for as written (`document`)
-and as the operations that include it send it (`sent`). `check <files> --json` adds
+and as the operations that include it send it (`sent`).
+`print --json --fields` adds `fields` to each operation: a row per field its document
+selects, `{ path, on, field, when?, because }`. `path` is by response keys and `when` is
+as in `why --brief` rows, so the two join on `operation`, `path` and `when`. `because`
+lists every reason the field is there, none left out: `read` and `structural` (where:
+`file`, `line`, `column`, `text`, `function`, `via` the fragments), `call` (a mutation's or
+subscription's root field), `key` (a key field, on every object), `typename`, `cache` (a
+keyed object of a mutation's payload), `otherQueries` (what other queries select of its
+type), `feed` (the first page of a nested feed, sent with its parent), `entity` (how a
+feed's later pages find its entity) and `optimistic` (an optimistic value writes it).
+A read under a guard the query cannot compute where it starts has `ignoredGuard: { text,
+file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
+needs the field whatever its guard says. In text, `print` comments each field no read
+selected with those reasons (`# key`, `# for the cache`), says
+`# N fields are fetched whatever their guard says`, and names the command. `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules

@@ -221,12 +221,48 @@ describe('nogql CLI', { timeout: 180_000 }, () => {
     expect(run('print', '--fixture', 'Header').stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
   });
 
-  it('print: comments what a mutation selects for the cache and for other queries, which is never sent', () => {
+  it('print: comments why each field no read selected is there, which is never sent', () => {
     const { stdout } = nogql('print', 'src/executors/lists.tsx');
-    expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {\n    __typename\n    todo {  # selected for the cache\n');
+    expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
     expect(stdout).toContain('      tags  # for other queries\n');
+    expect(stdout).toContain('}\n# why each field: nogql print lists_Plain_saveTodoMutation --json --fields\n');
     const { json } = nogql('print', 'src/executors/lists.tsx', '--json');
     expect(JSON.stringify(json)).not.toContain('# for other queries');
+    expect(json.operations[0].fields).toBeUndefined();
+  });
+
+  it('print --json --fields: why each field is there, joined to why --brief rows on operation, path and when', () => {
+    // By name, the whole fixture app is checked (its deliberate errors make the status 1).
+    const { json } = nogql('print', 'conditions_ConditionalQuery', '--json', '--fields');
+    expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['conditions_ConditionalQuery']);
+    const [operation] = json.operations;
+    type Row = { path: string; on: string; field: string; when?: string; because: { kind: string; file?: string; line?: number; column?: number }[] };
+    const rows: Row[] = operation.fields;
+    for (const row of rows) {
+      expect(Object.keys(row).filter((key) => key !== 'when')).toEqual(['path', 'on', 'field', 'because']);
+      expect(row.because.length).toBeGreaterThan(0);
+    }
+    // Every `why --brief` row of the operation is a field row: same path and when, the read among its reasons.
+    let joined = 0;
+    for (const line of [9, 10, 11]) {
+      for (const read of nogql('why', `src/conditions.tsx:${line}`, '--brief', '--json').json.reads) {
+        if (read.operation !== 'conditions_ConditionalQuery') continue;
+        const row = rows.find((each) => each.path === read.path);
+        expect(row, read.path).toBeDefined();
+        expect(row!.when).toBe(read.when);
+        expect(row!.because).toContainEqual(expect.objectContaining({ kind: 'read', file: 'src/conditions.tsx', line, column: read.column }));
+        joined++;
+      }
+    }
+    expect(joined).toBeGreaterThanOrEqual(3);
+    expect(rows.find((row) => row.field === '__typename')!.because).toEqual([{ kind: 'typename' }]);
+    // A guard the query could not keep: fetched whatever it says, and the text says how many.
+    const guarded = nogql('print', 'policy_UndecidedQuery', '--json', '--fields').json.operations[0].fields as Row[];
+    expect(guarded.find((row) => row.path === 'viewer')!.because).toContainEqual(expect.objectContaining({
+      kind: 'read',
+      ignoredGuard: { text: 'isTokenValid()', file: 'src/policy.tsx', line: 36, column: 10, why: 'a call' },
+    }));
+    expect(nogql('print', 'policy_UndecidedQuery').stdout).toContain('# 2 fields are fetched whatever their guard says\n');
   });
 
   it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
