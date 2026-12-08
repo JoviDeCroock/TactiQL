@@ -220,6 +220,8 @@ export interface AnalysisHost {
   membersNamed(name: string): readonly Member[];
   /** The functions a member of the index holds (see `ModuleAnalysis.memberFunctions`). */
   memberFunctions(member: Member): Passed;
+  /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
+  readonly implementationsByType: Map<string, Passed | undefined>;
   /** `file:line:column` of a node anywhere in the project, for messages. */
   position(node: Ast.Node): string;
   /** The fields that find an object of a type on screen, for optimistic values. */
@@ -4986,8 +4988,10 @@ export class ModuleAnalysis {
         for (const other of fns) if (!out.some((known) => same(known, other))) out.push(other);
       }
     }
-    // `base.render()`: an override in a subclass may run instead.
-    const implemented = this.classMethodCall(call.expression) ? this.memberImplementations(call.expression) : undefined;
+    // `base.render()`: an override in a subclass may run instead, unless the receiver is followed to where it is made (`functionsRun`).
+    // (On a parameter, every implementation its type admits: a caller out of sight may pass any.)
+    const implemented = !this.classMethodCall(call.expression) ? undefined
+      : this.paramPathOf(call.expression) ? this.memberImplementations(call.expression) : this.functionsRun(call.expression);
     if (implemented) {
       if (implemented.unknown || implemented.params.length) return [];
       for (const fn of implemented.fns) if (!out.some((known) => same(known, fn))) out.push(fn);
@@ -17634,6 +17638,11 @@ export class ModuleAnalysis {
       }
       const name = segment !== ELEMENT && /^\d+$/.test(segment) && this.isListValue(node) ? ELEMENT : segment;
       const found = this.propertyValues(node, name, depth);
+      // (The classes of `new C0()`, `new C1()`, ... in a list, in one round trip: see `classesOf`.)
+      if (after.length && found.values.length > 1) {
+        this.prefetchSymbols(found.values.map((value) => this.skipOuter(value)).filter((value) => value.kind === k.NewExpression)
+          .map((value) => this.skipOuter((value as Ast.NewExpression).expression)));
+      }
       for (const value of found.values) walk(value, after, depth + 1);
       for (const param of found.params) out.params.push({ ...param, path: [...param.path, ...after] });
       out.unknown ??= found.unknown;
@@ -17946,6 +17955,8 @@ export class ModuleAnalysis {
   private spreadEach(site: CallLike, fns: readonly FnNode[], fixed: readonly number[]): void {
     const k = this.kind;
     const call = this.isCallLike(site) ? site as Ast.CallExpression : undefined;
+    // (The parameters' types of every function, in one round trip.)
+    if (call) this.prefetchTypes(fns.flatMap((fn) => fixed.map((index) => fn.parameters[Math.min(index, fn.parameters.length - 1)]).filter((parameter): parameter is Ast.ParameterDeclaration => !!parameter)));
     const seen = new Set<string>();
     for (const fn of fns) {
       const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
@@ -18042,6 +18053,13 @@ export class ModuleAnalysis {
     if (this.isLoose(receiver)) return undefined;
     const key = `${keyOf(callee)}`;
     if (this.implementations.has(key)) return this.implementations.get(key);
+    // Once per member and receiver type in the project: every call of `render` on a `Cell` shares the answer.
+    const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}`;
+    if (this.host.implementationsByType.has(byType)) {
+      const known = this.host.implementationsByType.get(byType);
+      this.implementations.set(key, known);
+      return known;
+    }
     const out: Passed = { fns: [], params: [] };
     const add = (fn: FnNode) => {
       if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
@@ -18057,10 +18075,15 @@ export class ModuleAnalysis {
         out.unknown ??= found.unknown;
       }
     }
-    for (const candidate of this.host.membersNamed(member.name)) {
-      if (typed.some((declaration) => same(declaration, candidate.member))) continue;
-      const holder = this.holderType(candidate);
-      if (!holder || !this.checker.isTypeAssignableTo(holder, receiver)) continue;
+    // The holders' types and whether each is the receiver's, in two round trips for all of them.
+    const candidates = this.host.membersNamed(member.name).filter((candidate) => !typed.some((declaration) => same(declaration, candidate.member)));
+    this.prefetchTypes(candidates.filter((candidate) => !candidate.isStatic && candidate.holder.kind !== k.ClassExpression).map((candidate) => candidate.holder));
+    const holders = candidates.map((candidate) => this.holderType(candidate));
+    const checked = holders.map((holder, index) => ({ holder, index })).filter((entry): entry is { holder: Sync.Type; index: number } => !!entry.holder);
+    const assignable = this.host.batch(checked.map(({ holder }) => this.checker.isTypeAssignableTo.gen(holder, receiver)));
+    const admitted = new Set(checked.filter((_, at) => assignable[at]).map(({ index }) => index));
+    for (const [index, candidate] of candidates.entries()) {
+      if (!admitted.has(index)) continue;
       const found = this.host.memberFunctions(candidate);
       for (const fn of found.fns) add(fn);
       out.params.push(...found.params);
@@ -18071,11 +18094,13 @@ export class ModuleAnalysis {
     if (!out.fns.length && !out.params.length) {
       if (!typed.some((declaration) => declaration.parent?.kind === k.ClassDeclaration || declaration.parent?.kind === k.ClassExpression)) {
         this.implementations.set(key, undefined);
+        this.host.implementationsByType.set(byType, undefined);
         return undefined;
       }
       out.unknown ??= typed[0];
     }
     this.implementations.set(key, out);
+    this.host.implementationsByType.set(byType, out);
     return out;
   }
 

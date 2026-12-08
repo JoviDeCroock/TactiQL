@@ -282,6 +282,8 @@ export class Compiler implements AnalysisHost {
   private listWriters = new Map<string, Ast.Node | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   private memberIndex = new Map<string, readonly Member[]>();
+  /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
+  readonly implementationsByType = new Map<string, Passed | undefined>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -383,6 +385,7 @@ export class Compiler implements AnalysisHost {
     this.providers.clear();
     this.listWriters.clear();
     this.memberIndex.clear();
+    this.implementationsByType.clear();
     this.exportTables.clear();
     this.serverGraph = undefined;
     this.closures.clear();
