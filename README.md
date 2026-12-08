@@ -2827,7 +2827,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1160 | Schema data is typed `any` (an annotation, a cast, a parameter that gets it): the fields read from it are not fetched | Leave the annotation or cast out, or type it with the generated type |
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
-| NOGQL1186 | A client made once for every request of a server (warning) | Make it per request: `const getApi = cache(() => connect({ url }))` |
+| NOGQL1186 | A client made once for every request of a server, or `connect(signal)` in a module the server runs (warning) | Make it per request: `const getApi = cache(() => connect({ url }))`; keep `connect(signal)` in a `'use client'` module |
 | NOGQL1165 | A nested feed's type cannot be read again by its key | Add `refetch: { Type: 'field' }` to the config, or `refetchFrom: (query) => query.field({ ... })` to the call |
 | NOGQL1166 | `refetchFrom` does not return the type the list belongs to | Return that entity from a root field: `refetchFrom: (query) => query.board({ name: board.name })`, written inline |
 | NOGQL1167 | A nested page function captures a value the parent cannot supply | Pass it as a prop or parameter; a list filtered by local state is its own query, `startPages((query, after = null) => …)` |
@@ -2837,6 +2837,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
+| NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |

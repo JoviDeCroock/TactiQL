@@ -1537,6 +1537,15 @@ export class Compiler implements AnalysisHost {
     if (!this.config.serverComponents) return [];
     const out: Diagnostic[] = [];
     for (const finding of this.server().findings(this.sourceFileOf(analysis.file)!)) {
+      if (finding.code === 'connect' && finding.signal) {
+        out.push(analysis.diagnostic('warning', codes.connectPerProcess, finding.start, finding.end,
+          'connect(signal) is for a browser session (sign-in, sign-out, another account), and the server runs this module: its ' +
+          'signal is made once, when the server loads it, and every request would share its client and that client\'s cache. A ' +
+          "server makes a client per request instead: export const getApi = cache(() => connect({ ... })) with cache from 'react' " +
+          '(or connect(client) with a client made for the request), runs definitions with await getApi().fetch(definition, arg), ' +
+          "and hands what it fetched to the browser's session with <Hydrate>. Keep connect(signal) in a 'use client' module."));
+        continue;
+      }
       if (finding.code === 'connect') {
         out.push(analysis.diagnostic('warning', codes.connectPerProcess, finding.start, finding.end,
           'This client is made once, when the server loads this module, and serves every request: its cache would hand one ' +

@@ -154,6 +154,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(operation('queries_todoQueryQuery').document).not.toContain('avatar(size: 8)');
   });
 
+  it('connect(signal): its live queries are read like any other, NOGQL1145 holds, and a signal read once is NOGQL1245', () => {
+    const result = compiler.transform(file('session.tsx'))!;
+    const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
+    expect(result.diagnostics.map(at)).toEqual(['18:17 NOGQL1145', '23:29 NOGQL1245', '24:31 NOGQL1245']);
+    // What the component reads of the live query is fetched.
+    expect(result.operations.find((operation) => operation.name === 'session_sessionQueryQuery')?.document).toContain('text');
+    const once = result.diagnostics.find((diagnostic) => diagnostic.line === 23)!;
+    expect(once.message).toContain('"session.value" reads the signal once, when the module loads');
+    expect(once.message).toContain('connect(session)');
+    expect(once.fix?.edits).toEqual([expect.objectContaining({ text: 'session' })]);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.line === 24)!.fix?.edits).toEqual([expect.objectContaining({ text: 'session' })]);
+  });
+
   it('reports live queries out of a module-level const, arguments that are not signals, and handoffs it cannot follow', () => {
     const { diagnostics } = compiler.transform(file('liveErrors.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
