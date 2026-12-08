@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BackendName } from './backend.ts';
 
@@ -91,6 +92,12 @@ export interface ResolvedConfig {
   signals: boolean;
   serverComponents: boolean;
   refetch: Readonly<Record<string, string>>;
+  /**
+   * The config file it was loaded from and the project's modules that file imports (a
+   * shared constant, a list of scalars): a change of any is a change of the config. None
+   * for a config given inline.
+   */
+  configFiles: readonly string[];
 }
 
 /**
@@ -147,6 +154,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd()):
     signals: config.signals ?? false,
     serverComponents: config.serverComponents ?? false,
     refetch: config.refetch ?? {},
+    configFiles: [],
   };
 }
 
@@ -166,5 +174,65 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string): Pr
     const module = await import(pathToFileURL(path).href);
     config = module.default ?? module;
   }
-  return resolveConfig(config, dirname(path));
+  return { ...resolveConfig(config, dirname(path)), configFiles: configModules(path) };
+}
+
+/**
+ * Loads a config file again, as it is on disk now, the modules it imports included: in a
+ * process of its own, since this one keeps the modules it imported. A config is data (no
+ * function in it), which the process prints. Throws the error that loading it gives, for
+ * a dev server to show while it keeps the last config that loaded.
+ */
+export function reloadConfig(file: string): ResolvedConfig {
+  let config: NogqlConfig;
+  if (file.endsWith('.json')) {
+    try {
+      config = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+      throw new Error(`nogql: the config ${file} could not be loaded: ${(error as Error).message}`);
+    }
+  } else {
+    const script = `const m = await import(${JSON.stringify(pathToFileURL(file).href)}); process.stdout.write(JSON.stringify(m.default ?? m));`;
+    try {
+      config = JSON.parse(execFileSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', script], {
+        cwd: dirname(file),
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }));
+    } catch (error) {
+      const output = String((error as { stderr?: unknown }).stderr ?? '').trim() || (error as Error).message;
+      // Node prints the source line and a caret first: the error is the first line that names one.
+      const lines = output.split('\n');
+      const message = lines.find((line) => /^\w*Error\b|^\w+: /.test(line)) ?? lines[0];
+      throw new Error(`nogql: the config ${file} could not be loaded: ${message}`);
+    }
+  }
+  return { ...resolveConfig(config, dirname(file)), configFiles: configModules(file) };
+}
+
+/** A config file and the project modules it imports, followed through theirs (by their relative specifiers). */
+function configModules(file: string): string[] {
+  const out: string[] = [];
+  const queue = [file];
+  while (queue.length) {
+    const module = queue.shift()!;
+    if (out.includes(module)) continue;
+    out.push(module);
+    let text: string;
+    try {
+      text = readFileSync(module, 'utf8');
+    } catch {
+      continue;
+    }
+    const specifiers = text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g);
+    for (const [, specifier] of specifiers) {
+      const base = resolve(dirname(module), specifier!);
+      // TypeScript's: `./shared.js` names `./shared.ts`.
+      const stem = base.replace(/\.[cm]?js$/, '');
+      const found = [base, ...['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.json'].map((extension) => stem + extension), join(base, 'index.ts'), join(base, 'index.js')]
+        .find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+      if (found) queue.push(found);
+    }
+  }
+  return out;
 }

@@ -88,6 +88,8 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     configResolved(resolved) {
       vite = resolved;
       root = realpath(resolved.root);
+      // A config that does not load while it runs, said where Vite says things.
+      session.log = (message) => resolved.logger.warn(message, { timestamp: true });
     },
 
     async buildStart() {

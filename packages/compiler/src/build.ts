@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { Compiler, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
-import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
+import { loadConfig, reloadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 
 /**
@@ -73,6 +73,13 @@ export class BuildSession {
   /** Whether a module reported an error since the build started: no manifest then. */
   failed = false;
   /**
+   * How the session says what is not a module's diagnostic (a config that does not load
+   * while a dev server runs): plugins set their tool's logger.
+   */
+  log: (message: string) => void = (message) => console.warn(message);
+  /** Why the config file did not load at its last change, while the last one that did is used; undefined when it did. */
+  configError: string | undefined;
+  /**
    * What each module was last compiled to, as handed out: after a change, the modules
    * whose output is now different are the ones the build tool must transform again.
    */
@@ -111,7 +118,7 @@ export class BuildSession {
     this.operations.clear();
     this.seen.clear();
     this.prepared.clear();
-    for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles()]) this.remember(file);
+    for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.config.configFiles]) this.remember(file);
     this.missing = this.compiler.missingPackages();
   }
 
@@ -212,6 +219,11 @@ export class BuildSession {
     for (const file of membership.deleted) if (!known.has(file)) changes.push({ file, event: 'delete' });
     if (!changes.length) return [];
     this.prepared.clear();
+    const config = this.config.configFiles;
+    if (config.length && changes.some((change) => config.includes(change.file))) {
+      const restarted = this.restart(config[0]!);
+      if (restarted) return restarted;
+    }
     // The tsconfig, what it extends and the projects it references: a change of any is one
     // of the project's options or files, which the checker reads from the tsconfig.
     const tsconfigs = new Set(compiler.tsconfigFiles());
@@ -251,6 +263,39 @@ export class BuildSession {
     // What it extends now.
     if (options) for (const file of compiler.tsconfigFiles()) if (!this.seen.has(file)) this.remember(file);
     return this.affected(changes.map((change) => change.file), { reached, everything });
+  }
+
+  /**
+   * Loads the config again and starts a compiler for it, which writes the generated schema
+   * module: every module handed out is compiled again (returned). A config that does not
+   * load, or does not fit the schema, is reported (`log`) and the last one stays: undefined.
+   */
+  private restart(file: string): string[] | undefined {
+    const previous = this.compiler!;
+    let compiler: Compiler;
+    let config: ResolvedConfig;
+    try {
+      config = reloadConfig(file);
+      compiler = previous.restart(config);
+    } catch (error) {
+      this.configError = (error as Error).message;
+      this.log(`${(error as Error).message}\nnogql: keeping the last config that loaded.`);
+      for (const known of this.config.configFiles) this.remember(known);
+      return undefined;
+    }
+    previous.close();
+    this.configError = undefined;
+    this.config = config;
+    this.compiler = compiler;
+    const handed = [...this.handed.keys()];
+    this.handed.clear();
+    this.dependents.clear();
+    this.operations.clear();
+    this.seen.clear();
+    for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
+    this.missing = compiler.missingPackages();
+    this.log(`nogql: ${relative(config.root, file)} changed: compiled again with it.`);
+    return handed.sort();
   }
 
   /**

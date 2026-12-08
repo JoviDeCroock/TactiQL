@@ -183,7 +183,8 @@ of field names. So the output of a module depends on:
   document holds what any query selects on the types it returns;
 - the schema, the generated module, the tsconfig with what it `extends` (packages in
   `node_modules` included) and the projects it `references` (which say what the
-  project's files are and how imports resolve);
+  project's files are and how imports resolve), and `nogql.config.*` with the project
+  modules it imports;
 - what any import resolves to: a file created or deleted (an import saved before its
   file, an `index.ts` or a `.d.ts` that appears, a file earlier in the resolution order)
   and a package that appears in `node_modules` are changes of every module.
@@ -204,6 +205,14 @@ old document. The plugins take part in each cache, nothing to configure:
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
+
+A change of `nogql.config.*` (or of a module it imports) while a dev server or a watcher
+runs loads it again, writes the generated module and compiles every
+module again; a config that does not load (a syntax error, a `refetch` that does not fit
+the schema) is reported and the last one that loaded stays in use. A different `backend`
+takes a restart. The tools that do not follow changes at all: `nogql check`, `print`,
+`why`, `transform` and `persist`, and builds without watch mode, which
+read everything when they start.
 
 `nogql transform --json` lists each module's `dependencies` (the files above) and
 `dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these

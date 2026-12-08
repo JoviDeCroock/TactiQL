@@ -386,6 +386,24 @@ export class Compiler implements AnalysisHost {
     return new Compiler(config, backend, SchemaModel.fromFiles(config.schema));
   }
 
+  /**
+   * A compiler for another config of the same project, with this one's backend (a config
+   * that changed while a dev server runs). Throws when the backend is another one, or the
+   * config does not fit the schema: this compiler is left as it was.
+   */
+  restart(config: ResolvedConfig): Compiler {
+    if (config.backend !== undefined && config.backend !== this.backend.name) {
+      throw new Error(`nogql: the config's backend changed to "${config.backend}": restart to use it.`);
+    }
+    try {
+      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema));
+    } catch (error) {
+      // It may have written its schema module: this compiler's is the one in use.
+      this.writeSchemaModule();
+      throw error;
+    }
+  }
+
   /** Writes the generated schema module; returns whether its contents changed. */
   writeSchemaModule(): boolean {
     return writeSchemaModule(this.config, this.schema);
@@ -1225,10 +1243,10 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The files besides the sources that every module's output depends on: the schema, the
-   * generated module, the tsconfig and the files it extends.
+   * generated module, the tsconfig and the files it extends, and the config file.
    */
   configFiles(): string[] {
-    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles()])];
+    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles])];
   }
 
   /**

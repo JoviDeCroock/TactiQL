@@ -2,7 +2,7 @@ export { Compiler, rootFieldsOf, writeSchemaModule } from './compiler.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, ModuleDependencies, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
-export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
+export { defineConfig, loadConfig, reloadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codegen.ts';
 export { skipCondition } from './skip.ts';

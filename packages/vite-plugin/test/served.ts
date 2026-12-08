@@ -727,6 +727,34 @@ export const scenarios: Scenario[] = [
       ['RowFields picks status too', (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'id' | 'text' | 'status'")],
     ],
   },
+  // V-3: the config.
+  {
+    name: 'the config changes while it runs',
+    steps: [
+      ['keyFields: false', (root) => replace(root, 'nogql.config.ts', "  backend:", "  keyFields: false,\n  backend:")],
+      ["mutationResults: 'own'", (root) => replace(root, 'nogql.config.ts', '  keyFields: false,\n', "  mutationResults: 'own',\n")],
+      ['back as it was', (root) => replace(root, 'nogql.config.ts', "  mutationResults: 'own',\n", '')],
+    ],
+  },
+  {
+    name: 'a module the config imports changes',
+    steps: [
+      ['the config takes keyFields from config/keys.ts', (root) => {
+        write(root, 'config/keys.ts', "export const keyFields: string[] | false = ['id'];\n");
+        replace(root, 'nogql.config.ts', "import { defineConfig } from '@nogql/compiler';", "import { defineConfig } from '@nogql/compiler';\nimport { keyFields } from './config/keys.ts';");
+        replace(root, 'nogql.config.ts', '  backend:', '  keyFields,\n  backend:');
+      }, { same: true }],
+      ['config/keys.ts: keyFields false', (root) => write(root, 'config/keys.ts', 'export const keyFields: string[] | false = false;\n')],
+    ],
+  },
+  {
+    name: 'a config that does not load, then does',
+    steps: [
+      ['keyFields: false', (root) => replace(root, 'nogql.config.ts', '  backend:', '  keyFields: false,\n  backend:')],
+      ['a syntax error in the config: the last one stays', (root) => replace(root, 'nogql.config.ts', 'keyFields: false,', 'keyFields: false,,,'), { keepsLast: true }],
+      ['fixed, with keyFields back', (root) => replace(root, 'nogql.config.ts', '  keyFields: false,,,\n', '')],
+    ],
+  },
   // V-5: the tsconfig it extends.
   {
     name: 'paths in the tsconfig the project extends',
