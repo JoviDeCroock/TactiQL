@@ -7097,7 +7097,8 @@ export class ModuleAnalysis {
         if (member && ARRAY_CALLBACKS.has(member.name ?? '') && this.isListValue(member.receiver)) return call;
       }
       const callees = this.calleeBodies(call);
-      const now = callees.length > 0 && callees.every((callee) =>
+      // Any of the functions the call may run that calls it before returning runs it now (an override that does, say).
+      const now = callees.some((callee) =>
         this.host.fieldWritesFor(callee).callsNow.some((entry) => entry.index === index && entry.path.join('\0') === path.join('\0')));
       return now ? call : undefined;
     }
@@ -7206,7 +7207,7 @@ export class ModuleAnalysis {
       for (const value of values) {
         const node = this.skipOuter(value);
         if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) continue;
-        const now = same(value, held) && arg.kind !== k.SpreadElement && (arrayMethod || (callees.length > 0 && callees.every((fn) =>
+        const now = same(value, held) && arg.kind !== k.SpreadElement && (arrayMethod || (callees.some((fn) =>
           this.host.fieldWritesFor(fn).callsNow.some((entry) => entry.index === index && !entry.path.length))));
         // `items.forEach(bump)`: what it writes of its element parameter lands on the list's elements.
         const elements = arrayMethod && index === 0 && now ? this.placeOf(member!.receiver, ['*']) : undefined;
@@ -7579,8 +7580,9 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The parameters (and paths into them) a function calls before it returns: directly,
-   * or by handing them to an array method or a project function that does.
+   * The parameters (and paths into them) a function may call before it returns: directly,
+   * or by handing them to an array method or a project function that does (any of those
+   * the call may run: `this.each(f)` where an override calls `f`).
    */
   private callsNowIn(fn: FnNode): { index: number; path: readonly string[] }[] {
     const k = this.kind;
@@ -7603,7 +7605,7 @@ export class ModuleAnalysis {
           const member = this.calleeMember(call.expression);
           const now = (member && ARRAY_CALLBACKS.has(member.name ?? '') && this.isListValue(member.receiver)) || (() => {
             const callees = this.calleeBodies(call);
-            return callees.length > 0 && callees.every((callee) => this.host.fieldWritesFor(callee).callsNow.some((entry) => entry.index === index && !entry.path.length));
+            return callees.some((callee) => this.host.fieldWritesFor(callee).callsNow.some((entry) => entry.index === index && !entry.path.length));
           })();
           if (now) out.push(passed);
         });

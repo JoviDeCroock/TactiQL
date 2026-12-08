@@ -542,6 +542,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, args, value] of table) expect([fn, (await run('receivers.ts', fn, ...args)).value]).toEqual([fn, value]);
   });
 
+  it('widens a guard around a call of a function of the project that calls a method whose override runs a function out of sight', async () => {
+    // A template method (this.each(f)), a field, a constructor-set field, ?., a static field, a closure,
+    // an object's field, a helper on a module-level instance, on a parameter, in another module, on a
+    // factory's result, a host of another module, a method held in a const; and the call in the component.
+    const names = exported('guardOverrides.ts');
+    expect(names).toHaveLength(15);
+    expect(compile('guardOverrides.ts').diagnostics).toEqual([]);
+    const documents_ = documents('guardOverrides.ts');
+    for (const name of names) {
+      expect([name, documents_[`guardOverrides_${name}Query`]]).toEqual([name, expect.not.stringContaining('@include')]);
+      const flags = { on: false };
+      expect([name, (await run('guardOverrides.ts', name, { flags, toggle: () => { flags.on = true; } })).value]).toEqual([name, 'user 0']);
+    }
+  });
+
   it('reports a call of a function of an object another module changes, naming where', () => {
     // An assignment where it is imported, `Object.assign`, a computed key, through a re-export
     // and `import * as`, through `import()`: never what the function written there reads.
