@@ -37,7 +37,9 @@ export type {
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
-export { callsOnLine, why, whyLine } from './why.ts';
+export { callsOnLine, formatConditions, why, whyFile, whyLine } from './why.ts';
+export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, operationFields, readIndex } from './fields.ts';
+export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, ReadBecause, ReadIndex } from './fields.ts';
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';

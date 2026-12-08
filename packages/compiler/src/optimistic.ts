@@ -439,7 +439,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       const target = owner === set.type ? set : inlineSet(set, owner);
       let selected = target.fields.get(name);
       if (!selected) {
-        selected = { key: name, name, args: [], set: composite ? createSelectionSet(named.name) : undefined, cond: null };
+        selected = { key: name, name, args: [], set: composite ? createSelectionSet(named.name) : undefined, cond: null, note: 'in an optimistic value' };
         target.fields.set(name, selected);
       }
       if (!composite || host.skipOuter(entry.value).kind === k.NullKeyword) continue;
@@ -516,7 +516,7 @@ function pathShape(
       const target = owner === set.type ? set : inlineSet(set, owner);
       let selected = target.fields.get(name);
       if (!selected) {
-        selected = { key: name, name, args: [], set: createSelectionSet(named.name), cond: null };
+        selected = { key: name, name, args: [], set: createSelectionSet(named.name), cond: null, note: 'in an optimistic value' };
         target.fields.set(name, selected);
       }
       const nested = objectShape(host, entry.value, named.name, selected.set!, `${where}.${name}`);

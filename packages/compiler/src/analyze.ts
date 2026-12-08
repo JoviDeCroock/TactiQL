@@ -2613,6 +2613,115 @@ export class ModuleAnalysis {
   }
 
   /**
+   * What `nogql print --fields` says of the read at an offset: the function it is written
+   * in, and a guard around it that its query cannot compute where it starts, so the field
+   * is fetched whatever the guard says (`conditionOf` drops it for an operation, `guardOf`
+   * for a fragment), with why. Asks only; records nothing.
+   */
+  readContext(offset: number): { function: string | undefined; ignoredGuard?: { start: number; end: number; text: string; why: string; positive?: boolean } } {
+    const k = this.kind;
+    const read = this.readAt(offset);
+    if (!read) return { function: undefined };
+    let access: Ast.Node | undefined;
+    const find = (node: Ast.Node): void => {
+      if (read.start < node.pos || read.end > node.end) return;
+      if (node.getStart(this.sourceFile) === read.start && node.end === read.end) access = node;
+      node.forEachChild(find);
+    };
+    find(this.sourceFile);
+    if (!access) return { function: undefined };
+    let fn: FnNode | undefined;
+    for (let node = access.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
+    const name = fn && this.functionName(fn);
+    // Why a guard cannot be computed where the query starts, as the compiler tells them apart.
+    const reason = (guard: Ast.Node, start: number | undefined): string => {
+      let data = false;
+      let call = false;
+      let local = false;
+      const visit = (node: Ast.Node) => {
+        if (this.readAt(node.getStart(this.sourceFile))) data = true;
+        if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
+        if (node.kind === k.Identifier) {
+          const declaration = this.declarationOf(node);
+          if (declaration && fn && declaration.getSourceFile() === this.sourceFile && within(declaration, fn) && (start === undefined || declaration.end > start)) local = true;
+        }
+        if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
+      };
+      visit(guard);
+      if (data) return 'query data';
+      if (local) return start === undefined ? 'local state' : 'computed after the query starts';
+      if (call) return 'a call';
+      return start === undefined ? 'not a parameter or a value every query computes' : 'cannot be computed where the query starts';
+    };
+    // A guard on whether an object is there, or which type it is, is none the query could
+    // have kept: `if (!pokemon) return`, `todo.author && todo.author.name`, and narrowings
+    // the document has as a type condition (`result.__typename === 'Todo'`, `'text' in result`).
+    const { TypeFlags } = this.host.backend.sync;
+    const isObject = (node: Ast.Node) => {
+      const type = this.typeAt(this.skipOuter(node));
+      const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+      const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+      return present.length > 0 && present.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)));
+    };
+    const onItself = (guard: Ast.Node): boolean => {
+      let test = this.skipOuter(guard);
+      while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
+      if (test.kind === k.BinaryExpression) {
+        const { left, right, operatorToken } = test as Ast.BinaryExpression;
+        if (operatorToken.kind === k.AmpersandAmpersandToken || operatorToken.kind === k.BarBarToken) return onItself(left) && onItself(right);
+        if (operatorToken.kind === k.InKeyword || operatorToken.kind === k.InstanceOfKeyword) return true;
+        const sides = [this.skipOuter(left), this.skipOuter(right)];
+        if (sides.some((side) => side.kind === k.PropertyAccessExpression && (side as Ast.PropertyAccessExpression).name.text === '__typename')) return true;
+        const empty = sides.findIndex((side) => side.kind === k.NullKeyword || (side.kind === k.Identifier && (side as Ast.Identifier).text === 'undefined'));
+        return empty >= 0 && isObject(sides[1 - empty]!);
+      }
+      return (test.kind === k.Identifier || test.kind === k.PropertyAccessExpression || test.kind === k.ElementAccessExpression) && isObject(test);
+    };
+    const describe = (guard: Ast.Node, start: number | undefined) => ({
+      start: guard.getStart(this.sourceFile),
+      end: guard.end,
+      text: this.text(guard),
+      why: reason(guard, start),
+    });
+    for (const land of read.lands) {
+      const root = land.root;
+      if (root.kind === 'operation') {
+        if (root.operation !== 'query' || !this.operationMeta.has(root)) continue;
+        const blocked = this.guardsOnPath(access, root, false)?.blocked;
+        if (blocked && !onItself(blocked)) return { function: name, ignoredGuard: describe(blocked, this.operationMeta.get(root)!.callStart) };
+        continue;
+      }
+      // A fragment's guard is one of its function's parameters, or a value every query computes (see `guardOf`).
+      const owner = this.fragmentFns.get(root);
+      if (!owner) continue;
+      let child: Ast.Node = access;
+      for (let node = access.parent; node && !same(node, owner); child = node, node = node.parent) {
+        if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) break;
+        let guard: Ast.Node | undefined;
+        // Which way the guard goes for the read: a read in both branches is a read whatever it says.
+        let positive = true;
+        if (node.kind === k.IfStatement && (same(child, (node as Ast.IfStatement).thenStatement) || same(child, (node as Ast.IfStatement).elseStatement))) {
+          guard = (node as Ast.IfStatement).expression;
+          positive = same(child, (node as Ast.IfStatement).thenStatement);
+        } else if (node.kind === k.ConditionalExpression && !same(child, (node as Ast.ConditionalExpression).condition)) {
+          guard = (node as Ast.ConditionalExpression).condition;
+          positive = same(child, (node as Ast.ConditionalExpression).whenTrue);
+        } else if (node.kind === k.BinaryExpression && same(child, (node as Ast.BinaryExpression).right) &&
+          [k.AmpersandAmpersandToken, k.BarBarToken].includes((node as Ast.BinaryExpression).operatorToken.kind)) {
+          guard = (node as Ast.BinaryExpression).left;
+          positive = (node as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken;
+        }
+        if (!guard || onItself(guard)) continue;
+        let test = this.skipOuter(guard);
+        while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
+        const computed = test.kind === k.BinaryExpression ? false : !!this.slotOf(test, owner) || !!this.ambientOf(test);
+        if (!computed) return { function: name, ignoredGuard: { ...describe(guard, undefined), positive } };
+      }
+    }
+    return { function: name };
+  }
+
+  /**
    * Whether a function's fragment is for a signal of the data (`{ todo }: { todo: ReadonlySignal<Todo | undefined> }`,
    * which reads `todo.value`): its fixture is `signal(mock<Todo>(...))`.
    */
@@ -3053,7 +3162,7 @@ export class ModuleAnalysis {
     const selectKeys = (keys: readonly string[], entity: SelectionSet) => {
       for (const key of keys) {
         this.selectField(value.targets, typenames, key, source);
-        if (!entity.fields.has(key)) entity.fields.set(key, { key, name: key, args: [], set: undefined, cond: null });
+        if (!entity.fields.has(key)) entity.fields.set(key, { key, name: key, args: [], set: undefined, cond: null, note: `how ${operation.name} finds its entity` });
       }
     };
     /** A root field taking the entity's key fields: `node(id: $id)`, `issue(number: $number)`. */
@@ -3065,7 +3174,7 @@ export class ModuleAnalysis {
       }));
       const key = args.length ? `${name}_${shortHash(printArguments(args))}` : name;
       let node = operation.set.fields.get(key);
-      if (!node) operation.set.fields.set(key, (node = { key, name, args, set: createSelectionSet(this.schema.compositeFieldType(field)!), cond: null }));
+      if (!node) operation.set.fields.set(key, (node = { key, name, args, set: createSelectionSet(this.schema.compositeFieldType(field)!), cond: null, note: `how ${operation.name} finds its entity` }));
       const entity = entityIn(node.set!);
       const keys = field.args.map((arg) => arg.name);
       selectKeys(keys, entity);
