@@ -325,7 +325,8 @@ export class BuildSession {
    * text aside, which the build tool sees change): within those whose output depends on
    * them (see `Compiler.dependencyOf`: one that lists one of them, one that searched the
    * importers of a module they `reached` through imports, one computed from the whole
-   * project; all of them for `everything`), the ones that compile to something else now.
+   * project, one that read fields the project's queries select which they select no
+   * longer or now; all of them for `everything`), the ones that compile to something else now.
    * A module that changes is compiled once: the result waits for its `transform`.
    */
   affected(files: readonly string[], options: { reached?: ReadonlySet<string>; everything?: boolean } = {}): string[] {
@@ -337,6 +338,9 @@ export class BuildSession {
     const reached = options.reached ?? compiler.reachedFrom(files.filter((file) => SOURCE.test(file)));
     for (const [id, last] of this.handed) {
       if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
+      // What it read of the fields the project's queries select: kept per module, so asking
+      // again analyzes only the modules the change can change.
+      else if (last.depends.shared.some((read) => compiler.sharedFields(read.type).join() !== read.fields.join())) candidates.add(id);
     }
     const affected: string[] = [];
     for (const id of candidates) {
@@ -453,11 +457,11 @@ export class BuildSession {
     this.remember(id);
     // The files whose change can change it, for `rebuild` to look at: those it lists, the
     // modules importing those whose importers it searched, every one for a module computed
-    // from the whole project. A file first seen now: one whose time is known is brought
+    // from the whole project (or what its queries select). A file first seen now: one whose time is known is brought
     // up to date by `changed`.
     const compiler = this.compiler!;
     const importers = result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf).filter((file) => file !== id) : [];
-    const watched = result.depends.anything ? compiler.projectFiles() : [...result.dependencies, ...importers];
+    const watched = result.depends.anything || result.depends.shared.length ? compiler.projectFiles() : [...result.dependencies, ...importers];
     for (const file of watched) if (!this.seen.has(file)) this.remember(file);
     return {
       ...result,
