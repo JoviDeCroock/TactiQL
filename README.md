@@ -810,7 +810,7 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 |---|---|
 | first page | suspends; its error goes to the `QueryBoundary`, and its retry asks again |
 | `loadMore()` | sets `loading`; resolves when the page is in or failed (or one before it failed), never rejects; calls while loading share it |
-| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
+| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry (a response with neither data nor errors is a failure too, asked again only then) |
 | `error` clears | when `loadMore()` or `refetch(feed)` is called |
 | `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
 | a mutation returns a `Todo` | each page refetches; the list changes once all agree |

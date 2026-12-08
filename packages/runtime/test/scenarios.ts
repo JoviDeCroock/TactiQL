@@ -65,6 +65,8 @@ export function createServer(count = 7) {
     fail: 0,
     /** Queries with these variables fail. */
     failIf: (_variables: Record<string, unknown>) => false,
+    /** Queries with these variables are answered `{ "data": null }`: neither data nor errors. */
+    emptyIf: (_variables: Record<string, unknown>) => false,
     /** Failing queries fail with a network error, not a GraphQL error. */
     network: false,
     /** The resolver of `text` throws for the first and third todo: a result with data and errors. */
@@ -119,6 +121,10 @@ export function createServer(count = 7) {
       server.failedResponses++;
       if (server.network) throw new TypeError('The server is down');
       return Response.json({ errors: [{ message: 'The server is down' }] });
+    }
+    if (!mutation && server.emptyIf(variables)) {
+      server.failedResponses++;
+      return Response.json({ data: null });
     }
     const result = await execute({
       schema,
@@ -1168,6 +1174,55 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(await Promise.all([outcome(more), outcome(refreshed)])).toEqual(['settled', 'rejected']);
     expect(view.text()).toMatch(/^t1,t2,t3,t4 \+/);
   });
+
+  // A page answered with neither data nor errors failed like any other: one request, the
+  // list as it was, `feed.error`, and the next `loadMore()` or `refetch(feed)` asks again.
+  for (const cacheName of ['document cache', 'Graphcache'] as const) {
+    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : true);
+    const pageRequests = (server: ReturnType<typeof createServer>) => server.requests.filter(({ operation }) => operation === 'Feed_feedPagesQuery').map(({ variables }) => variables.after ?? null);
+
+    it(`${cacheName}: a later page answered with neither data nor errors is asked once, shows feed.error, and loadMore() asks again`, async () => {
+      const server = createServer();
+      let empty = true;
+      server.emptyIf = (variables) => empty && variables.after === 't2';
+      seen.renders = [];
+      view.render(app(clientOf(server), h(Feed, null)));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2 + !'));
+      await sleep(30);
+      expect(view.text()).toBe('t1,t2 + !');
+      expect(pageRequests(server)).toEqual([null, 't2']);
+      empty = false;
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      expect(pageRequests(server)).toEqual([null, 't2', 't2']);
+    });
+
+    for (const which of ['page one', 'page two'] as const) {
+      it(`${cacheName}: a refetch whose ${which} is answered with neither data nor errors keeps the list and rejects`, async () => {
+        const server = createServer();
+        seen.renders = [];
+        view.render(app(clientOf(server), h(Feed, null)));
+        await until(() => expect(view.text()).toBe('t1,t2 +'));
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+        const before = pageRequests(server).length;
+        let empty = true;
+        server.emptyIf = (variables) => empty && (which === 'page one' ? variables.after == null : variables.after === 't2');
+        const refreshed = refetch(seen.feed).then(() => 'resolved', (error: Error) => error.message);
+        // During refetch(feed) its promise rejects instead of setting feed.error.
+        expect(await refreshed).toContain('neither data nor errors');
+        expect(view.text()).toBe('t1,t2,t3,t4 +');
+        await sleep(30);
+        // Asked once: the failure stops the chain until someone asks again.
+        expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']);
+        empty = false;
+        await refetch(seen.feed);
+        await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      });
+    }
+  }
 
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();

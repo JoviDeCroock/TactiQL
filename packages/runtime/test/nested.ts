@@ -62,6 +62,8 @@ function createServer() {
     fail: 0,
     /** Mutations fail, without running. */
     failMutations: false,
+    /** Queries with this operation and variables are answered `{ "data": null }`: neither data nor errors. */
+    emptyIf: (_operation: string, _variables: Record<string, unknown>) => false,
     /** What `node(id:)` answers with: another issue makes the pages another issue's. */
     nodeOf: (id: string) => id,
     failNoteFor: undefined as string | undefined,
@@ -132,6 +134,7 @@ function createServer() {
     if (server.hold(body.operationName, variables)) await new Promise<void>((go) => server.held.push({ operation: body.operationName, go }));
     else await new Promise((resolve) => setTimeout(resolve, 3));
     if (body.query.trimStart().startsWith('mutation') && server.failMutations) return Response.json({ errors: [{ message: 'The mutation failed' }] });
+    if (!body.query.trimStart().startsWith('mutation') && server.emptyIf(body.operationName, variables)) return Response.json({ data: null });
     if (!body.query.trimStart().startsWith('mutation') && server.fail > 0) {
       server.fail--;
       return Response.json({ errors: [{ message: 'The server is down' }] });
@@ -669,6 +672,25 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       }
       await until(() => expect(view.text()).toBe('2c1,2c2 +'));
       for (const ids of seen.renders) expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
+    });
+
+    it(`a later page of the pages operation answered with neither data nor errors is asked once, shows feed.error, and loadMore() asks again (${cacheName})`, async () => {
+      const server = createServer();
+      let empty = true;
+      server.emptyIf = (operation, variables) => empty && operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
+      const client = server.client(exchange());
+      view.render(strictApp(client, h(Issue, { id: '1' })));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(seen.feed!.error).toBeDefined());
+      await sleep(30);
+      expect(view.text()).toBe('1c1,1c2 + !');
+      const pages = () => server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
+      expect(pages()).toBe(1);
+      empty = false;
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
+      expect(pages()).toBe(2);
     });
 
     // The list an insert or a remove goes to is the one its feed showed when the mutation

@@ -164,6 +164,16 @@ export function answerOf<R extends OperationResult>(result: R): R {
   return cachePartial(result) && result.operation.context.requestPolicy === 'cache-only' ? { ...result, data: undefined } : result;
 }
 
+/**
+ * A response with neither data nor errors (`{ "data": null }`, which GraphQL servers do not
+ * send) is a failure, with an error that says so: nothing can be shown, and asking again at
+ * once would get the same. Not a stale result, nor what `cache-only` finds missing.
+ */
+export function emptyFailure<R extends OperationResult>(result: R): R {
+  if (result.error || result.stale || result.data != null || result.operation?.context?.requestPolicy === 'cache-only') return result;
+  return { ...result, error: new CombinedError({ networkError: new Error('The response has neither data nor errors.'), response: undefined }) };
+}
+
 /** Whether a result is a query's final answer: not stale, nothing more to come, not a cache's partial result (see `cachePartial`). */
 export const finalAnswer = (result: OperationResult): boolean =>
   !result.stale && !result.hasNext && (!cachePartial(result) || result.operation.context.requestPolicy === 'cache-only');
